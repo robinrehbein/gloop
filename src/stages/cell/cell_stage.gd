@@ -15,6 +15,11 @@ var _player_hp: float = 100.0
 var _player_max_hp: float = 100.0
 var _growth_progress: float = 0.0 # 0.0 .. 1.0 -> Landfall
 var _growth_level: int = 1
+var _guardians_beaten: int = 0
+var _safe_timer: float = 0.0
+var _layers: CellLayers = null
+var _danger_ring_mesh: TorusMesh = null
+var _danger_ring_mat: StandardMaterial3D = null
 var _resumed: bool = false
 var _food_hint_cd: float = 0.0
 var _run_closed: bool = false
@@ -37,7 +42,7 @@ var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 # Non-forced milestone, Alpha & micro-run state
 var _milestone_announced: bool = false
-var _alpha_spawn_timer: float = 16.0
+var _alpha_spawn_timer: float = 2.5
 var _alpha_alive: bool = false
 var _run_elapsed: float = 0.0
 var _run_dna_gained: int = 0
@@ -140,6 +145,9 @@ func _ready() -> void:
 	if _milestone_announced:
 		_growth_progress = 1.0
 	_restore_run()
+	_growth_level = CellEcology.level_for(_growth_progress)
+	_guardians_beaten = maxi(_guardians_beaten, _growth_level - 1)
+	_cam_height = CellEcology.camera_height(_growth_level) + 1.8
 	add_to_group("stage_run")
 	GameState.start_micro_run("cell")
 	TouchInput.set_gameplay_capture(true)
@@ -179,6 +187,7 @@ func store_run() -> void:
 		"growth": _growth_progress,
 		"herb": _herb_eats,
 		"carn": _carn_eats,
+		"guardians": _guardians_beaten,
 	})
 
 
@@ -189,6 +198,7 @@ func _restore_run() -> void:
 	_growth_progress = clampf(maxf(_growth_progress, float(run.get("growth", 0.0))), 0.0, 1.0)
 	_herb_eats = maxi(0, int(run.get("herb", 0)))
 	_carn_eats = maxi(0, int(run.get("carn", 0)))
+	_guardians_beaten = clampi(int(run.get("guardians", 0)), 0, CellEcology.LEVELS)
 	_resumed = _growth_progress > 0.0
 
 
@@ -260,6 +270,11 @@ func _build_environment() -> void:
 	cmat.set_shader_parameter("bokeh_color", Color(0.36, 0.74, 0.76, 1.0))
 	floor_mi.material_override = cmat
 	add_child(floor_mi)
+
+	_layers = CellLayers.new()
+	add_child(_layers)
+	_layers.setup(env, cmat, sun)
+	_layers.set_level(_growth_level, false)
 
 	# Translucent glassy iridescent depth bubbles using glass_bubble.gdshader across 3 parallax layers
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -1069,26 +1084,142 @@ func _trigger_eat_pop(strength: float = 1.0) -> void:
 
 func _apply_growth_scale(celebrate: bool = true) -> void:
 	var prev_lvl: int = _growth_level
-	var lvl: int = clampi(1 + int(_growth_progress * 4.99), 1, 5)
+	var lvl: int = CellEcology.level_for(_growth_progress)
 	_growth_level = lvl
-	var sc: float = 0.82 + float(lvl - 1) * 0.36
-	_player_base_scale = sc
+	_player_base_scale = CellEcology.player_scale(lvl)
 	if _player != null:
 		_player.scale = _compute_player_scale_vec()
 	if celebrate and lvl > prev_lvl and _player != null:
 		AudioSynth.play_evolve()
 		TouchInput.vibrate(32)
-		_vfx.spawn_shockwave_ring(_player.position, Color(0.32, 0.96, 0.85), 0.6, 5.2, 0.85)
+		_vfx.spawn_shockwave_ring(_player.position, Color(0.32, 0.96, 0.85), 0.6, 5.2 * CellEcology.reach(lvl), 0.85)
 		_vfx.spawn_sparkle_burst(_player.position, Color(1.0, 0.88, 0.35), 14, 4.8, 0.78)
 		_add_camera_shake(0.32)
-		_spawn_world_popup(_player.position + Vector3(0.0, 0.8, 0.0), "Wachstum!", Color(0.42, 1.0, 0.88), 22)
-		_set_status("Wachstumsstufe %d/5!" % lvl)
+		_spawn_world_popup(_player.position + Vector3(0.0, 0.8, 0.0), CellLayers.layer_name(lvl), Color(0.42, 1.0, 0.88), 24)
+		_enter_layer()
+		_set_status("Wachstumsstufe %d/5: %s! Neue Teile treiben hier." % [lvl, CellLayers.layer_name(lvl)])
 	_check_cell_milestone()
+
+
+func _gain_growth(points: float) -> void:
+	_growth_progress = CellEcology.grow(_growth_progress, points, _guardians_beaten)
+
+
+## A new water layer: small fry stays behind, new giants arrive out of sight.
+func _enter_layer() -> void:
+	_alpha_spawn_timer = 2.5
+	_player_hp = _player_max_hp
+	_safe_timer = maxf(_safe_timer, 2.0)
+	if _layers != null:
+		_layers.set_level(_growth_level, true)
+	var stay: Array[Dictionary] = []
+	for ai: Dictionary in _ai_cells:
+		if bool(ai.get("is_alpha", false)) or bool(ai.get("gone", false)) or int(ai["tier"]) >= _growth_level:
+			stay.append(ai)
+		else:
+			_discard_cell(ai)
+	_ai_cells = stay
+	var counts: Dictionary = {}
+	for ai: Dictionary in _ai_cells:
+		if not bool(ai.get("is_alpha", false)):
+			counts[int(ai["tier"])] = int(counts.get(int(ai["tier"]), 0)) + 1
+	for slot: int in range(CellEcology.RANK_OFFSETS.size()):
+		var rank: int = CellEcology.rank_for_slot(slot, _growth_level)
+		if int(counts.get(rank, 0)) > 0:
+			counts[rank] = int(counts[rank]) - 1
+		else:
+			_spawn_ai_cell(_rng, rank, _far_spot(_rng))
+	_spawn_layer_pods(_rng)
+
+
+func _discard_cell(ai: Dictionary) -> void:
+	var lbl: Label = ai.get("label", null) as Label
+	if lbl != null and is_instance_valid(lbl):
+		lbl.queue_free()
+	ai["label"] = null
+	ai["gone"] = true
+	var node: Node3D = ai.get("node", null) as Node3D
+	if node != null and is_instance_valid(node):
+		node.queue_free()
+
+
+## A random spot the camera does not show.
+func _far_spot(rng: RandomNumberGenerator) -> Vector3:
+	var origin: Vector3 = _player.position if _player != null else Vector3.ZERO
+	var best: Vector3 = Vector3.ZERO
+	var best_dist: float = -1.0
+	for _try: int in range(8):
+		var spot: Vector3 = Vector3(rng.randf_range(-37.0, 37.0), 0.0, rng.randf_range(-37.0, 37.0))
+		var d: float = spot.distance_to(origin)
+		if d > 20.0 * CellEcology.reach(_growth_level):
+			return spot
+		if d > best_dist:
+			best = spot
+			best_dist = d
+	return best
+
+
+func _spawn_layer_pods(rng: RandomNumberGenerator) -> void:
+	var afloat: Array[String] = []
+	for d: Dictionary in _part_drops:
+		afloat.append(str(d["part_id"]))
+	for part_id: String in CellEcology.missing_pods(_growth_level, GameState.unlocked_parts):
+		if afloat.size() >= 3:
+			return
+		if not afloat.has(part_id):
+			_spawn_part_drop(_far_spot(rng), part_id)
+			afloat.append(part_id)
+
+
+func _has_part(part_id: String) -> bool:
+	for part_v: Variant in GameState.active_cell_dna.get("parts", []):
+		if part_v is Dictionary and str((part_v as Dictionary).get("id", "")) == part_id:
+			return true
+	return false
+
+
+func _on_player_eaten() -> void:
+	_growth_progress = CellEcology.after_death(_growth_progress)
+	_player_hp = _player_max_hp
+	_safe_timer = 3.0
+	_player.position = Vector3.ZERO
+	_player_vel = Vector3.ZERO
+	for ai: Dictionary in _ai_cells:
+		var node: Node3D = ai.get("node", null) as Node3D
+		if node != null and is_instance_valid(node) and int(ai["tier"]) > _growth_level and node.position.length() < 18.0:
+			node.position = _safe_norm(node.position, Vector3.RIGHT) * 24.0
+			ai["lunge_state"] = "idle"
+	TouchInput.vibrate(40)
+	_vfx.spawn_shockwave_ring(Vector3.ZERO, Color(0.32, 0.92, 0.88), 0.5, 4.5, 0.7)
+	_add_camera_shake(0.36)
+	GameFeel.sound(["play_player_down", "play_splash"])
+	GameFeel.hit_stop(self, 0.14)
+	_spawn_world_popup(Vector3(0.0, 0.8, 0.0), "Neu geschlüpft!", Color(0.45, 0.96, 1.0), 20)
+	_set_status("Du wurdest gefressen und bist etwas geschrumpft. Meide Zellen mit rotem Ring!")
+
+
+func _add_danger_ring(actor: Node3D) -> MeshInstance3D:
+	if _danger_ring_mesh == null:
+		_danger_ring_mesh = TorusMesh.new()
+		_danger_ring_mesh.inner_radius = 1.30
+		_danger_ring_mesh.outer_radius = 1.38
+		_danger_ring_mesh.rings = 40
+		_danger_ring_mesh.ring_segments = 6
+		_danger_ring_mat = _make_translucent_mat(Color(1.0, 0.30, 0.24, 0.55), Color(1.0, 0.28, 0.20), 0.7, 0.4, false)
+	var ring: MeshInstance3D = MeshInstance3D.new()
+	ring.name = "DangerRing"
+	ring.mesh = _danger_ring_mesh
+	ring.material_override = _danger_ring_mat
+	ring.position.y = -0.25
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.visible = false
+	actor.add_child(ring)
+	return ring
 
 
 func _spawn_initial_soup() -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = 4201
+	rng.seed = 4201 + _growth_level
 	var starter_ring: Array[Array] = [
 		[0.55, 3.6, "plant"],
 		[2.15, 4.1, "plant"],
@@ -1102,30 +1233,18 @@ func _spawn_initial_soup() -> void:
 		var st_rad: float = float(st_item[1])
 		var st_kind: String = str(st_item[2])
 		_spawn_food(rng, st_kind, Vector3(cos(st_ang) * st_rad, 0.0, sin(st_ang) * st_rad))
-	for i: int in range(30):
+	for i: int in range(24):
 		_spawn_food(rng, "plant" if i % 3 != 0 else "meat")
 
-	for j: int in range(16):
-		var tier: int = 1 if j < 6 else (2 if j < 12 else 3)
-		_spawn_ai_cell(rng, tier)
+	for slot: int in range(CellEcology.RANK_OFFSETS.size()):
+		var rank: int = CellEcology.rank_for_slot(slot, _growth_level)
+		_spawn_ai_cell(rng, rank, _far_spot(rng) if rank > _growth_level else null)
 
 	# Floating glowing egg clusters
 	for k: int in range(6):
 		_spawn_egg_cluster(rng)
 
-	# Breakable collectible part pods
-	var unlock_candidates: Array[String] = [
-		"cell_proboscis", "cell_poison", "cell_electric", "cell_cilia",
-		"cell_jet", "cell_fin", "cell_siphon", "cell_armor_shell", "cell_biolum_lure",
-	]
-	var spawned_drops: int = 0
-	for part_id: String in unlock_candidates:
-		if not GameState.unlocked_parts.has(part_id) and spawned_drops < 5:
-			var pos: Vector3 = Vector3(rng.randf_range(-28.0, 28.0), 0.0, rng.randf_range(-28.0, 28.0))
-			if pos.length() < 8.0:
-				pos = _safe_norm(pos, Vector3.RIGHT) * 11.0
-			_spawn_part_drop(pos, part_id)
-			spawned_drops += 1
+	_spawn_layer_pods(rng)
 
 
 func _ensure_food_visuals() -> void:
@@ -1261,7 +1380,7 @@ func _create_floating_tag_label(text: String, accent: Color) -> Label:
 
 
 func _spawn_ai_cell(rng: RandomNumberGenerator, tier: int, custom_pos: Variant = null, is_alpha: bool = false) -> void:
-	var diet: String = "herbivore" if tier == 1 else ("carnivore" if tier == 3 else "omnivore")
+	var diet: String = CellEcology.diet_for(tier, _growth_level, rng.randf())
 	if is_alpha:
 		diet = "carnivore"
 
@@ -1314,20 +1433,23 @@ func _spawn_ai_cell(rng: RandomNumberGenerator, tier: int, custom_pos: Variant =
 
 	var actor: Node3D = PartMeshFactory.build_creature_actor(dna)
 	MeshFuse.fuse_creature(actor)
-	var stay_tier: int = maxi(0, GameState.cell_stay_tier)
-	var sc: float = 0.70 if tier == 1 else (1.15 if tier == 2 else 1.75)
-	var hp_val: float = 30.0 * float(tier)
-	var dna_reward: int = 10 * tier
+	var stay_tier: int = _alpha_rank()
+	var sc: float = CellEcology.cell_scale(tier)
+	var hp_val: float = CellEcology.cell_hp(tier)
+	var dna_reward: int = 3 + tier
 	var halo_node: Node3D = null
 
 	if is_alpha:
-		sc = clampf(2.15 + float(stay_tier) * 0.22, 2.15, 3.60)
+		sc = CellEcology.player_scale(_growth_level) * 1.45
 		hp_val = 110.0 + float(stay_tier) * 55.0
-		dna_reward = 55 + stay_tier * 28
+		dna_reward = 25 + stay_tier * 10
 		if _vfx != null:
 			halo_node = _vfx.create_alpha_halo(1.18)
 			actor.add_child(halo_node)
 
+	var ring_node: MeshInstance3D = null
+	if not is_alpha:
+		ring_node = _add_danger_ring(actor)
 	actor.scale = Vector3.ONE * sc
 	if custom_pos is Vector3:
 		actor.position = custom_pos as Vector3
@@ -1345,7 +1467,7 @@ func _spawn_ai_cell(rng: RandomNumberGenerator, tier: int, custom_pos: Variant =
 	var tag_text: String = ""
 	var tag_col: Color = Color(0.76, 0.94, 1.0)
 	if is_alpha:
-		tag_text = "ALPHA T%d" % (stay_tier + 1)
+		tag_text = "WÄCHTER" if _growth_progress < 1.0 else "ALPHA T%d" % (stay_tier + 1)
 		if is_online_player and not creator_tag.is_empty():
 			tag_text = "%s · %s" % [tag_text, creator_tag]
 			tag_col = Color(0.36, 0.98, 0.84)
@@ -1368,16 +1490,18 @@ func _spawn_ai_cell(rng: RandomNumberGenerator, tier: int, custom_pos: Variant =
 	_ai_cells.append({
 		"node": actor,
 		"halo": halo_node,
+		"ring": ring_node,
 		"label": tag_lbl,
 		"tag_text": tag_text,
 		"tag_color": tag_col,
 		"is_alpha": is_alpha,
+		"uid": slot_idx,
 		"is_community": is_community,
 		"is_online_player": is_online_player,
 		"player_id": online_id,
 		"creator_tag": creator_tag,
 		"species_name": species_label,
-		"tier": clampi(3 + stay_tier, 3, 5) if is_alpha else tier,
+		"tier": _growth_level + 1 if is_alpha else tier,
 		"diet": diet,
 		"hp": hp_val,
 		"max_hp": hp_val,
@@ -1395,11 +1519,16 @@ func _spawn_ai_cell(rng: RandomNumberGenerator, tier: int, custom_pos: Variant =
 	})
 
 
+## Guardians follow the growth stage; alphas hunted after it keep getting tougher.
+func _alpha_rank() -> int:
+	return _growth_level if _growth_progress < 1.0 else maxi(CellEcology.LEVELS, GameState.cell_stay_tier)
+
+
 func _spawn_alpha_cell() -> void:
 	if _alpha_alive or _player == null:
 		return
 	var ang: float = _rng.randf_range(0.0, TAU)
-	var spawn_dist: float = _rng.randf_range(18.0, 26.0)
+	var spawn_dist: float = _rng.randf_range(18.0, 26.0) * CellEcology.reach(_growth_level)
 	var pos: Vector3 = _player.position + Vector3(cos(ang) * spawn_dist, 0.0, sin(ang) * spawn_dist)
 	pos.x = clampf(pos.x, -ARENA_RADIUS * 0.80, ARENA_RADIUS * 0.80)
 	pos.z = clampf(pos.z, -ARENA_RADIUS * 0.80, ARENA_RADIUS * 0.80)
@@ -1409,14 +1538,15 @@ func _spawn_alpha_cell() -> void:
 	TouchInput.vibrate(34)
 	_vfx.spawn_alpha_warning_pulse(pos, 4.2)
 	_add_camera_shake(0.34)
-	var stay_tier: int = maxi(0, GameState.cell_stay_tier)
-	_spawn_world_popup(pos + Vector3(0.0, 1.2, 0.0), "ALPHA T%d!" % (stay_tier + 1), Color(1.0, 0.78, 0.26), 24)
-	_set_status("ALPHA T%d naht!" % (stay_tier + 1))
+	var alpha_name: String = "WÄCHTER" if _growth_progress < 1.0 else "ALPHA T%d" % (_alpha_rank() + 1)
+	_spawn_world_popup(pos + Vector3(0.0, 1.2, 0.0), "%s!" % alpha_name, Color(1.0, 0.78, 0.26), 24)
+	_set_status("%s naht!" % alpha_name)
 
 
 func _spawn_part_drop(pos: Vector3, part_id: String) -> void:
 	var pod: Node3D = Node3D.new()
 	pod.position = pos
+	pod.scale = Vector3.ONE * CellEcology.reach(_growth_level)
 	var shell: MeshInstance3D = MeshInstance3D.new()
 	var sm: SphereMesh = SphereMesh.new()
 	sm.radius = 0.56
@@ -1613,7 +1743,10 @@ func _process(delta: float) -> void:
 		GameState.advance_micro_run(_run_sync_accum, 0, false)
 		_run_sync_accum = 0.0
 
-	if not _alpha_alive:
+	_safe_timer = maxf(0.0, _safe_timer - delta)
+	if _layers != null and _player != null:
+		_layers.update(delta, _player.position)
+	if not _alpha_alive and CellEcology.guardian_due(_growth_progress, _guardians_beaten):
 		_alpha_spawn_timer -= delta
 		if _alpha_spawn_timer <= 0.0:
 			_spawn_alpha_cell()
@@ -1693,7 +1826,7 @@ func _update_player(delta: float) -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
 	var speed_stat: float = float(_stats.get("speed", 6))
-	var max_spd: float = (5.0 + speed_stat * 0.22) * _swim_speed_mult
+	var max_spd: float = (5.0 + speed_stat * 0.22) * _swim_speed_mult * CellEcology.reach(_growth_level)
 	var mv: Vector2 = TouchInput.move_vector
 	var wish: Vector3 = Vector3(mv.x, 0.0, mv.y) if mv.is_finite() else Vector3.ZERO
 	# On desktop mouse-hold, swim smoothly toward cursor on Y=0
@@ -1756,6 +1889,7 @@ func _update_foods_and_drops(delta: float) -> void:
 		return
 	var p_pos: Vector3 = _player.position
 	var pickup_r: float = 1.08 * _player_base_scale
+	var food_size: float = CellEcology.reach(_growth_level)
 	var player_diet: String = str(_stats.get("diet", "omnivore"))
 
 	# Gentle shared bioluminescent pulse (kept comfortably below ACES glow_hdr_threshold 1.30)
@@ -1785,7 +1919,7 @@ func _update_foods_and_drops(delta: float) -> void:
 		var f_breathe: float = sin(_time * 2.75 + f_ph)
 		var f_xz: float = 1.0 + f_breathe * 0.085
 		var f_y: float = 1.0 - f_breathe * 0.04
-		fn.scale = Vector3(f_xz, f_y, f_xz)
+		fn.scale = Vector3(f_xz, f_y, f_xz) * food_size
 
 		if fn.position.distance_to(p_pos) < pickup_r:
 			var kind: String = str(f["kind"])
@@ -1795,9 +1929,9 @@ func _update_foods_and_drops(delta: float) -> void:
 					_herb_eats += 1
 				else:
 					_carn_eats += 1
-				_growth_progress = minf(1.0, _growth_progress + 0.055)
+				_gain_growth(1.0)
 				_player_hp = minf(_player_max_hp, _player_hp + 12.0)
-				var gained: int = _grant_dna(6, false)
+				var gained: int = _grant_dna(2, false)
 				GameState.record_challenge_progress("cell_dna_feast", 1)
 				AudioSynth.play_eat(kind == "meat")
 				TouchInput.vibrate(14)
@@ -1856,7 +1990,7 @@ func _update_foods_and_drops(delta: float) -> void:
 				_vfx.spawn_starburst_eat(dn.position, Color(1.0, 0.88, 0.35), 12)
 				_add_camera_shake(0.28)
 				_spawn_world_popup(dn.position + Vector3(0.0, 0.6, 0.0), "Teil! +%d" % pod_dna, Color(1.0, 0.92, 0.36), 20)
-				_set_status("Teil frei: " + str(PartCatalog.get_part(pid).get("name", pid)))
+				_set_status("Teil frei: %s! Baue es im Editor an." % str(PartCatalog.get_part(pid).get("name", pid)))
 				dn.queue_free()
 		else:
 			keep_drops.append(d)
@@ -1883,17 +2017,17 @@ func _update_egg_clusters(delta: float) -> void:
 				_vfx.spawn_starburst_eat(en.position, Color(1.0, 0.86, 0.35), 11)
 				AudioSynth.play_eat(false)
 				TouchInput.vibrate(18)
-				var egg_dna: int = _grant_dna(12, false)
+				var egg_dna: int = _grant_dna(5, false)
 				GameState.record_challenge_progress("cell_dna_feast", 1)
 				_herb_eats += 1
 				_carn_eats += 1
-				_growth_progress = minf(1.0, _growth_progress + 0.06)
+				_gain_growth(CellEcology.EGG_POINTS)
 				_add_camera_shake(0.20)
 				_spawn_world_popup(en.position + Vector3(0.0, 0.5, 0.0), "+%d DNA" % egg_dna, Color(1.0, 0.90, 0.36), 19)
 				_apply_growth_scale(true)
 				# Hatch a small baby herbivore cell or pop meat
 				if _ai_cells.size() < 20:
-					_spawn_ai_cell(rng, 1, en.position + Vector3(1.5, 0.0, 0.0))
+					_spawn_ai_cell(rng, maxi(1, _growth_level - 1), en.position + Vector3(1.5, 0.0, 0.0))
 				_set_status("Ei-Gelege +%d DNA" % egg_dna)
 				# Respawn cluster elsewhere
 				eg["hp"] = 25.0
@@ -1912,8 +2046,15 @@ func _update_ai_cells(delta: float) -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.randomize()
 
+	var reach: float = CellEcology.reach(_growth_level)
+	var newborn: Array[Dictionary] = []
+	var listed: Dictionary = {}
+	for ai: Dictionary in _ai_cells:
+		listed[int(ai["uid"])] = true
 	var keep_ai: Array[Dictionary] = []
 	for ai: Dictionary in _ai_cells:
+		if bool(ai.get("gone", false)):
+			continue
 		var node: Node3D = ai["node"] as Node3D
 		if node == null or not is_instance_valid(node):
 			var orphan_lbl: Label = ai.get("label", null) as Label
@@ -1935,6 +2076,10 @@ func _update_ai_cells(delta: float) -> void:
 			var h_pulse: float = 1.0 + sin(_time * 4.2 + float(ai.get("phase", 0.0))) * 0.06
 			halo.scale = Vector3(h_pulse, 1.0, h_pulse)
 
+		var ring: Node3D = ai.get("ring", null) as Node3D
+		if ring != null and is_instance_valid(ring):
+			ring.visible = tier > _growth_level
+
 		# Check poison cloud damage & slow
 		var slow_mult: float = 1.0
 		for pc: Dictionary in active_clouds:
@@ -1949,8 +2094,9 @@ func _update_ai_cells(delta: float) -> void:
 			ai["lunge_state"] = "idle"
 			node.scale = node.scale.lerp(Vector3.ONE * base_sc, delta * 8.0)
 			node.rotation.z = sin(_time * 28.0 + float(ai.get("phase", 0.0))) * 0.16
-			keep_ai.append(ai)
-			continue
+			if float(ai["hp"]) > 0.0:
+				keep_ai.append(ai)
+				continue
 
 		node.rotation.z = lerpf(node.rotation.z, 0.0, delta * 8.0)
 		var to_player: Vector3 = p_pos - node.position
@@ -1959,7 +2105,7 @@ func _update_ai_cells(delta: float) -> void:
 		var vel: Vector3 = ai["vel"] as Vector3
 		vel.y = 0.0
 		vel = _safe_norm(vel, Vector3.FORWARD)
-		var spd: float = (2.8 if tier == 1 else (3.3 if tier == 2 else 2.8)) * slow_mult
+		var spd: float = (3.4 if tier == _growth_level + 1 else 2.8) * slow_mult * reach
 		if is_alpha:
 			spd *= 1.08 + minf(0.42, float(alpha_tier) * 0.06)
 		var target_scale: Vector3 = Vector3.ONE * base_sc
@@ -2006,9 +2152,9 @@ func _update_ai_cells(delta: float) -> void:
 		elif is_alpha:
 			# Crowned Alpha relentlessly hunts the player with dramatic telegraphed lunges
 			ai["lunge_cd"] = maxf(0.0, float(ai.get("lunge_cd", 1.8)) - delta)
-			if dist < 30.0:
+			if dist < 34.0 * reach:
 				vel = vel.lerp(to_player_dir, delta * 3.6)
-				if float(ai["lunge_cd"]) <= 0.0 and dist < 11.5:
+				if float(ai["lunge_cd"]) <= 0.0 and dist < 11.5 * reach:
 					ai["lunge_state"] = "telegraph"
 					ai["lunge_timer"] = 0.52
 					ai["lunge_dir"] = to_player_dir
@@ -2017,7 +2163,7 @@ func _update_ai_cells(delta: float) -> void:
 						anim.trigger_emote("charge", 0.48)
 		elif diet == "herbivore":
 			# Herbivores panic-dart with zig-zag evasion + bubble trails when player approaches
-			if dist < 11.5:
+			if dist < 11.5 * reach and tier <= _growth_level:
 				is_panicking = true
 				var flee_base: Vector3 = -to_player_dir
 				var side_vec: Vector3 = Vector3(-flee_base.z, 0.0, flee_base.x)
@@ -2029,25 +2175,27 @@ func _update_ai_cells(delta: float) -> void:
 		elif diet == "carnivore":
 			# Predators hunt player with clear lunge telegraph + dash animation
 			ai["lunge_cd"] = maxf(0.0, float(ai.get("lunge_cd", 2.0)) - delta)
-			if dist < 16.0 and tier >= _growth_level:
+			if dist < 13.0 * reach and tier >= _growth_level and _safe_timer <= 0.0:
 				vel = vel.lerp(to_player_dir, delta * 3.2)
-				if float(ai["lunge_cd"]) <= 0.0 and dist < 8.8:
+				if float(ai["lunge_cd"]) <= 0.0 and dist < 7.6 * reach:
 					ai["lunge_state"] = "telegraph"
 					ai["lunge_timer"] = 0.48
 					ai["lunge_dir"] = to_player_dir
 					_vfx.spawn_lunge_telegraph(node.position, 1.35 * base_sc)
 					if anim != null:
 						anim.trigger_emote("charge", 0.46)
-			elif dist < 11.0 and tier < _growth_level:
+			elif dist < 11.0 * reach and tier < _growth_level:
 				is_panicking = true
 				vel = vel.lerp(-to_player_dir, delta * 2.8)
 				spd *= 1.25
+			else:
+				vel = _hunt_smaller_cell(ai, node, tier, vel, delta)
 		else:
 			ai["lunge_cd"] = maxf(0.0, float(ai.get("lunge_cd", 2.0)) - delta)
-			if dist < 12.5:
-				if tier > _growth_level:
+			if dist < 11.0 * reach:
+				if tier > _growth_level and _safe_timer <= 0.0:
 					vel = vel.lerp(to_player_dir, delta * 2.6)
-					if float(ai["lunge_cd"]) <= 0.0 and dist < 7.8:
+					if float(ai["lunge_cd"]) <= 0.0 and dist < 6.8 * reach:
 						ai["lunge_state"] = "telegraph"
 						ai["lunge_timer"] = 0.46
 						ai["lunge_dir"] = to_player_dir
@@ -2089,7 +2237,7 @@ func _update_ai_cells(delta: float) -> void:
 		node.rotation.y = lerp_angle(node.rotation.y, atan2(norm_vel.x, norm_vel.z), clampf(delta * 6.0, 0.0, 1.0))
 
 		var hit_dist: float = p_rad + 0.72 * base_sc
-		if dist < hit_dist:
+		if dist < hit_dist and not (_safe_timer > 0.0 and (is_alpha or tier > _growth_level)):
 			if is_alpha:
 				# Skill-based Alpha duel: player deals bite damage & Alpha bites back
 				ai["hp"] = float(ai["hp"]) - (16.0 + player_bite * 1.1) * delta * 3.0
@@ -2117,6 +2265,8 @@ func _update_ai_cells(delta: float) -> void:
 					_spawn_world_popup(p_pos + Vector3(0.0, 0.6, 0.0), "-%d" % maxi(1, int(round(alpha_dmg * 7.0))), Color(1.0, 0.34, 0.32), 18)
 			elif tier <= _growth_level:
 				ai["hp"] = float(ai["hp"]) - (18.0 + player_bite) * delta * 3.2
+				if tier == _growth_level and diet == "carnivore":
+					_player_hp -= 12.0 * delta * GameState.get_difficulty_damage_mult()
 				if _player_bite_fx_cd <= 0.0:
 					_player_bite_fx_cd = 0.28
 					_vfx.spawn_sparkle_burst(node.position.lerp(p_pos, 0.5), Color(1.0, 0.86, 0.45), 4, 2.8, 0.28)
@@ -2125,7 +2275,7 @@ func _update_ai_cells(delta: float) -> void:
 					if p_anim != null:
 						p_anim.trigger_emote("bite", 0.26)
 			else:
-				var dmg: float = 16.0 * delta * 2.0 * GameState.get_difficulty_damage_mult()
+				var dmg: float = (20.0 + 8.0 * float(tier - _growth_level)) * delta * GameState.get_difficulty_damage_mult()
 				_player_hp -= dmg
 				_player_vel += to_player_dir * 6.5
 				if not _player_vel.is_finite():
@@ -2146,16 +2296,8 @@ func _update_ai_cells(delta: float) -> void:
 					_spawn_world_popup(p_pos + Vector3(0.0, 0.6, 0.0), "-%d" % maxi(1, int(round(dmg * 8.0))), Color(1.0, 0.34, 0.32), 18)
 
 			if _player_hp <= 0.0:
-				_player_hp = _player_max_hp
-				_player.position = Vector3.ZERO
-				_player_vel = Vector3.ZERO
-				TouchInput.vibrate(40)
-				_vfx.spawn_shockwave_ring(Vector3.ZERO, Color(0.32, 0.92, 0.88), 0.5, 4.5, 0.7)
-				_add_camera_shake(0.36)
-				GameFeel.sound(["play_player_down", "play_splash"])
-				GameFeel.hit_stop(self, 0.14)
-				_spawn_world_popup(Vector3(0.0, 0.8, 0.0), "Neu geschlüpft!", Color(0.45, 0.96, 1.0), 20)
-				_set_status("Du wurdest gefressen! Größere Zellen erkennst du daran, dass sie auf dich zuschwimmen.")
+				_on_player_eaten()
+				p_pos = _player.position
 
 		if float(ai["hp"]) <= 0.0:
 			SharedWorldManager.report_encounter(str(ai.get("player_id", "")), "defeated")
@@ -2167,7 +2309,9 @@ func _update_ai_cells(delta: float) -> void:
 				GameState.record_challenge_progress("cell_alpha_hunt", 1)
 				GameState.record_challenge_progress("cell_dna_feast", 1)
 				_carn_eats += 3
-				_growth_progress = minf(1.0, _growth_progress + 0.18)
+				if _growth_progress < 1.0:
+					_guardians_beaten = maxi(_guardians_beaten, _growth_level)
+				_gain_growth(CellEcology.GUARDIAN_POINTS)
 
 				var unlocked_mut: String = ""
 				var mut_order: Array[String] = ["ur_biolum", "ur_carapace", "ur_flagella"]
@@ -2202,13 +2346,13 @@ func _update_ai_cells(delta: float) -> void:
 				ai["label"] = null
 				node.queue_free()
 				_alpha_alive = false
-				_alpha_spawn_timer = 26.0
+				_alpha_spawn_timer = 26.0 if _growth_progress >= 1.0 else 2.5
 				continue
 
 			var reward: int = _grant_dna(base_reward, false)
 			GameState.record_challenge_progress("cell_dna_feast", 1)
 			_carn_eats += 2
-			_growth_progress = minf(1.0, _growth_progress + 0.09)
+			_gain_growth(CellEcology.prey_points(tier, _growth_level, str(_stats.get("diet", "omnivore"))))
 			AudioSynth.play_eat(true)
 			TouchInput.vibrate(25)
 			_vfx.spawn_meat_burst(node.position, 7)
@@ -2221,17 +2365,56 @@ func _update_ai_cells(delta: float) -> void:
 			# Drop a fresh meat chunk where defeated
 			if _foods.size() < 46:
 				_spawn_food(rng, "meat", node.position + Vector3(rng.randf_range(-0.6, 0.6), 0.0, rng.randf_range(-0.6, 0.6)))
+			# A new layer may have replaced this cell while it was eaten
+			if bool(ai.get("gone", false)):
+				continue
 			# Respawn AI cell away from player
-			ai["hp"] = 30.0 * float(tier)
+			ai["hp"] = CellEcology.cell_hp(tier)
 			ai["lunge_state"] = "idle"
 			ai["lunge_cd"] = rng.randf_range(2.0, 4.0)
 			node.scale = Vector3.ONE * base_sc
-			node.position = Vector3(rng.randf_range(-38.0, 38.0), 0.0, rng.randf_range(-38.0, 38.0))
-			if node.position.distance_to(p_pos) < 14.0:
-				node.position = _safe_norm(-p_pos, Vector3.RIGHT) * 26.0
+			node.position = _far_spot(rng)
 
 		keep_ai.append(ai)
+	# Cells that a new layer or a hatched egg added during the loop
+	for ai: Dictionary in _ai_cells:
+		if not bool(ai.get("gone", false)) and not listed.has(int(ai["uid"])):
+			newborn.append(ai)
+	keep_ai.append_array(newborn)
 	_ai_cells = keep_ai
+
+
+## Hunters also chase each other's prey, so the water lives without the player.
+func _hunt_smaller_cell(hunter: Dictionary, node: Node3D, tier: int, vel: Vector3, delta: float) -> Vector3:
+	var rest: float = maxf(0.0, float(hunter.get("feed_cd", 0.0)) - delta)
+	hunter["feed_cd"] = rest
+	if rest > 0.0:
+		return vel
+	var best: Dictionary = {}
+	var best_d: float = 9.0 * CellEcology.reach(_growth_level)
+	for other: Dictionary in _ai_cells:
+		if int(other["tier"]) >= tier or bool(other.get("is_alpha", false)) or bool(other.get("gone", false)):
+			continue
+		var on: Node3D = other["node"] as Node3D
+		if on == null or not is_instance_valid(on):
+			continue
+		var d: float = on.position.distance_to(node.position)
+		if d < best_d:
+			best = other
+			best_d = d
+	if best.is_empty():
+		return vel
+	var prey: Node3D = best["node"] as Node3D
+	if best_d < 0.9 * float(hunter["base_scale"]) + 0.6 * float(best["base_scale"]):
+		hunter["feed_cd"] = _rng.randf_range(9.0, 16.0)
+		_vfx.spawn_meat_burst(prey.position, 5)
+		if _foods.size() < 46:
+			_spawn_food(_rng, "meat", prey.position)
+		prey.position = _far_spot(_rng)
+		best["hp"] = float(best["max_hp"])
+		best["lunge_state"] = "idle"
+		return vel
+	return vel.lerp(_safe_norm(prey.position - node.position), clampf(delta * 2.6, 0.0, 1.0))
 
 
 func _update_ai_labels() -> void:
@@ -2340,7 +2523,7 @@ func _update_camera(delta: float) -> void:
 	var portrait_h_boost: float = 4.2 if portrait_view else 0.0
 	var portrait_fov_boost: float = 3.0 if portrait_view else 0.0
 	var sense_mult: float = float(_ur_bonuses.get("sense_mult", 1.0))
-	var target_h: float = 11.2 + float(_growth_level - 1) * 3.2 + float(_vision_tier) * 0.65 + (sense_mult - 1.0) * 5.0 + portrait_h_boost
+	var target_h: float = CellEcology.camera_height(_growth_level) + float(_vision_tier) * 0.65 + (sense_mult - 1.0) * 5.0 + portrait_h_boost
 	_cam_height = lerpf(_cam_height, target_h, delta * 2.5)
 	var target_fov: float = clampf(68.0 + float(_vision_tier) * 2.2 + (sense_mult - 1.0) * 14.0 + portrait_fov_boost, 68.0, 84.0)
 	_cam_fov = lerpf(_cam_fov, target_fov, delta * 2.5)
@@ -2362,7 +2545,7 @@ func _update_camera(delta: float) -> void:
 
 
 func _on_pinch_zoom(z_delta: float) -> void:
-	_cam_height = clampf(_cam_height - z_delta * 2.5, 8.0, 32.0)
+	_cam_height = clampf(_cam_height - z_delta * 2.5, 8.0, 40.0)
 
 
 func _build_ui() -> void:
@@ -2566,6 +2749,10 @@ func _rebuild_thumb_dock() -> void:
 
 	_poison_orb = UITheme.make_action_orb("poison", "Gift", UITheme.ACCENT_GREEN, orb_d)
 	_poison_orb.pressed.connect(func() -> void:
+		if not _has_part("cell_poison"):
+			AudioSynth.play_click()
+			_set_status("Für Gift brauchst du die Gift-Drüse. Knacke Kapseln und baue sie im Editor an.")
+			return
 		if _special_cd <= 0.0 and not _intro_active and not _landfall_active and _player != null and is_instance_valid(_player):
 			_special_cd = 3.8
 			AudioSynth.play_poison()
@@ -2576,6 +2763,10 @@ func _rebuild_thumb_dock() -> void:
 
 	_shock_orb = UITheme.make_action_orb("shock", "Schock", UITheme.ACCENT_BLUE, orb_d)
 	_shock_orb.pressed.connect(func() -> void:
+		if not _has_part("cell_electric"):
+			AudioSynth.play_click()
+			_set_status("Für Schock brauchst du das Elektro-Organ. Knacke Kapseln und baue es im Editor an.")
+			return
 		if _special_cd <= 0.0 and not _intro_active and not _landfall_active and _player != null and is_instance_valid(_player):
 			_special_cd = 4.0
 			AudioSynth.play_electric()
@@ -2598,6 +2789,9 @@ func _rebuild_thumb_dock() -> void:
 			var shock_msg: String = "Elektro-Impuls trifft keine Zelle!" if hits == 0 else ("Elektro-Impuls trifft 1 Zelle!" if hits == 1 else "Elektro-Impuls trifft %d Zellen!" % hits)
 			_set_status(shock_msg)
 	)
+
+	_poison_orb.modulate.a = 1.0 if _has_part("cell_poison") else 0.42
+	_shock_orb.modulate.a = 1.0 if _has_part("cell_electric") else 0.42
 
 	_editor_orb = UITheme.make_action_orb("paint", "Editor", UITheme.ACCENT_AMBER, orb_d)
 	_editor_orb.pressed.connect(func() -> void:
@@ -2677,7 +2871,10 @@ func _show_goal() -> void:
 			food = "Friss Pflanzen"
 		elif diet == "carnivore":
 			food = "Friss Fleisch"
-		goal = "Ziel: %s und wachse (%d %%)" % [food, int(floorf(_growth_progress * 100.0))]
+		if _alpha_alive:
+			goal = "Ziel: Besiege den Wächter – er versperrt den Weg nach oben"
+		else:
+			goal = "%s %d/5 · %s und wachse (%d %%)" % [CellLayers.layer_name(_growth_level), _growth_level, food, int(floorf(CellEcology.stage_share(_growth_progress) * 100.0))]
 	if _status_lbl.text != goal:
 		_status_lbl.text = goal
 		_fit_status_pill_width()
@@ -2881,7 +3078,7 @@ func _on_layout_changed(info: Dictionary) -> void:
 		_top_bar.add_theme_constant_override("v_separation", bar_sep)
 	if _time <= 0.05 and (_is_narrow or LayoutManager.is_portrait):
 		var init_sense_mult: float = float(_ur_bonuses.get("sense_mult", 1.0))
-		_cam_height = 11.2 + float(_growth_level - 1) * 3.2 + float(_vision_tier) * 0.65 + (init_sense_mult - 1.0) * 5.0 + 4.2
+		_cam_height = CellEcology.camera_height(_growth_level) + float(_vision_tier) * 0.65 + (init_sense_mult - 1.0) * 5.0 + 4.2
 		_cam_fov = clampf(68.0 + float(_vision_tier) * 2.2 + (init_sense_mult - 1.0) * 14.0 + 3.0, 68.0, 84.0)
 		if _cam != null and _player != null:
 			_cam.fov = _cam_fov

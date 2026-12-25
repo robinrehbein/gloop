@@ -59,6 +59,7 @@ func _run_all() -> void:
 	_test_assets_shaders_and_icons()
 	await _test_helium_wave_2_3()
 	_test_goal_core_loop_pollen_and_icon(gs)
+	_test_cell_ecology(gs)
 	_test_goals_and_kept_progress(gs, sm)
 	await _test_responsive_bounds_portrait_and_tablet(lm, gs)
 	test_round42_adversarial_regressions()
@@ -4919,7 +4920,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 				elif f_kind == "meat":
 					near_meats += 1
 		cell_ok_r144 = (
-			foods_r144.size() == 36
+			foods_r144.size() == 30
 			and near_count >= 6
 			and near_plants >= 4
 			and near_meats >= 2
@@ -4928,7 +4929,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 		cell_r144.free()
 	_assert(
 		cell_ok_r144,
-		"R144-A: CellStage spawns 36 food morsels with >=6 starter ring (4+ plant, 2+ meat) in [2.6, 6.5]"
+		"R144-A: CellStage spawns 30 food morsels with >=6 starter ring (4+ plant, 2+ meat) in [2.6, 6.5]"
 	)
 
 	# R144-B: UnifiedEditor sculpted Creation Lab turntable rings & compass ticks
@@ -6319,6 +6320,52 @@ func _close_stage(stage: Node) -> void:
 
 
 ## Goals gate the next phase, and what was reached survives editor visits and save files.
+func _test_cell_ecology(gs: Node) -> void:
+	var backup: Dictionary = (gs.call("serialize_state") as Dictionary).duplicate(true)
+	gs.call("reset_new_game")
+	# Pacing: one bite never skips a stage and a full stage waits for its guardian
+	var p: float = 0.0
+	for _i: int in range(500):
+		p = CellEcology.grow(p, 1.0, 0)
+	_assert(CellEcology.level_for(p) == 1 and p > 0.19, "R175-A: Growth waits at the stage border until the guardian is beaten")
+	_assert(CellEcology.level_for(CellEcology.grow(p, 6.0, 1)) == 2, "R175-B: A beaten guardian opens the next stage")
+	var bites: float = 0.0
+	for need: float in CellEcology.NEED:
+		bites += need
+	_assert(bites >= 240.0, "R175-C: The cell phase takes a real meal, not a dozen bites")
+	_assert(is_equal_approx(CellEcology.after_death(0.41), 0.4) and CellEcology.after_death(0.55) < 0.55, "R175-D: Being eaten costs growth but never a stage")
+
+	var cell: Node = _open_stage(_cell_script)
+	cell.set("_intro_active", false)
+	var bigger: int = 0
+	for ai: Dictionary in cell.get("_ai_cells"):
+		bigger += 1 if int(ai["tier"]) > 1 else 0
+	_assert(bigger >= 5, "R175-E: The first water already holds bigger hunters")
+	cell.set("_guardians_beaten", 1)
+	cell.set("_growth_progress", 0.2)
+	cell.call("_apply_growth_scale", true)
+	var top: int = 0
+	for ai: Dictionary in cell.get("_ai_cells"):
+		top = maxi(top, int(ai["tier"]))
+	_assert(int(cell.get("_growth_level")) == 2 and top == 4, "R175-F: A new layer brings bigger cells")
+	for _i: int in range(60):
+		cell.call("_process", 1.0 / 30.0)
+	_assert((cell.get("_ai_cells") as Array).size() == CellEcology.RANK_OFFSETS.size(), "R175-G: The new layer keeps its population")
+
+	cell.set("_special_cd", 0.0)
+	(cell.get("_poison_orb") as Button).pressed.emit()
+	_assert(is_zero_approx(float(cell.get("_special_cd"))), "R175-H: Poison needs the poison gland")
+	((gs.get("active_cell_dna") as Dictionary)["parts"] as Array).append({"id": "cell_poison", "pos": [0.4, 0.0, 0.0], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": true})
+	(cell.get("_poison_orb") as Button).pressed.emit()
+	_assert(float(cell.get("_special_cd")) > 0.0, "R175-I: The poison gland enables poison")
+	cell.call("store_run")
+	_close_stage(cell)
+	cell = _open_stage(_cell_script)
+	_assert(int(cell.get("_growth_level")) == 2 and int(cell.get("_guardians_beaten")) == 1, "R175-J: Stage and guardians survive the editor")
+	_close_stage(cell)
+	gs.call("deserialize_state", backup)
+
+
 func _test_goals_and_kept_progress(gs: Node, sm: Node) -> void:
 	var backup: Dictionary = (gs.call("serialize_state") as Dictionary).duplicate(true)
 	var router: Callable = gs.get("stage_router") as Callable

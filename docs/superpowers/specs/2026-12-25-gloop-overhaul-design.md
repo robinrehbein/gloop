@@ -73,3 +73,12 @@ Finale sind eigene Entwürfe. Das setzt den „Clean-Room“-Anspruch der README
 - **Requisiten:** Kristalle, Fossilien und Kiesel entstehen in `flora_kit.gd`. Kristalle sind geschliffene Tropfen in Petrol und Bernstein. Fossilien zeigen ein halb versunkenes Skelett mit Tropfenschädel.
 - **Steuerung:** Der Stick ist analog und folgt dem Daumen, ein zweiter Finger dreht die Kamera gleichzeitig. Kamera lässt sich neigen und schwenkt beim Laufen langsam hinter die Kreatur. Dauerlauf bringt bis zu 35 % mehr Tempo. Stämme und Felsen sind fest.
 - **Insel:** `WORLD_SCALE` in `island_world_builder.gd` streckt alle Orte (Radius 58 → 110). Elf statt sieben Begegnungen, neun Aufwinde, echte Lagune. Kleine Pflanzen werden bis 75 m gezeichnet, Kreaturen bis 80 m.
+
+## Zellphase: Tempo und Nahrungskette
+
+- Regeln und Zahlen stehen in `src/stages/cell/cell_ecology.gd`, die Wasserschichten in `cell_layers.gd`.
+- Fünf Schichten: Schimmertropfen, Algengarten, Laternenriff, Glutschlote, Brandungslicht. Jede braucht mehr Nahrung als die vorige und endet mit einem Wächter, der ab 60 % auftaucht. Ohne Sieg über ihn geht es nicht weiter.
+- Der Rang einer Zelle ist die Stufe, ab der man sie fressen kann. Größere Zellen tragen einen roten Ring. Frühere Riesen werden so zur Beute, neue rücken nach. Jäger fressen auch untereinander.
+- Pflanzenmäuler gewinnen aus Beute wenig, Gift und Schock brauchen das passende Teil, Kapseln mit Teilen verteilen sich über die Schichten.
+- Wer gefressen wird, verliert 15 % einer Stufe, nie die Stufe selbst.
+- Messen: `godot --headless --path . -s tests/tools/cell_playthrough.gd -- --runs=2 --skill=0.6 --diet=herbivore`. Der Testspieler ist etwa 2,6-mal schneller als ein Mensch (alte Fassung: 0,6–0,9 min gegen 2 min). Stand: 7–11 min, also grob 17–30 min.
