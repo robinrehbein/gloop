@@ -1421,6 +1421,21 @@ func test_mesh_fuse() -> void:
 	_assert(pieces[1] * 2 < pieces[0] and size[0] == size[1] and materials, "R172-A: Fusing a creature keeps every face and material but needs far fewer meshes")
 	var joints: Array = [plain, fused].map(func(a: Node3D) -> int: return a.find_children("*Joint", "Node3D", true, false).size())
 	_assert(joints[0] > 0 and joints[0] == joints[1] and fused.find_child("HandPivot", true, false) != null, "R172-B: Knees, elbows and hands stay movable")
+
+	# R173: crystals, fossils and pebbles come from the plant kit, share meshes and have sound geometry
+	var kit_ok: bool = true
+	for prop: MeshInstance3D in [FloraKit.make_crystals(0), FloraKit.make_crystals(3), FloraKit.make_fossil(1)]:
+		kit_ok = kit_ok and prop.get_child_count() == 1
+		for part: MeshInstance3D in [prop, prop.get_child(0) as MeshInstance3D]:
+			kit_ok = kit_ok and part.mesh.get_aabb().size.is_finite() and part.mesh.get_aabb().get_volume() > 0.01 and part.material_override is ShaderMaterial
+			for n: Vector3 in part.mesh.surface_get_arrays(0)[Mesh.ARRAY_NORMAL] as PackedVector3Array:
+				kit_ok = kit_ok and n.is_finite() and absf(n.length() - 1.0) < 0.05
+		prop.free()
+	var twin_a: MeshInstance3D = FloraKit.make_fossil(1)
+	var twin_b: MeshInstance3D = FloraKit.make_fossil(1 + FloraKit.FOSSIL_VARIANTS)
+	_assert(kit_ok and twin_a.mesh == twin_b.mesh and FloraKit.pebble_mesh() == FloraKit.pebble_mesh(), "R173-A: Crystals, fossils and pebbles have sound shared meshes")
+	twin_a.free()
+	twin_b.free()
 	plain.free()
 	fused.free()
 

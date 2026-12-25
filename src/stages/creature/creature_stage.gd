@@ -741,19 +741,7 @@ func _spawn_ecosystem() -> void:
 		var by: float = maxf(0.75, island_height(b2.x, b2.y))
 		var bone: Node3D = Node3D.new()
 		bone.position = Vector3(b2.x, by - 0.04, b2.y)
-		var rib: Node3D = AssetLib.spawn_model("fossil_ribcage", 0.54, Color(1.0, 1.0, 1.0))
-		if rib != null:
-			_polish_fossil_ribcage_materials(rib)
-			bone.add_child(rib)
-		else:
-			var bone_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(
-				Color(0.94, 0.89, 0.77), 0.62, 0.0, Color(0.96, 0.78, 0.42)
-			)
-			bone_mat.emission_energy_multiplier = 0.22
-			bone_mat.rim_enabled = true
-			bone_mat.rim = 0.46
-			bone_mat.rim_tint = 0.52
-			bone.add_child(PartMeshFactory._box(Vector3(0.95, 0.36, 0.62), bone_mat))
+		bone.add_child(FloraKit.make_fossil(bi, 0.54))
 		var beam: MeshInstance3D = MeshInstance3D.new()
 		beam.name = "BoneAuraBeam"
 		var bm: CylinderMesh = CylinderMesh.new()
@@ -3059,55 +3047,3 @@ func _polish_chip_style(chip: Dictionary) -> void:
 			fill_sb.corner_detail = 12
 			fill_sb.anti_aliasing = true
 			fill_sb.anti_aliasing_size = 1.2
-
-
-func _polish_fossil_ribcage_materials(node: Node) -> void:
-	if node == null or not is_instance_valid(node):
-		return
-	if node is MeshInstance3D:
-		var mi: MeshInstance3D = node as MeshInstance3D
-		if mi.material_override is StandardMaterial3D:
-			var ov_dup: StandardMaterial3D = (mi.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
-			ov_dup.albedo_color = Color(0.94, 0.89, 0.77)
-			ov_dup.roughness = clampf(ov_dup.roughness, 0.56, 0.74)
-			ov_dup.metallic = 0.0
-			ov_dup.rim_enabled = true
-			ov_dup.rim = 0.46
-			ov_dup.rim_tint = 0.52
-			ov_dup.emission_enabled = true
-			ov_dup.emission = Color(0.96, 0.78, 0.42)
-			ov_dup.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
-			ov_dup.emission_energy_multiplier = 0.22
-			mi.material_override = ov_dup
-		elif mi.mesh != null:
-			var node_name_l: String = mi.name.to_lower()
-			for s_idx: int in range(mi.mesh.get_surface_count()):
-				var smat: Material = mi.get_surface_override_material(s_idx)
-				if smat == null:
-					smat = mi.mesh.surface_get_material(s_idx)
-				if smat is StandardMaterial3D:
-					var dup: StandardMaterial3D = (smat as StandardMaterial3D).duplicate() as StandardMaterial3D
-					var mat_name_l: String = dup.resource_name.to_lower()
-					var is_bed: bool = mat_name_l.contains("fossilbed") or mat_name_l.contains("stone") or node_name_l.contains("fossilbed")
-					if is_bed:
-						dup.albedo_color = Color(0.88, 0.84, 0.76)
-						dup.roughness = maxf(dup.roughness, 0.84)
-						dup.metallic = 0.0
-						dup.emission_enabled = false
-						dup.rim_enabled = true
-						dup.rim = 0.20
-						dup.rim_tint = 0.35
-					else:
-						dup.albedo_color = Color(0.95, 0.90, 0.78)
-						dup.roughness = clampf(dup.roughness, 0.56, 0.74)
-						dup.metallic = 0.0
-						dup.rim_enabled = true
-						dup.rim = 0.46
-						dup.rim_tint = 0.52
-						dup.emission_enabled = true
-						dup.emission = Color(0.98, 0.80, 0.40)
-						dup.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
-						dup.emission_energy_multiplier = 0.24
-					mi.set_surface_override_material(s_idx, dup)
-	for ch: Node in node.get_children():
-		_polish_fossil_ribcage_materials(ch)

@@ -683,6 +683,9 @@ static func build_wood_boat(sc: float = 1.0) -> Node3D:
 	var glb: Node3D = AssetLib.spawn_model("wood_boat", safe_sc)
 	if glb != null and is_instance_valid(glb):
 		_apply_clay_rim_to_glb(glb, 0.26, 0.34)
+		# The two loose paint panels on the hull look like missing texture, so they go.
+		for part: Node in glb.find_children("BoatBand_*", "MeshInstance3D", true, false):
+			part.free()
 		MeshFuse.fuse_model(glb, "boat")
 		root.add_child(glb)
 		return root

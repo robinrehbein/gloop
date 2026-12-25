@@ -752,8 +752,7 @@ func _build_landfall_scene(env: Environment, sun: DirectionalLight3D) -> void:
 		_place(FloraKit.make_rock(absi(int(p[0] * 2.0)), float(p[2])), h, p[0], p[1], p[1], 0.15)
 	for i: int in range(5):
 		_place(FloraKit.make_reeds(i, 1.0), h, -2.0 + float(i % 3) * 0.5, 0.8 - float(i) * 0.9 - 1.4, float(i))
-	var bones: Node3D = _spawn_prop("fossil_ribcage", Vector3(-1.0, _landfall_ground_y(-1.0, 2.6) - 0.12, 2.6), 0.55, 0.7, Color(0.90, 0.86, 0.76))
-	_clamp_model_emission(bones, 0.0)
+	_place(FloraKit.make_fossil(0, 0.55), h, -1.0, 2.6, 0.7, 0.10)
 	# Neighbouring islands lost in the morning haze.
 	for p: Array in [[-24.0, -46.0, 7.0], [-13.0, -58.0, 9.0], [-38.0, -40.0, 5.5]]:
 		var isle: MeshInstance3D = FloraKit.make_rock(absi(int(p[0])), float(p[2]))

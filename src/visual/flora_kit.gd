@@ -18,6 +18,8 @@ const PALM_VARIANTS: int = 3
 const FLOWER_VARIANTS: int = 4
 const REED_VARIANTS: int = 3
 const ARCH_VARIANTS: int = 3
+const CRYSTAL_VARIANTS: int = 4
+const FOSSIL_VARIANTS: int = 3
 
 const AMBER: Color = Color(1.0, 0.58, 0.14)
 const TEAL_GLOW: Color = Color(0.16, 0.86, 0.74)
@@ -141,6 +143,25 @@ static func make_arch(variant: int, scale_val: float = 1.0) -> MeshInstance3D:
 	var arch: MeshInstance3D = _instance("GloopArch", _cached("arch", variant, ARCH_VARIANTS, _build_arch), rock_material(), scale_val)
 	arch.add_child(_instance("ArchLeaves", _cached("arch_leaves", variant, ARCH_VARIANTS, _build_arch_leaves), foliage_material(), 1.0))
 	return arch
+
+
+## Cut drops of hardened Gloop growing out of a mossy stone. Every fourth variant is amber.
+static func make_crystals(variant: int, scale_val: float = 1.0) -> MeshInstance3D:
+	var base: MeshInstance3D = _instance("GloopCrystals", _cached("crystal_base", variant, CRYSTAL_VARIANTS, _build_crystal_base), rock_material(), scale_val)
+	base.add_child(_instance("CrystalDrops", _cached("crystal_drops", variant, CRYSTAL_VARIANTS, _build_crystal_drops), foliage_material(), 1.0))
+	return base
+
+
+## Half-buried skeleton of an old Gloop creature: curved spine, ribs and a drop-shaped skull.
+static func make_fossil(variant: int, scale_val: float = 1.0) -> MeshInstance3D:
+	var bones: MeshInstance3D = _instance("GloopFossil", _cached("fossil", variant, FOSSIL_VARIANTS, _build_fossil), foliage_material(), scale_val)
+	bones.add_child(_instance("FossilStones", _cached("fossil_stones", variant, FOSSIL_VARIANTS, _build_fossil_stones), rock_material(), 1.0))
+	return bones
+
+
+## Flat worn pebble for MultiMesh use.
+static func pebble_mesh() -> ArrayMesh:
+	return _cached("pebble", 0, 1, _build_pebble)
 
 
 ## Meadow grass clump for MultiMesh use; instance colour tints it.
@@ -715,6 +736,140 @@ static func _smooth_normals(b: Builder, first: int, rows: int, cols: int) -> voi
 			elif r == rows:
 				n = Vector3.UP
 			b.normals[first + r * stride + c] = n.normalized()
+
+
+static func _build_pebble(_variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	_add_stone(b, rng, Vector3.ZERO, Vector3(0.18, 0.13, 0.16), Vector3(0.03, 0.0, 0.01), 10, 6)
+	return b.commit()
+
+
+# --- Crystals: cut drops of hardened Gloop --------------------------------------------------------
+
+static func _build_crystal_base(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	_add_stone(b, rng, Vector3(0.0, 0.02, 0.0), Vector3(0.66, 0.30, 0.58), Vector3(0.08, 0.0, 0.05), 18, 10)
+	for i: int in range(3):
+		var a: float = float(i) * TAU / 3.0 + float(variant) * 0.9 + rng.randf_range(-0.3, 0.3)
+		var k: float = rng.randf_range(0.20, 0.32)
+		_add_stone(b, rng, Vector3(cos(a) * 0.62, 0.03, sin(a) * 0.58), Vector3(k * 1.2, k * 0.8, k), Vector3(cos(a), 0.0, sin(a)) * (k * 0.25), 12, 7)
+	return b.commit()
+
+
+static func _build_crystal_drops(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	var amber: bool = variant % 4 == 3
+	var low: Color = Color(0.50, 0.20, 0.10) if amber else Color(0.04, 0.27, 0.36)
+	var high: Color = AMBER.lerp(Color(1.0, 0.86, 0.50), 0.35) if amber else TEAL_GLOW.lerp(Color(0.72, 1.0, 0.86), 0.30)
+	var accent_low: Color = Color(0.04, 0.27, 0.36) if amber else Color(0.50, 0.20, 0.10)
+	var accent_high: Color = TEAL_GLOW if amber else AMBER
+	_add_cut_drop(b, Vector3(0.0, 0.14, 0.0), Vector3(rng.randf_range(-0.12, 0.12), 1.0, rng.randf_range(-0.12, 0.12)).normalized(), 0.27, 1.55, low, high, rng)
+	var ring: int = 6
+	for i: int in range(ring):
+		var a: float = float(i) * TAU / float(ring) + rng.randf_range(-0.25, 0.25)
+		var out: Vector3 = Vector3(cos(a), 0.0, sin(a))
+		var tall: float = rng.randf_range(0.85, 1.12) if i % 2 == 0 else rng.randf_range(0.42, 0.62)
+		var axis: Vector3 = (Vector3.UP + out * rng.randf_range(0.42, 0.75)).normalized()
+		# One small drop in the other colour keeps the cluster from looking like one block.
+		var accent: bool = i == 1
+		_add_cut_drop(b, out * 0.27 + Vector3(0.0, 0.14, 0.0), axis, tall * 0.19, tall, accent_low if accent else low, accent_high if accent else high, rng)
+	return b.commit()
+
+
+## Drop outline cut into flat faces. Each face owns its corners, so its edges stay sharp.
+static func _add_cut_drop(b: Builder, foot: Vector3, axis: Vector3, r: float, length: float, low: Color, high: Color, rng: RandomNumberGenerator) -> void:
+	var sides: int = 6
+	var steps: Array[float] = [0.02, 0.20, 0.46, 0.76, 1.0]
+	var side: Vector3 = _side_of(axis)
+	var curl: Vector3 = side * (length * rng.randf_range(0.05, 0.12))
+	var center: Vector3 = foot + axis * (length * 0.20)
+	var turn: float = rng.randf_range(0.0, TAU)
+	for ri: int in range(steps.size() - 1):
+		var t0: float = steps[ri]
+		var t1: float = steps[ri + 1]
+		for si: int in range(sides):
+			var a0: float = turn + float(si) / float(sides) * TAU
+			var a1: float = turn + float(si + 1) / float(sides) * TAU
+			var p00: Vector3 = _drop_point(center, axis, side, r, length, curl, t0, a0)
+			var p01: Vector3 = _drop_point(center, axis, side, r, length, curl, t0, a1)
+			var p10: Vector3 = _drop_point(center, axis, side, r, length, curl, t1, a0)
+			var p11: Vector3 = _drop_point(center, axis, side, r, length, curl, t1, a1)
+			var mid: float = (a0 + a1) * 0.5
+			var radial: Vector3 = side * cos(mid) + axis.cross(side) * sin(mid)
+			var n: Vector3 = (p11 - p00).cross(p01 - p10).normalized()
+			if n.dot(radial) < 0.0:
+				n = -n
+			var tone: float = 0.80 + 0.32 * float((si * 2 + ri) % 3) * 0.5
+			var c0: Color = _shade(low.lerp(high, t0), tone, 0.34 + 0.30 * t0)
+			var c1: Color = _shade(low.lerp(high, t1), tone, 0.34 + 0.30 * t1)
+			var i0: int = b.add(p00, n, c0, Vector2(0.5, t0), 0.0, KIND_DROP)
+			b.add(p01, n, c0, Vector2(0.5, t0), 0.0, KIND_DROP)
+			b.add(p10, n, c1, Vector2(0.5, t1), 0.0, KIND_DROP)
+			b.add(p11, n, c1, Vector2(0.5, t1), 0.0, KIND_DROP)
+			b.grid(i0, 1, 1)
+
+
+# --- Fossil: an old creature, half sunken ---------------------------------------------------------
+
+## Spine from the buried tail (t = 0) over the back to the neck (t = 1).
+static func _fossil_spine(t: float) -> Vector3:
+	return Vector3(0.42 * sin(t * PI * 1.1), 0.02 + 1.28 * pow(sin(clampf(t, 0.0, 1.0) * PI * 0.86), 0.8), lerpf(-1.75, 1.15, t))
+
+
+static func _build_fossil(_variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	var old_bone: Color = Color(0.56, 0.47, 0.37)
+	var bone: Color = Color(0.93, 0.87, 0.73)
+	var spine: PackedVector3Array = PackedVector3Array()
+	var spine_r: PackedFloat32Array = PackedFloat32Array()
+	for i: int in range(29):
+		var t: float = float(i) / 28.0
+		spine.append(_fossil_spine(t))
+		# Swellings read as single vertebrae.
+		spine_r.append(lerpf(0.035, 0.085, sin(t * PI)) * (1.35 if i % 2 == 0 else 0.85))
+	_add_tube(b, spine, spine_r, 8, old_bone, bone, 0.0, 0.0)
+	# Back spines, each a small drop leaning towards the tail.
+	for i: int in range(7):
+		var t: float = 0.26 + 0.09 * float(i)
+		var h: float = 0.36 * sin((t - 0.1) * PI)
+		_add_drop(b, _fossil_spine(t) + Vector3(0.0, 0.10, 0.0), Vector3(0.0, 1.0, -0.65).normalized(), 0.045, h, Vector3(0.0, 0.0, -0.08), 7, 6, old_bone, bone, 0.0, KIND_BARK)
+	for i: int in range(6):
+		var t: float = 0.30 + 0.095 * float(i)
+		var root: Vector3 = _fossil_spine(t)
+		var wide: float = 0.80 * sin((t - 0.02) * PI) * rng.randf_range(0.94, 1.06)
+		for s: float in [-1.0, 1.0]:
+			# A broken rib here and there tells its age.
+			var reach: float = 0.55 if rng.randf() < 0.18 else 1.0
+			var pts: PackedVector3Array = PackedVector3Array()
+			var radii: PackedFloat32Array = PackedFloat32Array()
+			for k: int in range(10):
+				var u: float = float(k) / 9.0 * reach
+				var a: float = u * PI * 0.80
+				pts.append(Vector3(root.x + s * wide * sin(a), root.y * (0.5 + 0.5 * cos(a * 1.12)) - 0.10 * u, root.z - 0.22 * u))
+				radii.append(lerpf(0.062, 0.030, u) if k < 9 else 0.010)
+			_add_tube(b, pts, radii, 7, bone, old_bone.lerp(bone, 0.4), 0.0, 0.0)
+	# Skull: Gloop's drop with a drawn-in snout, resting on the ground.
+	var neck: Vector3 = _fossil_spine(1.0)
+	var head: Vector3 = Vector3(neck.x + 0.05, 0.42, 1.62)
+	var link: PackedVector3Array = PackedVector3Array([neck, neck.lerp(head, 0.5) + Vector3(0.0, 0.05, 0.0), head])
+	_add_tube(b, link, PackedFloat32Array([0.07, 0.08, 0.09]), 8, bone, bone, 0.0, 0.0)
+	var look: Vector3 = Vector3(0.12, -0.26, 1.0).normalized()
+	_add_drop(b, head, look, 0.32, 1.05, Vector3(0.0, -0.06, 0.0), 16, 12, bone, old_bone.lerp(bone, 0.7), 0.0, KIND_BARK)
+	var across: Vector3 = Vector3.UP.cross(look).normalized()
+	for s: float in [-1.0, 1.0]:
+		var socket: Vector3 = (across * s * 0.80 + Vector3.UP * 0.55).normalized()
+		_add_drop(b, head + look * 0.10 + socket * 0.265, look, 0.095, 0.26, Vector3.ZERO, 10, 7, Color(0.10, 0.09, 0.10), Color(0.16, 0.13, 0.12), 0.0, KIND_BARK)
+		_add_drop(b, head + (across * s * 0.6 + Vector3.UP * 0.75) * 0.27 - look * 0.12, (Vector3.UP * 0.7 - look + across * s * 0.45).normalized(), 0.075, 0.55, Vector3(0.0, 0.14, 0.0), 8, 8, old_bone.lerp(bone, 0.5), bone, 0.0, KIND_BARK)
+	return b.commit()
+
+
+static func _build_fossil_stones(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	for i: int in range(6):
+		var a: float = float(i) * TAU / 6.0 + float(variant) * 0.7 + rng.randf_range(-0.3, 0.3)
+		var k: float = rng.randf_range(0.20, 0.40)
+		_add_stone(b, rng, Vector3(cos(a) * 1.05, 0.02, sin(a) * 1.65 - 0.2), Vector3(k * 1.3, k * 0.7, k), Vector3(cos(a), 0.0, sin(a)) * (k * 0.25), 12, 8)
+	return b.commit()
 
 
 # --- Stone arch: fused, plane-cut blocks with one drawn-in horn ------------------------------------

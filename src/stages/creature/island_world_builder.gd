@@ -479,16 +479,10 @@ static func _build_coastal_pebbles(parent: Node3D) -> void:
 		p_transforms.append(xf)
 		p_colors.append(p_pal[p_transforms.size() % p_pal.size()])
 
-	var pebble_mesh: SphereMesh = SphereMesh.new()
-	pebble_mesh.radius = 0.16
-	pebble_mesh.height = 0.24
-	pebble_mesh.radial_segments = 8
-	pebble_mesh.rings = 5
-
 	var mm: MultiMesh = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	mm.mesh = pebble_mesh
+	mm.mesh = FloraKit.pebble_mesh()
 	mm.instance_count = p_transforms.size()
 	for idx: int in range(p_transforms.size()):
 		mm.set_instance_transform(idx, p_transforms[idx])
@@ -496,6 +490,7 @@ static func _build_coastal_pebbles(parent: Node3D) -> void:
 
 	var pmat: StandardMaterial3D = StandardMaterial3D.new()
 	pmat.vertex_color_use_as_albedo = true
+	pmat.vertex_color_is_srgb = true
 	pmat.roughness = 0.68
 
 	var pm_inst: MultiMeshInstance3D = MultiMeshInstance3D.new()
@@ -625,18 +620,18 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 			arch_root.add_child(afl)
 		parent.add_child(arch_root)
 
-	# 4. Glowing crystal_cluster landmarks (Mushroom Grove, Rocky Ridge & Lagoon cove)
+	# 4. Glowing crystal landmarks (Mushroom Grove, Rocky Ridge & Lagoon cove)
 	var crystal_spots: Array[Dictionary] = [
-		{"pos": Vector2(-17.0, -13.0), "scale": 1.38, "tint": Color(0.78, 0.96, 0.92), "gold": false},
-		{"pos": Vector2(-22.5, -18.5), "scale": 1.15, "tint": Color(0.70, 0.94, 0.90), "gold": false},
-		{"pos": Vector2(-13.5, -19.5), "scale": 0.96, "tint": Color(0.84, 0.74, 0.96), "gold": false},
-		{"pos": Vector2(-20.0, -7.5), "scale": 1.05, "tint": Color(0.72, 0.92, 0.94), "gold": true},
-		{"pos": Vector2(-13.0, 18.0), "scale": 1.48, "tint": Color(0.82, 0.72, 0.96), "gold": false},
-		{"pos": Vector2(-19.5, 22.0), "scale": 1.18, "tint": Color(0.74, 0.94, 0.90), "gold": true},
-		{"pos": Vector2(-8.5, 24.0), "scale": 1.02, "tint": Color(0.86, 0.94, 0.92), "gold": false},
-		{"pos": Vector2(22.5, 10.5), "scale": 1.10, "tint": Color(0.68, 0.96, 0.90), "gold": false},
-		{"pos": Vector2(14.0, 21.5), "scale": 0.94, "tint": Color(0.86, 0.76, 0.96), "gold": true},
-		{"pos": Vector2(28.0, -9.5), "scale": 1.24, "tint": Color(0.74, 0.95, 0.92), "gold": false},
+		{"pos": Vector2(-17.0, -13.0), "scale": 1.38, "gold": false},
+		{"pos": Vector2(-22.5, -18.5), "scale": 1.15, "gold": false},
+		{"pos": Vector2(-13.5, -19.5), "scale": 0.96, "gold": false},
+		{"pos": Vector2(-20.0, -7.5), "scale": 1.05, "gold": true},
+		{"pos": Vector2(-15.8, 15.6), "scale": 1.48, "gold": false},
+		{"pos": Vector2(-19.5, 22.0), "scale": 1.18, "gold": true},
+		{"pos": Vector2(-8.5, 24.0), "scale": 1.02, "gold": false},
+		{"pos": Vector2(22.5, 10.5), "scale": 1.10, "gold": false},
+		{"pos": Vector2(14.0, 21.5), "scale": 0.94, "gold": true},
+		{"pos": Vector2(28.0, -9.5), "scale": 1.24, "gold": false},
 	]
 	for ci: int in range(crystal_spots.size()):
 		var csp: Dictionary = crystal_spots[ci]
@@ -647,17 +642,9 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 		var c_node: Node3D = Node3D.new()
 		c_node.position = Vector3(cp2.x, cy - 0.08, cp2.y)
 		c_node.rotation.y = rng.randf_range(0.0, TAU)
-		var c_sc: float = float(csp["scale"])
-		var c_tint: Color = csp["tint"] as Color
-		var c_gold: bool = bool(csp["gold"])
-		var c_glb: Node3D = AssetLib.spawn_model("crystal_cluster", c_sc, Color(1.0, 1.0, 1.0))
-		if is_instance_valid(c_glb):
-			_style_crystal_cluster(c_glb, c_tint, c_gold)
-			_collect_glow_mats(c_glb, glow_mats)
-			c_node.add_child(c_glb)
-			parent.add_child(c_node)
-		else:
-			c_node.free()
+		var c_variant: int = 3 if bool(csp["gold"]) else ci % 3
+		c_node.add_child(FloraKit.make_crystals(c_variant, float(csp["scale"]) * 1.15))
+		parent.add_child(c_node)
 
 	# 5. Lush flower_cluster bouquets across sunlit meadow & grove clearings
 	for fli: int in range(32):
@@ -705,7 +692,7 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 		fn_root.add_child(FloraKit.make_fern(fn_variant, rng.randf_range(0.75, 1.35)))
 		parent.add_child(fn_root)
 
-	# 7. Scenic ancient fossil_ribcage landmark sites (distinct from golden-beam collectibles)
+	# 7. Scenic ancient fossil landmark sites (distinct from golden-beam collectibles)
 	var scenic_bones: Array[Dictionary] = [
 		{"pos": Vector2(27.0, 16.5), "yaw": 0.65, "scale": 1.08},
 		{"pos": Vector2(-17.5, 25.0), "yaw": -1.15, "scale": 1.18},
@@ -720,9 +707,7 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 		var sb_root: Node3D = Node3D.new()
 		sb_root.position = Vector3(sp2.x, sy - 0.14, sp2.y)
 		sb_root.rotation = Vector3(0.06, float(sb["yaw"]), -0.05)
-		var sb_glb: Node3D = AssetLib.spawn_model("fossil_ribcage", float(sb["scale"]), Color(0.90, 0.86, 0.76))
-		if is_instance_valid(sb_glb):
-			sb_root.add_child(sb_glb)
+		sb_root.add_child(FloraKit.make_fossil(sbi, float(sb["scale"])))
 		var sbf: MeshInstance3D = FloraKit.make_fern(sbi, 0.92)
 		sbf.position = Vector3(0.9, 0.08, 0.5)
 		sb_root.add_child(sbf)
@@ -797,90 +782,6 @@ static func _plant_inland_reeds(parent: Node3D) -> void:
 			reeds.position = Vector3(p.x, h, p.y)
 			reeds.rotation.y = rng.randf_range(0.0, TAU)
 			parent.add_child(reeds)
-
-
-static func _style_crystal_cluster(c_glb: Node, accent_tint: Color, is_gold: bool) -> void:
-	if not is_instance_valid(c_glb):
-		return
-	if c_glb is MeshInstance3D:
-		var mi: MeshInstance3D = c_glb as MeshInstance3D
-		if is_instance_valid(mi.mesh):
-			var node_key: String = mi.name.to_lower()
-			var mesh_key: String = mi.mesh.resource_name.to_lower()
-			for s: int in range(mi.mesh.get_surface_count()):
-				var active_mat: Material = mi.get_surface_override_material(s)
-				if not is_instance_valid(active_mat):
-					active_mat = mi.mesh.surface_get_material(s)
-				var mat_key: String = ""
-				var dup: StandardMaterial3D = null
-				if is_instance_valid(active_mat) and active_mat is StandardMaterial3D:
-					var base_sm: StandardMaterial3D = active_mat as StandardMaterial3D
-					mat_key = base_sm.resource_name.to_lower()
-					dup = base_sm.duplicate() as StandardMaterial3D
-				if not is_instance_valid(dup):
-					dup = StandardMaterial3D.new()
-				var key: String = "%s %s %s" % [mat_key, node_key, mesh_key]
-				dup.cull_mode = BaseMaterial3D.CULL_DISABLED
-				if key.contains("cyan"):
-					dup.albedo_color = Color(0.52, 0.94, 0.90).lerp(accent_tint, 0.35)
-					dup.emission_enabled = true
-					dup.emission = Color(0.32, 0.88, 0.84)
-					if dup.emission_texture != null:
-						dup.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
-					else:
-						dup.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
-					dup.emission_energy_multiplier = 0.62
-					dup.roughness = 0.24
-					dup.metallic = 0.08
-					dup.rim_enabled = true
-					dup.rim = 0.46
-					dup.rim_tint = 0.22
-				elif key.contains("magenta"):
-					if is_gold:
-						dup.albedo_texture = null
-						dup.emission_texture = null
-						dup.albedo_color = Color(0.95, 0.76, 0.42)
-						dup.emission_enabled = true
-						dup.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
-						dup.emission = Color(0.92, 0.68, 0.32)
-						dup.emission_energy_multiplier = 0.56
-					else:
-						dup.albedo_color = Color(0.74, 0.56, 0.92).lerp(accent_tint, 0.30)
-						dup.emission_enabled = true
-						dup.emission = Color(0.68, 0.46, 0.90)
-						if dup.emission_texture != null:
-							dup.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
-						else:
-							dup.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
-						dup.emission_energy_multiplier = 0.58
-					dup.roughness = 0.26
-					dup.metallic = 0.08
-					dup.rim_enabled = true
-					dup.rim = 0.46
-					dup.rim_tint = 0.22
-				elif key.contains("moss"):
-					dup.albedo_texture = null
-					dup.emission_texture = null
-					dup.emission_enabled = false
-					dup.albedo_color = Color(0.20, 0.40, 0.26)
-					dup.roughness = 0.86
-					dup.metallic = 0.0
-					dup.rim_enabled = true
-					dup.rim = 0.20
-					dup.rim_tint = 0.35
-				elif key.contains("slate"):
-					dup.albedo_texture = null
-					dup.emission_texture = null
-					dup.emission_enabled = false
-					dup.albedo_color = Color(0.24, 0.29, 0.35)
-					dup.roughness = 0.82
-					dup.metallic = 0.0
-					dup.rim_enabled = true
-					dup.rim = 0.22
-					dup.rim_tint = 0.35
-				mi.set_surface_override_material(s, dup)
-	for ch: Node in c_glb.get_children():
-		_style_crystal_cluster(ch, accent_tint, is_gold)
 
 
 static func _collect_glow_mats(node: Node, glow_mats: Array[StandardMaterial3D]) -> void:
