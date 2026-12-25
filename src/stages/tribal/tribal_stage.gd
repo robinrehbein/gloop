@@ -733,11 +733,13 @@ func _spawn_rivals_and_food() -> void:
 		var dna: Dictionary = {}
 		var owner_handle: String = ""
 		var is_online_peer: bool = false
+		var online_id: String = ""
 		if swm_online:
 			var online_v: Variant = swm.call("pick_stage_rival", "tribal", r)
 			if online_v is Dictionary and not (online_v as Dictionary).is_empty():
 				var online_pick: Dictionary = online_v as Dictionary
 				is_online_peer = true
+				online_id = str(online_pick.get("player_id", ""))
 				owner_handle = str(online_pick.get("handle", "")).strip_edges()
 				var sp_name: String = str(online_pick.get("species_name", "")).strip_edges()
 				if not sp_name.is_empty() and not used_names.has(sp_name):
@@ -896,6 +898,7 @@ func _spawn_rivals_and_food() -> void:
 			"name": tribe_name,
 			"owner_handle": owner_handle,
 			"is_online_player": is_online_peer,
+			"player_id": online_id,
 			"pos": pos,
 			"hut": hut,
 			"chief": chief,
@@ -1689,6 +1692,7 @@ func _deliver_gift(r_idx: int) -> void:
 	r["cheer"] = clampf(cur_cheer + 24.0, 0.0, 100.0)
 	_update_rival_marker(r_idx)
 	AudioSynth.play_dna()
+	SharedWorldManager.report_encounter(str(r.get("player_id", "")), "gift")
 	_set_status("Geschenk an %s überreicht! Stimmung verbessert (%s)." % [str(r["name"]), _mood_text(r)])
 	if float(r["cheer"]) >= 100.0:
 		_complete_rival(r_idx, "allied")
@@ -1705,6 +1709,8 @@ func _complete_rival(r_idx: int, outcome: String, restoring: bool = false) -> vo
 		return
 	var rpos: Vector3 = r["pos"] as Vector3
 	r["status"] = outcome
+	if not restoring:
+		SharedWorldManager.report_encounter(str(r.get("player_id", "")), "befriended" if outcome == "allied" else "defeated")
 	if outcome == "allied":
 		_allied_count += 1
 		r["relation"] = 100.0

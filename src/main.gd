@@ -51,7 +51,8 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
-		if GameState != null and SaveManager != null:
+		# In the menu nothing is loaded yet; saving then would replace the savegame with defaults.
+		if GameState != null and SaveManager != null and SharedWorldManager.is_game_live():
 			GameState.last_active_unix = int(Time.get_unix_time_from_system())
 			SaveManager.save_game(GameState.active_save_slot)
 	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:

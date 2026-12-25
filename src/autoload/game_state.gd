@@ -131,6 +131,8 @@ var stage_router: Callable = Callable()
 var stage_runs: Dictionary = {}
 ## Furthest phase the player has entered; the pause menu only offers phases up to here.
 var highest_stage: int = Stage.CELL
+## Last played phase; "Fortsetzen" returns here even when the game was saved in menu or studio.
+var resume_stage: int = Stage.CELL
 
 
 func _ready() -> void:
@@ -168,6 +170,7 @@ func reset_new_game() -> void:
 	run_stats = _make_default_run_stats()
 	stage_runs.clear()
 	highest_stage = Stage.CELL
+	resume_stage = Stage.CELL
 	_init_default_dnas()
 	add_timeline_event("Der erste Tropfen fällt auf %s: Erste Zelle '%s' erwacht!" % [planet_name, species_name])
 	resources_changed.emit()
@@ -330,6 +333,7 @@ func go_to_stage(stage: int, params: Dictionary = {}) -> void:
 	capture_stage_run()
 	if stage >= Stage.CELL and stage <= Stage.SPACE:
 		highest_stage = maxi(highest_stage, stage)
+		resume_stage = stage
 	previous_stage = current_stage
 	current_stage = stage
 	if stage_router.is_valid():
@@ -1002,7 +1006,7 @@ func serialize_state() -> Dictionary:
 		"version": 1,
 		"species_name": species_name,
 		"planet_name": planet_name,
-		"current_stage": clampi(current_stage, Stage.MAIN_MENU, Stage.EDITOR),
+		"current_stage": current_stage if current_stage >= Stage.CELL and current_stage <= Stage.SPACE else resume_stage,
 		"dna_points": _safe_resource(dna_points, 0),
 		"food_points": _safe_resource(food_points, 0),
 		"sporebucks": _safe_resource(sporebucks, 0),
@@ -1120,6 +1124,10 @@ func deserialize_state(data: Dictionary) -> void:
 	var runs_raw: Variant = data.get("stage_runs", null)
 	stage_runs = (runs_raw as Dictionary).duplicate(true) if runs_raw is Dictionary else {}
 	highest_stage = clampi(_safe_int(data.get("highest_stage", current_stage), current_stage), Stage.CELL, Stage.SPACE)
+	# Older saves could hold the menu or the studio as phase.
+	if current_stage < Stage.CELL or current_stage > Stage.SPACE:
+		current_stage = highest_stage
+	resume_stage = current_stage
 
 	resources_changed.emit()
 

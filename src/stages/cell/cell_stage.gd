@@ -1265,6 +1265,7 @@ func _spawn_ai_cell(rng: RandomNumberGenerator, tier: int, custom_pos: Variant =
 	var species_label: String = ""
 	var is_community: bool = false
 	var is_online_player: bool = false
+	var online_id: String = ""
 
 	# Prefer online SharedWorldManager players before falling back to Pollen/Bots
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
@@ -1273,6 +1274,7 @@ func _spawn_ai_cell(rng: RandomNumberGenerator, tier: int, custom_pos: Variant =
 		if online_pick_v is Dictionary and not (online_pick_v as Dictionary).is_empty():
 			var online_pick: Dictionary = online_pick_v as Dictionary
 			is_online_player = true
+			online_id = str(online_pick.get("player_id", ""))
 			var o_dna_v: Variant = online_pick.get("dna", {})
 			if o_dna_v is Dictionary and not (o_dna_v as Dictionary).is_empty():
 				dna = o_dna_v as Dictionary
@@ -1363,6 +1365,7 @@ func _spawn_ai_cell(rng: RandomNumberGenerator, tier: int, custom_pos: Variant =
 		"is_alpha": is_alpha,
 		"is_community": is_community,
 		"is_online_player": is_online_player,
+		"player_id": online_id,
 		"creator_tag": creator_tag,
 		"species_name": species_label,
 		"tier": clampi(3 + stay_tier, 3, 5) if is_alpha else tier,
@@ -2146,6 +2149,7 @@ func _update_ai_cells(delta: float) -> void:
 				_set_status("Du wurdest gefressen! Größere Zellen erkennst du daran, dass sie auf dich zuschwimmen.")
 
 		if float(ai["hp"]) <= 0.0:
+			SharedWorldManager.report_encounter(str(ai.get("player_id", "")), "defeated")
 			var base_reward: int = int(ai["dna_reward"])
 			if is_alpha:
 				var defeat_pos: Vector3 = node.position

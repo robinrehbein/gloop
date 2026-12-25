@@ -63,6 +63,8 @@ func _run_all() -> void:
 	await _test_responsive_bounds_portrait_and_tablet(lm, gs)
 	test_round42_adversarial_regressions()
 	test_round43_shared_world_multiplayer()
+	test_async_multiplayer_inbox()
+	test_resume_stage()
 	test_round44_ui_and_retry_ramp()
 
 	# Flush queued frees and clear static resource caches so 0 ObjectDB instances leak at exit
@@ -1308,6 +1310,81 @@ func test_round42_adversarial_regressions() -> void:
 		audio.call("set_ambient_drone", false, NAN, NAN)
 		audio_ok = is_finite(df1) and is_finite(da1) and da1 >= 0.0 and is_finite(df2) and is_finite(da2) and da2 >= 0.0
 	_assert(audio_ok, "R42 AudioSynth: survives NaN/Inf/negative drone, chord & vocal calls cleanly")
+
+
+func test_async_multiplayer_inbox() -> void:
+	var swm: Node = root.get_node("SharedWorldManager")
+	var gs: Node = root.get_node("GameState")
+	var orig_path: String = str(swm.get("identity_path"))
+	var orig_pid: String = str(swm.get("player_id"))
+	var orig_gs_pid: String = str(gs.get("player_id"))
+	var orig_online: bool = bool(swm.get("online_enabled"))
+	var orig_dna: int = int(gs.get("dna_points"))
+	var orig_timeline: Array = (gs.get("timeline_events") as Array).duplicate()
+	swm.set("identity_path", "user://test_shared_identity.json")
+	swm.call("load_identity")
+	var url: String = str(swm.get("server_url"))
+	var token: String = "t".repeat(43)
+	swm.call("_on_register_completed", 200, PackedStringArray(), JSON.stringify({"player_id": "glp_neu", "token": token}).to_utf8_buffer())
+	_assert(str(swm.get("player_id")) == "glp_neu" and not JSON.stringify(gs.call("serialize_state")).contains(token), "Async: Der Server vergibt die ID, das Token steht nicht im Spielstand")
+	swm.set("server_url", "https://fremd.example")
+	_assert((swm.call("auth_headers") as PackedStringArray).size() == 1, "Async: Fremde Server bekommen das Token nicht")
+	swm.set("server_url", url)
+	_assert(is_equal_approx(float(swm.call("retry_delay", 429, PackedStringArray(["Retry-After: 42"]), 1.0)), 42.0), "Async: Client beachtet Retry-After")
+
+	var raw: Dictionary = {"world": "w1", "up_to": 7.0, "counts": {"befriended": 3.0}, "dna": 30.0, "from": ["@Mia"]}
+	_assert(bool(swm.call("ingest_inbox", raw)) and not bool(swm.call("ingest_inbox", raw)), "Async: Dieselbe Post zählt nur einmal")
+	swm.call("load_identity")
+	_assert(not bool(swm.call("ingest_inbox", raw)), "Async: Post bleibt auch nach einem Neustart bekannt")
+	_assert(str(swm.call("inbox_text", swm.call("get_inbox"))) == "Deine Kreatur wurde 3-mal befreundet", "Async: Willkommenstext nennt die Begegnungen")
+	swm.call("claim_inbox")
+	swm.call("load_identity")
+	var paid: Array = [swm.call("apply_inbox_credit"), swm.call("apply_inbox_credit")]
+	_assert(paid == [30, 0] and int(gs.get("dna_points")) == orig_dna + 30, "Async: Belohnung wird genau einmal gutgeschrieben")
+
+	swm.set("online_enabled", true)
+	var reports: Array = [
+		swm.call("report_encounter", "", "visited"),
+		swm.call("report_encounter", "demo_kora", "visited"),
+		swm.call("report_encounter", "glp_x", "unsinn"),
+		swm.call("report_encounter", "glp_x", "visited"),
+		swm.call("report_encounter", "glp_x", "visited"),
+	]
+	_assert(reports == [false, false, false, true, false], "Async: report_encounter ignoriert Bots, Unbekanntes und Wiederholungen")
+
+	(swm.get("_encounter_queue") as Array).clear()
+	(swm.get("_encounters_sent") as Dictionary).clear()
+	swm.set("_accounts", {})
+	swm.set("_inbox_acks", {})
+	swm.set("online_enabled", orig_online)
+	DirAccess.remove_absolute(str(swm.get("identity_path")))
+	swm.set("_identity_loaded", false)
+	swm.set("identity_path", orig_path)
+	swm.set("player_id", orig_pid)
+	gs.set("player_id", orig_gs_pid)
+	gs.set("dna_points", orig_dna)
+	gs.set("timeline_events", orig_timeline)
+
+
+func test_resume_stage() -> void:
+	var gs: Node = root.get_node("GameState")
+	var backup: Dictionary = gs.call("serialize_state")
+	var stage: int = int(gs.get("current_stage"))
+	var resume: int = int(gs.get("resume_stage"))
+	gs.set("resume_stage", 4)
+	var kept: Array = []
+	for outside: int in [0, 7]:
+		gs.set("current_stage", outside)
+		kept.append(int((gs.call("serialize_state") as Dictionary)["current_stage"]))
+	_assert(kept == [4, 4], "R170-A: Saving in menu or studio keeps the last played phase")
+	var old_save: Dictionary = backup.duplicate(true)
+	old_save["current_stage"] = 7
+	old_save["highest_stage"] = 5
+	gs.call("deserialize_state", old_save)
+	_assert(int(gs.get("current_stage")) == 5, "R170-B: Older saves made in the studio continue in the furthest phase")
+	gs.call("deserialize_state", backup)
+	gs.set("current_stage", stage)
+	gs.set("resume_stage", resume)
 
 
 func test_round43_shared_world_multiplayer() -> void:

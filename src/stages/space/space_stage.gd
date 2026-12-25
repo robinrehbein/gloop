@@ -569,6 +569,7 @@ func _generate_galaxy() -> void:
 		}
 		if is_online_peer:
 			sys_dict["is_online_player"] = true
+			sys_dict["player_id"] = str((online_assignments[i] as Dictionary).get("player_id", ""))
 			sys_dict["owner_handle"] = peer_handle
 			sys_dict["peer_dna"] = peer_dna
 		_systems.append(sys_dict)
@@ -2923,6 +2924,7 @@ func _jump_to_system(target_idx: int) -> void:
 	_current_planet_idx = 0
 	if not _systems_visited.has(target_idx):
 		_systems_visited[target_idx] = true
+		SharedWorldManager.report_encounter(str(_systems[target_idx].get("player_id", "")), "visited")
 		_award_xp(25)
 		_award_badge("Entdecker", _systems_visited.size())
 	_rebuild_system_view()
@@ -3565,6 +3567,7 @@ func _on_diplomacy_action(action_id: String, payload: Dictionary) -> void:
 				_empire_stats[ename] = est
 				_apply_relation_delta(sys, 15)
 				_award_xp(30)
+				SharedWorldManager.report_encounter(str(sys.get("player_id", "")), "gift")
 				AudioSynth.play_sing(1.1)
 				_set_status("Geschenk an %s gesendet (+15 Beziehung)!" % ename)
 			else:

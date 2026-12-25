@@ -573,12 +573,14 @@ func _spawn_cities_and_geysers() -> void:
 		var city_style: String = styles[i]
 		var owner_handle: String = ""
 		var is_online_peer: bool = false
+		var online_id: String = ""
 		var peer_building_dna: Dictionary = {}
 		if not is_player and swm_online:
 			var online_v: Variant = swm.call("pick_stage_rival", "civ", i - 1)
 			if online_v is Dictionary and not (online_v as Dictionary).is_empty():
 				var online_pick: Dictionary = online_v as Dictionary
 				is_online_peer = true
+				online_id = str(online_pick.get("player_id", ""))
 				owner_handle = str(online_pick.get("handle", "")).strip_edges()
 				var pick_style: String = str(online_pick.get("city_style", "")).strip_edges()
 				if pick_style == "military" or pick_style == "economic" or pick_style == "religious":
@@ -650,6 +652,7 @@ func _spawn_cities_and_geysers() -> void:
 			"name": city_name,
 			"owner_handle": owner_handle,
 			"is_online_player": is_online_peer,
+			"player_id": online_id,
 			"normal": n,
 			"node": city_node,
 			"accent": col,
@@ -1509,6 +1512,7 @@ func _capture_city(ci: int, path_used: String) -> void:
 	if str(c.get("owner", "")) == "player":
 		return
 	c["owner"] = "player"
+	SharedWorldManager.report_encounter(str(c.get("player_id", "")), "defeated" if path_used == "military" else "befriended")
 	c["diplomacy_status"] = "captured"
 	c["relation"] = 100.0
 	var max_hp: float = maxf(1.0, _sanitize_finite(c.get("max_hp", 140.0), 140.0))
@@ -3370,6 +3374,7 @@ func _on_diplo_action(ci: int, action: String) -> void:
 		res = CivDiplomacy.apply_gift(c, _sanitize_finite(trait_b.get("diplomacy_bonus", 0.0), 0.0))
 		if bool(res.get("ok", false)):
 			GameState.add_sporebucks(-CivDiplomacy.GIFT_COST)
+			SharedWorldManager.report_encounter(str(c.get("player_id", "")), "gift")
 			AudioSynth.play_dna()
 	elif action == "trade":
 		res = CivDiplomacy.apply_trade_pact(c)
@@ -3386,6 +3391,7 @@ func _on_diplo_action(ci: int, action: String) -> void:
 	elif action == "alliance":
 		res = CivDiplomacy.apply_alliance(c)
 		if bool(res.get("ok", false)):
+			SharedWorldManager.report_encounter(str(c.get("player_id", "")), "befriended")
 			if is_instance_valid(_globe_root) and not _cities.is_empty():
 				_vfx.spawn_trade_route_fx(_globe_root, _cities[0]["normal"] as Vector3, c["normal"] as Vector3)
 			AudioSynth.play_evolve()

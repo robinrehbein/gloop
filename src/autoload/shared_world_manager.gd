@@ -42,6 +42,9 @@ const MAX_ENCOUNTER_TRIES: int = 5
 const MAX_INBOX_DNA: int = 300
 const MAX_INBOX_CREDIT: int = 1000
 const MAX_INBOX_WORLDS: int = 8
+const MAX_STORED_SERVERS: int = 8
+const MAX_ACCESS_CODE_LENGTH: int = 64
+const MAX_RETRY_AFTER_SEC: float = 3600.0
 const MAX_INBOX_COUNT: int = 9999
 const ENCOUNTER_KINDS: Array[String] = ["befriended", "defeated", "visited", "gift"]
 
@@ -64,7 +67,7 @@ var player_handle: String = "@Spieler"
 var peers: Array[Dictionary] = []
 var world_events: Array[Dictionary] = []
 var is_headless: bool = false
-## Device identity with the secret token. Kept apart from savegames, because those can be shared.
+## Identities of this device with their secret tokens. Kept apart from savegames, because those can be shared.
 var identity_path: String = "user://shared_identity.json"
 
 var _sync_http: HTTPRequest = null
@@ -80,10 +83,14 @@ var _seen_event_ids: Dictionary = {}
 var _seen_event_order: Array[String] = []
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _exiting: bool = false
-var _token: String = ""
-var _device_player_id: String = ""
+## Per server address: {"player_id", "token", "code"}. A token is only sent to the server that issued it.
+var _accounts: Dictionary = {}
+var _access_code: String = ""
+var _code_needed: bool = false
+var _sync_is_register: bool = false
+var _request_url: String = ""
 var _identity_loaded: bool = false
-var _identity_renewed: bool = false
+var _registered_again: bool = false
 ## Connection settings of this device, known before a savegame is loaded.
 var _device_settings: Dictionary = {}
 ## False until a phase was played: before that GameState only holds the default creature.
@@ -99,6 +106,7 @@ var _sync_is_observe: bool = false
 var _profile_synced: bool = false
 var _encounter_http: HTTPRequest = null
 var _encounter_in_flight: bool = false
+var _encounter_wait_until: float = 0.0
 var _encounter_queue: Array[Dictionary] = []
 var _encounters_sent: Dictionary = {}
 
@@ -194,32 +202,78 @@ func is_game_live() -> bool:
 ## Headers for every request; the token proves that the player ID is ours.
 func auth_headers() -> PackedStringArray:
 	var headers: PackedStringArray = PackedStringArray(["Content-Type: application/json"])
-	if not _token.is_empty():
-		headers.append("X-Gloop-Token: " + _token)
+	var token: String = _current_token()
+	if not token.is_empty():
+		headers.append("X-Gloop-Token: " + token)
 	return headers
 
 
-## Reads the identity of this device or creates one.
+## Seconds to wait after a 429 answer, or the fallback for anything else.
+func retry_delay(code: int, headers: PackedStringArray, fallback: float) -> float:
+	if code != 429:
+		return fallback
+	for header: String in headers:
+		if header.to_lower().begins_with("retry-after:"):
+			return clampf(header.get_slice(":", 1).strip_edges().to_float(), fallback, MAX_RETRY_AFTER_SEC)
+	return maxf(fallback, BACKOFF_INTERVAL_SEC)
+
+
+## Code for a private server. It is only needed once, for the registration.
+func set_access_code(code: String) -> void:
+	var clean: String = _sanitize_label(code, "", MAX_ACCESS_CODE_LENGTH)
+	if clean != _access_code and _current_token().is_empty():
+		# Ignore the answer to an attempt with the old code and try again.
+		_request_url = ""
+		_sync_timer = 0.0
+	_access_code = clean
+	_code_needed = false
+	_store_device_setting("code", _access_code)
+
+
+func get_access_code() -> String:
+	return _access_code
+
+
+func _current_token() -> String:
+	var account: Variant = _accounts.get(server_url)
+	return str((account as Dictionary).get("token", "")) if account is Dictionary else ""
+
+
+## Uses the player ID that the current server gave us, if there is one.
+func _use_account() -> void:
+	var account: Variant = _accounts.get(server_url)
+	if account is Dictionary:
+		player_id = _sanitize_id(str((account as Dictionary).get("player_id", "")))
+		_set_gamestate_prop("player_id", player_id)
+	_profile_synced = false
+
+
+## Reads what this device knows about its servers.
 func load_identity() -> void:
 	var data: Dictionary = {}
 	if FileAccess.file_exists(identity_path):
 		var parser: JSON = JSON.new()
 		if parser.parse(FileAccess.get_file_as_string(identity_path)) == OK and parser.data is Dictionary:
 			data = parser.data
-	_device_player_id = _sanitize_id(str(data.get("player_id", "")))
-	_token = _sanitize_id(str(data.get("token", "")))
-	var is_new: bool = _device_player_id.is_empty() or _token.length() < 32
-	if is_new:
-		_new_credentials()
+	_accounts = {}
+	var raw_accounts: Variant = data.get("accounts")
+	if raw_accounts is Dictionary:
+		for url: Variant in raw_accounts:
+			var raw: Variant = raw_accounts[url]
+			if not (raw is Dictionary):
+				continue
+			var pid: String = _sanitize_id(str((raw as Dictionary).get("player_id", "")))
+			var token: String = _sanitize_id(str((raw as Dictionary).get("token", "")))
+			if not pid.is_empty() and not token.is_empty():
+				_accounts[str(url)] = {"player_id": pid, "token": token}
 	var settings: Variant = data.get("settings")
 	_device_settings = settings if settings is Dictionary else {}
 	var acks: Variant = data.get("acks")
 	_inbox_acks = acks if acks is Dictionary else {}
 	_inbox = _sanitize_inbox(data.get("inbox"))
 	_inbox_credit = _clamp_number(data.get("credit"), MAX_INBOX_CREDIT)
+	_access_code = _sanitize_label(_device_settings.get("code", ""), "", MAX_ACCESS_CODE_LENGTH)
 	_identity_loaded = true
-	if is_new:
-		save_identity()
 
 
 func save_identity() -> bool:
@@ -231,8 +285,7 @@ func save_identity() -> bool:
 		push_warning("SharedWorldManager: cannot write %s (%d)" % [tmp_path, FileAccess.get_open_error()])
 		return false
 	file.store_string(JSON.stringify({
-		"player_id": _device_player_id,
-		"token": _token,
+		"accounts": _accounts,
 		"settings": _device_settings,
 		"acks": _inbox_acks,
 		"inbox": _inbox,
@@ -252,8 +305,6 @@ func _store_device_setting(key: String, value: Variant) -> void:
 
 ## The settings of the device win over those of a savegame; missing ones are adopted from it.
 func _apply_device_settings() -> void:
-	player_id = _device_player_id
-	_set_gamestate_prop("player_id", player_id)
 	# During _ready no savegame is loaded, so there is nothing to adopt yet.
 	var adopt: bool = is_node_ready()
 	if _device_settings.has("online"):
@@ -274,6 +325,7 @@ func _apply_device_settings() -> void:
 	elif adopt and not server_url.is_empty():
 		_store_device_setting("url", _url_for_storage())
 		_sync_timer = 0.0
+	_use_account()
 
 
 ## The default address may change with an update, so it is stored as "no choice made".
@@ -412,6 +464,8 @@ func _flush_encounters() -> void:
 	# The server only accepts reports from players it already knows.
 	if _encounter_queue.is_empty() or not _profile_synced or not is_inside_tree():
 		return
+	if Time.get_ticks_msec() * 0.001 < _encounter_wait_until:
+		return
 	_ensure_http_clients()
 	var body: Dictionary = (_encounter_queue[0]["body"] as Dictionary).duplicate()
 	body["player_id"] = player_id
@@ -420,34 +474,41 @@ func _flush_encounters() -> void:
 	) == OK
 
 
-func _on_encounter_completed(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+func _on_encounter_completed(result: int, code: int, headers: PackedStringArray, _body: PackedByteArray) -> void:
 	_encounter_in_flight = false
 	if _exiting or _encounter_queue.is_empty():
 		return
+	_encounter_wait_until = Time.get_ticks_msec() * 0.001 + retry_delay(code, headers, 0.0)
 	var entry: Dictionary = _encounter_queue[0]
 	entry["tries"] = int(entry["tries"]) + 1
-	var retry: bool = result != HTTPRequest.RESULT_SUCCESS or code == 429 or code >= 500
+	var retry: bool = result != HTTPRequest.RESULT_SUCCESS or code in [401, 429] or code >= 500
 	if retry and int(entry["tries"]) < MAX_ENCOUNTER_TRIES:
 		return # The next sync tries again.
 	_encounter_queue.pop_front()
 	_flush_encounters()
 
 
-## Another device owns our player ID, e.g. after copied app data. Start over once with a new one.
-func _renew_identity() -> void:
-	_identity_renewed = true
-	_profile_synced = false
-	_new_credentials()
-	player_id = _device_player_id
-	_set_gamestate_prop("player_id", player_id)
-	save_identity()
-	_sync_timer = 1.0
-
-
-func _new_credentials() -> void:
-	var crypto: Crypto = Crypto.new()
-	_device_player_id = "glp_" + crypto.generate_random_bytes(8).hex_encode()
-	_token = crypto.generate_random_bytes(32).hex_encode()
+## The server issues player ID and token. The ID from older savegames is not used there,
+## because it was public and anybody could have claimed it.
+func _on_register_completed(code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
+	var data: Variant = JSON.parse_string(body.get_string_from_utf8()) if body.size() < 4096 else null
+	var answer: Dictionary = data if data is Dictionary else {}
+	var pid: String = _sanitize_id(str(answer.get("player_id", "")))
+	var token: String = _sanitize_id(str(answer.get("token", "")))
+	if code == 200 and not pid.is_empty() and token.length() >= 32:
+		_accounts[server_url] = {"player_id": pid, "token": token}
+		while _accounts.size() > MAX_STORED_SERVERS:
+			_accounts.erase(_accounts.keys()[0])
+		save_identity()
+		_use_account()
+		sync_now()
+		return
+	_code_needed = code == 403 and str(answer.get("code", "")) == "access_code"
+	_handle_network_failure()
+	if _code_needed:
+		_sync_timer = BACKOFF_INTERVAL_SEC
+	else:
+		_sync_timer = retry_delay(code, headers, _sync_timer)
 
 
 func _persist() -> bool:
@@ -487,7 +548,8 @@ func set_server_url(url: String) -> void:
 	server_url = clean_url
 	_set_gamestate_prop("server_url", server_url)
 	_store_device_setting("url", _url_for_storage())
-	_profile_synced = false
+	_code_needed = false
+	_use_account()
 
 
 func set_player_handle(handle: String) -> void:
@@ -511,13 +573,25 @@ func sync_now() -> void:
 	_ensure_http_clients()
 	if _sync_http == null or not is_instance_valid(_sync_http):
 		return
+	_sync_is_register = _current_token().is_empty()
+	if _sync_is_register:
+		var wish: Dictionary = {"access_code": _access_code}
+		_request_url = server_url
+		_finish_sync_request(_sync_http.request(
+			server_url + "/v1/register", auth_headers(), HTTPClient.METHOD_POST, JSON.stringify(wish)
+		))
+		return
 	var payload: Dictionary = _build_presence_payload()
 	payload["inbox_acks"] = _inbox_acks
 	_sync_is_observe = not _game_live
 	if _sync_is_observe:
 		payload["observe"] = true
 	var body_str: String = JSON.stringify(payload)
-	var err: Error = _sync_http.request(server_url + "/v1/presence/sync", auth_headers(), HTTPClient.METHOD_POST, body_str)
+	_request_url = server_url
+	_finish_sync_request(_sync_http.request(server_url + "/v1/presence/sync", auth_headers(), HTTPClient.METHOD_POST, body_str))
+
+
+func _finish_sync_request(err: Error) -> void:
 	if err == OK:
 		_sync_in_flight = true
 		if not is_online and not _ever_synced:
@@ -733,7 +807,8 @@ func get_status_badge() -> Dictionary:
 			"connecting": false,
 			"enabled": true,
 			"count": 0,
-			"label": "Offline · Bots",
+			"label": "Zugangscode nötig" if _code_needed else "Offline · Bots",
+			"code_needed": _code_needed,
 			"color": UITheme.ACCENT_AMBER,
 		}
 	return {
@@ -817,18 +892,34 @@ func _flush_announce_queue() -> void:
 		_announce_in_flight = false
 
 
-func _on_sync_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+func _on_sync_completed(result: int, response_code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
 	_sync_in_flight = false
 	if _exiting or not online_enabled:
 		return
-	if result == HTTPRequest.RESULT_SUCCESS and response_code == 429 and is_online:
-		_next_sync_delay = BACKOFF_INTERVAL_SEC
-		_sync_timer = BACKOFF_INTERVAL_SEC
+	if _request_url != server_url:
+		# The address changed meanwhile; this answer belongs to the old server.
+		_sync_timer = 0.0
 		return
-	if result == HTTPRequest.RESULT_SUCCESS and response_code == 403 and _identity_loaded and not _identity_renewed:
-		# A proxy may answer 403 as well, so look for the code of our server.
-		if body.get_string_from_utf8().contains("token_mismatch"):
-			_renew_identity()
+	if result != HTTPRequest.RESULT_SUCCESS:
+		_handle_network_failure()
+		return
+	if _sync_is_register:
+		_on_register_completed(response_code, headers, body)
+		return
+	if response_code == 429:
+		# The world we know stays as it is until the server wants to hear from us again.
+		if not is_online:
+			_handle_network_failure()
+		_next_sync_delay = SYNC_INTERVAL_SEC
+		_sync_timer = retry_delay(response_code, headers, RETRY_INTERVALS_SEC[0])
+		return
+	# A proxy may answer 401 as well, so look for the code of our server.
+	if response_code == 401 and body.get_string_from_utf8().contains("unknown_token"):
+		_accounts.erase(server_url)
+		save_identity()
+		if not _registered_again:
+			_registered_again = true
+			_sync_timer = 0.0
 			return
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
 		_handle_network_failure()
@@ -847,6 +938,7 @@ func _on_sync_completed(result: int, response_code: int, _headers: PackedStringA
 	var ok: bool = ingest_world_snapshot(parser.data as Dictionary)
 	if ok:
 		_retry_step = 0
+		_registered_again = false
 		_ever_synced = true
 		_next_sync_delay = SYNC_INTERVAL_SEC
 		_sync_timer = SYNC_INTERVAL_SEC

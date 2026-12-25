@@ -12,17 +12,36 @@ Clean-Room 3D-Mobile-Evolutionsspiel in **Godot 4.8** (GDScript, Forward Mobile 
   5. **Weltraumphase** — Nahtloser Zoom (Planet ↔ Sonnensystem ↔ Galaxie aus leuchtenden Adern), Terraforming, Kolonien, Missionen, Ränge & dem Finale „Das Erste Leuchten“.
 - **Einheitlicher 3D-Editor (6 Modi):** Zell-, Kreaturen-, Stammes-Outfit-, Fahrzeug-, Gebäude- und Raumschiff-Editor mit Drehteller, Spiegel-Symmetrie, Bemalung, Telemetrie & Testlauf.
 - **Live-Mitspieler:** In allen fünf Phasen sind andere Spieler mit Namen und Position in Echtzeit sichtbar, in der Kreaturenphase auch mit Emotes. Im Weltraum trifft man sich im selben Sternsystem (`src/net/live_presence.gd`, Route `/v1/live`).
-- **Optionaler Shared-World-Multiplayer:** Synchronisation mit anderen Spielern über einen leichten Python-Server, mit nahtlosem Fallback auf lokale KI-Bots im Offline-Modus.
-- **Prozedurale 3D-Kreaturen & Audio:** Verformbare Wirbelsäule, modulare Rigblocks, JSON-DNA-Format und prozedurale Audio-Synthese.
+- **Asynchroner Multiplayer:** Deine Kreatur bleibt in der gemeinsamen Welt, auch wenn du offline bist. Andere können sie befreunden, beschenken, besuchen oder besiegen; beim nächsten Start siehst du das im Menü und bekommst DNA dafür. Ohne Server übernehmen lokale Bots.
+- **Ziele & Einsatz:** Jede Phase zeigt das nächste Ziel. Kämpfe können verloren gehen, drei Schwierigkeitsgrade ändern Schaden und Lebenspunkte. Der Fortschritt jeder Phase bleibt beim Wechseln und Speichern erhalten.
+- **Prozedurale 3D-Kreaturen:** Verformbare Wirbelsäule, modulare Rigblocks und JSON-DNA-Format.
+- **Eigene Klänge & Musik:** Effekte, Stimmen und zweilagige Musik je Phase, komplett selbst erzeugt mit `tools/audio/make_audio.py`.
 
 ## Shared-World-Server starten
 
 ```bash
-python3 server/gloop_world_server.py --host 0.0.0.0 --port 8787 --seed-demo
+python3 server/gloop_world_server.py --host 0.0.0.0 --port 8787 --db gloop.db --seed-demo
 ```
+
+Ohne `--db` liegt die Welt nur im Arbeitsspeicher. Zwei Spieler auf einem Rechner: das zweite Spiel mit `-- --profile=b` starten.
 
 - **Desktop / Editor:** `http://127.0.0.1:8787`
 - **Android-Emulator:** `http://10.0.2.2:8787`
+
+### Mit Docker oder Coolify
+
+- **Quelle:** Branch `main`, Base Directory `/server`, Build Pack `Dockerfile`, Port `8787`.
+- **Dauerhafter Speicher:** Volume auf `/data` anlegen, sonst ist die Welt nach jedem Deployment leer. Bei einem Bind-Mount muss der Ordner UID 65534 gehören.
+- **Port 8787 nicht direkt veröffentlichen**, nur über den Proxy. Der Server vertraut dessen `X-Forwarded-For`.
+- **Prüfen:** `https://<deine-domain>/v1/health` antwortet mit `"ok": true`.
+
+| Variable | Im Dockerfile | Zweck |
+|---|---|---|
+| `GLOOP_WORLD_DB` | `/data/gloop.db` | Datenbankdatei |
+| `GLOOP_TRUST_PROXY` | `1` | Echte IP aus `X-Forwarded-For` lesen, nur hinter einem Proxy |
+| `GLOOP_ACCESS_CODE` | leer | Zugangscode für neue Geräte, leer heißt offen |
+
+Jedes Gerät meldet sich beim ersten Kontakt selbst an und bekommt ein geheimes Token, ohne Passwort und persönliche Daten. Anfragen sind pro Gerät und pro IP begrenzt. Geht das Token verloren, bekommt das Gerät eine neue Identität; der lokale Spielstand bleibt.
 
 ## Tests ausführen
 
@@ -45,7 +64,8 @@ Gloop ist ein eigenständiges Spiel mit eigener Welt, eigenen Begriffen und eige
 ## Projektstruktur
 
 - `src/` — Autoloads, Phasen (`cell`, `creature`, `tribal`, `civ`, `space`), Editor, UI & Shader
-- `assets/` — Fonts, Icons, 3D-Modelle (`.glb`) & Texturen
+- `assets/` — Fonts, Icons, Klänge, 3D-Modelle (`.glb`) & Texturen
+- `tools/` — Generatoren für Schrift, Icons (`ui_art/`) und Klang (`audio/`)
 - `server/` — Shared-World-Multiplayer-Server (`gloop_world_server.py`) & Unit-Tests
 - `tests/` — Automatisierte Godot-Headless-Test-Suite (`run_tests.gd`)
 - `project.godot` / `export_presets.cfg` — Godot-4.8-Konfiguration & Android-/iOS-Export-Presets

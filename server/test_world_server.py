@@ -25,6 +25,15 @@ if SERVER_DIR not in sys.path:
 import gloop_world_server as gws  # noqa: E402
 
 
+def add_player(server: Any, player_id: str, token: str) -> None:
+    """Register a player with a readable ID; the server itself only hands out random ones."""
+    with server.store._lock:
+        server.store._db.execute(
+            "INSERT OR IGNORE INTO players (player_id, token_hash, last_seen) VALUES (?, ?, ?)",
+            (player_id, gws.hash_token(token), time.time()),
+        )
+
+
 class TestGloopWorldServer(unittest.TestCase):
     def setUp(self) -> None:
         self.server = gws.create_server("127.0.0.1", 0, seed_demo=True)
@@ -46,11 +55,11 @@ class TestGloopWorldServer(unittest.TestCase):
         except HTTPError as err:
             return err.code, json.loads(err.read().decode("utf-8"))
 
-    def _post_raw(self, path: str, body: bytes) -> tuple[int, dict[str, Any]]:
+    def _post_raw(self, path: str, body: bytes, token: str = "") -> tuple[int, dict[str, Any]]:
         req = Request(
             self.base_url + path,
             data=body,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "X-Gloop-Token": token},
             method="POST",
         )
         try:
@@ -60,7 +69,12 @@ class TestGloopWorldServer(unittest.TestCase):
             return err.code, json.loads(err.read().decode("utf-8"))
 
     def _post_json(self, path: str, payload: Any) -> tuple[int, dict[str, Any]]:
-        return self._post_raw(path, json.dumps(payload).encode("utf-8"))
+        """Post as a registered player."""
+        player_id = str(payload.get("player_id", ""))
+        token = "token of " + player_id if player_id.isidentifier() else ""
+        if token:
+            add_player(self.server, player_id, token)
+        return self._post_raw(path, json.dumps(payload).encode("utf-8"), token)
 
     def test_health_with_seeded_demo_peers(self) -> None:
         req = Request(self.base_url + "/v1/health", method="GET")
@@ -357,7 +371,15 @@ class TestAsyncMultiplayer(unittest.TestCase):
         except HTTPError as err:
             return err.code, json.loads(err.read().decode("utf-8"))
 
+    def register(self, **payload: Any) -> tuple[str, str]:
+        status, body = self.request("/v1/register", payload)
+        self.assertEqual(status, 200, body)
+        return body["player_id"], body["token"]
+
     def sync(self, pid: str, token: str = "", **extra: Any) -> dict[str, Any]:
+        token = token or "token of " + pid
+        if self.server is not None:
+            add_player(self.server, pid, token)
         payload = {"player_id": pid, "handle": "@" + pid, "species_name": pid.title(), "stage": "creature", **extra}
         status, body = self.request("/v1/presence/sync", payload, token)
         self.assertEqual(status, 200, body)
@@ -395,22 +417,52 @@ class TestAsyncMultiplayer(unittest.TestCase):
         status, _ = self.request("/v1/live", {"player_id": "mia", "stage": "creature", "pos": [0, 0, 0]}, TOKEN_A)
         self.assertEqual(status, 200)
 
-    def test_token_protects_every_write(self) -> None:
-        self.sync("mia", TOKEN_A)
+    def test_register_creates_random_players(self) -> None:
+        first, second = self.register(), self.register()
+        self.assertNotEqual(first[0], second[0])
+        self.assertGreaterEqual(len(first[1]), 43)
+        self.assertEqual(self.request("/v1/health")[1]["players_known"], 0)
+        self.sync(*first)
         self.restart()
-        live = {"player_id": "mia", "stage": "creature", "pos": [0, 0, 0]}
-        for token in ("", TOKEN_B):
+        self.sync(*first)
+        rows = str(self.server.store._db.execute("SELECT * FROM players").fetchall())
+        self.assertNotIn(first[1], rows)
+
+    def test_known_id_cannot_be_claimed(self) -> None:
+        self.sync("mia", TOKEN_A)
+        self.assertNotEqual(self.register(player_id="mia")[0], "mia")
+        self.assertNotEqual(self.register(player_id="alte_id")[0], "alte_id")
+
+    def test_every_write_needs_the_own_token(self) -> None:
+        self.sync("mia", TOKEN_A)
+        self.sync("tom", TOKEN_B)
+        self.restart()
+        for token, expected in (
+            ("", (401, "unknown_token")),
+            ("falsch", (401, "unknown_token")),
+            ("fälsch".encode("utf-8").decode("latin-1"), (401, "unknown_token")),
+            (TOKEN_B, (403, "wrong_player")),
+        ):
             for path, payload in (
                 ("/v1/presence/sync", {"player_id": "mia", "handle": "@Dieb"}),
                 ("/v1/presence/sync", {"player_id": "mia", "observe": True}),
-                ("/v1/live", live),
+                ("/v1/live", {"player_id": "mia", "stage": "creature", "pos": [0, 0, 0]}),
                 ("/v1/events/announce", {"player_id": "mia", "text": "Hallo"}),
                 ("/v1/encounters", {"player_id": "mia", "target_id": "tom", "kind": "visited"}),
             ):
                 status, body = self.request(path, payload, token)
-                self.assertEqual(status, 403, path)
-                self.assertEqual(body["code"], "token_mismatch")
+                self.assertEqual((status, body["code"]), expected, path)
         self.assertEqual(self.sync("tom", TOKEN_B)["peers"][0]["handle"], "@mia")
+
+    def test_access_code_makes_the_server_private(self) -> None:
+        self.restart(access_code="Süßwasser")
+        for payload in ({}, {"access_code": "falsch"}, {"access_code": 5}):
+            status, body = self.request("/v1/register", payload)
+            self.assertEqual((status, body["code"]), (403, "access_code"))
+        _, token = self.register(access_code="Süßwasser")
+        self.assertEqual(self.request("/v1/world/snapshot")[0], 401)
+        self.assertEqual(self.request("/v1/world/snapshot", token=token)[0], 200)
+        self.assertEqual(self.request("/v1/health")[0], 200)
 
     def test_token_never_leaves_the_server(self) -> None:
         self.sync("mia", TOKEN_A)
@@ -422,16 +474,9 @@ class TestAsyncMultiplayer(unittest.TestCase):
             self.assertNotIn(TOKEN_A, text)
             self.assertNotIn(gws.hash_token(TOKEN_A), text)
 
-    def test_old_client_works_until_the_id_is_bound(self) -> None:
-        self.sync("alt")
-        self.sync("alt")
-        self.assertEqual(self.meet("alt", "", "alt2", "visited")[0], 403)
-        self.sync("alt", TOKEN_A)
-        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "alt"})[0], 403)
-
-    def test_malformed_token_and_demo_ids_are_rejected(self) -> None:
-        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "mia"}, "kurz")[0], 400)
-        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "demo_kora"}, TOKEN_A)[0], 403)
+    def test_demo_player_cannot_be_used(self) -> None:
+        self.restart(seed_demo=True)
+        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "demo_kora"}, TOKEN_A)[0], 401)
 
     def test_observe_does_not_overwrite_the_creature(self) -> None:
         self.sync("mia", TOKEN_A, species_name="Mein Wesen")
@@ -472,13 +517,11 @@ class TestAsyncMultiplayer(unittest.TestCase):
 
     def test_farming_is_limited(self) -> None:
         self.sync("mia", TOKEN_A)
-        self.sync("mia2", TOKEN_A)
         self.sync("tom", TOKEN_B)
-        self.sync("alt")
+        empty, _ = self.register()
         self.assertEqual(self.meet("mia", TOKEN_A, "mia", "gift")[0], 400)
-        self.assertEqual(self.meet("mia2", TOKEN_A, "mia", "gift")[0], 400)
         self.assertEqual(self.meet("tom", TOKEN_B, "mia", "geklaut")[0], 400)
-        self.assertFalse(self.meet("tom", TOKEN_B, "alt", "visited")[1]["counted"])
+        self.assertFalse(self.meet("tom", TOKEN_B, empty, "visited")[1]["counted"])
         self.assertFalse(self.meet("tom", TOKEN_B, "niemand", "visited")[1]["counted"])
 
         self.assertTrue(self.meet("tom", TOKEN_B, "mia", "gift", dna=99999)[1]["counted"])
@@ -501,8 +544,15 @@ class TestAsyncMultiplayer(unittest.TestCase):
 
     def test_storage_is_bounded(self) -> None:
         with mock.patch.object(gws, "MAX_STORED_PLAYERS", 3):
-            for i in range(6):
+            for i in range(3):
                 self.sync(f"p{i}")
+            # Devices that never sent a creature must not push out real ones.
+            for _ in range(3):
+                self.register()
+            self.assertEqual(self.request("/v1/health")[1]["players_known"], 3)
+            for i in range(3, 6):
+                self.sync(f"p{i}")
+            self.register()
             self.assertEqual(self.request("/v1/health")[1]["players_known"], 3)
         with mock.patch.object(gws, "MAX_STORED_AGE_SEC", -1):
             self.restart()
@@ -527,28 +577,89 @@ class TestAsyncMultiplayer(unittest.TestCase):
         for _ in range(3):
             self.sync("mia", TOKEN_A)
         # A stranger without the token cannot use up the limit either.
-        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "mia"}, TOKEN_B)[0], 403)
+        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "mia"}, "falsch")[0], 401)
         self.assertEqual(self.request("/v1/presence/sync", {"player_id": "mia"}, TOKEN_A)[0], 429)
         self.sync("tom", TOKEN_B)
 
     def test_ip_limit_ignores_forwarded_header_by_default(self) -> None:
         self.restart(ip_rate=(0.001, 2.0))
-        codes = [self.request("/v1/health", headers={"X-Forwarded-For": f"10.0.0.{i}"})[0] for i in range(3)]
+        codes = [self.request("/v1/world/snapshot", headers={"X-Forwarded-For": f"10.0.0.{i}"})[0] for i in range(3)]
         self.assertEqual(codes, [200, 200, 429])
-        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "mia"})[0], 429)
+        self.assertEqual(self.request("/v1/register", {})[0], 429)
+        self.assertEqual(self.request("/v1/health")[0], 200)
 
     def test_ip_limit_behind_proxy_uses_last_address(self) -> None:
         self.restart(ip_rate=(0.001, 2.0), trust_proxy=True)
-        codes = [self.request("/v1/health", headers={"X-Forwarded-For": f"9.9.9.{i}, 10.0.0.1"})[0] for i in range(3)]
+        codes = [self.request("/v1/world/snapshot", headers={"X-Forwarded-For": f"9.9.9.{i}, 10.0.0.1"})[0] for i in range(3)]
         self.assertEqual(codes, [200, 200, 429])
-        self.assertEqual(self.request("/v1/health", headers={"X-Forwarded-For": "10.0.0.2"})[0], 200)
+        self.assertEqual(self.request("/v1/world/snapshot", headers={"X-Forwarded-For": "10.0.0.2"})[0], 200)
 
-    def test_new_players_per_ip_are_limited(self) -> None:
-        self.restart(new_player_rate=(0.001, 2.0))
-        self.sync("p1")
-        self.sync("p2")
-        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "p3"})[0], 429)
-        self.sync("p1")
+    def test_registration_is_limited_with_retry_after(self) -> None:
+        self.restart(register_rate=(0.1, 2.0))
+        self.register()
+        self.register()
+        with self.assertRaises(HTTPError) as caught:
+            urlopen(Request(self.base_url + "/v1/register", data=b'{"a": 1}'), timeout=5.0)
+        with caught.exception as answer:
+            self.assertEqual(answer.code, 429)
+            self.assertIn(int(answer.headers["Retry-After"]), range(8, 11))
+
+    def test_messages_are_limited(self) -> None:
+        self.sync("mia", TOKEN_A)
+        event = {"player_id": "mia", "text": "Hallo"}
+        codes = [self.request("/v1/events/announce", event, TOKEN_A)[0] for _ in range(6)]
+        self.assertEqual(codes, [200] * 5 + [429])
+
+    def test_live_players_per_ip_are_limited(self) -> None:
+        pose = {"stage": "creature", "pos": [0, 0, 0]}
+        with mock.patch.object(gws, "MAX_LIVE_PER_IP", 1):
+            self.sync("mia", TOKEN_A)
+            self.sync("tom", TOKEN_B)
+            self.assertEqual(self.request("/v1/live", {"player_id": "mia", **pose}, TOKEN_A)[0], 200)
+            self.assertEqual(self.request("/v1/live", {"player_id": "tom", **pose}, TOKEN_B)[0], 429)
+            self.assertEqual(self.request("/v1/live", {"player_id": "mia", **pose}, TOKEN_A)[0], 200)
+        _, body = self.request("/v1/live", {"player_id": "tom", **pose}, TOKEN_B)
+        self.assertEqual([p["player_id"] for p in body["players"]], ["mia"])
+        self.assertNotIn("ip", body["players"][0])
+
+    def test_too_many_parallel_requests_are_dropped(self) -> None:
+        with mock.patch.object(gws, "MAX_CONCURRENT_REQUESTS", 1):
+            self.restart()
+        port = self.server.server_address[1]
+        with socket.create_connection(("127.0.0.1", port)) as slow:
+            slow.sendall(b"GET /v1/hea")
+            time.sleep(0.2)
+            with self.assertRaises(OSError):
+                self.request("/v1/health")
+        time.sleep(0.2)
+        self.assertEqual(self.request("/v1/health")[0], 200)
+
+    def test_large_body_is_refused(self) -> None:
+        big = {"access_code": "x" * gws.MAX_BODY_BYTES}
+        self.assertEqual(self.request("/v1/register", big)[0], 413)
+
+    def test_damaged_database_is_set_aside(self) -> None:
+        self.stop()
+        with open(self.db_path, "wb") as file:
+            file.write(b"kaputt" * 1000)
+        with mock.patch("sys.stderr"):
+            self.start()
+        self.sync("mia", TOKEN_A)
+        damaged = sorted(name for name in os.listdir(self._dir.name) if ".damaged-" in name)
+        with open(os.path.join(self._dir.name, damaged[0]), "rb") as file:
+            self.assertTrue(file.read().startswith(b"kaputt"))
+
+    def test_unusable_path_is_not_replaced(self) -> None:
+        with self.assertRaises(gws.sqlite3.OperationalError):
+            gws.open_database(os.path.join(self._dir.name, "fehlt", "gloop.db"))
+
+    def test_storage_failure_answers_503(self) -> None:
+        self.sync("mia", TOKEN_A)
+        with self.server.store._lock:
+            self.server.store._db.execute("DROP TABLE players")
+        with mock.patch("sys.stderr"):
+            self.assertEqual(self.request("/v1/presence/sync", {"player_id": "mia"}, TOKEN_A)[0], 503)
+            self.assertEqual(self.request("/v1/health")[0], 503)
 
     def test_default_limits_allow_live_play(self) -> None:
         self.sync("mia", TOKEN_A)
@@ -570,7 +681,7 @@ class TestAsyncMultiplayer(unittest.TestCase):
         try:
             self.assertIn("listening", process.stdout.readline())
             self.base_url = f"http://127.0.0.1:{port}"
-            self.sync("mia", TOKEN_A)
+            self.sync(*self.register())
             started = time.monotonic()
             process.send_signal(signal.SIGTERM)
             self.assertEqual(process.wait(timeout=5.0), 0)

@@ -481,6 +481,7 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 	var online_handle: String = ""
 	var is_community: bool = false
 	var is_online_player: bool = false
+	var online_id: String = ""
 	var base_name: String = ""
 
 	if not is_epic:
@@ -492,6 +493,7 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 			if online_pick_v is Dictionary and not (online_pick_v as Dictionary).is_empty():
 				var online_pick: Dictionary = online_pick_v as Dictionary
 				is_online_player = true
+				online_id = str(online_pick.get("player_id", ""))
 				var o_dna_v: Variant = online_pick.get("dna", {})
 				if o_dna_v is Dictionary and not (o_dna_v as Dictionary).is_empty():
 					dna = (o_dna_v as Dictionary).duplicate(true)
@@ -628,6 +630,7 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 		"creator": creator_tag,
 		"is_community": is_community,
 		"is_online_player": is_online_player,
+		"player_id": online_id,
 		"role": role,
 		"diet": diet,
 		"is_epic": is_epic,
@@ -2230,6 +2233,7 @@ func _on_rival_allied(r: Dictionary) -> void:
 	if bool(r.get("allied", false)) or bool(r.get("extinct", false)):
 		return
 	r["allied"] = true
+	SharedWorldManager.report_encounter(str(r.get("player_id", "")), "befriended")
 	_social_score += 1
 	var is_alpha: bool = bool(r["is_alpha"])
 	var is_special: bool = is_alpha or bool(r["is_rogue"])
@@ -2275,6 +2279,7 @@ func _apply_damage_to_rival(r: Dictionary, dmg: float, from_pack: bool, from_tho
 		_spawn_world_float(rn.position + Vector3(0.0, 1.8, 0.0), lbl, fcol, 15)
 	if float(r["hp"]) <= 0.0:
 		r["extinct"] = true
+		SharedWorldManager.report_encounter(str(r.get("player_id", "")), "defeated")
 		_shake = maxf(_shake, 0.22)
 		GameFeel.hit_stop(self, 0.11)
 		var is_alpha: bool = bool(r["is_alpha"])

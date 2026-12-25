@@ -83,6 +83,7 @@ var _audio_btn: Button
 var _world_mode_btn: Button
 var _handle_edit: LineEdit
 var _server_url_edit: LineEdit
+var _access_code_edit: LineEdit
 var _connect_btn: Button
 var _sw_url_feedback_lbl: Label
 
@@ -652,6 +653,7 @@ func _build_ui() -> void:
 	editor_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	editor_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	editor_btn.pressed.connect(func() -> void:
+		_load_savegame_once()
 		GameState.open_editor("creature", GameState.Stage.MAIN_MENU)
 	)
 	_quiet_menu_button(editor_btn)
@@ -977,6 +979,7 @@ func _refresh_shared_world_status() -> void:
 	var enabled: bool = GameState.online_enabled
 	var is_online: bool = false
 	var is_connecting: bool = false
+	var code_needed: bool = false
 	var peer_count: int = 0
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
 	if enabled and swm != null and is_instance_valid(swm):
@@ -986,6 +989,7 @@ func _refresh_shared_world_status() -> void:
 				var bd: Dictionary = badge_v
 				is_online = bool(bd.get("online", false))
 				is_connecting = bool(bd.get("connecting", false))
+				code_needed = bool(bd.get("code_needed", false))
 				# Background retries stay silent once an attempt has failed.
 				if is_online:
 					_sw_attempt_failed = false
@@ -1015,7 +1019,7 @@ func _refresh_shared_world_status() -> void:
 			dot_col = Color(0.36, 0.90, 0.98, 0.95)
 			lbl_col = Color(0.82, 0.95, 1.0, 0.94)
 		else:
-			status_txt = "Offline · Bots"
+			status_txt = "Zugangscode nötig" if code_needed else "Offline · Bots"
 			dot_col = UITheme.ACCENT_AMBER
 
 	if _sw_dot_style != null:
@@ -1569,6 +1573,7 @@ func _build_phases_modal(canvas: CanvasLayer) -> void:
 		b.pressed.connect(func() -> void:
 			_close_modal(_phases_modal)
 			if target_stage >= GameState.Stage.CELL and target_stage <= GameState.Stage.SPACE:
+				_load_savegame_once()
 				GameState.go_to_stage(target_stage)
 		)
 		v.add_child(b)
@@ -1752,6 +1757,19 @@ func _build_settings_modal(canvas: CanvasLayer) -> void:
 	_server_url_edit.add_theme_font_size_override("font_size", 14)
 	v.add_child(_server_url_edit)
 
+	v.add_child(_make_field_label_row("SettingsAccessCodeRow", "shield", "SettingsAccessCodeIcon", "Zugangscode (nur für private Server)"))
+	_access_code_edit = LineEdit.new()
+	_access_code_edit.text = SharedWorldManager.get_access_code()
+	_access_code_edit.placeholder_text = "Leer lassen, wenn keiner nötig ist"
+	_access_code_edit.secret = true
+	_access_code_edit.max_length = SharedWorldManager.MAX_ACCESS_CODE_LENGTH
+	_access_code_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_access_code_edit.custom_minimum_size = Vector2(0.0, 40.0)
+	_access_code_edit.add_theme_constant_override("minimum_character_width", 0)
+	_access_code_edit.add_theme_font_override("font", UITheme.get_ui_font(650))
+	_access_code_edit.add_theme_font_size_override("font_size", 14)
+	v.add_child(_access_code_edit)
+
 	_connect_btn = UITheme.make_primary_button("Verbinden", Vector2(0.0, 44.0), "play")
 	_connect_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_connect_btn.pressed.connect(_on_shared_world_connect_pressed)
@@ -1775,6 +1793,7 @@ func _build_settings_modal(canvas: CanvasLayer) -> void:
 		_close_modal(_settings_modal)
 		GameState.go_to_stage(GameState.Stage.ORIENTATION_SPIKE)
 	)
+	spike_btn.visible = OS.is_debug_build()
 	v.add_child(spike_btn)
 
 
@@ -1805,6 +1824,15 @@ func _refresh_toggles() -> void:
 func _save_connection_settings() -> void:
 	if SharedWorldManager.is_game_live() and SaveManager.has_save(GameState.active_save_slot):
 		SaveManager.save_game(GameState.active_save_slot)
+
+
+## Studio and phase jump work on the existing game instead of replacing it with a new one.
+func _load_savegame_once() -> void:
+	if SharedWorldManager.is_game_live() or not SaveManager.has_save(0) or not SaveManager.load_game(0):
+		return
+	if SharedWorldManager.apply_inbox_credit() > 0:
+		SaveManager.save_game(0)
+	GameState.current_stage = GameState.Stage.MAIN_MENU
 
 
 func _on_shared_world_connect_pressed() -> void:
@@ -1838,6 +1866,8 @@ func _on_shared_world_connect_pressed() -> void:
 			swm.call("set_player_handle", handle_txt)
 		if swm.has_method("set_server_url"):
 			swm.call("set_server_url", clean_url)
+		if _access_code_edit != null and is_instance_valid(_access_code_edit):
+			SharedWorldManager.set_access_code(_access_code_edit.text)
 		if swm.has_method("sync_now"):
 			_sw_attempt_seen = false
 			_sw_attempt_failed = false

@@ -54,3 +54,17 @@ Finale sind eigene Entwürfe. Das setzt den „Clean-Room“-Anspruch der README
 - **Icons:** 43 eigene SVGs aus `tools/ui_art/make_icons.py`, gerastert mit `rasterize_icons.gd`. Farben: Creme, Türkis, Bernstein, Koralle.
 - **Knöpfe:** `gloop_gel.gdshader` zeichnet jeden Knopf. Eigene Knöpfe bekommen den Look über `UITheme.set_gel()`.
 - **Steuerung:** Joystick-Knauf und Radar-Marke sind Tropfen, deren Spitze die Richtung zeigt.
+
+## Nachtrag: dritte Runde
+
+- **Fortschritt:** Jede Phase legt ihren Stand über `store_run` in `GameState.stage_runs` ab. Das Pausenmenü sperrt Phasen, die noch nicht erreicht sind.
+- **Ziele:** Jede Phase zeigt das nächste Ziel. Der Übergang zur nächsten Phase hängt an Bedingungen statt nur an einem Knopf.
+- **Kampf:** Biss, Hieb, Spucken und Sturm haben eigene Wirkung und Abklingzeit. Jäger schleichen sich an, Singen beruhigt sie.
+- **Einsatz:** Dörfer verteidigen sich, Städte außer der Hauptstadt können fallen, der Galaxiekern wird in drei Wellen verteidigt.
+- **Schwierigkeit:** Schaden 0,6 / 1 / 1,45, Lebenspunkte 0,8 / 1 / 1,3.
+- **Lesbarkeit:** Verletzte Gegner zeigen einen Lebensbalken. Pflanzen zwischen Kamera und Kreatur blenden im Shader aus, ihr Schatten bleibt.
+- **Raumschiff:** Das Startschiff „Erster Tropfen“ und das Schiff-Icon folgen der Tropfenform.
+- **Klang:** 77 Effektdateien und 7 Musikstücke mit je zwei Ebenen, D-Dur-Pentatonik, gemeinsames Leitmotiv. `AudioSynth.set_music_intensity()` hebt die zweite Ebene an, etwa in der Kernschlacht.
+- **Gemeinsame Welt:** SQLite hält Kreaturen und Begegnungen (5000 Spieler, 90 Tage). Begegnungen zählen pro Paar und Art einmal am Tag, höchstens 120 DNA am Tag pro Empfänger.
+- **Anmeldung:** Der Server vergibt ID und Token und speichert nur dessen Hash. Alte, öffentlich bekannte IDs übernimmt er nicht.
+- **Spielstandschutz:** Im Menü wird erst gespeichert, wenn ein Spiel geladen ist. Studio und Phasensprung laden vorher den Spielstand. „Fortsetzen“ führt in die zuletzt gespielte Phase.

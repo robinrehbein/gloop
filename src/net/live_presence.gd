@@ -84,16 +84,16 @@ func _process(delta: float) -> void:
 		"emote": _emote,
 		"emote_seq": _emote_seq,
 	}
-	var headers: PackedStringArray = PackedStringArray(["Content-Type: application/json"])
+	var headers: PackedStringArray = SharedWorldManager.auth_headers()
 	_busy = _http.request(SharedWorldManager.server_url + "/v1/live", headers, HTTPClient.METHOD_POST, JSON.stringify(body)) == OK
 	if not _busy:
 		_timer = OFFLINE_RETRY
 
 
-func _on_response(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+func _on_response(result: int, code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
 	_busy = false
 	if result != HTTPRequest.RESULT_SUCCESS or code != 200:
-		_timer = OFFLINE_RETRY
+		_timer = SharedWorldManager.retry_delay(code, headers, OFFLINE_RETRY)
 		return
 	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
 	if parsed is Dictionary and (parsed as Dictionary).get("players") is Array:
