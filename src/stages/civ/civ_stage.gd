@@ -1946,12 +1946,12 @@ func _build_ui() -> void:
 	top_bar.add_child(_plan_orb)
 	_top_orbs.append(_plan_orb)
 
-	_diplo_orb = UITheme.make_action_orb("diplomacy", "Diplo", UITheme.ACCENT_BLUE, top_orb_d)
+	_diplo_orb = UITheme.make_action_orb("diplomacy", "Bündnis", UITheme.ACCENT_BLUE, top_orb_d)
 	_diplo_orb.pressed.connect(_open_diplomacy_panel)
 	top_bar.add_child(_diplo_orb)
 	_top_orbs.append(_diplo_orb)
 
-	_veh_ed_orb = UITheme.make_action_orb("vehicle", "Fahrz.", UITheme.ACCENT_BLUE, top_orb_d)
+	_veh_ed_orb = UITheme.make_action_orb("vehicle", "Flotte", UITheme.ACCENT_BLUE, top_orb_d)
 	_veh_ed_orb.pressed.connect(func() -> void: GameState.open_editor("vehicle", GameState.Stage.CIV))
 	top_bar.add_child(_veh_ed_orb)
 	_top_orbs.append(_veh_ed_orb)
@@ -2823,11 +2823,11 @@ func _build_city_planner_modal() -> void:
 	vb.add_child(pal_row)
 
 	var pal_specs: Array[Array] = [
-		["Haus (350)", "house", "city", Vector2(92.0, 38.0)],
-		["Fabrik (550)", "factory", "gear", Vector2(98.0, 38.0)],
-		["Park (450)", "entertainment", "leaf", Vector2(90.0, 38.0)],
-		["Turm (400)", "turret", "shield", Vector2(90.0, 38.0)],
-		["Abriss (+150)", "empty", "close", Vector2(100.0, 38.0)],
+		["Haus (350)", "house", "city", Vector2(92.0, 44.0)],
+		["Fabrik (550)", "factory", "gear", Vector2(98.0, 44.0)],
+		["Park (450)", "entertainment", "leaf", Vector2(90.0, 44.0)],
+		["Turm (400)", "turret", "shield", Vector2(90.0, 44.0)],
+		["Abriss (+150)", "empty", "close", Vector2(100.0, 44.0)],
 	]
 	for spec: Array in pal_specs:
 		var p_txt: String = str(spec[0])
@@ -2850,13 +2850,13 @@ func _build_city_planner_modal() -> void:
 	foot.add_theme_constant_override("v_separation", 6)
 	vb.add_child(foot)
 
-	var ed_btn: Button = UITheme.make_primary_button("Gebäude-Editor", Vector2(150.0, 40.0), "build")
+	var ed_btn: Button = UITheme.make_primary_button("Gebäude-Editor", Vector2(150.0, 44.0), "build")
 	ed_btn.add_theme_font_override("font", UITheme.get_ui_font(700))
 	ed_btn.add_theme_font_size_override("font_size", 14)
 	ed_btn.pressed.connect(func() -> void: GameState.open_editor("building", GameState.Stage.CIV))
 	foot.add_child(ed_btn)
 
-	var close_btn: Button = UITheme.make_secondary_button("Schließen", Vector2(120.0, 40.0), "close")
+	var close_btn: Button = UITheme.make_secondary_button("Schließen", Vector2(120.0, 44.0), "close")
 	close_btn.add_theme_font_override("font", UITheme.get_ui_font(700))
 	close_btn.add_theme_font_size_override("font_size", 14)
 	close_btn.pressed.connect(_close_city_planner)
@@ -3318,14 +3318,14 @@ func _refresh_diplomacy_list() -> void:
 
 			var ci: int = i
 			var c_stat: String = str(c.get("diplomacy_status", "neutral"))
-			var b_gift: Button = UITheme.make_secondary_button("Geschenk (%d)" % CivDiplomacy.GIFT_COST, Vector2(0.0, 36.0), "charm")
+			var b_gift: Button = UITheme.make_secondary_button("Geschenk (%d)" % CivDiplomacy.GIFT_COST, Vector2(0.0, 44.0), "charm")
 			_style_compact_diplo_button(b_gift)
 			b_gift.pressed.connect(func() -> void: _on_diplo_action(ci, "gift"))
 			act_row.add_child(b_gift)
 
 			var trade_ready: bool = c_stat == "neutral" and rel_val >= 10.0
 			var trade_txt: String = "Handelspakt" if c_stat == "trade" else ("Handel" if trade_ready else "Handel (10+)")
-			var b_trade: Button = UITheme.make_secondary_button(trade_txt, Vector2(0.0, 36.0), "gold")
+			var b_trade: Button = UITheme.make_secondary_button(trade_txt, Vector2(0.0, 44.0), "gold")
 			_style_compact_diplo_button(b_trade)
 			b_trade.tooltip_text = "Aktiver Handelspakt" if c_stat == "trade" else "Benötigt Beziehung ≥ +10"
 			if c_stat == "neutral" and not trade_ready:
@@ -3335,7 +3335,7 @@ func _refresh_diplomacy_list() -> void:
 
 			var ally_ready: bool = c_stat != "allied" and rel_val >= 55.0
 			var ally_txt: String = "Verbündet" if c_stat == "allied" else ("Allianz" if ally_ready else "Allianz (55+)")
-			var b_ally: Button = UITheme.make_primary_button(ally_txt, Vector2(0.0, 36.0), "diplomacy") if ally_ready else UITheme.make_secondary_button(ally_txt, Vector2(0.0, 36.0), "diplomacy")
+			var b_ally: Button = UITheme.make_primary_button(ally_txt, Vector2(0.0, 44.0), "diplomacy") if ally_ready else UITheme.make_secondary_button(ally_txt, Vector2(0.0, 44.0), "diplomacy")
 			_style_compact_diplo_button(b_ally)
 			b_ally.tooltip_text = "Bereits verbündet" if c_stat == "allied" else "Benötigt Beziehung ≥ +55"
 			if c_stat != "allied" and not ally_ready:
@@ -3343,12 +3343,12 @@ func _refresh_diplomacy_list() -> void:
 			b_ally.pressed.connect(func() -> void: _on_diplo_action(ci, "alliance"))
 			act_row.add_child(b_ally)
 
-			var b_sur: Button = UITheme.make_secondary_button("Kapitulation", Vector2(0.0, 36.0), "shield")
+			var b_sur: Button = UITheme.make_secondary_button("Kapitulation", Vector2(0.0, 44.0), "shield")
 			_style_compact_diplo_button(b_sur)
 			b_sur.pressed.connect(func() -> void: _on_diplo_action(ci, "surrender"))
 			act_row.add_child(b_sur)
 
-			var b_war: Button = UITheme.make_danger_button("Krieg", Vector2(0.0, 36.0), "combat")
+			var b_war: Button = UITheme.make_danger_button("Krieg", Vector2(0.0, 44.0), "combat")
 			_style_compact_diplo_button(b_war)
 			b_war.pressed.connect(func() -> void: _on_diplo_action(ci, "war"))
 			act_row.add_child(b_war)

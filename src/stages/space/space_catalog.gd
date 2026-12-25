@@ -117,7 +117,7 @@ const SPACE_TOOLS: Array[Dictionary] = [
 	{
 		"id": "mega_laser",
 		"name": "Mega-Laser",
-		"short": "Mega-L.",
+		"short": "Mega",
 		"icon": "shock",
 		"category": "weapon",
 		"cost": 180,
@@ -139,7 +139,7 @@ const SPACE_TOOLS: Array[Dictionary] = [
 	{
 		"id": "antimatter_bomb",
 		"name": "Antimaterie-Bombe",
-		"short": "Antimat.",
+		"short": "Bombe",
 		"icon": "combat",
 		"category": "weapon",
 		"cost": 650,
@@ -172,7 +172,7 @@ const SPACE_TOOLS: Array[Dictionary] = [
 	{
 		"id": "repair_nanites",
 		"name": "Reparatur-Naniten",
-		"short": "Repar.",
+		"short": "Heilen",
 		"icon": "heart",
 		"category": "weapon",
 		"cost": 220,

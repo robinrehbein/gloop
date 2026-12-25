@@ -3,6 +3,7 @@ extends Node3D
 const GameFeel: Script = preload("res://src/visual/game_feel.gd")
 
 const IslandBuilder = preload("res://src/stages/creature/island_world_builder.gd")
+const Flight: Script = preload("res://src/stages/creature/creature_flight.gd")
 const RhythmSocial = preload("res://src/stages/creature/rhythm_social_ui.gd")
 
 const ISLAND_RADIUS: float = 58.0
@@ -41,6 +42,8 @@ var _is_grounded: bool = true
 var _coyote_timer: float = 0.0
 var _is_gliding: bool = false
 var _jump_held: bool = false
+var _flight: RefCounted = Flight.new()
+var _flight_hint_shown: bool = false
 var _player_hp: float = 120.0
 var _player_max_hp: float = 120.0
 var _hunger: float = 100.0
@@ -364,6 +367,8 @@ func _build_island_world() -> void:
 	add_child(_nest_ring)
 	_attach_home_nest_aura(_nest_ring)
 
+	_flight.build(self, func(x: float, z: float) -> float: return maxf(IslandBuilder.WATER_LEVEL, island_height(x, z)))
+
 	# Living sky flock & day/night ambient motes
 	_bird_flock = IslandBuilder.spawn_bird_flock(self, 7)
 	_ambient_motes = IslandBuilder.build_ambient_motes(self)
@@ -378,6 +383,7 @@ func _spawn_player_and_pack() -> void:
 	add_child(_player)
 
 	_stats = CreatureDNA.compute_stats(GameState.active_creature_dna)
+	_flight.set_stats(_stats)
 	_diet = str(_stats.get("diet", "omnivore"))
 	_refresh_max_hp(true)
 	_hunger = 100.0
@@ -815,6 +821,7 @@ func _process(delta: float) -> void:
 	_update_pack(delta)
 	_update_rivals(delta)
 	_update_collectibles(delta)
+	_update_flight(delta)
 	_update_migrations(delta)
 	_update_campfire(delta)
 	_update_birds(delta)
@@ -910,7 +917,9 @@ func _update_player(delta: float) -> void:
 	var jump_mult: float = clampf(jump_pow_raw, 0.85, 1.45) if (jump_pow_raw > 0.7 and jump_pow_raw < 1.9) else clampf(1.0 + maxf(0.0, jump_pow_raw) * 0.08, 1.0, 1.50)
 
 	# Wing-Glide physics when airborne & holding jump
-	_is_gliding = (not _is_grounded) and _jump_held and has_wings and (_player_vy < 1.0)
+	var riding: bool = (not _is_grounded) and _jump_held and has_wings and bool(_flight.updraft_at(_player.position))
+	_is_gliding = riding or ((not _is_grounded) and _jump_held and has_wings and (_player_vy < 1.0))
+	_flight.tick(delta, _is_grounded, riding)
 	var move_spd: float = base_spd * (1.28 if _is_gliding else 1.0)
 	if not is_finite(move_spd) or move_spd < 0.0:
 		move_spd = 5.6
@@ -945,9 +954,13 @@ func _update_player(delta: float) -> void:
 	else:
 		_coyote_timer = maxf(0.0, _coyote_timer - delta)
 
-	if _is_gliding:
+	if riding:
+		# Warm air carries up to the ceiling and holds there.
+		var room: float = Flight.CEILING - (_player.position.y - ground_y)
+		_player_vy = lerpf(_player_vy, Flight.UPDRAFT_SPEED * clampf(room / 3.0, -0.4, 1.0), clampf(delta * 3.0, 0.0, 1.0))
+	elif _is_gliding:
 		var glide_lift_bonus: float = (jump_mult - 1.0) * 1.4
-		var max_fall: float = -2.6 + minf(1.5, glide_stat * 0.22 + glide_lift_bonus)
+		var max_fall: float = -3.4 + minf(1.4, glide_stat * 0.22 + glide_lift_bonus)
 		_player_vy = maxf(max_fall, _player_vy + GRAVITY * 0.28 * delta)
 	else:
 		_player_vy += GRAVITY * delta
@@ -992,6 +1005,7 @@ func _update_player(delta: float) -> void:
 	if anim != null:
 		anim.move_speed = cur_spd if _is_grounded else (cur_spd * 0.35)
 		anim.is_gliding = _is_gliding
+		anim.is_jumping = has_wings and not _is_grounded and not _is_gliding
 		anim.is_swimming = _is_grounded and (raw_h < IslandBuilder.WATER_LEVEL + 0.05)
 
 
@@ -1055,6 +1069,34 @@ func _on_jump_pressed() -> void:
 		else:
 			AudioSynth.play_click()
 		TouchInput.vibrate(14)
+		if _flight.capacity > 0.0 and not _flight_hint_shown:
+			_flight_hint_shown = true
+			_set_status("Tippe in der Luft für einen Flügelschlag, halte zum Gleiten. Aufwinde tragen dich hoch.")
+	elif _flight.capacity > 0.0:
+		var before: float = _flight.energy
+		var below: float = maxf(IslandBuilder.WATER_LEVEL, island_height(_player.position.x, _player.position.z))
+		_player_vy = _flight.flap(_player_vy, _player.position.y - below)
+		if _flight.energy < before:
+			AudioSynth.play_dodge()
+			TouchInput.vibrate(10)
+			_spawn_dust_puff(_player.position + Vector3(0.0, 0.2, 0.0))
+
+
+func _update_flight(delta: float) -> void:
+	if _player == null or not is_instance_valid(_player):
+		return
+	var full: float = _flight.capacity
+	GameFeel.update_hp_bar(_player, maxf(0.02, _flight.energy / full) if full > 0.0 else 1.0, 2.5, 1.5, UITheme.ACCENT_CYAN)
+	if _is_grounded and full <= 0.0 and not _flight_hint_shown and bool(_flight.updraft_at(_player.position)):
+		_flight_hint_shown = true
+		_set_status("Ein Aufwind! Mit Flügeln aus dem Editor trägt er dich in die Höhe.")
+	var pollen: Variant = _flight.collect(delta, _world_time, _player.position)
+	if pollen is Vector3:
+		var dna: int = _grant_dna(Flight.POLLEN_DNA, false)
+		AudioSynth.play_dna()
+		TouchInput.vibrate(16)
+		_spawn_world_float(pollen as Vector3, "+%d DNA" % dna, UITheme.ACCENT_AMBER, 20)
+		_set_status("Lichtpollen gefangen! (+%d DNA)" % dna)
 
 
 func _on_jump_released() -> void:
@@ -2594,7 +2636,7 @@ func _rebuild_thumb_dock() -> void:
 	var has_wings: bool = bool(_stats.get("has_wings", false)) or int(_stats.get("glide", 0)) > 0
 
 	# Bottom-right hub orb: Editor
-	_editor_btn = UITheme.make_action_orb("paint", "Edit", UITheme.ACCENT_CYAN, d_out)
+	_editor_btn = UITheme.make_action_orb("paint", "Umbau", UITheme.ACCENT_CYAN, d_out)
 	_editor_btn.pressed.connect(_open_creature_editor)
 
 	# Inner arc (3 orbs): Mode Toggle, Jump/Glide, Mate
@@ -2609,7 +2651,7 @@ func _rebuild_thumb_dock() -> void:
 		_refresh_wheel_buttons()
 	)
 
-	_jump_btn = UITheme.make_action_orb("wing", "Gleit" if has_wings else "Sprung", UITheme.ACCENT_BLUE, d_in)
+	_jump_btn = UITheme.make_action_orb("wing", "Flug" if has_wings else "Sprung", UITheme.ACCENT_BLUE, d_in)
 	_jump_btn.button_down.connect(_on_jump_pressed)
 	_jump_btn.button_up.connect(_on_jump_released)
 
@@ -2617,15 +2659,15 @@ func _rebuild_thumb_dock() -> void:
 	_mate_btn.pressed.connect(_trigger_mating_call)
 
 	var arc_orbs: Array[Button] = [_editor_btn, _wheel_toggle_btn, _jump_btn, _mate_btn]
-	# Track worst-case label strings per orb so toggling Social/Combat or Sprung/Gleit never overflows
+	# Track worst-case label strings per orb so toggling Social/Combat or Sprung/Flug never overflows
 	var label_variants: Array = [
-		["Edit"],
+		["Umbau"],
 		["Sozial", "Kampf"],
-		["Sprung", "Gleit"],
+		["Sprung", "Flug"],
 		["Paar"],
 		["Sing", "Biss"],
 		["Tanz", "Hieb"],
-		["Charm", "Spuck"],
+		["Charm", "Spucke"],
 		["Pose", "Sturm"],
 	]
 
@@ -2781,7 +2823,7 @@ func _refresh_wheel_buttons() -> void:
 	var social_accents: Array[Color] = [UITheme.ACCENT_CYAN, UITheme.ACCENT_GREEN, UITheme.ACCENT_AMBER, UITheme.ACCENT_PURPLE]
 
 	var combat_icons: Array[String] = ["bite", "strike", "spit", "boost"]
-	var combat_names: Array[String] = ["Biss", "Hieb", "Spuck", "Sturm"]
+	var combat_names: Array[String] = ["Biss", "Hieb", "Spucke", "Sturm"]
 	var combat_accents: Array[Color] = [UITheme.ACCENT_RED, UITheme.ACCENT_RED, UITheme.ACCENT_GREEN, UITheme.ACCENT_AMBER]
 
 	var is_soc: bool = (_wheel_mode == "social")

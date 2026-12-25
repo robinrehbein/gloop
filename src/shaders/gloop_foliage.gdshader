@@ -60,6 +60,8 @@ void vertex() {
 		float d = length(VERTEX - gloop_eye - line * along);
 		float radius = mix(0.9, 3.0, clamp(along, 0.0, 1.0));
 		v_gap = (1.0 - smoothstep(radius * 0.7, radius * 1.25, d)) * (1.0 - smoothstep(1.0, 1.2, along)) * gloop_focus.w;
+		// Flowers and grass hide nothing, so only tall plants fade.
+		v_gap *= smoothstep(0.9, 1.7, VERTEX.y - origin.y);
 	}
 
 	v_base = pow(COLOR.rgb, vec3(2.2));

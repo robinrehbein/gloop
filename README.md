@@ -6,7 +6,7 @@ Clean-Room 3D-Mobile-Evolutionsspiel in **Godot 4.8** (GDScript, Forward Mobile 
 
 - **5 vollständige Evolutionsphasen:**
   1. **Zellphase** — 3D-Tiefen-Ursuppe mit Parallax-Ebenen, Nahrungsökologie, Teilen & Wachstum.
-  2. **Kreaturenphase** — 3D-Biom-Inselwelt, Rudel, fremde Spezies, Rhythmus-Sozialsystem & Kampf.
+  2. **Kreaturenphase** — 3D-Biom-Inselwelt, Rudel, fremde Spezies, Rhythmus-Sozialsystem, Kampf & zeitweises Fliegen mit Flügeln.
   3. **Stammesphase** — Dorf-RTS mit Hütten, Werkzeugen, Musikinstrumenten, Domestizierung & 5 rivalisierenden Stämmen.
   4. **Zivilisationsphase** — Drehbare 3D-Planetenkugel mit Stadtplaner, Land-/See-/Luft-Fahrzeugen, Glimmersalz-Schloten & Diplomatie.
   5. **Weltraumphase** — Nahtloser Zoom (Planet ↔ Sonnensystem ↔ Galaxie aus leuchtenden Adern), Terraforming, Kolonien, Missionen, Ränge & dem Finale „Das Erste Leuchten“.

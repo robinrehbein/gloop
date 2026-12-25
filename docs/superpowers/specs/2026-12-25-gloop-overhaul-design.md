@@ -68,3 +68,4 @@ Finale sind eigene Entwürfe. Das setzt den „Clean-Room“-Anspruch der README
 - **Gemeinsame Welt:** SQLite hält Kreaturen und Begegnungen (5000 Spieler, 90 Tage). Begegnungen zählen pro Paar und Art einmal am Tag, höchstens 120 DNA am Tag pro Empfänger.
 - **Anmeldung:** Der Server vergibt ID und Token und speichert nur dessen Hash. Alte, öffentlich bekannte IDs übernimmt er nicht.
 - **Spielstandschutz:** Im Menü wird erst gespeichert, wenn ein Spiel geladen ist. Studio und Phasensprung laden vorher den Spielstand. „Fortsetzen“ führt in die zuletzt gespielte Phase.
+- **Fliegen:** Mit Flügeln ist jeder Druck in der Luft ein Flügelschlag, Halten gleitet. Die Flügelkraft reicht je nach Flügeln für rund 6 bis 8 Sekunden und lädt sich am Boden auf. Fünf Aufwinde tragen bis 15 m hoch, oben wartet Lichtpollen (8 DNA, alle 45 s). Werte stehen in `creature_flight.gd`.

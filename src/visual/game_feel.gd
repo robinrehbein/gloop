@@ -46,8 +46,8 @@ static func sound(names: Array) -> void:
 			return
 
 
-## Shows a life bar over a wounded opponent and hides it at full or no health.
-static func update_hp_bar(host: Node3D, ratio: float, height: float, width: float = 1.7) -> void:
+## Shows a bar (life, wing strength) over a creature and hides it when full or empty.
+static func update_hp_bar(host: Node3D, ratio: float, height: float, width: float = 1.7, color: Color = Color(1.0, 0.42, 0.34)) -> void:
 	if host == null or not is_instance_valid(host):
 		return
 	var bar: MeshInstance3D = host.get_node_or_null("HpBar") as MeshInstance3D
@@ -64,6 +64,7 @@ static func update_hp_bar(host: Node3D, ratio: float, height: float, width: floa
 		var mat: ShaderMaterial = ShaderMaterial.new()
 		mat.shader = HP_BAR_SHADER
 		mat.render_priority = 20
+		mat.set_shader_parameter("life_color", color)
 		bar.material_override = mat
 		bar.position = Vector3(0.0, height, 0.0)
 		host.add_child(bar)

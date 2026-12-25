@@ -124,11 +124,11 @@ var _hud_canvas: CanvasLayer = null
 
 const CONCISE_TOOL_LABELS: Dictionary = {
 	"cloud_vacuum": "Wolken",
-	"ice_asteroid": "Eis-Ast",
+	"ice_asteroid": "Eis",
 	"volcano": "Vulkan",
 	"eco_seed": "Öko",
 	"staff_of_life": "Urfunke",
-	"antimatter_bomb": "Antimat.",
+	"antimatter_bomb": "Bombe",
 	"auto_turret": "Geschütz",
 	"planet_buster": "Sprenger",
 	"eco_stabilizer": "Öko-Stab",
@@ -308,7 +308,7 @@ func _restore_run() -> void:
 			"type": "spice_delivery",
 			"icon": "gold",
 			"title": "Erste Ernte",
-			"desc": "Verkaufe 4 Einheiten Glimmersalz. Ernte sie auf dem Heimatplaneten, dann öffne „Diplo“.",
+			"desc": "Verkaufe 4 Einheiten Glimmersalz. Ernte sie auf dem Heimatplaneten, dann öffne „Bündnis“.",
 			"target": 4,
 			"progress": 0,
 			"reward_sb": 1200,
@@ -4479,7 +4479,7 @@ func _rebuild_responsive_orbs(orb_d: float) -> void:
 		_quick_orb_bar.add_child(z_gal)
 		_zoom_orbs[ZoomTier.GALAXY] = z_gal
 
-		var dip_btn: Button = UITheme.make_action_orb("diplomacy", "Diplo", UITheme.ACCENT_CYAN, orb_d)
+		var dip_btn: Button = UITheme.make_action_orb("diplomacy", "Bündnis", UITheme.ACCENT_CYAN, orb_d)
 		dip_btn.tooltip_text = "Diplomatie, Missionen & Kapitäns-Rang"
 		dip_btn.pressed.connect(func() -> void:
 			if _dip_dialog != null:
@@ -4507,7 +4507,7 @@ func _rebuild_responsive_orbs(orb_d: float) -> void:
 			["terra", "Terra", "leaf", UITheme.ACCENT_GREEN],
 			["weapon", "Waffen", "combat", UITheme.ACCENT_RED],
 			["colony", "Kolonie", "city", UITheme.ACCENT_AMBER],
-			["explore", "Erkund.", "radar", UITheme.ACCENT_CYAN],
+			["explore", "Suche", "radar", UITheme.ACCENT_CYAN],
 		]
 		for td: Array in tab_defs:
 			var cat_id: String = str(td[0])

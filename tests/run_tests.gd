@@ -65,6 +65,7 @@ func _run_all() -> void:
 	test_round43_shared_world_multiplayer()
 	test_async_multiplayer_inbox()
 	test_resume_stage()
+	test_creature_flight()
 	test_round44_ui_and_retry_ramp()
 
 	# Flush queued frees and clear static resource caches so 0 ObjectDB instances leak at exit
@@ -1364,6 +1365,32 @@ func test_async_multiplayer_inbox() -> void:
 	gs.set("player_id", orig_gs_pid)
 	gs.set("dna_points", orig_dna)
 	gs.set("timeline_events", orig_timeline)
+
+
+func test_creature_flight() -> void:
+	var flight_script: GDScript = load("res://src/stages/creature/creature_flight.gd")
+	var f: RefCounted = flight_script.new()
+	f.set_stats({"glide": 0, "has_wings": false})
+	_assert(f.capacity == 0.0 and f.flap(-3.0, 1.0) == -3.0, "R171-A: Creatures without wings cannot fly")
+	f.set_stats({"glide": 3, "has_wings": true})
+	var weak: float = f.capacity
+	f.set_stats({"glide": 5, "has_wings": true})
+	_assert(weak >= 3.0 and f.capacity > weak, "R171-B: Better wings carry further")
+	var beats: int = 0
+	for i: int in 20:
+		if f.flap(-3.0, 2.0) > 0.0:
+			beats += 1
+		f.tick(1.0, false, false)
+	_assert(beats == int(f.capacity) and f.energy < 1.0, "R171-C: Wing strength runs out in the air")
+	f.tick(10.0, true, false)
+	_assert(f.energy == f.capacity and f.flap(-3.0, 99.0) == -3.0, "R171-D: Wings recover on the ground and stop at the ceiling")
+	var host: Node3D = Node3D.new()
+	f.build(host, func(_x: float, _z: float) -> float: return 1.0)
+	var base: Vector3 = f.updrafts[0]["pos"]
+	var top: Vector3 = base + Vector3(0.0, flight_script.POLLEN_HEIGHT, 0.0)
+	var first: Variant = f.collect(0.1, 0.0, top)
+	_assert(f.updraft_at(top) and not f.updraft_at(Vector3(500.0, 0.0, 0.0)) and first is Vector3 and f.collect(0.1, 0.0, top) == null, "R171-E: Updrafts carry and their pollen counts once")
+	host.free()
 
 
 func test_resume_stage() -> void:
@@ -3135,7 +3162,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 		and (not cr_src_r101.contains('"diplomacy" if is_soc else "bite"'))
 		and tr_src_r101.contains('make_action_orb("combat", "Überfall"')
 		and cv_src_r101.contains('["military", "Militär", "combat", UITheme.ACCENT_RED]')
-		and cv_src_r101.contains('make_danger_button("Krieg", Vector2(0.0, 36.0), "combat")')
+		and cv_src_r101.contains('make_danger_button("Krieg", Vector2(0.0, 44.0), "combat")')
 		and ed_src_r101.contains('["combat", "Kampf"'),
 		"R101: CreatureStage/TribalStage/CivStage/UnifiedEditor wire bespoke combat icon"
 	)
