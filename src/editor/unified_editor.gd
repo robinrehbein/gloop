@@ -176,6 +176,7 @@ func _ready() -> void:
 	TouchInput.set_gameplay_capture(false)
 	_dna = CreatureDNA.sanitize(GameState.get_dna_for_mode(_mode))
 	SpineMeshBuilder.rebind_all_parts_to_spine(_dna)
+	_open_purse()
 	_build_shared_materials()
 	_build_studio_3d()
 	_build_ui()
@@ -262,6 +263,47 @@ func _build_shared_materials() -> void:
 	_symmetry_plane_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 
 
+## DNA the player owned when this design was opened, and what the design was worth then.
+## Everything the editor books follows from these two, so undo, redo, random designs and
+## cancel can never create or swallow DNA.
+var _purse_dna: int = 0
+var _purse_cost: int = 0
+
+
+func _open_purse() -> void:
+	_purse_dna = GameState.dna_points
+	_purse_cost = _design_cost(_dna)
+
+
+static func _design_cost(dna: Dictionary) -> int:
+	var total: int = 0
+	var parts: Variant = dna.get("parts", [])
+	if parts is Array:
+		for p: Variant in (parts as Array):
+			if p is Dictionary:
+				var info: Dictionary = PartCatalog.get_part(str((p as Dictionary).get("id", "")))
+				total += maxi(0, int(info.get("dna_cost", 10)))
+	return total
+
+
+func _can_afford(dna: Dictionary) -> bool:
+	return _return_stage == GameState.Stage.MAIN_MENU or _purse_dna + _purse_cost >= _design_cost(dna)
+
+
+func _settle_purse() -> void:
+	if _return_stage == GameState.Stage.MAIN_MENU:
+		return
+	var due: int = maxi(0, _purse_dna + _purse_cost - _design_cost(_dna))
+	if due != GameState.dna_points:
+		GameState.add_dna(due - GameState.dna_points)
+
+
+func _on_cancel() -> void:
+	if _return_stage != GameState.Stage.MAIN_MENU:
+		GameState.add_dna(_purse_dna - GameState.dna_points)
+	GameState.go_to_stage(_return_stage)
+
+
 func _push_undo() -> void:
 	_undo_stack.append(_dna.duplicate(true))
 	while _undo_stack.size() > MAX_UNDO_HISTORY:
@@ -287,6 +329,7 @@ func _do_undo() -> void:
 	_selected_part_idx = clampi(_selected_part_idx, -1, parts_arr.size() - 1)
 	_selected_spine_idx = clampi(_selected_spine_idx, -1, spine_arr.size() - 1)
 	AudioSynth.play_undo()
+	_settle_purse()
 	_rebuild_actor()
 	_update_undo_buttons()
 
@@ -305,6 +348,7 @@ func _do_redo() -> void:
 	_selected_part_idx = clampi(_selected_part_idx, -1, parts_arr.size() - 1)
 	_selected_spine_idx = clampi(_selected_spine_idx, -1, spine_arr.size() - 1)
 	AudioSynth.play_click()
+	_settle_purse()
 	_rebuild_actor()
 	_update_undo_buttons()
 
@@ -608,40 +652,37 @@ func _rebuild_studio_environment() -> void:
 
 		for ti: int in range(10):
 			var ang: float = float(ti) * TAU / 10.0 + 0.3
-			var tint_c: Color = Color(1.0, 1.0, 1.0) if ti % 2 == 0 else Color(0.92, 1.0, 0.86)
-			var tree: Node3D = AssetLib.spawn_model("stylized_tree", 1.48 + float(ti % 3) * 0.16, tint_c)
-			if tree != null:
-				tree.position = Vector3(cos(ang) * 21.5, -0.24, sin(ang) * 21.5)
-				tree.rotation.y = ang * 1.7
-				_studio_env_root.add_child(tree)
+			var tree: MeshInstance3D = FloraKit.make_tree(ti, 1.48 + float(ti % 3) * 0.16)
+			tree.position = Vector3(cos(ang) * 21.5, -0.24, sin(ang) * 21.5)
+			tree.rotation.y = ang * 1.7
+			_studio_env_root.add_child(tree)
 
 		for ri: int in range(7):
 			var rang: float = float(ri) * TAU / 7.0 + 0.22
 			var rdist: float = 5.4 + float(ri % 3) * 1.8
 			var rscale: float = 0.72 + float(ri % 3) * 0.26
-			var rock: Node3D = AssetLib.spawn_model("sculpted_rock", rscale, Color(0.94, 0.96, 1.0) if ri % 2 == 0 else Color(0.86, 0.90, 0.92))
-			if rock != null:
-				rock.position = Vector3(cos(rang) * rdist, -0.22, sin(rang) * rdist)
-				rock.rotation.y = rang * 1.9
-				_studio_env_root.add_child(rock)
+			var rock: MeshInstance3D = FloraKit.make_rock(ri, rscale)
+			rock.position = Vector3(cos(rang) * rdist, -0.22, sin(rang) * rdist)
+			rock.rotation.y = rang * 1.9
+			_studio_env_root.add_child(rock)
 
 		for mi: int in range(6):
 			var mang: float = float(mi) * TAU / 6.0 + 0.65
 			var mdist: float = 4.6 + float(mi % 2) * 2.1
 			var mscale: float = 0.42 + float(mi % 3) * 0.14
-			var mush: Node3D = AssetLib.spawn_model("alien_mushroom", mscale, Color(1.0, 1.0, 1.0))
-			if mush != null:
-				_style_alien_mushroom(mush, mi % 2 == 0)
-				mush.position = Vector3(cos(mang) * mdist, -0.22, sin(mang) * mdist)
-				mush.rotation.y = mang * 2.1
-				_studio_env_root.add_child(mush)
+			var mush: MeshInstance3D = FloraKit.make_mushroom(mi, mscale)
+			mush.position = Vector3(cos(mang) * mdist, -0.22, sin(mang) * mdist)
+			mush.rotation.y = mang * 2.1
+			_studio_env_root.add_child(mush)
 
-		var flower_cols: Array[Color] = [Color(1.0, 0.85, 0.25), Color(1.0, 0.48, 0.64), Color(0.55, 0.85, 1.0)]
 		for fi: int in range(18):
 			var fang: float = float(fi) * TAU / 18.0 + 0.15
 			var fdist: float = 3.2 + float(fi % 3) * 1.4
-			var fl: MeshInstance3D = PartMeshFactory._sphere(0.11, PartMeshFactory.make_solid_material(flower_cols[fi % 3], 0.5))
-			fl.position = Vector3(cos(fang) * fdist, -0.14, sin(fang) * fdist)
+			var fl: MeshInstance3D = MeshInstance3D.new()
+			fl.mesh = FloraKit.blossom_mesh()
+			fl.material_override = FloraKit.foliage_material()
+			fl.rotation.y = fang * 3.1
+			fl.position = Vector3(cos(fang) * fdist, -0.22, sin(fang) * fdist)
 			_studio_env_root.add_child(fl)
 
 		var cloud_m: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.84, 0.88, 0.92), 0.95)
@@ -684,15 +725,7 @@ func _rebuild_studio_environment() -> void:
 		sky_sphere.radial_segments = 48
 		sky_sphere.rings = 24
 		sky_dome.mesh = sky_sphere
-		var sky_dome_mat: StandardMaterial3D = StandardMaterial3D.new()
-		sky_dome_mat.cull_mode = BaseMaterial3D.CULL_FRONT
-		sky_dome_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		var galaxy_tex: Texture2D = AssetLib.texture("res://assets/textures/galaxy_bg.jpg")
-		if galaxy_tex != null:
-			sky_dome_mat.albedo_texture = galaxy_tex
-		sky_dome_mat.albedo_color = Color(0.28, 0.34, 0.50)
-		sky_dome_mat.disable_receive_shadows = true
-		sky_dome.material_override = sky_dome_mat
+		sky_dome.material_override = LookKit.make_starfield_material(1.0)
 		sky_dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_studio_env_root.add_child(sky_dome)
 
@@ -751,119 +784,6 @@ func _rebuild_studio_environment() -> void:
 		hover_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_studio_env_root.add_child(hover_mi)
 		_ship_hover_halo = hover_mi
-
-
-static func _style_alien_mushroom(m_glb: Node, is_teal: bool) -> void:
-	var stalk_mat: StandardMaterial3D = StandardMaterial3D.new()
-	stalk_mat.albedo_color = Color(0.84, 0.78, 0.68)
-	stalk_mat.albedo_texture = null
-	stalk_mat.emission_texture = null
-	stalk_mat.emission_enabled = false
-	stalk_mat.vertex_color_use_as_albedo = false
-	stalk_mat.roughness = 0.72
-	stalk_mat.metallic = 0.0
-	stalk_mat.rim_enabled = true
-	stalk_mat.rim = 0.32
-	stalk_mat.rim_tint = 0.35
-	stalk_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	var cap_mat: StandardMaterial3D = StandardMaterial3D.new()
-	if is_teal:
-		cap_mat.albedo_color = Color(0.18, 0.66, 0.68)
-		cap_mat.emission = Color(0.16, 0.78, 0.76)
-		cap_mat.emission_energy_multiplier = 0.34
-	else:
-		cap_mat.albedo_color = Color(0.76, 0.44, 0.68)
-		cap_mat.emission = Color(0.82, 0.42, 0.66)
-		cap_mat.emission_energy_multiplier = 0.32
-	cap_mat.albedo_texture = null
-	cap_mat.emission_texture = null
-	cap_mat.emission_enabled = true
-	cap_mat.vertex_color_use_as_albedo = false
-	cap_mat.roughness = 0.46
-	cap_mat.metallic = 0.0
-	cap_mat.rim_enabled = true
-	cap_mat.rim = 0.55
-	cap_mat.rim_tint = 0.22
-	cap_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	var gill_mat: StandardMaterial3D = StandardMaterial3D.new()
-	if is_teal:
-		gill_mat.albedo_color = Color(0.14, 0.48, 0.52)
-		gill_mat.emission = Color(0.20, 0.80, 0.74)
-		gill_mat.emission_energy_multiplier = 0.38
-	else:
-		gill_mat.albedo_color = Color(0.54, 0.28, 0.48)
-		gill_mat.emission = Color(0.84, 0.46, 0.62)
-		gill_mat.emission_energy_multiplier = 0.36
-	gill_mat.albedo_texture = null
-	gill_mat.emission_texture = null
-	gill_mat.emission_enabled = true
-	gill_mat.vertex_color_use_as_albedo = false
-	gill_mat.roughness = 0.64
-	gill_mat.metallic = 0.0
-	gill_mat.rim_enabled = true
-	gill_mat.rim = 0.28
-	gill_mat.rim_tint = 0.30
-	gill_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	var spot_mat: StandardMaterial3D = StandardMaterial3D.new()
-	if is_teal:
-		spot_mat.albedo_color = Color(0.74, 0.96, 0.88)
-		spot_mat.emission = Color(0.52, 0.92, 0.82)
-		spot_mat.emission_energy_multiplier = 0.42
-	else:
-		spot_mat.albedo_color = Color(0.98, 0.84, 0.78)
-		spot_mat.emission = Color(0.94, 0.72, 0.64)
-		spot_mat.emission_energy_multiplier = 0.40
-	spot_mat.albedo_texture = null
-	spot_mat.emission_texture = null
-	spot_mat.emission_enabled = true
-	spot_mat.vertex_color_use_as_albedo = false
-	spot_mat.roughness = 0.40
-	spot_mat.metallic = 0.0
-	spot_mat.rim_enabled = true
-	spot_mat.rim = 0.38
-	spot_mat.rim_tint = 0.24
-	spot_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	_apply_alien_mushroom_mats(m_glb, stalk_mat, cap_mat, gill_mat, spot_mat)
-
-
-static func _apply_alien_mushroom_mats(
-	node: Node,
-	stalk_mat: StandardMaterial3D,
-	cap_mat: StandardMaterial3D,
-	gill_mat: StandardMaterial3D,
-	spot_mat: StandardMaterial3D
-) -> void:
-	if node is MeshInstance3D:
-		var mi: MeshInstance3D = node as MeshInstance3D
-		if mi.mesh != null:
-			var node_key: String = mi.name.to_lower()
-			var mesh_key: String = mi.mesh.resource_name.to_lower()
-			for s: int in range(mi.mesh.get_surface_count()):
-				var active_mat: Material = mi.get_surface_override_material(s)
-				if active_mat == null:
-					active_mat = mi.mesh.surface_get_material(s)
-				var mat_key: String = ""
-				if active_mat is StandardMaterial3D:
-					mat_key = (active_mat as StandardMaterial3D).resource_name.to_lower()
-				var key: String = "%s %s %s" % [mat_key, node_key, mesh_key]
-				# Check cap/icosphere before sphere so Icosphere caps never match Spot spheres
-				if key.contains("cap") or key.contains("icosphere"):
-					mi.set_surface_override_material(s, cap_mat)
-				elif key.contains("gill") or key.contains("cylinder"):
-					mi.set_surface_override_material(s, gill_mat)
-				elif key.contains("spot") or key.contains("sphere"):
-					mi.set_surface_override_material(s, spot_mat)
-					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				elif key.contains("stalk") or key.contains("stem"):
-					mi.set_surface_override_material(s, stalk_mat)
-				else:
-					mi.set_surface_override_material(s, cap_mat)
-	for ch: Node in node.get_children():
-		_apply_alien_mushroom_mats(ch, stalk_mat, cap_mat, gill_mat, spot_mat)
 
 
 static func _style_coral_fan(node: Node, variant_idx: int) -> void:
@@ -2022,8 +1942,7 @@ func _delete_part_with_refund(part_idx: int, screen_pos: Vector2) -> void:
 	var refund: int = maxi(0, int(info.get("dna_cost", 10)))
 	parts.remove_at(part_idx)
 	_selected_part_idx = -1
-	if _return_stage != GameState.Stage.MAIN_MENU and refund > 0:
-		GameState.add_dna(refund)
+	_settle_purse()
 	if _ui_canvas != null and is_instance_valid(_ui_canvas) and _is_finite_vec2(screen_pos):
 		GloopHUD.spawn_floating_text(_ui_canvas, screen_pos, "+%d DNA" % refund, Color(1.0, 0.90, 0.35), 18)
 	_play_delete_juice()
@@ -2232,7 +2151,7 @@ func _make_glass_style(bg: Color, border: Color, radius: int, border_w: int = 1,
 	elif border_w > 0:
 		sb.border_width_top = border_w + 1
 	sb.border_blend = true
-	sb.set_corner_radius_all(radius)
+	UITheme._apply_drop_shape(sb, radius)
 	sb.corner_detail = 10
 	sb.anti_aliasing = true
 	sb.anti_aliasing_size = 1.2
@@ -2247,17 +2166,12 @@ func _make_glass_style(bg: Color, border: Color, radius: int, border_w: int = 1,
 
 
 func _apply_glass_button_state(btn: Button, normal_bg: Color, normal_border: Color, hover_bg: Color, hover_border: Color, pressed_bg: Color, pressed_border: Color, radius: int = 14, border_w: int = 1, margin_h: int = 10, margin_v: int = 4, font_col: Color = PEARL_WHITE, font_sz: int = 11) -> void:
-	var n_sb: StyleBoxFlat = _make_glass_style(normal_bg, normal_border, radius, border_w, border_w, margin_h, margin_v, 4)
-	var h_sb: StyleBoxFlat = _make_glass_style(hover_bg, hover_border, radius, border_w, border_w + 1, margin_h, margin_v, 6)
-	var p_sb: StyleBoxFlat = _make_glass_style(pressed_bg, pressed_border, radius, border_w, border_w, margin_h, margin_v, 2)
-	var d_sb: StyleBoxFlat = _make_glass_style(GLASS_TILE_DISABLED, Color(0.45, 0.80, 0.96, 0.14), radius, 1, 1, margin_h, margin_v, 0)
-	btn.add_theme_stylebox_override("normal", n_sb)
-	btn.add_theme_stylebox_override("hover", h_sb)
-	btn.add_theme_stylebox_override("pressed", p_sb)
-	btn.add_theme_stylebox_override("focus", h_sb)
-	btn.add_theme_stylebox_override("disabled", d_sb)
-	btn.add_theme_font_override("font", UITheme.get_ui_font(700))
-	btn.add_theme_font_size_override("font_size", font_sz)
+	# The gel body draws every state; brighter requested backgrounds carry more light.
+	UITheme._set_bare_styles(btn, float(margin_h), float(margin_v))
+	var glow: float = maxf(normal_bg.r, maxf(normal_bg.g, normal_bg.b))
+	UITheme.set_gel(btn, Color(normal_border, 1.0), clampf(glow * 1.7, 0.22, 0.95), float(radius) + 2.0)
+	btn.add_theme_font_override("font", UITheme.get_display_font(650))
+	btn.add_theme_font_size_override("font_size", font_sz + 1)
 	btn.add_theme_color_override("font_color", font_col)
 	btn.add_theme_color_override("font_hover_color", PEARL_WHITE)
 	btn.add_theme_color_override("font_pressed_color", PEARL_WHITE)
@@ -2270,70 +2184,13 @@ func _apply_glass_button_state(btn: Button, normal_bg: Color, normal_border: Col
 func _style_ocean_orb(btn: Button, fill_col: Color, rim_col: Color, icon_tint: Color = PEARL_WHITE) -> void:
 	if btn == null:
 		return
-	var diam: float = float(btn.get_meta("_orb_diameter")) if btn.has_meta("_orb_diameter") else maxf(btn.custom_minimum_size.x, 42.0)
-	var r: int = int(round(diam * 0.5))
 	btn.set_meta("_orb_accent", rim_col)
-
-	var n_sb: StyleBoxFlat = StyleBoxFlat.new()
-	n_sb.bg_color = fill_col
-	n_sb.border_color = rim_col
-	n_sb.set_border_width_all(1)
-	n_sb.border_width_top = 2
-	n_sb.border_blend = true
-	n_sb.set_corner_radius_all(r)
-	n_sb.corner_detail = 16
-	n_sb.anti_aliasing = true
-	n_sb.anti_aliasing_size = 1.4
-	n_sb.shadow_color = Color(0.01, 0.04, 0.10, 0.50)
-	n_sb.shadow_size = 9
-	n_sb.shadow_offset = Vector2(0.0, 3.0)
-	n_sb.content_margin_left = 0
-	n_sb.content_margin_right = 0
-	n_sb.content_margin_top = 0
-	n_sb.content_margin_bottom = 0
-
-	var h_sb: StyleBoxFlat = n_sb.duplicate()
-	h_sb.bg_color = Color(minf(1.0, fill_col.r + 0.07), minf(1.0, fill_col.g + 0.11), minf(1.0, fill_col.b + 0.12), minf(1.0, fill_col.a + 0.06))
-	h_sb.border_color = Color(minf(1.0, rim_col.r + 0.12), minf(1.0, rim_col.g + 0.10), minf(1.0, rim_col.b + 0.10), 0.96)
-	h_sb.shadow_size = 12
-
-	var p_sb: StyleBoxFlat = n_sb.duplicate()
-	p_sb.bg_color = Color(minf(1.0, fill_col.r + 0.11), minf(1.0, fill_col.g + 0.17), minf(1.0, fill_col.b + 0.18), 1.0)
-	p_sb.border_color = PEARL_WHITE
-	p_sb.shadow_size = 4
-	p_sb.shadow_offset = Vector2(0.0, 1.0)
-
-	var d_sb: StyleBoxFlat = n_sb.duplicate()
-	d_sb.bg_color = Color(0.048, 0.132, 0.158, 0.52)
-	d_sb.border_color = Color(0.45, 0.72, 0.88, 0.22)
-	d_sb.shadow_size = 2
-
-	btn.add_theme_stylebox_override("normal", n_sb)
-	btn.add_theme_stylebox_override("hover", h_sb)
-	btn.add_theme_stylebox_override("pressed", p_sb)
-	btn.add_theme_stylebox_override("focus", h_sb)
-	btn.add_theme_stylebox_override("disabled", d_sb)
+	var glow: float = maxf(fill_col.r, maxf(fill_col.g, fill_col.b))
+	UITheme.set_gel(btn, Color(rim_col, 1.0), clampf(glow * 1.7, 0.30, 0.95))
 
 	var icon_node: CanvasItem = btn.get_node_or_null("OrbIcon") as CanvasItem
 	if icon_node != null:
 		icon_node.modulate = icon_tint
-
-	var inner_rim: Panel = btn.get_node_or_null("InnerRim") as Panel
-	if inner_rim != null:
-		var ir_sb: StyleBoxFlat = inner_rim.get_theme_stylebox("panel") as StyleBoxFlat
-		if ir_sb != null:
-			ir_sb.border_color = Color(0.84, 0.96, 1.0, 0.22)
-
-	var lbl: Label = btn.get_node_or_null("OrbLabel") as Label
-	if lbl != null:
-		lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
-		lbl.add_theme_color_override("font_color", PEARL_WHITE)
-		var pill_sb: StyleBoxFlat = lbl.get_theme_stylebox("normal") as StyleBoxFlat
-		if pill_sb != null:
-			var lsb: StyleBoxFlat = pill_sb.duplicate()
-			lsb.bg_color = Color(0.024, 0.088, 0.106, 0.90)
-			lsb.border_color = Color(rim_col.r, rim_col.g, rim_col.b, 0.45)
-			lbl.add_theme_stylebox_override("normal", lsb)
 
 
 func _get_slider_grabber_texture() -> ImageTexture:
@@ -2755,8 +2612,18 @@ func _build_ui() -> void:
 	_style_ocean_orb(_rand_btn, ORB_SAPPHIRE_ALT, ORB_RIM_ICE)
 	_rand_btn.tooltip_text = "Zufälliges Design"
 	_rand_btn.pressed.connect(func() -> void:
+		var rolled: Dictionary = CreatureDNA.generate_random_species(randi(), _mode)
+		for _try: int in range(24):
+			if _can_afford(rolled):
+				break
+			rolled = CreatureDNA.generate_random_species(randi(), _mode)
+		if not _can_afford(rolled):
+			AudioSynth.play_bite()
+			GloopHUD.spawn_floating_text(_ui_canvas, get_viewport().get_visible_rect().size * 0.5, "Zu wenig DNA für ein Zufallsdesign", Color(1.0, 0.62, 0.52), 18)
+			return
 		_push_undo()
-		_dna = CreatureDNA.generate_random_species(randi(), _mode)
+		_dna = rolled
+		_settle_purse()
 		SpineMeshBuilder.rebind_all_parts_to_spine(_dna)
 		_selected_part_idx = -1
 		_selected_spine_idx = -1
@@ -2768,7 +2635,7 @@ func _build_ui() -> void:
 	_cancel_btn = UITheme.make_action_orb("close", "Abbruch", ORB_RIM_CORAL, dock_orb_d)
 	_style_ocean_orb(_cancel_btn, GLASS_CORAL_BG, ORB_RIM_CORAL, Color(1.0, 0.86, 0.88))
 	_cancel_btn.tooltip_text = "Abbrechen & zurück"
-	_cancel_btn.pressed.connect(func() -> void: GameState.go_to_stage(_return_stage))
+	_cancel_btn.pressed.connect(_on_cancel)
 	_bottom_dock.add_child(_cancel_btn)
 
 	_save_btn = UITheme.make_action_orb("check", "Fertig", AQUA_MINT, dock_orb_d)
@@ -3006,6 +2873,7 @@ func _switch_editor_mode(new_mode: String) -> void:
 	_update_undo_buttons()
 	_dna = CreatureDNA.sanitize(GameState.get_dna_for_mode(_mode))
 	SpineMeshBuilder.rebind_all_parts_to_spine(_dna)
+	_open_purse()
 	if _name_edit != null and is_instance_valid(_name_edit):
 		_name_edit.text = str(_dna.get("name", "Gloop"))
 	_selected_part_idx = -1

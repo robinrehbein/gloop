@@ -1,5 +1,6 @@
 extends Node3D
 
+const GameFeel: Script = preload("res://src/visual/game_feel.gd")
 const TribalTerrain: Script = preload("res://src/stages/tribal/tribal_terrain.gd")
 const TribalNav: Script = preload("res://src/stages/tribal/tribal_nav.gd")
 const TribalProps: Script = preload("res://src/stages/tribal/tribal_props.gd")
@@ -11,6 +12,7 @@ const FOOD_PILE_POS: Vector3 = Vector3(3.4, 0.72, 2.2)
 const TOTEM_POS: Vector3 = Vector3(-4.2, 0.72, 2.4)
 const CAMPFIRE_POS: Vector3 = Vector3(0.0, 0.72, 3.8)
 const GIFT_COST: int = 10
+const VILLAGE_HP: float = 390.0
 
 const HUT_CATALOG: Array[Dictionary] = [
 	{"id": "axe", "label": "Axt", "cost": 12, "is_weapon": true, "bonus": 6},
@@ -91,6 +93,8 @@ var _last_totem_chip_txt: String = ""
 # City Hall transition state
 var _transitioning: bool = false
 var _stage_finished: bool = false
+var _shake: float = 0.0
+var _status_ms: int = 0
 var _transition_timer: float = 0.0
 var _city_hall_node: Node3D
 
@@ -187,6 +191,8 @@ func _ready() -> void:
 	_spawn_wild_fauna()
 	_spawn_rivals_and_food()
 	_build_ui()
+	_restore_run()
+	add_to_group("stage_run")
 	LayoutManager.layout_changed.connect(_on_layout_changed)
 	_on_layout_changed(LayoutManager.get_layout_info())
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
@@ -497,6 +503,67 @@ func _build_valley() -> void:
 	TribalTerrain.scatter_flora_border(self, TOTEM_POS, 1.35, 2.45, 5, village_rng)
 	var pen_avoid: Array[float] = [0.0]
 	TribalTerrain.scatter_flora_border(self, PEN_CENTER, PEN_RADIUS + 0.5, PEN_RADIUS + 2.0, 8, village_rng, pen_avoid)
+
+
+## Everything the player has built up in this phase, as plain values.
+func store_run() -> void:
+	if _stage_finished:
+		return
+	var rivals: Array = []
+	for r: Dictionary in _rivals:
+		rivals.append({
+			"status": str(r["status"]),
+			"hp": float(r["hp"]) / maxf(1.0, float(r["max_hp"])),
+			"cheer": float(r["cheer"]),
+			"relation": float(r["relation"]),
+		})
+	var tamed: Array = []
+	for wi: int in range(_wild_animals.size()):
+		if bool(_wild_animals[wi]["tamed"]):
+			tamed.append(wi)
+	GameState.set_stage_run(GameState.Stage.TRIBAL, {
+		"members": _members.size(),
+		"huts": _built_huts.duplicate(),
+		"rivals": rivals,
+		"tamed": tamed,
+	})
+
+
+func _restore_run() -> void:
+	var run: Dictionary = GameState.get_stage_run(GameState.Stage.TRIBAL)
+	if run.is_empty():
+		return
+	var huts: Variant = run.get("huts", [])
+	if huts is Array:
+		for hut_info: Dictionary in HUT_CATALOG:
+			if (huts as Array).has(str(hut_info["id"])):
+				_raise_hut(hut_info)
+	for i: int in range(_members.size(), clampi(int(run.get("members", 4)), 4, MAX_MEMBERS)):
+		var ang: float = float(i) * 1.1
+		_spawn_member(CAMPFIRE_POS + Vector3(cos(ang) * 3.4, 0.0, sin(ang) * 3.4))
+	var saved: Variant = run.get("rivals", [])
+	if saved is Array:
+		for ri: int in range(mini((saved as Array).size(), _rivals.size())):
+			var sr: Variant = (saved as Array)[ri]
+			if not (sr is Dictionary):
+				continue
+			var srd: Dictionary = sr as Dictionary
+			var r: Dictionary = _rivals[ri]
+			r["hp"] = clampf(float(srd.get("hp", 1.0)), 0.0, 1.0) * float(r["max_hp"])
+			r["cheer"] = clampf(float(srd.get("cheer", 0.0)), 0.0, 99.0)
+			r["relation"] = clampf(float(srd.get("relation", 0.0)), -100.0, 100.0)
+			_complete_rival(ri, str(srd.get("status", "neutral")), true)
+			_update_rival_marker(ri)
+	var tamed: Variant = run.get("tamed", [])
+	if tamed is Array:
+		for wv: Variant in (tamed as Array):
+			var wi: int = int(wv)
+			if wi >= 0 and wi < _wild_animals.size():
+				_wild_animals[wi]["tamed"] = true
+				_wild_animals[wi]["tame_progress"] = 100.0
+				var pen: Vector3 = Vector3(PEN_CENTER.x, TribalTerrain.get_surface_height(PEN_CENTER.x, PEN_CENTER.z), PEN_CENTER.z)
+				_wild_animals[wi]["target"] = pen
+				(_wild_animals[wi]["node"] as Node3D).position = pen
 
 
 func _apply_ur_mutation_bonuses() -> void:
@@ -838,7 +905,8 @@ func _spawn_rivals_and_food() -> void:
 			"workers": workers,
 			"dna": dna,
 			"color": rival_col,
-			"hp": 140.0,
+			"hp": VILLAGE_HP * GameState.get_difficulty_health_mult(),
+			"max_hp": VILLAGE_HP * GameState.get_difficulty_health_mult(),
 			"cheer": 0.0,
 			"relation": init_relations[r],
 			"food_stock": 20,
@@ -878,6 +946,7 @@ func _process(delta: float) -> void:
 		_cam_focus.z = clampf(_cam_focus.z, -38.0, 38.0)
 		_cam_focus.y = TribalTerrain.get_surface_height(_cam_focus.x, _cam_focus.z)
 	_update_camera()
+	_shake = GameFeel.shake(_cam, _shake, safe_delta)
 
 	_update_members(safe_delta)
 	_update_wild_fauna_and_eggs(safe_delta)
@@ -895,6 +964,11 @@ func _update_members(delta: float) -> void:
 		if not is_instance_valid(node):
 			continue
 		var role: String = str(m["role"])
+		if role != "raid" and role != "defend":
+			m["hp"] = minf(float(m["max_hp"]), float(m["hp"]) + delta * (9.0 if role == "rest" else 4.0))
+			if role == "rest" and float(m["hp"]) >= float(m["max_hp"]):
+				role = "idle"
+				m["role"] = "idle"
 		var anim: ProceduralAnimator = node.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
 
 		# Auto-intercept nearby raiders if idle or defending
@@ -1003,7 +1077,7 @@ func _update_members(delta: float) -> void:
 						if anim != null:
 							anim.trigger_emote("sing" if randf() > 0.4 else "dance")
 						_spawn_concert_wave(node.position + Vector3(0.0, 0.9, 0.0))
-						_advance_concert(ri, 7.5 + float(_music_bonus) * 0.45)
+						_advance_concert(ri, 1.4 + float(_music_bonus) * 0.06)
 				else:
 					m["role"] = "idle"
 			elif role == "raid":
@@ -1014,7 +1088,7 @@ func _update_members(delta: float) -> void:
 						if anim != null:
 							anim.trigger_emote("strike")
 						_spawn_swing_arc(node, Color(1.0, 0.45, 0.25, 0.85))
-						_advance_raid(ri2, 16.0 + float(_weapon_bonus))
+						_advance_raid(ri2, 9.0 + float(_weapon_bonus) * 0.5)
 				else:
 					m["role"] = "idle"
 			elif role == "defend":
@@ -1203,6 +1277,11 @@ func _update_rivals_and_raiders(delta: float) -> void:
 
 		if str(rv["status"]) == "conquered":
 			continue
+		if str(rv["status"]) == "neutral":
+			_defend_village(ri, delta)
+		var hut_node: Node3D = rv.get("hut", null) as Node3D
+		var hp_left: float = float(rv["hp"]) / maxf(1.0, float(rv["max_hp"]))
+		GameFeel.update_hp_bar(hut_node, hp_left if str(rv["status"]) == "neutral" else 0.0, 4.4, 3.2)
 
 		var workers: Array = rv["workers"] as Array
 		for wv: Variant in workers:
@@ -1297,6 +1376,49 @@ func _update_rivals_and_raiders(delta: float) -> void:
 	_raiders = keep_raiders
 
 
+## An attacked village strikes back; beaten members limp home and recover at the fire.
+func _defend_village(ri: int, delta: float) -> void:
+	var rv: Dictionary = _rivals[ri]
+	var attackers: Array[Dictionary] = []
+	for m: Dictionary in _members:
+		if str(m["role"]) == "raid" and int(m["target_idx"]) == ri and is_instance_valid(m["node"]):
+			if (m["node"] as Node3D).position.distance_to(rv["pos"] as Vector3) < 7.0:
+				attackers.append(m)
+	if attackers.is_empty():
+		rv["hp"] = minf(float(rv["max_hp"]), float(rv["hp"]) + delta * 2.5)
+		return
+	rv["strike_cd"] = float(rv.get("strike_cd", 1.2)) - delta
+	if float(rv["strike_cd"]) > 0.0:
+		return
+	rv["strike_cd"] = 0.75
+	var victim: Dictionary = attackers[randi() % attackers.size()]
+	var vn: Node3D = victim["node"] as Node3D
+	var dmg: float = 19.0 * GameState.get_difficulty_damage_mult()
+	victim["hp"] = maxf(0.0, float(victim["hp"]) - dmg)
+	_spawn_swing_arc(vn, Color(1.0, 0.36, 0.28, 0.9))
+	_spawn_world_text(vn.position + Vector3(0.0, 2.0, 0.0), "-%d" % int(round(dmg)), UITheme.ACCENT_RED, 18)
+	GameFeel.sound(["play_hurt", "play_bite"])
+	_shake = maxf(_shake, 0.14)
+	if float(victim["hp"]) > 0.0:
+		return
+	_send_home(victim)
+	if attackers.size() <= 1:
+		_set_status("%s hat euren Überfall abgewehrt! Baut Waffenhütten oder kommt mit mehr Leuten." % str(rv["name"]))
+	else:
+		_set_status("Ein Stammesmitglied ist verletzt und erholt sich am Feuer.")
+
+
+func _send_home(m: Dictionary) -> void:
+	var node: Node3D = m["node"] as Node3D
+	var dest: Vector3 = CAMPFIRE_POS + Vector3(randf_range(-2.4, 2.4), 0.0, randf_range(1.4, 2.6))
+	dest.y = TribalTerrain.get_surface_height(dest.x, dest.z)
+	m["role"] = "rest"
+	m["target"] = dest
+	m["path"] = _nav.find_path(node.position, dest)
+	m["path_idx"] = 0
+	_refresh_member_tool(m)
+
+
 func _maybe_launch_rival_raid() -> void:
 	var candidates: Array[int] = []
 	for ri: int in range(_rivals.size()):
@@ -1326,7 +1448,7 @@ func _maybe_launch_rival_raid() -> void:
 			"node": rn,
 			"rival_idx": pick,
 			"home": origin,
-			"hp": 65.0,
+			"hp": 65.0 * GameState.get_difficulty_health_mult(),
 			"returning": false,
 		})
 	_set_status("ALARM: Plünderer von %s greifen deinen Nahrungsvorrat an!" % str(rv_pick["name"]))
@@ -1467,14 +1589,14 @@ func _on_concert_instrument_pressed(inst_id: String) -> void:
 	var concert_pos: Vector3 = (_rivals[target_ri]["pos"] as Vector3) + Vector3(0.0, 1.8, 0.0)
 	if right_inst and in_sweet:
 		_concert_combo += 1
-		gain = 26.0 + float(_music_bonus) + (8.0 if has_hut else 0.0) + float(mini(_concert_combo, 5)) * 2.5
+		gain = 13.0 + float(_music_bonus) * 0.4 + (5.0 if has_hut else 0.0) + float(mini(_concert_combo, 5)) * 2.0
 		_concert_feedback = "PERFEKT! Combo x%d (+%d Jubel)" % [_concert_combo, int(gain)]
 		_spawn_concert_wave(concert_pos, true)
 		_spawn_world_text(concert_pos + Vector3(0.0, 1.2, 0.0), "PERFEKT!", UITheme.ACCENT_GREEN, 21)
 		AudioSynth.play_sing(1.35)
 		_trigger_tribe_emote("dance")
 	elif right_inst:
-		gain = 14.0 + float(_music_bonus) * 0.5 + (4.0 if has_hut else 0.0)
+		gain = 6.0 + float(_music_bonus) * 0.2 + (3.0 if has_hut else 0.0)
 		_concert_feedback = "GUT! (+%d Jubel)" % int(gain)
 		_spawn_concert_wave(concert_pos, false)
 		_spawn_world_text(concert_pos + Vector3(0.0, 1.2, 0.0), "GUT!", UITheme.ACCENT_CYAN, 18)
@@ -1482,8 +1604,10 @@ func _on_concert_instrument_pressed(inst_id: String) -> void:
 		_trigger_tribe_emote("sing")
 	else:
 		_concert_combo = 0
-		gain = 4.0
-		_concert_feedback = "Falscher Takt! Gewünscht: %s" % _inst_label(_requested_inst)
+		gain = 0.0
+		var rv: Dictionary = _rivals[target_ri]
+		rv["cheer"] = clampf(float(rv["cheer"]) - 6.0, 0.0, 100.0)
+		_concert_feedback = "Falscher Ton (-6)! Gewünscht: %s" % _inst_label(_requested_inst)
 		AudioSynth.play_click()
 
 	_concert_feedback_timer = 1.6
@@ -1537,11 +1661,11 @@ func _advance_raid(r_idx: int, dmg: float) -> void:
 		return
 	var cur_hp: float = float(r["hp"])
 	if not is_finite(cur_hp):
-		cur_hp = 140.0
+		cur_hp = float(r["max_hp"])
 	var cur_rel: float = float(r["relation"])
 	if not is_finite(cur_rel):
 		cur_rel = 0.0
-	r["hp"] = clampf(cur_hp - dmg, 0.0, 140.0)
+	r["hp"] = clampf(cur_hp - dmg, 0.0, float(r["max_hp"]))
 	r["relation"] = clampf(cur_rel - 14.0, -100.0, 100.0)
 	_update_rival_marker(r_idx)
 	AudioSynth.play_bite()
@@ -1570,7 +1694,8 @@ func _deliver_gift(r_idx: int) -> void:
 		_complete_rival(r_idx, "allied")
 
 
-func _complete_rival(r_idx: int, outcome: String) -> void:
+## With restoring the village only gets its final look and totem, without rewards.
+func _complete_rival(r_idx: int, outcome: String, restoring: bool = false) -> void:
 	if r_idx < 0 or r_idx >= _rivals.size():
 		return
 	if outcome != "allied" and outcome != "conquered":
@@ -1583,17 +1708,21 @@ func _complete_rival(r_idx: int, outcome: String) -> void:
 	if outcome == "allied":
 		_allied_count += 1
 		r["relation"] = 100.0
+	else:
+		_conquered_count += 1
+		r["relation"] = -100.0
+		var rhut: Node3D = r.get("hut", null) as Node3D
+		if is_instance_valid(rhut):
+			rhut.scale = Vector3(1.0, 0.35, 1.0)
+	if restoring:
+		pass
+	elif outcome == "allied":
 		GameState.add_food(20)
 		_set_status("Stamm %s verbündet! (+20 Nahrung & Friedens-Totem)" % str(r["name"]))
 		_spawn_world_text(rpos + Vector3(0.0, 4.2, 0.0), "Stamm verbündet!", Color(0.36, 1.0, 0.62), 24)
 		_spawn_world_text(rpos + Vector3(0.0, 3.2, 0.0), "+20 Nahrung", UITheme.ACCENT_AMBER, 18)
 	else:
-		_conquered_count += 1
-		r["relation"] = -100.0
 		GameState.add_food(25)
-		var rhut: Node3D = r.get("hut", null) as Node3D
-		if is_instance_valid(rhut):
-			rhut.scale = Vector3(1.0, 0.35, 1.0)
 		_set_status("Stamm %s erobert! (+25 Nahrung & Krieger-Totem)" % str(r["name"]))
 		_spawn_world_text(rpos + Vector3(0.0, 4.2, 0.0), "Erobert!", Color(1.0, 0.42, 0.32), 24)
 		_spawn_world_text(rpos + Vector3(0.0, 3.2, 0.0), "+25 Nahrung", UITheme.ACCENT_AMBER, 18)
@@ -1625,6 +1754,8 @@ func _complete_rival(r_idx: int, outcome: String) -> void:
 		_totem_root.add_child(seg)
 		_totem_segments.append(seg)
 		_totem_anim_scales.append(0.05)
+		if restoring:
+			return
 		_spawn_totem_upgrade_burst(outcome, r["color"] as Color, seg.position.y + 0.5)
 		_spawn_world_text(_totem_root.position + Vector3(0.0, seg.position.y + 1.5, 0.0), "Totem gewachsen!", Color(1.0, 0.92, 0.36), 21)
 
@@ -1798,6 +1929,9 @@ func _send_selected(role: String, target: Vector3, target_idx: int) -> void:
 			var node: Node3D = m["node"] as Node3D
 			if not is_instance_valid(node):
 				continue
+			# Wounded members keep resting instead of walking into the next blow.
+			if str(m["role"]) == "rest" and (role == "raid" or role == "defend"):
+				continue
 			var off: Vector3 = Vector3(cos(float(idx) * 1.45) * 1.5, 0.0, sin(float(idx) * 1.45) * 1.5)
 			var dest: Vector3 = target + off
 			dest.y = TribalTerrain.get_surface_height(dest.x, dest.z)
@@ -1832,8 +1966,6 @@ func _buy_hut(hut_info: Dictionary) -> void:
 	var hut_id: String = str(hut_info.get("id", ""))
 	var label: String = str(hut_info.get("label", hut_id))
 	var cost: int = maxi(0, int(hut_info.get("cost", 0)))
-	var is_weapon: bool = bool(hut_info.get("is_weapon", false))
-	var bonus: int = maxi(0, int(hut_info.get("bonus", 0)))
 
 	if hut_id.is_empty() or _built_huts.has(hut_id):
 		return
@@ -1841,6 +1973,18 @@ func _buy_hut(hut_info: Dictionary) -> void:
 		_set_status("Nicht genug Nahrung für %s-Hütte (%d benötigt)" % [label, cost])
 		return
 	GameState.add_food(-cost)
+	_raise_hut(hut_info)
+	_set_build_drawer_open(false)
+	AudioSynth.play_build()
+	_set_status("Gebaut: %s-Hütte! Alle Stammesmitglieder ausgerüstet." % label)
+
+
+## Places a hut and equips the tribe; paying for it is up to the caller.
+func _raise_hut(hut_info: Dictionary) -> void:
+	var hut_id: String = str(hut_info.get("id", ""))
+	var label: String = str(hut_info.get("label", hut_id))
+	var is_weapon: bool = bool(hut_info.get("is_weapon", false))
+	var bonus: int = maxi(0, int(hut_info.get("bonus", 0)))
 	_built_huts.append(hut_id)
 	var idx: int = _built_huts.size()
 	var angle: float = -0.3 + float(idx) * 0.88
@@ -1867,11 +2011,7 @@ func _buy_hut(hut_info: Dictionary) -> void:
 	if _hut_btns.has(hut_id):
 		var btn: Button = _hut_btns[hut_id] as Button
 		_mark_hut_btn_built(btn, label)
-
-	_set_build_drawer_open(false)
 	_refresh_all_member_tools()
-	AudioSynth.play_build()
-	_set_status("Gebaut: %s-Hütte! Alle Stammesmitglieder ausgerüstet." % label)
 
 
 func _send_diplomatic_gift() -> void:
@@ -1947,6 +2087,10 @@ func _on_orbit(dv: Vector2) -> void:
 func _begin_city_hall_transition() -> void:
 	if _transitioning:
 		return
+	var united: int = _allied_count + _conquered_count
+	if united < _rivals.size():
+		_set_status("Vereine erst alle Nachbarstämme: %d von %d." % [united, _rivals.size()])
+		return
 	_transitioning = true
 	_transition_timer = 0.0
 	if is_instance_valid(_concert_panel):
@@ -1999,6 +2143,7 @@ func _finish_tribal_stage() -> void:
 	GameState.add_timeline_event("Stamm vereint alle 5 Nachbarn! Konsequenz: %s" % GameState.get_trait_label(int(GameState.consequence_history.get("tribal", GameState.TraitColor.BLUE))))
 	AudioSynth.play_evolve()
 	SaveManager.save_game(0)
+	GameState.clear_stage_run(GameState.Stage.TRIBAL)
 	GameState.play_story_cutscene("first_city", GameState.Stage.CIV)
 
 
@@ -2162,7 +2307,7 @@ func _build_ui() -> void:
 			var raw_cheer: float = float(_rivals[r_idx]["cheer"])
 			var cheer_pct: int = int(clampf(raw_cheer if is_finite(raw_cheer) else 0.0, 0.0, 100.0))
 			var raw_hp: float = float(_rivals[r_idx]["hp"])
-			var hp_pct: int = int(clampf(((raw_hp if is_finite(raw_hp) else 0.0) / 140.0) * 100.0, 0.0, 100.0))
+			var hp_pct: int = int(clampf(((raw_hp if is_finite(raw_hp) else 0.0) / maxf(1.0, float(_rivals[r_idx]["max_hp"]))) * 100.0, 0.0, 100.0))
 			_set_status("Zielstamm: %s (%s · Jubel %d%% · HP %d%%)" % [
 				str(_rivals[r_idx]["name"]),
 				_mood_text(_rivals[r_idx]),
@@ -2182,7 +2327,7 @@ func _build_ui() -> void:
 	pill_sb.border_color = Color(0.36, 0.95, 0.88, 0.34)
 	pill_sb.set_border_width_all(1)
 	pill_sb.border_blend = true
-	pill_sb.set_corner_radius_all(12)
+	UITheme._apply_drop_shape(pill_sb, 12)
 	pill_sb.corner_detail = 12
 	pill_sb.anti_aliasing = true
 	pill_sb.anti_aliasing_size = 1.2
@@ -2232,7 +2377,7 @@ func _build_ui() -> void:
 	trans_sb.border_color = Color(0.66, 0.87, 0.65, 0.56)
 	trans_sb.set_border_width_all(2)
 	trans_sb.border_blend = true
-	trans_sb.set_corner_radius_all(18)
+	UITheme._apply_drop_shape(trans_sb, 18)
 	trans_sb.corner_detail = 12
 	trans_sb.anti_aliasing = true
 	trans_sb.anti_aliasing_size = 1.2
@@ -2283,7 +2428,7 @@ func _build_ui() -> void:
 	concert_sb.border_color = Color(0.36, 0.95, 0.88, 0.55)
 	concert_sb.set_border_width_all(2) # StyleBoxFlat uses int px; border_blend softens to ~1.5px visual weight
 	concert_sb.border_blend = true
-	concert_sb.set_corner_radius_all(18)
+	UITheme._apply_drop_shape(concert_sb, 18)
 	concert_sb.corner_detail = 12
 	concert_sb.anti_aliasing = true
 	concert_sb.anti_aliasing_size = 1.2
@@ -2412,7 +2557,7 @@ func _build_ui() -> void:
 	track_sb.border_color = Color(0.42, 0.86, 0.96, 0.28)
 	track_sb.set_border_width_all(1)
 	track_sb.border_blend = true
-	track_sb.set_corner_radius_all(12)
+	UITheme._apply_drop_shape(track_sb, 12)
 	track_sb.corner_detail = 10
 	track_sb.anti_aliasing = true
 	track_bg.add_theme_stylebox_override("panel", track_sb)
@@ -2567,7 +2712,7 @@ func _build_ui() -> void:
 	drawer_init_sb.border_color = Color(0.36, 0.95, 0.88, 0.52)
 	drawer_init_sb.set_border_width_all(2)
 	drawer_init_sb.border_blend = true
-	drawer_init_sb.set_corner_radius_all(18)
+	UITheme._apply_drop_shape(drawer_init_sb, 18)
 	drawer_init_sb.corner_detail = 12
 	drawer_init_sb.anti_aliasing = true
 	drawer_init_sb.anti_aliasing_size = 1.2
@@ -2660,7 +2805,7 @@ func _rebuild_hut_grid() -> void:
 	drawer_sb.border_color = Color(0.36, 0.95, 0.88, 0.52)
 	drawer_sb.set_border_width_all(2)
 	drawer_sb.border_blend = true
-	drawer_sb.set_corner_radius_all(18)
+	UITheme._apply_drop_shape(drawer_sb, 18)
 	drawer_sb.corner_detail = 12
 	drawer_sb.anti_aliasing = true
 	drawer_sb.anti_aliasing_size = 1.2
@@ -2966,6 +3111,32 @@ func _inst_icon_name(inst_id: String) -> String:
 func _set_status(msg: String) -> void:
 	if is_instance_valid(_status_lbl):
 		_status_lbl.text = msg
+	_status_ms = Time.get_ticks_msec()
+
+
+## Once a message has been read, the pill names the next concrete step again.
+func _refresh_goal() -> void:
+	if not is_instance_valid(_status_lbl) or Time.get_ticks_msec() - _status_ms < 5500:
+		return
+	var goal: String = _next_goal()
+	if _status_lbl.text != goal:
+		_status_lbl.text = goal
+
+
+func _next_goal() -> String:
+	var united: int = _allied_count + _conquered_count
+	if united >= _rivals.size():
+		return "Ziel: Baue das Rathaus und gründe deine erste Stadt."
+	if not _raiders.is_empty():
+		return "Ziel: Vertreibe die Plünderer am Nahrungsvorrat."
+	if _built_huts.is_empty():
+		var cheapest: int = 12
+		if GameState.food_points < cheapest:
+			return "Ziel: Sammle %d Nahrung für die erste Hütte." % cheapest
+		return "Ziel: Baue eine Hütte für Instrumente oder Waffen."
+	var ri: int = _get_active_rival_idx()
+	var who: String = str(_rivals[ri]["name"]) if ri >= 0 else "einen Nachbarstamm"
+	return "Ziel: Gewinne %s mit Musik, Geschenken oder Kampf (%d/%d)." % [who, united, _rivals.size()]
 
 
 func _on_world_event_received(event_text: String) -> void:
@@ -2990,6 +3161,7 @@ func _get_challenge_chip_info() -> Dictionary:
 
 
 func _update_hud() -> void:
+	_refresh_goal()
 	GloopHUD.update_stat_chip(_food_chip, "%d" % GameState.food_points)
 	GloopHUD.update_stat_chip(_tribe_chip, "%d/%d" % [_members.size(), MAX_MEMBERS])
 	var total_done: int = _allied_count + _conquered_count
@@ -3046,13 +3218,8 @@ func _update_hud() -> void:
 			var is_sel_r: bool = (ri == _selected_rival_idx)
 			if bool(r_btn_i.get_meta("sel_state", false)) != is_sel_r:
 				r_btn_i.set_meta("sel_state", is_sel_r)
-				var norm_sb: StyleBoxFlat = r_btn_i.get_theme_stylebox("normal") as StyleBoxFlat
-				if norm_sb != null:
-					var dup_sb: StyleBoxFlat = norm_sb.duplicate() as StyleBoxFlat
-					var base_rim: Color = r_btn_i.get_meta("base_rim", UITheme.ACCENT_CYAN) as Color
-					dup_sb.border_color = Color(0.36, 0.95, 0.88, 0.95) if is_sel_r else Color(base_rim.r, base_rim.g, base_rim.b, 0.55)
-					dup_sb.set_border_width_all(2 if is_sel_r else 1)
-					r_btn_i.add_theme_stylebox_override("normal", dup_sb)
+				var base_rim: Color = r_btn_i.get_meta("base_rim", UITheme.ACCENT_CYAN) as Color
+				UITheme.set_gel(r_btn_i, base_rim, 0.95 if is_sel_r else 0.42)
 
 	# Update Concert Mini-Game HUD
 	if _concert_active and _concert_rival_idx >= 0 and _concert_rival_idx < _rivals.size():

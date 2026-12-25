@@ -129,7 +129,7 @@ func _make_jewel_glass_style(bg: Color, rim: Color, radius: int = 20, border_w: 
 	)
 	sb.set_border_width_all(maxi(1, border_w))
 	sb.border_blend = true
-	sb.set_corner_radius_all(radius)
+	UITheme._apply_drop_shape(sb, radius)
 	sb.corner_detail = 12
 	sb.anti_aliasing = true
 	sb.anti_aliasing_size = 1.2
@@ -329,7 +329,7 @@ func _build_dialog() -> void:
 	_vp_frame.custom_minimum_size = Vector2(176.0, 172.0)
 	var vp_back_sb: StyleBoxFlat = StyleBoxFlat.new()
 	vp_back_sb.bg_color = Color(0.016, 0.077, 0.092, 0.96)
-	vp_back_sb.set_corner_radius_all(12)
+	UITheme._apply_drop_shape(vp_back_sb, 12)
 	vp_back_sb.corner_detail = 12
 	vp_back_sb.anti_aliasing = true
 	vp_back_sb.anti_aliasing_size = 1.2
@@ -383,7 +383,7 @@ void fragment() {
 	vp_rim_sb.set_border_width_all(1)
 	vp_rim_sb.border_width_top = 2
 	vp_rim_sb.border_blend = true
-	vp_rim_sb.set_corner_radius_all(12)
+	UITheme._apply_drop_shape(vp_rim_sb, 12)
 	vp_rim_sb.corner_detail = 12
 	vp_rim_sb.anti_aliasing = true
 	vp_rim_sb.anti_aliasing_size = 1.2
@@ -810,9 +810,9 @@ func refresh_state(state: Dictionary) -> void:
 
 	var prof: Dictionary = SpaceCatalogScript.get_empire_profile(empire_name)
 	var captain_seed: int = maxi(0, _safe_int(prof.get("seed", 1101), 1101))
-	var trait_str: String = _safe_str(prof.get("trait", "Wanderer"), "Wanderer").strip_edges()
+	var trait_str: String = _safe_str(prof.get("trait", "Treibgut"), "Treibgut").strip_edges()
 	if trait_str.is_empty():
-		trait_str = "Wanderer"
+		trait_str = "Treibgut"
 	var species_label: String = GameState.species_name.strip_edges()
 	if species_label.is_empty():
 		species_label = "Spezies"
@@ -1047,22 +1047,22 @@ func _rebuild_diplomacy_tab(empire_name: String, rel: int, is_own: bool, is_unco
 		) as PanelContainer
 		_dip_box.add_child(brief_card)
 
-		var arch_name: String = "Wanderer"
-		var arch_power: String = "Hyper-Impuls"
+		var arch_name: String = "Treibgut"
+		var arch_power: String = "Quellschub"
 		var arch_ic_name: String = "star"
 		if GameState != null:
 			var arch_info: Dictionary = GameState.get_archetype_info(GameState.get_current_archetype())
-			arch_name = str(arch_info.get("name", "Wanderer"))
-			arch_power = str(arch_info.get("superpower_name", "Hyper-Impuls"))
+			arch_name = str(arch_info.get("name", "Treibgut"))
+			arch_power = str(arch_info.get("superpower_name", "Quellschub"))
 			arch_ic_name = str(arch_info.get("icon", "star")).strip_edges()
 			if arch_ic_name.is_empty():
 				arch_ic_name = "star"
 		var arch_card: PanelContainer = make_home_card.call(
 			"HomeArchCard",
 			arch_ic_name,
-			"ARCHETYP · %s" % arch_name.to_upper(),
+			"STRÖMUNG · %s" % arch_name.to_upper(),
 			Color(0.95, 0.82, 0.44),
-			"Superkraft: %s" % arch_power,
+			"Kraft: %s" % arch_power,
 			UITheme.TEXT_PRIMARY,
 			13
 		) as PanelContainer
@@ -1652,7 +1652,7 @@ func _apply_tab_style(btn: Button, is_active: bool) -> void:
 		sb.border_color = rim
 		sb.set_border_width_all(bw)
 		sb.border_blend = true
-		sb.set_corner_radius_all(18)
+		UITheme._apply_drop_shape(sb, 18)
 		sb.corner_detail = 12
 		sb.anti_aliasing = true
 		sb.anti_aliasing_size = 1.2

@@ -1,14 +1,38 @@
 extends Node3D
 
+const GameFeel: Script = preload("res://src/visual/game_feel.gd")
 const CivGlobeNav = preload("res://src/stages/civ/civ_globe_nav.gd")
 const CivCityPlanner = preload("res://src/stages/civ/civ_city_planner.gd")
 const CivDiplomacy = preload("res://src/stages/civ/civ_diplomacy.gd")
 const CivVfx = preload("res://src/stages/civ/civ_vfx.gd")
+const CityKit = preload("res://src/visual/city_kit.gd")
 
 const GLOBE_RADIUS: float = 10.5
 const SUPERWEAPON_UNLOCK_CITIES: int = 3
 const DOMAIN_COSTS: Dictionary = {"land": 450, "sea": 550, "air": 750}
 const DOMAIN_SPEEDS: Dictionary = {"land": 0.24, "sea": 0.22, "air": 0.36}
+
+# Order panel: id, label, icon, accent
+const DOMAINS: Array[Array] = [
+	["land", "Land", "leaf", UITheme.ACCENT_GREEN],
+	["sea", "See", "planet", UITheme.ACCENT_BLUE],
+	["air", "Luft", "wing", UITheme.ACCENT_AMBER],
+]
+const APPROACHES: Array[Array] = [
+	["military", "Militär", "combat", UITheme.ACCENT_RED],
+	["economic", "Handel", "gold", UITheme.ACCENT_AMBER],
+	["religious", "Religion", "charm", UITheme.ACCENT_GREEN],
+]
+const POWER_COSTS: Dictionary = {"military": 1800, "economic": 3200, "religious": 2400}
+const CITY_STATE_KEYS: Array[String] = ["hp", "trade", "convert", "relation", "diplomacy_status", "raid_timer"]
+# id, label, icon, effect, accent
+const SUPERPOWERS: Array[Array] = [
+	["military", "Orbital-Schlag", "laser", "105 Schaden · 1800 LM", UITheme.ACCENT_RED],
+	["economic", "Welt-Übernahme", "star", "+50 % Handel · 3200 LM", UITheme.ACCENT_AMBER],
+	["religious", "Fanatische Welle", "sing", "+55 % Glaube · 2400 LM", UITheme.ACCENT_GREEN],
+]
+const REST_GEL: Color = Color(0.20, 0.56, 0.62)
+const INK_TEXT: Color = Color(0.02, 0.09, 0.11)
 
 var _nav: CivGlobeNav = CivGlobeNav.new()
 var _vfx: CivVfx = CivVfx.new()
@@ -27,6 +51,9 @@ var _selection_ring_base_scale: float = 1.0
 var _selected_city_idx: int = 0
 var _selected_geyser_idx: int = -1
 var _selected_domain: String = "land"
+var _selected_approach: String = "military"
+var _launch_plan: Dictionary = {}
+var _launch_plan_key: String = ""
 
 var _cities: Array[Dictionary] = []
 var _geysers: Array[Dictionary] = []
@@ -49,6 +76,9 @@ var _cd_wave: float = 0.0
 
 # Planet Unification -> Space cinematic transition state
 var _transitioning_to_space: bool = false
+var _run_closed: bool = false
+var _shake: float = 0.0
+var _status_ms: int = 0
 var _transition_t: float = 0.0
 var _launch_ship: Node3D = null
 var _unification_announced: bool = false
@@ -63,6 +93,10 @@ var _cities_chip: Dictionary = {}
 var _info_pill: PanelContainer = null
 var _top_bar_box: BoxContainer = null
 var _city_info_lbl: Label
+var _info_badge: PanelContainer = null
+var _info_badge_lbl: Label = null
+var _info_meters: Array[Dictionary] = []
+var _last_card_key: String = ""
 var _status_lbl: Label
 var _plan_orb: Button = null
 var _diplo_orb: Button = null
@@ -73,15 +107,21 @@ var _top_orbs: Array[Button] = []
 var _radar_wrap: MarginContainer = null
 var _radar: GloopHUD.RadarMinimap = null
 var _dock_wrap: MarginContainer = null
-var _thumb_dock: Control = null
-var _dock_orbs: Array[Button] = []
+var _command_panel: PanelContainer = null
+var _order_box: VBoxContainer = null
+var _power_box: VBoxContainer = null
+var _powers_open: bool = false
 var _domain_btns: Dictionary = {}
-var _sw_orbital_btn: Button
-var _sw_buyout_btn: Button
-var _sw_wave_btn: Button
-var _was_sw_unlocked: bool = false
+var _approach_btns: Dictionary = {}
+var _action_btn: Button = null
+var _action_icon: TextureRect = null
+var _action_title_lbl: Label = null
+var _action_sub_lbl: Label = null
+var _last_action_key: String = ""
+var _power_toggle: Button = null
+var _power_state_lbls: Dictionary = {}
+var _power_btns: Dictionary = {}
 var _last_is_narrow: bool = false
-var _last_short_land: bool = false
 var _last_space_label: String = ""
 var _last_cities_chip_txt: String = ""
 var _last_civ_ch_tip: String = ""
@@ -192,6 +232,8 @@ func _ready() -> void:
 	_spawn_ambient_airships()
 	_recompute_all_city_stats()
 	_build_ui()
+	_restore_run()
+	add_to_group("stage_run")
 	_update_selection_ring()
 	LayoutManager.layout_changed.connect(_on_layout_changed)
 	_on_layout_changed(LayoutManager.get_layout_info())
@@ -208,6 +250,91 @@ func _ready() -> void:
 	_live.setup("civ", _live_anchor)
 	_globe_root.add_child(_live)
 	_update_camera()
+
+
+## Everything the player has built up in this phase, as plain values.
+func store_run() -> void:
+	if _run_closed or _cities.is_empty():
+		return
+	var cities: Array = []
+	for c: Dictionary in _cities:
+		var entry: Dictionary = {"owner": str(c["owner"]), "slots": (c["slots"] as Array).duplicate()}
+		for key: String in CITY_STATE_KEYS:
+			entry[key] = c[key]
+		cities.append(entry)
+	var vents: Array = []
+	for g: Dictionary in _geysers:
+		vents.append({"owner": str(g["owner"]), "hp": float(g["hp"])})
+	# Orders still on their way are paid back when the phase is built again.
+	var refund: int = 0
+	for v: Dictionary in _vehicles:
+		if str(v.get("faction", "")) == "player":
+			refund += int(DOMAIN_COSTS.get(str(v.get("domain", "")), 0))
+	GameState.set_stage_run(GameState.Stage.CIV, {
+		"cities": cities,
+		"vents": vents,
+		"scores": [_military_score, _economic_score, _religious_score],
+		"cooldowns": [_cd_orbital, _cd_buyout, _cd_wave],
+		"refund": refund,
+	})
+
+
+func _restore_run() -> void:
+	var run: Dictionary = GameState.get_stage_run(GameState.Stage.CIV)
+	if run.is_empty():
+		return
+	var cities: Variant = run.get("cities", [])
+	if cities is Array:
+		for i: int in range(mini((cities as Array).size(), _cities.size())):
+			var sv: Variant = (cities as Array)[i]
+			if not (sv is Dictionary):
+				continue
+			var saved: Dictionary = sv as Dictionary
+			var c: Dictionary = _cities[i]
+			var slots: Array = c["slots"] as Array
+			var saved_slots: Variant = saved.get("slots", [])
+			if saved_slots is Array:
+				for si: int in range(mini(slots.size(), (saved_slots as Array).size())):
+					var kind: String = str((saved_slots as Array)[si])
+					if kind == "empty" or CivCityPlanner.BUILDING_COSTS.has(kind):
+						slots[si] = kind
+			if i > 0 and str(saved.get("owner", "")) == "player":
+				c["owner"] = "player"
+				_paint_city(c)
+			else:
+				CivCityPlanner.rebuild_city_slot_meshes(c)
+			var plain: Dictionary = {}
+			for key: String in CITY_STATE_KEYS:
+				if saved.has(key):
+					plain[key] = saved[key]
+			GameState.merge_run(c, plain)
+	var vents: Variant = run.get("vents", [])
+	if vents is Array:
+		for gi: int in range(mini((vents as Array).size(), _geysers.size())):
+			var gv: Variant = (vents as Array)[gi]
+			if gv is Dictionary:
+				var g: Dictionary = _geysers[gi]
+				g["hp"] = clampf(float((gv as Dictionary).get("hp", g["hp"])), 1.0, float(g["max_hp"]))
+				if str((gv as Dictionary).get("owner", "")) == "player":
+					g["owner"] = "player"
+					_paint_geyser(g)
+	var scores: Variant = run.get("scores", [])
+	if scores is Array and (scores as Array).size() == 3:
+		_military_score = maxi(0, int((scores as Array)[0]))
+		_economic_score = maxi(0, int((scores as Array)[1]))
+		_religious_score = maxi(0, int((scores as Array)[2]))
+	var cds: Variant = run.get("cooldowns", [])
+	if cds is Array and (cds as Array).size() == 3:
+		_cd_orbital = clampf(float((cds as Array)[0]), 0.0, 60.0)
+		_cd_buyout = clampf(float((cds as Array)[1]), 0.0, 60.0)
+		_cd_wave = clampf(float((cds as Array)[2]), 0.0, 60.0)
+	var refund: int = clampi(int(run.get("refund", 0)), 0, 20000)
+	if refund > 0:
+		GameState.add_sporebucks(refund)
+	run["refund"] = 0
+	GameState.set_stage_run(GameState.Stage.CIV, run)
+	_unification_announced = _count_player_cities() >= _cities.size()
+	_recompute_all_city_stats()
 
 
 func _exit_tree() -> void:
@@ -385,10 +512,10 @@ void fragment() {
 		atmo.material_override = atmo_mat
 
 	var ring_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(UITheme.ACCENT_AMBER, 0.22, 0.08, UITheme.ACCENT_AMBER)
-	ring_mat.emission_energy_multiplier = 1.25
+	ring_mat.emission_energy_multiplier = 0.70
 	var ring_torus: TorusMesh = TorusMesh.new()
-	ring_torus.inner_radius = 1.24
-	ring_torus.outer_radius = 1.38
+	ring_torus.inner_radius = 1.30
+	ring_torus.outer_radius = 1.35
 	ring_torus.rings = 40
 	ring_torus.ring_segments = 16
 	_selection_ring = MeshInstance3D.new()
@@ -472,50 +599,36 @@ func _spawn_cities_and_geysers() -> void:
 							peer_building_dna = op_dna_dict.duplicate(true)
 
 		var col: Color = _faction_color(is_player, city_style)
+		var ground: MeshInstance3D = CityKit.make_ground(col)
+		city_node.add_child(ground)
+		var homes: MeshInstance3D = CityKit.make_homes(col)
+		city_node.add_child(homes)
+
+		# Raised hall square; the thin collars around it are the only faction rings.
 		var plaza_mesh: CylinderMesh = CylinderMesh.new()
-		plaza_mesh.top_radius = 1.12
-		plaza_mesh.bottom_radius = 1.22
-		plaza_mesh.height = 0.28
+		plaza_mesh.top_radius = 0.50
+		plaza_mesh.bottom_radius = 0.56
+		plaza_mesh.height = 0.10
 		plaza_mesh.radial_segments = 32
-		var plaza_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.58, 0.56, 0.52), 0.76, 0.04)
+		var plaza_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.26, 0.38, 0.40), 0.82, 0.0)
 		plaza_mat.emission_enabled = false
-		plaza_mat.rim_enabled = true
-		plaza_mat.rim = 0.18
-		plaza_mat.rim_tint = 0.30
 		var stone_plaza: MeshInstance3D = MeshInstance3D.new()
 		stone_plaza.name = "CityStonePlaza"
 		stone_plaza.mesh = plaza_mesh
 		stone_plaza.material_override = plaza_mat
-		stone_plaza.position.y = 0.14
+		stone_plaza.position.y = CityKit.GROUND_TOP + 0.02
 		city_node.add_child(stone_plaza)
 
 		var faction_mat: StandardMaterial3D = _make_city_faction_mat(col)
-		var wall_torus: TorusMesh = TorusMesh.new()
-		wall_torus.inner_radius = 1.06
-		wall_torus.outer_radius = 1.24
-		wall_torus.rings = 32
-		wall_torus.ring_segments = 14
-		var base_dome: MeshInstance3D = MeshInstance3D.new()
-		base_dome.name = "CityWallRim"
-		base_dome.mesh = wall_torus
-		base_dome.material_override = faction_mat
-		base_dome.position.y = 0.24
+		var base_dome: MeshInstance3D = _make_collar("CityWallRim", 0.545, 0.575, faction_mat)
+		base_dome.position.y = CityKit.GROUND_TOP + 0.015
 		city_node.add_child(base_dome)
-
-		var inner_torus: TorusMesh = TorusMesh.new()
-		inner_torus.inner_radius = 0.44
-		inner_torus.outer_radius = 0.54
-		inner_torus.rings = 28
-		inner_torus.ring_segments = 12
-		var inner_ring: MeshInstance3D = MeshInstance3D.new()
-		inner_ring.name = "CityInnerRing"
-		inner_ring.mesh = inner_torus
-		inner_ring.material_override = faction_mat
-		inner_ring.position.y = 0.285
+		var inner_ring: MeshInstance3D = _make_collar("CityInnerRing", 0.425, 0.445, faction_mat)
+		inner_ring.position.y = CityKit.GROUND_TOP + 0.07
 		city_node.add_child(inner_ring)
 
 		var hall_holder: Node3D = Node3D.new()
-		hall_holder.position.y = 0.28
+		hall_holder.position.y = CityKit.GROUND_TOP + 0.07
 		city_node.add_child(hall_holder)
 		if is_online_peer and not peer_building_dna.is_empty():
 			var peer_hall: Node3D = PartMeshFactory.build_creature_actor(CreatureDNA.sanitize(peer_building_dna))
@@ -539,6 +652,9 @@ func _spawn_cities_and_geysers() -> void:
 			"is_online_player": is_online_peer,
 			"normal": n,
 			"node": city_node,
+			"accent": col,
+			"ground_mesh": ground,
+			"homes_mesh": homes,
 			"base_mesh": base_dome,
 			"inner_ring_mesh": inner_ring,
 			"hall_holder": hall_holder,
@@ -582,75 +698,33 @@ func _spawn_cities_and_geysers() -> void:
 		_orient_to_normal(g_node, gn)
 		_globe_root.add_child(g_node)
 
-		var g_model: Node3D = AssetLib.spawn_model("spice_geyser", 0.62, Color(1.0, 1.0, 1.0))
-		if g_model != null:
-			_style_spice_geyser_materials(g_model, g_col)
-			g_node.add_child(g_model)
-		else:
-			var cone: MeshInstance3D = PartMeshFactory._cone(0.52, 1.15, PartMeshFactory.make_solid_material(Color(0.54, 0.48, 0.44), 0.72, 0.08, Color(0.46, 0.39, 0.34)))
-			cone.name = "GeyserRockCone"
-			cone.position.y = 0.52
-			_style_spice_geyser_materials(cone, g_col)
-			g_node.add_child(cone)
-			g_model = cone
+		var g_model: MeshInstance3D = CityKit.make_vent()
+		g_node.add_child(g_model)
 
-		var plume_col: Color = g_col.lerp(Color(1.0, 0.74, 0.24), 0.45)
-		var plume_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(plume_col, 0.22, 0.0, plume_col)
-		plume_mat.emission_energy_multiplier = 0.92
-		var plume: MeshInstance3D = PartMeshFactory._sphere(0.24, plume_mat)
-		plume.position.y = 0.92
+		var plume: MeshInstance3D = CityKit.make_droplet(0.10, _make_steam_mat(1.1))
+		plume.position = CityKit.VENT_MOUTH
 		g_node.add_child(plume)
 
-		# Rising golden spice plumes / glowing steam motes (ACES-safe below white-out)
-		var steam_col: Color = g_col.lerp(Color(1.0, 0.80, 0.26), 0.58)
-		var steam_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(
-			Color(steam_col.r, steam_col.g, steam_col.b, 0.72),
-			0.28,
-			0.0,
-			steam_col
-		)
-		steam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		steam_mat.emission_energy_multiplier = 1.02
+		var steam_mat: StandardMaterial3D = _make_steam_mat(0.7)
 		var steam_motes: Array[Dictionary] = []
 		for mi: int in range(6):
-			var mote_r: float = 0.11 + 0.03 * float(mi % 3)
-			var mote: MeshInstance3D = PartMeshFactory._sphere(mote_r, steam_mat)
-			mote.position = Vector3(0.0, 0.78, 0.0)
+			var mote: MeshInstance3D = CityKit.make_droplet(0.05, steam_mat)
 			g_node.add_child(mote)
 			steam_motes.append({
 				"mesh": mote,
 				"phase": float(mi) / 6.0,
-				"speed": 0.40 + 0.07 * float(mi % 3),
+				"speed": 0.30 + 0.05 * float(mi % 3),
 				"drift_ang": float(mi) * TAU / 6.0,
-				"drift_rad": 0.18 + 0.10 * float(mi % 2),
-				"max_h": 1.65 + 0.35 * float(mi % 3),
-				"base_s": 0.85 + 0.25 * float(mi % 2),
+				"drift_rad": 0.10 + 0.06 * float(mi % 2),
+				"max_h": 0.95 + 0.25 * float(mi % 3),
+				"base_s": 0.055 + 0.018 * float(mi % 3),
 			})
 
-		var owner_ring_mesh: TorusMesh = TorusMesh.new()
-		owner_ring_mesh.inner_radius = 0.56
-		owner_ring_mesh.outer_radius = 0.68
-		owner_ring_mesh.rings = 28
-		owner_ring_mesh.ring_segments = 10
-		var owner_ring: MeshInstance3D = MeshInstance3D.new()
-		owner_ring.name = "GeyserOwnerRing"
-		owner_ring.mesh = owner_ring_mesh
-		owner_ring.material_override = _make_city_faction_mat(g_col)
-		owner_ring.position.y = 0.12
-		owner_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var owner_ring: MeshInstance3D = _make_collar("GeyserOwnerRing", 0.545, 0.585, _make_city_faction_mat(g_col))
+		owner_ring.position.y = 0.05
 		g_node.add_child(owner_ring)
-
-		var aura_ring_mesh: TorusMesh = TorusMesh.new()
-		aura_ring_mesh.inner_radius = 0.70
-		aura_ring_mesh.outer_radius = 0.80
-		aura_ring_mesh.rings = 28
-		aura_ring_mesh.ring_segments = 8
-		var aura_ring: MeshInstance3D = MeshInstance3D.new()
-		aura_ring.name = "GeyserAuraHalo"
-		aura_ring.mesh = aura_ring_mesh
-		aura_ring.material_override = _make_geyser_aura_mat(g_col)
-		aura_ring.position.y = 0.16
-		aura_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var aura_ring: MeshInstance3D = _make_collar("GeyserAuraHalo", 0.60, 0.70, _make_geyser_aura_mat(g_col))
+		aura_ring.position.y = 0.05
 		g_node.add_child(aura_ring)
 
 		_geysers.append({
@@ -658,11 +732,9 @@ func _spawn_cities_and_geysers() -> void:
 			"name": "Glimmersalz-Schlot %d" % (gi + 1),
 			"normal": gn,
 			"node": g_node,
-			"geyser_model": g_model,
 			"owner_ring": owner_ring,
 			"aura_ring": aura_ring,
 			"plume_mesh": plume,
-			"steam_mat": steam_mat,
 			"steam_motes": steam_motes,
 			"owner": g_owner,
 			"hp": 80.0 if g_owner == "rival" else 55.0,
@@ -678,189 +750,28 @@ func _populate_city_hall(holder: Node3D, is_player: bool, style: String = "playe
 		custom_hall.scale = Vector3.ONE * 0.42
 		holder.add_child(custom_hall)
 	else:
-		var style_accent: Color = _faction_color(false, style)
-		var ch_glb: Node3D = AssetLib.spawn_model("city_hall", 0.36, Color.WHITE)
-		if ch_glb != null:
-			ch_glb.position.y = 1.04 * 0.36
-			_style_city_hall_materials(ch_glb, style_accent)
-			holder.add_child(ch_glb)
-		else:
-			var spire: MeshInstance3D = PartMeshFactory._cone(0.54, 1.32, PartMeshFactory.make_solid_material(Color(0.92, 0.90, 0.84), 0.35))
-			spire.position.y = 0.65
-			holder.add_child(spire)
+		holder.add_child(CityKit.make_hall(_faction_color(false, style)))
 
 
-func _style_city_hall_materials(node: Node, style_accent: Color) -> void:
-	var wall_col: Color = Color(0.86, 0.81, 0.74).lerp(style_accent, 0.08)
-	var roof_col: Color = style_accent.lerp(Color(0.92, 0.89, 0.84), 0.18)
-	var spire_col: Color = Color(0.95, 0.78, 0.32).lerp(style_accent, 0.12)
-	var win_col: Color = Color(0.96, 0.78, 0.44).lerp(style_accent, 0.08)
-	var win_emit: Color = Color(1.0, 0.80, 0.44)
-	if node is MeshInstance3D:
-		var mi: MeshInstance3D = node as MeshInstance3D
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var mesh_name: String = mi.name.to_lower()
-		if mi.mesh != null:
-			for s: int in range(mi.mesh.get_surface_count()):
-				var raw_mat: Material = mi.mesh.surface_get_material(s)
-				if raw_mat == null:
-					raw_mat = mi.get_surface_override_material(s)
-				var mat_name: String = raw_mat.resource_name.to_lower().strip_edges() if raw_mat != null else ""
-				var is_window: bool = (
-					mat_name.find("glass") != -1
-					or mat_name.find("window") != -1
-					or mat_name.find("cyan") != -1
-					or mat_name.find("glow") != -1
-					or mat_name.find("emit") != -1
-					or mesh_name.find("sphere") != -1
-					or mesh_name.find("cylinder.002") != -1
-					or mesh_name.find("cylinder_002") != -1
-				)
-				var is_spire: bool = (
-					mat_name.find("gold") != -1
-					or mat_name.find("spire") != -1
-					or mesh_name.find("cone") != -1
-				)
-				var is_roof_fin: bool = (
-					mat_name.find("titanium") != -1
-					or mat_name.find("roof") != -1
-					or mat_name.find("banner") != -1
-					or mat_name.find("metal") != -1
-					or mesh_name.find("cube") != -1
-				)
-				var dup: StandardMaterial3D = StandardMaterial3D.new()
-				dup.albedo_texture = null
-				dup.emission_texture = null
-				dup.vertex_color_use_as_albedo = false
-				dup.cull_mode = BaseMaterial3D.CULL_DISABLED
-				dup.metallic_specular = 0.30
-				dup.rim_enabled = true
-				dup.emission_enabled = true
-				if is_window:
-					dup.albedo_color = win_col
-					dup.metallic = 0.08
-					dup.roughness = 0.56
-					dup.rim = 0.42
-					dup.rim_tint = 0.40
-					dup.emission = win_emit
-					dup.emission_energy_multiplier = 0.38
-				elif is_spire:
-					dup.albedo_color = spire_col
-					dup.metallic = 0.22
-					dup.roughness = 0.48
-					dup.rim = 0.48
-					dup.rim_tint = 0.42
-					dup.emission = spire_col
-					dup.emission_energy_multiplier = 0.11
-				elif is_roof_fin:
-					dup.albedo_color = roof_col
-					dup.metallic = 0.12
-					dup.roughness = 0.58
-					dup.rim = 0.46
-					dup.rim_tint = 0.30
-					dup.emission = roof_col
-					dup.emission_energy_multiplier = 0.09
-				else:
-					dup.albedo_color = wall_col
-					dup.metallic = 0.06
-					dup.roughness = 0.68
-					dup.rim = 0.40
-					dup.rim_tint = 0.38
-					dup.emission = wall_col.lerp(Color(1.0, 0.92, 0.80), 0.45)
-					dup.emission_energy_multiplier = 0.07
-				mi.set_surface_override_material(s, dup)
-	for ch: Node in node.get_children():
-		_style_city_hall_materials(ch, style_accent)
+func _make_collar(node_name: String, inner: float, outer: float, mat: Material) -> MeshInstance3D:
+	var torus: TorusMesh = TorusMesh.new()
+	torus.inner_radius = inner
+	torus.outer_radius = outer
+	torus.rings = 40
+	torus.ring_segments = 8
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.name = node_name
+	mi.mesh = torus
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
 
 
-func _tint_node_meshes(node: Node, tint: Color) -> void:
-	if node is MeshInstance3D:
-		var mi: MeshInstance3D = node as MeshInstance3D
-		if mi.material_override is StandardMaterial3D:
-			var dup_ov: StandardMaterial3D = (mi.material_override as StandardMaterial3D).duplicate()
-			dup_ov.albedo_color = tint
-			mi.material_override = dup_ov
-		elif mi.mesh != null:
-			for s: int in range(mi.mesh.get_surface_count()):
-				var smat: Material = mi.get_active_material(s)
-				if smat is StandardMaterial3D:
-					var dup: StandardMaterial3D = (smat as StandardMaterial3D).duplicate()
-					dup.albedo_color = tint
-					mi.set_surface_override_material(s, dup)
-	for ch: Node in node.get_children():
-		_tint_node_meshes(ch, tint)
-
-
-func _style_spice_geyser_materials(g_model: Node, owner_col: Color) -> void:
-	var rock_albedo: Color = Color(0.54, 0.48, 0.44, 1.0)
-	var rock_emit: Color = Color(0.46, 0.39, 0.34, 1.0)
-	if g_model is MeshInstance3D:
-		var mi: MeshInstance3D = g_model as MeshInstance3D
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var mesh_name: String = mi.name.to_lower()
-		var is_rock_node: bool = (
-			mesh_name.find("mound") != -1
-			or mesh_name.find("rock") != -1
-			or mesh_name.find("crater") != -1
-			or mesh_name.find("base") != -1
-			or mesh_name.find("cone") != -1
-		)
-		var is_spice_node: bool = (
-			mesh_name.find("spice") != -1
-			or mesh_name.find("pool") != -1
-			or mesh_name.find("shard") != -1
-			or mesh_name.find("fissure") != -1
-			or mesh_name.find("crystal") != -1
-			or mesh_name.find("glow") != -1
-			or mesh_name.find("ring") != -1
-			or mesh_name.find("plume") != -1
-		)
-		if mi.mesh != null:
-			for s: int in range(mi.mesh.get_surface_count()):
-				var raw_mat: Material = mi.mesh.surface_get_material(s)
-				if raw_mat == null:
-					raw_mat = mi.get_surface_override_material(s)
-				var mat_name: String = raw_mat.resource_name.to_lower().strip_edges() if raw_mat != null else ""
-				var is_rock_mat: bool = (
-					mat_name.find("mound") != -1
-					or mat_name.find("rock") != -1
-					or mat_name.find("crater") != -1
-					or mat_name.find("base") != -1
-				)
-				var is_spice_mat: bool = (
-					mat_name.find("spice") != -1
-					or mat_name.find("fissure") != -1
-					or mat_name.find("crystal") != -1
-					or mat_name.find("pool") != -1
-					or mat_name.find("glow") != -1
-					or mat_name.find("ring") != -1
-					or mat_name.find("plume") != -1
-				)
-				var is_spice_glow: bool = (is_spice_mat or is_spice_node) and not (is_rock_mat or is_rock_node)
-				var dup: StandardMaterial3D = StandardMaterial3D.new()
-				dup.albedo_texture = null
-				dup.emission_texture = null
-				dup.vertex_color_use_as_albedo = false
-				if is_spice_glow:
-					dup.albedo_color = owner_col
-					dup.metallic = 0.08
-					dup.roughness = 0.22
-					dup.emission_enabled = true
-					dup.emission = owner_col
-					dup.emission_energy_multiplier = 0.92
-				else:
-					dup.albedo_color = rock_albedo
-					dup.metallic = 0.08
-					dup.roughness = 0.72
-					dup.rim_enabled = true
-					dup.rim = 0.28
-					dup.rim_tint = 0.35
-					dup.emission_enabled = true
-					dup.emission = rock_emit
-					dup.emission_energy_multiplier = 0.16
-				mi.set_surface_override_material(s, dup)
-	for ch: Node in g_model.get_children():
-		_style_spice_geyser_materials(ch, owner_col)
+## Opaque amber vapour; transparent motes would sort behind the cloud shell.
+func _make_steam_mat(glow: float) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.92, 0.56, 0.20), 0.45, 0.0, Color(1.0, 0.58, 0.18))
+	mat.emission_energy_multiplier = glow
+	return mat
 
 
 func _make_city_faction_mat(col: Color) -> StandardMaterial3D:
@@ -875,7 +786,7 @@ func _make_city_faction_mat(col: Color) -> StandardMaterial3D:
 
 func _make_geyser_aura_mat(col: Color) -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.albedo_color = Color(col.r, col.g, col.b, 0.36)
+	mat.albedo_color = Color(col.r, col.g, col.b, 0.16)
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
@@ -961,7 +872,7 @@ func _spawn_ambient_airships() -> void:
 	]
 	var glow_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.32, 0.92, 1.0, 0.85), 0.1, 0.0, Color(0.28, 0.90, 1.0))
 	glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glow_mat.emission_energy_multiplier = 2.4
+	glow_mat.emission_energy_multiplier = 1.4
 
 	for ri: int in range(routes.size()):
 		var pair: Array = routes[ri]
@@ -971,16 +882,16 @@ func _spawn_ambient_airships() -> void:
 		var to_n: Vector3 = _cities[idx_b]["normal"] as Vector3
 
 		var ship_wrap: Node3D = Node3D.new()
-		var model: Node3D = AssetLib.spawn_model("civ_airship", 0.48)
+		var model: Node3D = AssetLib.spawn_model("civ_airship", 0.26)
 		if model != null:
 			ship_wrap.add_child(model)
 		else:
-			var hull: MeshInstance3D = PartMeshFactory._box(Vector3(0.42, 0.24, 0.92), PartMeshFactory.make_solid_material(Color(0.92, 0.95, 0.98), 0.25, 0.25))
+			var hull: MeshInstance3D = PartMeshFactory._box(Vector3(0.23, 0.13, 0.50), PartMeshFactory.make_solid_material(Color(0.92, 0.95, 0.98), 0.25, 0.25))
 			ship_wrap.add_child(hull)
 
 		# Subtle cyan thruster glow positioned behind the -Z nose
-		var thruster: MeshInstance3D = PartMeshFactory._sphere(0.11, glow_mat)
-		thruster.position = Vector3(0.0, 0.02, 0.56)
+		var thruster: MeshInstance3D = PartMeshFactory._sphere(0.05, glow_mat)
+		thruster.position = Vector3(0.0, 0.01, 0.30)
 		ship_wrap.add_child(thruster)
 
 		fleet_root.add_child(ship_wrap)
@@ -1004,8 +915,8 @@ func _spawn_ambient_airships() -> void:
 	arc_mm.transform_format = MultiMesh.TRANSFORM_3D
 	arc_mm.instance_count = routes.size() * BEADS_PER_ROUTE
 	var bead_mesh: SphereMesh = SphereMesh.new()
-	bead_mesh.radius = 0.068
-	bead_mesh.height = 0.136
+	bead_mesh.radius = 0.040
+	bead_mesh.height = 0.080
 	bead_mesh.radial_segments = 10
 	bead_mesh.rings = 6
 	var bead_mat: StandardMaterial3D = StandardMaterial3D.new()
@@ -1093,8 +1004,8 @@ func _update_geyser_steam(delta: float) -> void:
 		var g: Dictionary = _geysers[gi]
 		var pm: MeshInstance3D = g.get("plume_mesh") as MeshInstance3D
 		if pm != null and is_instance_valid(pm):
-			var p_pulse: float = 0.92 + 0.14 * sin(_ambient_time * 3.1 + float(gi) * 1.2)
-			pm.scale = Vector3(p_pulse, 0.90 + 0.22 * sin(_ambient_time * 2.4 + float(gi)), p_pulse)
+			var p_pulse: float = 0.09 + 0.012 * sin(_ambient_time * 3.1 + float(gi) * 1.2)
+			pm.scale = Vector3(p_pulse, 0.10 + 0.025 * sin(_ambient_time * 2.4 + float(gi)), p_pulse)
 		var ar: MeshInstance3D = g.get("aura_ring") as MeshInstance3D
 		if ar != null and is_instance_valid(ar):
 			var a_pulse: float = 0.96 + 0.08 * sin(_ambient_time * 2.6 + float(gi) * 1.1)
@@ -1116,10 +1027,10 @@ func _update_geyser_steam(delta: float) -> void:
 			md["phase"] = phase
 			var ang: float = _sanitize_finite(md.get("drift_ang", 0.0), 0.0) + phase * 1.8
 			var rad: float = _sanitize_finite(md.get("drift_rad", 0.18), 0.18) * (0.2 + phase * 0.95)
-			var y_pos: float = 0.72 + phase * _sanitize_finite(md.get("max_h", 1.65), 1.65)
-			mesh.position = Vector3(cos(ang) * rad, y_pos, sin(ang) * rad)
+			var rise: float = phase * _sanitize_finite(md.get("max_h", 1.0), 1.0)
+			mesh.position = CityKit.VENT_MOUTH + Vector3(cos(ang) * rad, rise, sin(ang) * rad + rise * 0.25)
 			var env_s: float = sin(phase * PI)
-			var sc: float = maxf(0.05, _sanitize_finite(md.get("base_s", 0.85), 0.85) * env_s * (0.72 + 0.65 * phase))
+			var sc: float = maxf(0.004, _sanitize_finite(md.get("base_s", 0.06), 0.06) * env_s * (0.72 + 0.65 * phase))
 			mesh.scale = Vector3.ONE * sc
 
 
@@ -1233,6 +1144,8 @@ func _process(delta: float) -> void:
 		_orbit_pitch = clampf(_orbit_pitch + mv.y * delta * 1.4, -1.25, 1.25)
 		_update_camera()
 
+	_shake = GameFeel.shake(_cam, _shake, delta)
+
 	# Superweapon cooldown timers
 	_cd_orbital = maxf(0.0, _sanitize_finite(_cd_orbital, 0.0) - delta)
 	_cd_buyout = maxf(0.0, _sanitize_finite(_cd_buyout, 0.0) - delta)
@@ -1252,7 +1165,7 @@ func _process(delta: float) -> void:
 				var max_hp: float = maxf(1.0, _sanitize_finite(c.get("max_hp", 140.0), 140.0))
 				var cur_hp: float = clampf(_sanitize_finite(c.get("hp", max_hp), max_hp), 0.0, max_hp)
 				var turrets: int = maxi(0, int(c.get("turrets", 0)))
-				c["hp"] = minf(max_hp, cur_hp + 1.5 + float(turrets) * 0.5)
+				c["hp"] = minf(max_hp, cur_hp + 0.8 + float(turrets) * 0.4)
 
 	# Ambient economy floating popups (gentle cadence every 4.5s)
 	_popup_accum += delta
@@ -1427,13 +1340,18 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 			if str(pc.get("owner", "")) != "player":
 				return
 			var turrets: int = maxi(0, int(pc.get("turrets", 0)))
-			var dmg: float = maxf(6.0, 28.0 - float(turrets) * 7.5)
+			var dmg: float = maxf(8.0, 58.0 - float(turrets) * 14.0) * GameState.get_difficulty_damage_mult()
 			var pc_max_hp: float = maxf(25.0, _sanitize_finite(pc.get("max_hp", 140.0), 140.0))
 			var pc_hp: float = clampf(_sanitize_finite(pc.get("hp", pc_max_hp), pc_max_hp), 0.0, pc_max_hp)
-			pc["hp"] = maxf(25.0, pc_hp - dmg)
+			# The capital always holds out, so a run can never be lost for good.
+			pc["hp"] = maxf(25.0 if idx == 0 else 0.0, pc_hp - dmg)
 			if is_instance_valid(_globe_root):
 				_vfx.spawn_spark_burst(_globe_root, pc["normal"] as Vector3, Color(1.0, 0.52, 0.16), 8)
-			AudioSynth.play_bite()
+			GameFeel.sound(["play_hurt", "play_bite"])
+			_shake = maxf(_shake, 0.18)
+			if float(pc["hp"]) <= 0.0:
+				_lose_city(idx)
+				return
 			_set_status("%s wehrt Angriff ab (-%d HP, %s aktiv)!" % [str(pc.get("name", "Stadt")), int(round(dmg)), _turret_label(turrets)])
 		return
 
@@ -1516,27 +1434,7 @@ func _resolve_geyser_battle(gi: int, kind: String) -> void:
 		g["max_hp"] = g_max_hp
 		g["hp"] = g_max_hp
 		var pc: Color = _geyser_color("player")
-		var gm: Node3D = g.get("geyser_model") as Node3D
-		if gm != null and is_instance_valid(gm):
-			_style_spice_geyser_materials(gm, pc)
-		var oring: MeshInstance3D = g.get("owner_ring") as MeshInstance3D
-		if oring != null and is_instance_valid(oring):
-			oring.material_override = _make_city_faction_mat(pc)
-		var aring: MeshInstance3D = g.get("aura_ring") as MeshInstance3D
-		if aring != null and is_instance_valid(aring):
-			aring.material_override = _make_geyser_aura_mat(pc)
-		var pm: MeshInstance3D = g.get("plume_mesh") as MeshInstance3D
-		if pm != null and is_instance_valid(pm):
-			var pc_plume: Color = pc.lerp(Color(1.0, 0.74, 0.24), 0.45)
-			var pm_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(pc_plume, 0.22, 0.0, pc_plume)
-			pm_mat.emission_energy_multiplier = 0.92
-			pm.material_override = pm_mat
-		var sm: StandardMaterial3D = g.get("steam_mat") as StandardMaterial3D
-		if sm != null:
-			var sc_new: Color = pc.lerp(Color(1.0, 0.80, 0.26), 0.58)
-			sm.albedo_color = Color(sc_new.r, sc_new.g, sc_new.b, 0.76)
-			sm.emission = sc_new
-			sm.emission_energy_multiplier = 1.02
+		_paint_geyser(g)
 		var gn: Vector3 = g["normal"] as Vector3
 		if is_instance_valid(_globe_root):
 			_vfx.spawn_capture_burst(_globe_root, gn, pc)
@@ -1546,6 +1444,62 @@ func _resolve_geyser_battle(gi: int, kind: String) -> void:
 		_set_status("%s erobert! +35 LM/s pro Stadt-Basis!" % str(g.get("name", "Glimmersalz-Schlot")))
 	else:
 		_set_status("Gefecht um %s! Verteidigung: %d HP" % [str(g.get("name", "Glimmersalz-Schlot")), int(round(new_hp))])
+
+
+## Gives a city the colours and hall of whoever owns it now.
+func _paint_city(c: Dictionary) -> void:
+	var is_player: bool = str(c.get("owner", "")) == "player"
+	var own_col: Color = _faction_color(is_player, "player" if is_player else str(c.get("style", "military")))
+	c["accent"] = own_col
+	var captured_mat: StandardMaterial3D = _make_city_faction_mat(own_col)
+	var gm: MeshInstance3D = c.get("ground_mesh") as MeshInstance3D
+	if gm != null and is_instance_valid(gm):
+		gm.material_override = CityKit.make_ground_material(own_col)
+	var hm: MeshInstance3D = c.get("homes_mesh") as MeshInstance3D
+	if hm != null and is_instance_valid(hm):
+		hm.material_override = CityKit.make_tower_material(own_col)
+	CivCityPlanner.rebuild_city_slot_meshes(c)
+	var bm: MeshInstance3D = c.get("base_mesh") as MeshInstance3D
+	if bm != null and is_instance_valid(bm):
+		bm.material_override = captured_mat
+	var ir: MeshInstance3D = c.get("inner_ring_mesh") as MeshInstance3D
+	if ir != null and is_instance_valid(ir):
+		ir.material_override = captured_mat
+	var hall_holder: Node3D = c.get("hall_holder") as Node3D
+	if hall_holder != null and is_instance_valid(hall_holder):
+		_populate_city_hall(hall_holder, is_player, str(c.get("style", "military")))
+
+
+func _paint_geyser(g: Dictionary) -> void:
+	var pc: Color = _geyser_color("player")
+	var oring: MeshInstance3D = g.get("owner_ring") as MeshInstance3D
+	if oring != null and is_instance_valid(oring):
+		oring.material_override = _make_city_faction_mat(pc)
+	var aring: MeshInstance3D = g.get("aura_ring") as MeshInstance3D
+	if aring != null and is_instance_valid(aring):
+		aring.material_override = _make_geyser_aura_mat(pc)
+
+
+## A city that runs out of defence falls to the attacker and has to be won back.
+func _lose_city(ci: int) -> void:
+	var c: Dictionary = _cities[ci]
+	c["owner"] = "rival"
+	c["diplomacy_status"] = "war"
+	c["relation"] = -60.0
+	c["trade"] = 0.0
+	c["convert"] = 0.0
+	c["raid_timer"] = 24.0
+	c["hp"] = float(c["max_hp"]) * 0.6
+	_paint_city(c)
+	_recompute_all_city_stats()
+	_unification_announced = false
+	var cn: Vector3 = c["normal"] as Vector3
+	if is_instance_valid(_globe_root):
+		_vfx.spawn_capture_burst(_globe_root, cn, UITheme.ACCENT_RED)
+	_spawn_world_floating_text(cn * (CivGlobeNav.surface_radius_at(cn) + 1.7), "Stadt verloren!", UITheme.ACCENT_RED, 22, true)
+	_shake = 0.4
+	GameFeel.sound(["play_player_down", "play_bite"])
+	_set_status("%s ist gefallen! Erobere die Stadt zurück und baue Türme." % str(c.get("name", "Stadt")))
 
 
 func _capture_city(ci: int, path_used: String) -> void:
@@ -1560,16 +1514,7 @@ func _capture_city(ci: int, path_used: String) -> void:
 	var max_hp: float = maxf(1.0, _sanitize_finite(c.get("max_hp", 140.0), 140.0))
 	c["max_hp"] = max_hp
 	c["hp"] = max_hp
-	var captured_mat: StandardMaterial3D = _make_city_faction_mat(Color(0.24, 0.90, 0.82))
-	var bm: MeshInstance3D = c.get("base_mesh") as MeshInstance3D
-	if bm != null and is_instance_valid(bm):
-		bm.material_override = captured_mat
-	var ir: MeshInstance3D = c.get("inner_ring_mesh") as MeshInstance3D
-	if ir != null and is_instance_valid(ir):
-		ir.material_override = captured_mat
-	var hall_holder: Node3D = c.get("hall_holder") as Node3D
-	if hall_holder != null and is_instance_valid(hall_holder):
-		_populate_city_hall(hall_holder, true)
+	_paint_city(c)
 	var cn: Vector3 = c["normal"] as Vector3
 	if is_instance_valid(_globe_root):
 		_vfx.spawn_capture_burst(_globe_root, cn, Color(0.24, 0.90, 0.82))
@@ -1587,58 +1532,67 @@ func _capture_city(ci: int, path_used: String) -> void:
 		_spawn_world_floating_text(cn * (CivGlobeNav.surface_radius_at(cn) + 2.3), "Challenge!", UITheme.ACCENT_AMBER, 20, true)
 	AudioSynth.play_evolve()
 	var owned: int = _count_player_cities()
-	var unlock_note: String = " · SUPERWAFFEN FREIGESCHALTET!" if owned == SUPERWEAPON_UNLOCK_CITIES else ""
+	var unlock_note: String = " · Superkräfte freigeschaltet!" if owned == SUPERWEAPON_UNLOCK_CITIES else ""
 	_set_status("Stadt %s übernommen (%s)!%s" % [str(c.get("name", "Stadt")), CivDiplomacy.style_label(path_used), unlock_note])
 	if _diplo_overlay != null and is_instance_valid(_diplo_overlay) and _diplo_overlay.visible:
 		_refresh_diplomacy_list()
 
 
+## Target and route of the next order. The action button and the launch both read this,
+## so the button always announces exactly what will happen. Routes are only searched
+## again when target, domain or owned cities change.
+func _get_launch_plan() -> Dictionary:
+	var target_type: String = "city"
+	var target_idx: int = _selected_city_idx
+	if _selected_geyser_idx >= 0 and _selected_geyser_idx < _geysers.size() and str(_geysers[_selected_geyser_idx].get("owner", "")) != "player":
+		target_type = "geyser"
+		target_idx = _selected_geyser_idx
+	elif target_idx < 0 or target_idx >= _cities.size() or str(_cities[target_idx].get("owner", "")) == "player":
+		target_idx = _find_next_rival_city()
+	var key: String = "%s|%d|%s|%d" % [target_type, target_idx, _selected_domain, _count_player_cities()]
+	if key == _launch_plan_key:
+		return _launch_plan
+	_launch_plan_key = key
+	_launch_plan = {"key": key, "type": target_type, "idx": target_idx, "name": "", "origin": "", "path": [] as Array[Vector3]}
+	if target_idx < 0:
+		return _launch_plan
+	var target: Dictionary = _geysers[target_idx] if target_type == "geyser" else _cities[target_idx]
+	_launch_plan["name"] = str(target.get("name", "Ziel"))
+	var best_path: Array[Vector3] = []
+	for c: Dictionary in _cities:
+		if str(c.get("owner", "")) != "player":
+			continue
+		var p: Array[Vector3] = _nav.compute_domain_path(c["normal"] as Vector3, target["normal"] as Vector3, _selected_domain)
+		if p.size() >= 2 and (best_path.is_empty() or p.size() < best_path.size()):
+			best_path = p
+			_launch_plan["origin"] = str(c.get("name", "Stadt"))
+	_launch_plan["path"] = best_path
+	return _launch_plan
+
+
 func _launch_vehicle(kind: String) -> void:
 	if not is_instance_valid(_globe_root) or _cities.is_empty():
+		return
+	var plan: Dictionary = _get_launch_plan()
+	var target_type: String = str(plan["type"])
+	var target_idx: int = int(plan["idx"])
+	var target_name: String = str(plan["name"])
+	var origin_name: String = str(plan["origin"])
+	if target_idx < 0:
+		_set_status("Alle Städte gehören bereits dir! Starte das Raumschiff!")
 		return
 	var cost: int = maxi(0, int(DOMAIN_COSTS.get(_selected_domain, 450)))
 	if GameState.sporebucks < cost:
 		_set_status("%d Lumen für %s-Einheit benötigt!" % [cost, _domain_label(_selected_domain)])
 		return
-
-	# Determine target (either selected non-player geyser, or selected rival city, or next rival city)
-	var target_type: String = "city"
-	var target_idx: int = _selected_city_idx
-	var target_n: Vector3 = Vector3.UP
-	var target_name: String = ""
-
-	if _selected_geyser_idx >= 0 and _selected_geyser_idx < _geysers.size() and str(_geysers[_selected_geyser_idx].get("owner", "")) != "player":
-		target_type = "geyser"
-		target_idx = _selected_geyser_idx
-		target_n = _geysers[target_idx]["normal"] as Vector3
-		target_name = str(_geysers[target_idx].get("name", "Glimmersalz-Schlot"))
-	else:
-		if target_idx < 0 or target_idx >= _cities.size() or str(_cities[target_idx].get("owner", "")) == "player":
-			target_idx = _find_next_rival_city()
-		if target_idx < 0:
-			_set_status("Alle Städte gehören bereits dir! Starte das Raumschiff!")
-			return
-		target_n = _cities[target_idx]["normal"] as Vector3
-		target_name = str(_cities[target_idx].get("name", "Stadt"))
-
-	# Find best player origin city that can reach target in selected domain
-	var best_path: Array[Vector3] = []
-	var origin_name: String = ""
-	for c: Dictionary in _cities:
-		if str(c.get("owner", "")) != "player":
-			continue
-		var p: Array[Vector3] = _nav.compute_domain_path(c["normal"] as Vector3, target_n, _selected_domain)
-		if p.size() >= 2:
-			if best_path.is_empty() or p.size() < best_path.size():
-				best_path = p
-				origin_name = str(c.get("name", "Stadt"))
-
+	var best_path: Array[Vector3] = (plan["path"] as Array[Vector3]).duplicate()
 	if best_path.size() < 2:
 		if _selected_domain == "land":
 			_set_status("Kein Landweg nach %s (Ozean dazwischen)! Wähle See oder Luft." % target_name)
 		else:
 			_set_status("Keine %s-Route nach %s gefunden! Versuche Luft." % [_domain_label(_selected_domain), target_name])
 		return
+	var target_n: Vector3 = (_geysers[target_idx] if target_type == "geyser" else _cities[target_idx])["normal"] as Vector3
 
 	GameState.add_sporebucks(-cost)
 	var v_node: Node3D = _build_vehicle_mesh(_selected_domain, kind, false)
@@ -1709,7 +1663,12 @@ func _trigger_superweapon(path: String) -> void:
 		return
 	var owned: int = _count_player_cities()
 	if owned < SUPERWEAPON_UNLOCK_CITIES:
-		_set_status("Superwaffen erst ab %d Städten freigeschaltet (%d/%d)!" % [SUPERWEAPON_UNLOCK_CITIES, owned, SUPERWEAPON_UNLOCK_CITIES])
+		_set_status("Superkräfte erst ab %d Städten (%d/%d)!" % [SUPERWEAPON_UNLOCK_CITIES, owned, SUPERWEAPON_UNLOCK_CITIES])
+		return
+
+	var power_cost: int = int(POWER_COSTS.get(path, 0))
+	if GameState.sporebucks < power_cost:
+		_set_status("Dafür brauchst du %d Lumen." % power_cost)
 		return
 
 	if path == "military":
@@ -1723,6 +1682,7 @@ func _trigger_superweapon(path: String) -> void:
 			_set_status("Kein feindliches Ziel mehr vorhanden!")
 			return
 		_cd_orbital = 35.0
+		GameState.add_sporebucks(-power_cost)
 		var c: Dictionary = _cities[target_ci]
 		_vfx.spawn_orbital_strike(_globe_root, c["normal"] as Vector3)
 		AudioSynth.play_superpower()
@@ -1741,6 +1701,7 @@ func _trigger_superweapon(path: String) -> void:
 			_set_status("Welt-Übernahme lädt nach (%ds)..." % maxi(1, int(ceil(_cd_buyout))))
 			return
 		_cd_buyout = 40.0
+		GameState.add_sporebucks(-power_cost)
 		var rival_norms: Array[Vector3] = []
 		var captured_any: int = 0
 		for i: int in range(_cities.size()):
@@ -1755,16 +1716,15 @@ func _trigger_superweapon(path: String) -> void:
 				captured_any += 1
 		var cap_n_bo: Vector3 = _cities[0]["normal"] as Vector3
 		_vfx.spawn_global_buyout(_globe_root, cap_n_bo, rival_norms)
-		GameState.add_sporebucks(650)
-		_spawn_world_floating_text(cap_n_bo * (CivGlobeNav.surface_radius_at(cap_n_bo) + 1.65), "+Lumen", Color(1.0, 0.92, 0.34), 21, true)
 		AudioSynth.play_superpower()
-		_set_status("WELT-ÜBERNAHME! +50%% Handel weltweit, +650 LM (%d übernommen)!" % captured_any)
+		_set_status("WELT-ÜBERNAHME! +50%% Handel weltweit (%d übernommen)!" % captured_any)
 
 	elif path == "religious":
 		if _cd_wave > 0.0:
 			_set_status("Fanatische Welle lädt nach (%ds)..." % maxi(1, int(ceil(_cd_wave))))
 			return
 		_cd_wave = 45.0
+		GameState.add_sporebucks(-power_cost)
 		_vfx.spawn_fanatical_wave(_globe_root, _cities[0]["normal"] as Vector3)
 		AudioSynth.play_superpower()
 		var captured_any: int = 0
@@ -1834,7 +1794,7 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 		if str(_cities[best_city].get("owner", "")) == "player":
 			_open_city_planner(best_city)
 		else:
-			_set_status("Ziel gewählt: %s (%s). Sende eine Land-, See- oder Luft-Einheit!" % [
+			_set_status("Ziel gewählt: %s (%s). Wähle unten rechts Weg und Vorgehen." % [
 				str(_cities[best_city].get("name", "Stadt")),
 				CivDiplomacy.status_label(str(_cities[best_city].get("diplomacy_status", "neutral"))),
 			])
@@ -1956,7 +1916,7 @@ func _build_ui() -> void:
 	var top_bar: HFlowContainer = HFlowContainer.new()
 	top_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	top_bar.add_theme_constant_override("h_separation", 8)
+	top_bar.add_theme_constant_override("h_separation", 11 if LayoutManager.is_narrow_phone() else 16)
 	top_bar.add_theme_constant_override("v_separation", 10)
 	_top_bar_box.add_child(top_bar)
 
@@ -2018,50 +1978,66 @@ func _build_ui() -> void:
 	info_sb.anti_aliasing_size = 1.2
 	info_sb.content_margin_left = 10
 	info_sb.content_margin_right = 10
-	info_sb.content_margin_top = 5
-	info_sb.content_margin_bottom = 5
+	info_sb.content_margin_top = 8
+	info_sb.content_margin_bottom = 8
 	info_sb.shadow_color = Color(0.01, 0.04, 0.09, 0.44)
 	info_sb.shadow_size = 6
 	info_sb.shadow_offset = Vector2(0.0, 2.0)
 	_info_pill.add_theme_stylebox_override("panel", info_sb)
 	vbox.add_child(_info_pill)
 
+	var card_vb: VBoxContainer = VBoxContainer.new()
+	card_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card_vb.add_theme_constant_override("separation", 6)
+	_info_pill.add_child(card_vb)
+
+	# Name and relation of the selected place
 	var info_row: HBoxContainer = HBoxContainer.new()
 	info_row.name = "InfoPillRow"
 	info_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	info_row.add_theme_constant_override("separation", 7)
-	_info_pill.add_child(info_row)
+	card_vb.add_child(info_row)
 
-	var info_ic_tex: Texture2D = AssetLib.icon("city", 16)
-	if info_ic_tex != null:
-		var info_ic: TextureRect = TextureRect.new()
-		info_ic.name = "InfoPillIcon"
-		info_ic.texture = info_ic_tex
-		info_ic.custom_minimum_size = Vector2(16.0, 16.0)
-		info_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		info_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		info_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		info_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		info_row.add_child(info_ic)
+	var info_ic: TextureRect = _make_icon_rect(AssetLib.icon("city", 16), 16.0)
+	info_ic.name = "InfoPillIcon"
+	info_row.add_child(info_ic)
 
-	var info_vb: VBoxContainer = VBoxContainer.new()
-	info_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	info_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info_vb.add_theme_constant_override("separation", 2)
-	info_row.add_child(info_vb)
+	_city_info_lbl = Label.new()
+	_city_info_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_city_info_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_city_info_lbl.clip_text = true
+	_city_info_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	CivCityPlanner.apply_header_font(_city_info_lbl, 16)
+	info_row.add_child(_city_info_lbl)
+
+	_info_badge = PanelContainer.new()
+	_info_badge.name = "InfoStatusBadge"
+	_info_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_info_badge.add_theme_stylebox_override("panel", _make_flat_style(UITheme.ACCENT_CYAN, 9, 8, 1))
+	info_row.add_child(_info_badge)
+	_info_badge_lbl = Label.new()
+	_info_badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	CivCityPlanner.apply_body_font(_info_badge_lbl, 12, 800, INK_TEXT)
+	_info_badge_lbl.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
+	_info_badge.add_child(_info_badge_lbl)
+
+	# Three gauges: for rivals they mirror the three approaches
+	var meter_row: HBoxContainer = HBoxContainer.new()
+	meter_row.name = "InfoMeterRow"
+	meter_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	meter_row.add_theme_constant_override("separation", 12)
+	card_vb.add_child(meter_row)
+	_info_meters.clear()
+	for _mi: int in range(3):
+		_info_meters.append(_make_meter(meter_row))
 
 	_status_lbl = Label.new()
 	_status_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_lbl.text = "Tippe auf Stadt oder Schlot."
 	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_style_hud_label(_status_lbl, UITheme.TEXT_PRIMARY, 12 if LayoutManager.is_narrow_phone() else 13)
-	info_vb.add_child(_status_lbl)
-
-	_city_info_lbl = Label.new()
-	_city_info_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_city_info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_style_hud_label(_city_info_lbl, UITheme.ACCENT_AMBER, 12)
-	info_vb.add_child(_city_info_lbl)
+	_style_hud_label(_status_lbl, UITheme.TEXT_MUTED, 12)
+	card_vb.add_child(_status_lbl)
 	_update_info_pill_layout()
 
 	var spacer: Control = Control.new()
@@ -2078,7 +2054,7 @@ func _build_ui() -> void:
 	_radar = GloopHUD.RadarMinimap.new(LayoutManager.get_radar_size(), UITheme.ACCENT_BLUE)
 	_radar_wrap.add_child(_radar)
 
-	# Bottom-right Ergonomic Thumb-Arc Dock
+	# Bottom-right order panel
 	_dock_wrap = MarginContainer.new()
 	_dock_wrap.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_dock_wrap.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -2087,8 +2063,7 @@ func _build_ui() -> void:
 	_hud_canvas.add_child(_dock_wrap)
 
 	_last_is_narrow = LayoutManager.is_narrow_phone()
-	_last_short_land = (not LayoutManager.is_portrait) and LayoutManager.viewport_size.y < 520.0
-	_rebuild_thumb_dock()
+	_build_command_panel()
 
 	# Modal Layer for City Slot Planner, Diplomacy Panel, and Space Transition Banner
 	_modal_layer = CanvasLayer.new()
@@ -2100,266 +2075,464 @@ func _build_ui() -> void:
 	_sync_touch_input_layout()
 
 
+func _make_icon_rect(tex: Texture2D, px: float) -> TextureRect:
+	var rect: TextureRect = TextureRect.new()
+	rect.texture = tex
+	rect.custom_minimum_size = Vector2(px, px)
+	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	rect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return rect
+
+
+func _make_flat_style(col: Color, radius: int, pad_h: float, pad_v: float, rim: Color = Color.TRANSPARENT) -> StyleBoxFlat:
+	var sb: StyleBoxFlat = StyleBoxFlat.new()
+	sb.bg_color = col
+	UITheme._apply_drop_shape(sb, radius)
+	sb.corner_detail = 10
+	sb.anti_aliasing = true
+	sb.content_margin_left = pad_h
+	sb.content_margin_right = pad_h
+	sb.content_margin_top = pad_v
+	sb.content_margin_bottom = pad_v
+	if rim.a > 0.0:
+		sb.border_color = rim
+		sb.set_border_width_all(1)
+	return sb
+
+
+func _make_meter(parent: Control) -> Dictionary:
+	var box: VBoxContainer = VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.size_flags_stretch_ratio = 1.0
+	box.add_theme_constant_override("separation", 2)
+	parent.add_child(box)
+	var cap: Label = Label.new()
+	cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cap.clip_text = true
+	CivCityPlanner.apply_body_font(cap, 11, 700, UITheme.TEXT_MUTED)
+	box.add_child(cap)
+	var row: HBoxContainer = HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 5)
+	box.add_child(row)
+	var ic: TextureRect = _make_icon_rect(null, 16.0)
+	row.add_child(ic)
+	var val: Label = Label.new()
+	val.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	val.clip_text = true
+	val.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	CivCityPlanner.apply_body_font(val, 15, 800, UITheme.TEXT_PRIMARY)
+	row.add_child(val)
+	var bar: ProgressBar = ProgressBar.new()
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.show_percentage = false
+	bar.max_value = 1.0
+	bar.step = 0.001
+	bar.custom_minimum_size = Vector2(0.0, 6.0)
+	bar.add_theme_stylebox_override("background", _make_flat_style(Color(0.10, 0.22, 0.25, 0.95), 3, 0, 0))
+	var fill: StyleBoxFlat = _make_flat_style(UITheme.ACCENT_CYAN, 3, 0, 0)
+	bar.add_theme_stylebox_override("fill", fill)
+	box.add_child(bar)
+	return {"box": box, "cap": cap, "icon": ic, "val": val, "bar": bar, "fill": fill}
+
+
+## A negative ratio shows the value without a gauge.
+func _set_meter(i: int, icon_name: String, caption: String, value: String, ratio: float, col: Color) -> void:
+	var m: Dictionary = _info_meters[i]
+	(m["box"] as Control).visible = not caption.is_empty()
+	(m["cap"] as Label).text = caption
+	(m["icon"] as TextureRect).texture = AssetLib.icon(icon_name, 16)
+	(m["val"] as Label).text = value
+	var bar: ProgressBar = m["bar"] as ProgressBar
+	bar.modulate.a = 1.0 if ratio >= 0.0 else 0.0
+	bar.value = clampf(ratio, 0.0, 1.0)
+	(m["fill"] as StyleBoxFlat).bg_color = col
+
+
+func _update_target_card() -> void:
+	if _city_info_lbl == null or not is_instance_valid(_city_info_lbl) or _info_meters.is_empty():
+		return
+	var is_geyser: bool = _selected_geyser_idx >= 0 and _selected_geyser_idx < _geysers.size()
+	if not is_geyser and (_selected_city_idx < 0 or _selected_city_idx >= _cities.size()):
+		return
+	var t: Dictionary = _geysers[_selected_geyser_idx] if is_geyser else _cities[_selected_city_idx]
+	var max_hp: float = maxf(1.0, _sanitize_finite(t.get("max_hp", 140.0), 140.0))
+	var hp: float = clampf(_sanitize_finite(t.get("hp", max_hp), max_hp), 0.0, max_hp)
+	var owner_str: String = str(t.get("owner", "neutral"))
+	var status: String = str(t.get("diplomacy_status", "neutral"))
+	var trade: float = clampf(_sanitize_finite(t.get("trade", 0.0), 0.0), 0.0, 100.0)
+	var conv: float = clampf(_sanitize_finite(t.get("convert", 0.0), 0.0), 0.0, 100.0)
+	var happy: float = clampf(_sanitize_finite(t.get("happiness", 0.0), 0.0), 0.0, 1.0)
+	var income: int = int(round(maxf(0.0, _sanitize_finite(t.get("income_per_sec", 0.0), 0.0))))
+	var key: String = str([is_geyser, t.get("index", 0), int(round(hp)), int(max_hp), owner_str, status, int(trade), int(conv), int(happy * 100.0), income])
+	if key == _last_card_key:
+		return
+	_last_card_key = key
+
+	var title: String = str(t.get("name", "Stadt"))
+	var handle: String = str(t.get("owner_handle", "")).strip_edges()
+	if bool(t.get("is_online_player", false)) and not handle.is_empty():
+		title += " · ● %s" % handle
+	_city_info_lbl.text = title
+
+	var badge: String = CivDiplomacy.status_label(status)
+	var badge_col: Color = UITheme.TEXT_MUTED
+	if owner_str == "player":
+		badge = "Dein Schlot" if is_geyser else "Deine Stadt"
+		badge_col = UITheme.ACCENT_CYAN
+	elif is_geyser:
+		badge = _owner_label(owner_str)
+		badge_col = UITheme.ACCENT_RED if owner_str == "rival" else UITheme.TEXT_MUTED
+	elif status == "war":
+		badge_col = UITheme.ACCENT_RED
+	elif status == "trade":
+		badge_col = UITheme.ACCENT_AMBER
+	elif status == "allied":
+		badge_col = UITheme.ACCENT_GREEN
+	_info_badge_lbl.text = badge
+	(_info_badge.get_theme_stylebox("panel") as StyleBoxFlat).bg_color = badge_col
+
+	var hp_txt: String = "%d/%d" % [int(round(hp)), int(round(max_hp))]
+	var hp_col: Color = UITheme.ACCENT_CYAN if owner_str == "player" and hp > max_hp * 0.35 else UITheme.ACCENT_RED
+	_set_meter(0, "shield", "Abwehr", hp_txt, hp / max_hp, hp_col)
+	if is_geyser:
+		_set_meter(1, "gold", "Ertrag je Stadt", "+35/s", -1.0, UITheme.ACCENT_AMBER)
+		_set_meter(2, "", "", "", -1.0, UITheme.ACCENT_AMBER)
+	elif owner_str == "player":
+		_set_meter(1, "charm", "Glück", "%d %%" % int(round(happy * 100.0)), happy, UITheme.ACCENT_GREEN if happy >= 0.5 else UITheme.ACCENT_RED)
+		_set_meter(2, "gold", "Einnahmen", "+%d/s" % income, -1.0, UITheme.ACCENT_AMBER)
+	else:
+		_set_meter(1, "gold", "Handel", "%d %%" % int(round(trade)), trade / 100.0, UITheme.ACCENT_AMBER)
+		_set_meter(2, "charm", "Bekehrung", "%d %%" % int(round(conv)), conv / 100.0, UITheme.ACCENT_GREEN)
+
+
 func _update_info_pill_layout() -> void:
-	if not is_instance_valid(_info_pill) or not is_instance_valid(_status_lbl) or not is_instance_valid(_city_info_lbl):
+	if not is_instance_valid(_info_pill) or not is_instance_valid(_status_lbl):
 		return
 	var vp: Vector2 = LayoutManager.viewport_size
 	var safe_left: float = float(LayoutManager.safe_area_insets.get("left", 0.0))
 	var safe_right: float = float(LayoutManager.safe_area_insets.get("right", 0.0))
-	var is_narrow: bool = LayoutManager.is_narrow_phone()
-	var is_short_land: bool = (not LayoutManager.is_portrait) and vp.y < 520.0
 	# Root margins (10 left + 10 right) + pill content margins (10 left + 10 right) = 40px
 	var avail_inner_w: float = maxf(180.0, vp.x - safe_left - safe_right - 66.0)
-	var target_inner_w: float = minf(avail_inner_w, 400.0 if is_narrow else (540.0 if is_short_land else 580.0))
-	var status_fsz: int = 12 if (is_narrow or is_short_land) else 13
-	var info_fsz: int = 11 if is_narrow else 12
-	_status_lbl.custom_minimum_size = Vector2(target_inner_w, 0.0)
-	_city_info_lbl.custom_minimum_size = Vector2(target_inner_w, 0.0)
-	_status_lbl.add_theme_font_size_override("font_size", status_fsz)
-	_city_info_lbl.add_theme_font_size_override("font_size", info_fsz)
+	_status_lbl.custom_minimum_size = Vector2(minf(avail_inner_w, 340.0), 0.0)
 
 
-func _rect_clearance(a: Rect2, b: Rect2) -> float:
-	var dx: float = maxf(a.position.x - b.end.x, b.position.x - a.end.x)
-	var dy: float = maxf(a.position.y - b.end.y, b.position.y - a.end.y)
-	if dx < 0.0 and dy < 0.0:
-		return maxf(dx, dy)
-	return Vector2(maxf(0.0, dx), maxf(0.0, dy)).length()
-
-
-func _circle_rect_clearance(center: Vector2, radius: float, rect: Rect2) -> float:
-	var nx: float = clampf(center.x, rect.position.x, rect.end.x)
-	var ny: float = clampf(center.y, rect.position.y, rect.end.y)
-	var diff: Vector2 = center - Vector2(nx, ny)
-	var dist: float = diff.length()
-	if dist > 0.0:
-		return dist - radius
-	var inside: float = minf(
-		minf(center.x - rect.position.x, rect.end.x - center.x),
-		minf(center.y - rect.position.y, rect.end.y - center.y)
-	)
-	return -(radius + inside)
-
-
-func _measure_dock_orb_bounds(items: Array[Dictionary]) -> Dictionary:
-	if items.is_empty():
-		return {
-			"min_x": 0.0,
-			"max_x": 0.0,
-			"min_y": 0.0,
-			"max_y": 0.0,
-			"min_gap": 0.0,
-		}
-	var min_x: float = 1e9
-	var max_x: float = -1e9
-	var min_y: float = 1e9
-	var max_y: float = -1e9
-	var min_gap: float = 1e9
-	for i: int in range(items.size()):
-		var a: Dictionary = items[i]
-		var ca: Vector2 = a["center"] as Vector2
-		var ra: float = float(a["hit_r"])
-		var la: Rect2 = a["lbl_rect"] as Rect2
-		min_x = minf(min_x, minf(ca.x - ra, la.position.x))
-		max_x = maxf(max_x, maxf(ca.x + ra, la.end.x))
-		min_y = minf(min_y, minf(ca.y - ra, la.position.y))
-		max_y = maxf(max_y, maxf(ca.y + ra, la.end.y))
-		for j: int in range(i + 1, items.size()):
-			var b: Dictionary = items[j]
-			var cb: Vector2 = b["center"] as Vector2
-			var rb: float = float(b["hit_r"])
-			var lb: Rect2 = b["lbl_rect"] as Rect2
-			var cc: float = ca.distance_to(cb) - ra - rb
-			var lc1: float = _circle_rect_clearance(ca, ra, lb)
-			var lc2: float = _circle_rect_clearance(cb, rb, la)
-			var ll: float = _rect_clearance(la, lb)
-			min_gap = minf(min_gap, minf(minf(cc, ll), minf(lc1, lc2)))
-	return {
-		"min_x": min_x,
-		"max_x": max_x,
-		"min_y": min_y,
-		"max_y": max_y,
-		"min_gap": min_gap,
-	}
-
-
-func _rebuild_thumb_dock() -> void:
+# ------------------------------------------------------------------------------
+# ORDER PANEL (way + approach -> one action; superpowers fold out in its place)
+# ------------------------------------------------------------------------------
+func _build_command_panel() -> void:
 	if _dock_wrap == null:
 		return
-	if _thumb_dock != null and is_instance_valid(_thumb_dock):
-		_thumb_dock.queue_free()
-		_thumb_dock = null
-	_dock_orbs.clear()
+	if _command_panel != null and is_instance_valid(_command_panel):
+		_dock_wrap.remove_child(_command_panel)
+		_command_panel.queue_free()
 	_domain_btns.clear()
+	_approach_btns.clear()
+	_power_btns.clear()
+	_power_state_lbls.clear()
+	_last_action_key = ""
+	var compact: bool = _last_is_narrow
 
-	var vp: Vector2 = LayoutManager.viewport_size
-	var is_narrow: bool = LayoutManager.is_narrow_phone()
-	var is_short_land: bool = (not LayoutManager.is_portrait) and vp.y < 520.0
-	_last_is_narrow = is_narrow
-	_last_short_land = is_short_land
+	_command_panel = PanelContainer.new()
+	_command_panel.name = "CommandPanel"
+	_command_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var panel_sb: StyleBoxFlat = _make_flat_style(Color(0.024, 0.088, 0.106, 0.88), 20, 8, 8, Color(0.36, 0.95, 0.88, 0.40))
+	panel_sb.shadow_color = Color(0.01, 0.04, 0.09, 0.44)
+	panel_sb.shadow_size = 6
+	_command_panel.add_theme_stylebox_override("panel", panel_sb)
+	_command_panel.resized.connect(func() -> void: call_deferred("_refresh_hud_exclusion_rects"))
+	_dock_wrap.add_child(_command_panel)
 
-	# Explicit, non-clamped sizing per viewport class (3 ergonomic curved rows of 3 orbs)
-	var orb_d: float = 54.0
-	var col_step: float = 84.0
-	var row_gap: float = 12.0
-	var arc_lift: float = 18.0
-	var stagger_x: float = 14.0
-	if is_narrow:
-		orb_d = 46.0
-		col_step = 74.0
-		row_gap = 10.0
-		arc_lift = 16.0
-		stagger_x = 6.0
-	elif is_short_land:
-		orb_d = 46.0
-		col_step = 74.0
-		row_gap = 10.0
-		arc_lift = 12.0
-		stagger_x = 12.0
+	var root_vb: VBoxContainer = VBoxContainer.new()
+	root_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root_vb.add_theme_constant_override("separation", 6)
+	_command_panel.add_child(root_vb)
 
-	# Row 0 (bottom, closest to thumb): Domains (Land, See, Luft)
-	var b_land: Button = UITheme.make_action_orb("leaf", "Land", UITheme.ACCENT_GREEN, orb_d)
-	b_land.pressed.connect(func() -> void: _select_domain("land"))
-	_domain_btns["land"] = b_land
+	_power_toggle = Button.new()
+	_power_toggle.name = "PowerToggle"
+	_power_toggle.custom_minimum_size = Vector2(0.0, 44.0)
+	_power_toggle.clip_text = true
+	_power_toggle.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_power_toggle.add_theme_font_override("font", UITheme.get_display_font(600))
+	UITheme._set_bare_styles(_power_toggle, 14.0, 5.0)
+	UITheme.set_gel(_power_toggle, REST_GEL, 0.42, 20.0)
+	UITheme._attach_tactile_feedback(_power_toggle, 0.97, 8)
+	_power_toggle.add_theme_font_size_override("font_size", 13)
+	_power_toggle.pressed.connect(func() -> void:
+		AudioSynth.play_click()
+		_set_powers_open(not _powers_open)
+	)
+	root_vb.add_child(_power_toggle)
 
-	var b_sea: Button = UITheme.make_action_orb("planet", "See", UITheme.ACCENT_BLUE, orb_d)
-	b_sea.pressed.connect(func() -> void: _select_domain("sea"))
-	_domain_btns["sea"] = b_sea
+	var body_h: float = 172.0
+	_order_box = VBoxContainer.new()
+	_order_box.name = "OrderBox"
+	_order_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_order_box.custom_minimum_size = Vector2(0.0, body_h)
+	_order_box.add_theme_constant_override("separation", 6)
+	root_vb.add_child(_order_box)
+	_add_segment_row(_order_box, DOMAINS, _domain_btns, _select_domain, compact)
+	_add_segment_row(_order_box, APPROACHES, _approach_btns, _select_approach, compact)
+	_build_action_button(compact)
 
-	var b_air: Button = UITheme.make_action_orb("wing", "Luft", UITheme.ACCENT_AMBER, orb_d)
-	b_air.pressed.connect(func() -> void: _select_domain("air"))
-	_domain_btns["air"] = b_air
+	_power_box = VBoxContainer.new()
+	_power_box.name = "PowerBox"
+	_power_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_power_box.custom_minimum_size = Vector2(0.0, body_h)
+	_power_box.add_theme_constant_override("separation", 6)
+	root_vb.add_child(_power_box)
+	for sp: Array in SUPERPOWERS:
+		_add_power_row(sp, compact)
 
-	# Row 1 (middle): Vehicle dispatch (Militär, Handel, Religion)
-	var b_mil: Button = UITheme.make_action_orb("combat", "Militär", UITheme.ACCENT_RED, orb_d)
-	b_mil.pressed.connect(func() -> void: _launch_vehicle("military"))
-
-	var b_eco: Button = UITheme.make_action_orb("gold", "Handel", UITheme.ACCENT_BLUE, orb_d)
-	b_eco.pressed.connect(func() -> void: _launch_vehicle("economic"))
-
-	var b_rel: Button = UITheme.make_action_orb("charm", "Religion", UITheme.ACCENT_GREEN, orb_d)
-	b_rel.pressed.connect(func() -> void: _launch_vehicle("religious"))
-
-	# Row 2 (top, outer): Superweapons (unlock at 3 cities; reserve full unlocked label widths)
-	_sw_orbital_btn = UITheme.make_action_orb("laser", "Orbital", UITheme.ACCENT_RED, orb_d)
-	_sw_orbital_btn.pressed.connect(func() -> void: _trigger_superweapon("military"))
-
-	_sw_buyout_btn = UITheme.make_action_orb("star", "Übernahme", UITheme.ACCENT_AMBER, orb_d)
-	_sw_buyout_btn.pressed.connect(func() -> void: _trigger_superweapon("economic"))
-
-	_sw_wave_btn = UITheme.make_action_orb("sing", "Welle", UITheme.ACCENT_GREEN, orb_d)
-	_sw_wave_btn.pressed.connect(func() -> void: _trigger_superweapon("religious"))
-
-	_dock_orbs = [
-		b_land,
-		b_sea,
-		b_air,
-		b_mil,
-		b_eco,
-		b_rel,
-		_sw_orbital_btn,
-		_sw_buyout_btn,
-		_sw_wave_btn,
-	]
-
-	var lbl_font: Font = UITheme.get_ui_font(700)
-	var fsz: int = 10 if orb_d < 54.0 else 11
-	var lbl_h: float = maxf(16.0, lbl_font.get_height(fsz) + 2.0) if lbl_font != null else 18.0
-	var max_lbl_w: Array[float] = [
-		maxf(orb_d, (lbl_font.get_string_size("Land", HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x + 16.0) if lbl_font != null else orb_d),
-		maxf(orb_d, (lbl_font.get_string_size("See", HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x + 16.0) if lbl_font != null else orb_d),
-		maxf(orb_d, (lbl_font.get_string_size("Luft", HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x + 16.0) if lbl_font != null else orb_d),
-		maxf(orb_d, (lbl_font.get_string_size("Militär", HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x + 16.0) if lbl_font != null else orb_d),
-		maxf(orb_d, (lbl_font.get_string_size("Handel", HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x + 16.0) if lbl_font != null else orb_d),
-		maxf(orb_d, (lbl_font.get_string_size("Religion", HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x + 16.0) if lbl_font != null else orb_d),
-		maxf(orb_d, (lbl_font.get_string_size("Orbital", HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x + 16.0) if lbl_font != null else orb_d),
-		maxf(orb_d, (lbl_font.get_string_size("Übernahme", HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x + 16.0) if lbl_font != null else orb_d),
-		maxf(orb_d, (lbl_font.get_string_size("Welle", HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x + 16.0) if lbl_font != null else orb_d),
-	]
-	var min_clear_gap: float = 6.0
-	var pitch_y: float = orb_d + 3.0 + lbl_h + row_gap
-	var placed: Array[Dictionary] = []
-	var bounds: Dictionary = {}
-
-	# Enforce >= 6px clearance across orb rims (+ActiveRing), measured OrbLabels, and neighbors
-	for _iter: int in range(8):
-		placed.clear()
-		var offsets: Array[Vector2] = [
-			Vector2(-2.0 * col_step - stagger_x * 0.2, -arc_lift * 0.45),
-			Vector2(-1.0 * col_step - stagger_x * 0.1, -arc_lift * 0.14),
-			Vector2(0.0, 0.0),
-			Vector2(-2.0 * col_step - stagger_x * 0.5, -pitch_y - arc_lift * 0.72),
-			Vector2(-1.0 * col_step - stagger_x * 0.3, -pitch_y - arc_lift * 0.28),
-			Vector2(-stagger_x * 0.15, -pitch_y),
-			Vector2(-2.0 * col_step - stagger_x * 0.8, -2.0 * pitch_y - arc_lift * 0.95),
-			Vector2(-1.0 * col_step - stagger_x * 0.5, -2.0 * pitch_y - arc_lift * 0.40),
-			Vector2(-stagger_x * 0.25, -2.0 * pitch_y),
-		]
-		for oi: int in range(_dock_orbs.size()):
-			var orb_btn: Button = _dock_orbs[oi]
-			var c: Vector2 = offsets[oi]
-			var ring_pad: float = 3.0 if oi < 3 else 0.0
-			var lw: float = max_lbl_w[oi]
-			var lbl_rect: Rect2 = Rect2(
-				c.x - lw * 0.5,
-				c.y + orb_d * 0.5 + 3.0,
-				lw,
-				lbl_h
-			)
-			placed.append({
-				"orb": orb_btn,
-				"center": c,
-				"hit_r": orb_d * 0.5 + ring_pad,
-				"lbl_rect": lbl_rect,
-			})
-		bounds = _measure_dock_orb_bounds(placed)
-		if float(bounds["min_gap"]) >= min_clear_gap:
-			break
-		col_step += 4.0
-		pitch_y += 4.0
-
-	var min_x: float = float(bounds["min_x"])
-	var max_x: float = float(bounds["max_x"])
-	var min_y: float = float(bounds["min_y"])
-	var max_y: float = float(bounds["max_y"])
-	var dock_w: float = ceilf(max_x - min_x)
-	var dock_h: float = ceilf(max_y - min_y)
-
-	_thumb_dock = Control.new()
-	_thumb_dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_thumb_dock.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	_thumb_dock.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_thumb_dock.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_thumb_dock.clip_contents = false
-	_thumb_dock.custom_minimum_size = Vector2(dock_w, dock_h)
-	_thumb_dock.size = Vector2(dock_w, dock_h)
-
-	for item: Dictionary in placed:
-		var orb_node: Button = item["orb"] as Button
-		var c: Vector2 = item["center"] as Vector2
-		orb_node.mouse_filter = Control.MOUSE_FILTER_STOP
-		orb_node.position = Vector2(c.x - min_x - orb_d * 0.5, c.y - min_y - orb_d * 0.5)
-		_thumb_dock.add_child(orb_node)
-
-	_dock_wrap.add_child(_thumb_dock)
+	_update_command_layout()
 	_select_domain(_selected_domain)
-	_was_sw_unlocked = false
-	_update_hud()
+	_select_approach(_selected_approach)
+	_set_powers_open(_powers_open)
+
+
+func _add_segment_row(parent: Control, entries: Array[Array], store: Dictionary, on_pick: Callable, compact: bool) -> void:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 6)
+	parent.add_child(row)
+	for e: Array in entries:
+		var id: String = str(e[0])
+		var btn: Button = Button.new()
+		btn.name = "Segment_" + id
+		btn.custom_minimum_size = Vector2(0.0, 50.0)
+		UITheme._set_bare_styles(btn, 4.0, 4.0)
+		UITheme.set_gel(btn, REST_GEL, 0.18, 18.0)
+		UITheme._attach_tactile_feedback(btn, 0.95, 8)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var col: VBoxContainer = VBoxContainer.new()
+		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col.set_anchors_preset(Control.PRESET_FULL_RECT)
+		col.alignment = BoxContainer.ALIGNMENT_CENTER
+		col.add_theme_constant_override("separation", 0)
+		btn.add_child(col)
+		var ic: TextureRect = _make_icon_rect(AssetLib.icon(str(e[2]), 20), 20.0)
+		ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		col.add_child(ic)
+		var lbl: Label = Label.new()
+		lbl.name = "SegmentLabel"
+		lbl.text = str(e[1])
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.clip_text = true
+		lbl.add_theme_font_size_override("font_size", 12 if compact else 14)
+		col.add_child(lbl)
+		btn.pressed.connect(func() -> void:
+			AudioSynth.play_click()
+			on_pick.call(id)
+		)
+		row.add_child(btn)
+		store[id] = btn
+
+
+func _style_segments(entries: Array[Array], store: Dictionary, active_id: String) -> void:
+	for e: Array in entries:
+		var btn: Button = store.get(str(e[0])) as Button
+		if btn == null or not is_instance_valid(btn):
+			continue
+		var on: bool = str(e[0]) == active_id
+		UITheme.set_gel(btn, e[3] as Color if on else Color(0.14, 0.30, 0.36), 1.0 if on else 0.18)
+		var lbl: Label = btn.find_child("SegmentLabel", true, false) as Label
+		lbl.add_theme_font_override("font", UITheme.get_display_font(700 if on else 550))
+		lbl.add_theme_color_override("font_color", Color.WHITE if on else UITheme.TEXT_MUTED)
+
+
+func _build_action_button(compact: bool) -> void:
+	_action_btn = Button.new()
+	_action_btn.name = "ActionButton"
+	_action_btn.custom_minimum_size = Vector2(0.0, 60.0)
+	UITheme._set_bare_styles(_action_btn, 8.0, 4.0)
+	_action_btn.pressed.connect(func() -> void: _launch_vehicle(_selected_approach))
+	UITheme._attach_tactile_feedback(_action_btn, 0.96, 10)
+	_order_box.add_child(_action_btn)
+	var parts: Dictionary = _fill_two_line_button(_action_btn, 0.0 if compact else 26.0, 13 if compact else 15)
+	_action_icon = parts["icon"] as TextureRect
+	_action_title_lbl = parts["title"] as Label
+	_action_sub_lbl = parts["sub"] as Label
+
+
+## Puts an optional icon, a title and a second line inside a button.
+func _fill_two_line_button(btn: Button, icon_px: float, title_px: int) -> Dictionary:
+	var row: HBoxContainer = HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.set_anchors_preset(Control.PRESET_FULL_RECT)
+	row.offset_left = 10.0
+	row.offset_right = -10.0
+	row.add_theme_constant_override("separation", 9)
+	btn.add_child(row)
+	var ic: TextureRect = _make_icon_rect(null, icon_px)
+	ic.visible = icon_px > 0.0
+	row.add_child(ic)
+	var vb: VBoxContainer = VBoxContainer.new()
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 0)
+	row.add_child(vb)
+	var title: Label = Label.new()
+	CivCityPlanner.apply_header_font(title, title_px)
+	title.add_theme_color_override("font_color", Color.WHITE)
+	var sub: Label = Label.new()
+	CivCityPlanner.apply_body_font(sub, 12, 700, UITheme.TEXT_MUTED)
+	for lbl: Label in [title, sub]:
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lbl.clip_text = true
+		lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		vb.add_child(lbl)
+	return {"row": row, "icon": ic, "title": title, "sub": sub}
+
+
+func _add_power_row(sp: Array, compact: bool) -> void:
+	var id: String = str(sp[0])
+	var btn: Button = Button.new()
+	btn.name = "Power_" + id
+	btn.custom_minimum_size = Vector2(0.0, 52.0)
+	btn.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var accent: Color = sp[4] as Color
+	UITheme._set_bare_styles(btn, 8.0, 4.0)
+	UITheme.set_gel(btn, accent, 0.62, 20.0)
+	# Stays tappable while locked or charging, the status line then explains why.
+	btn.pressed.connect(func() -> void: _trigger_superweapon(id))
+	UITheme._attach_tactile_feedback(btn, 0.96, 10)
+	_power_box.add_child(btn)
+	var parts: Dictionary = _fill_two_line_button(btn, 0.0 if compact else 24.0, 13 if compact else 14)
+	(parts["icon"] as TextureRect).texture = AssetLib.icon(str(sp[2]), 24)
+	(parts["title"] as Label).text = str(sp[1])
+	(parts["sub"] as Label).text = str(sp[3])
+	if compact:
+		(parts["sub"] as Label).add_theme_font_size_override("font_size", 11)
+	var state: Label = Label.new()
+	state.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	state.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	CivCityPlanner.apply_body_font(state, 12 if compact else 13, 800, Color.WHITE)
+	(parts["row"] as HBoxContainer).add_child(state)
+	_power_btns[id] = btn
+	_power_state_lbls[id] = state
 
 
 func _select_domain(did: String) -> void:
 	_selected_domain = did
-	var domain_accents: Dictionary = {
-		"land": UITheme.ACCENT_GREEN,
-		"sea": UITheme.ACCENT_BLUE,
-		"air": UITheme.ACCENT_AMBER,
-	}
-	for k: Variant in _domain_btns.keys():
-		var key: String = str(k)
-		var btn: Button = _domain_btns[key] as Button
-		if btn != null:
-			var acc: Color = domain_accents.get(key, UITheme.ACCENT_AMBER) as Color
-			UITheme.set_orb_active(btn, key == did, acc)
+	_style_segments(DOMAINS, _domain_btns, did)
+	_update_action_button()
+
+
+func _select_approach(aid: String) -> void:
+	_selected_approach = aid
+	_style_segments(APPROACHES, _approach_btns, aid)
+	_update_action_button()
+
+
+func _set_powers_open(open: bool) -> void:
+	_powers_open = open
+	if _order_box == null or not is_instance_valid(_order_box):
+		return
+	_order_box.visible = not open
+	_power_box.visible = open
+	_update_power_rows()
+
+
+func _update_command_layout() -> void:
+	if _command_panel == null or not is_instance_valid(_command_panel):
+		return
+	var insets: Dictionary = LayoutManager.safe_area_insets
+	var avail: float = LayoutManager.viewport_size.x - float(insets.get("left", 0.0)) - float(insets.get("right", 0.0))
+	# Leaves the joystick and radar on the left free on narrow phones.
+	_command_panel.custom_minimum_size.x = clampf(avail - 158.0, 196.0, 300.0)
+	# Zero offsets let the wrap shrink back to its content.
+	for side: Side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		_dock_wrap.set_offset(side, 0.0)
+
+
+func _update_action_button() -> void:
+	if _action_btn == null or not is_instance_valid(_action_btn) or _cities.is_empty():
+		return
+	var plan: Dictionary = _get_launch_plan()
+	var cost: int = maxi(0, int(DOMAIN_COSTS.get(_selected_domain, 450)))
+	var missing: int = maxi(0, cost - GameState.sporebucks)
+	var key: String = "%s|%s|%d" % [str(plan["key"]), _selected_approach, missing]
+	if key == _last_action_key:
+		return
+	_last_action_key = key
+
+	var target_name: String = str(plan["name"])
+	var title: String = "%s angreifen" % target_name
+	if str(plan["type"]) == "geyser":
+		title = "%s erobern" % target_name.trim_prefix("Glimmersalz-")
+	elif _selected_approach == "economic":
+		title = "Handel mit %s" % target_name
+	elif _selected_approach == "religious":
+		title = "%s bekehren" % target_name
+	var sub: String = "%s-Einheit · %d Lumen" % [_domain_label(_selected_domain), cost]
+	var ready: bool = true
+	if int(plan["idx"]) < 0:
+		title = "Planet vereint"
+		sub = "Starte dein Raumschiff"
+		ready = false
+	elif (plan["path"] as Array).size() < 2:
+		sub = "Kein Landweg: See oder Luft" if _selected_domain == "land" else "Keine Route: nimm Luft"
+		ready = false
+	elif missing > 0:
+		sub = "Es fehlen %d Lumen" % missing
+		ready = false
+
+	var accent: Color = UITheme.ACCENT_AMBER
+	for e: Array in APPROACHES:
+		if str(e[0]) == _selected_approach:
+			accent = e[3] as Color
+			_action_icon.texture = AssetLib.icon(str(e[2]), 26)
+	_action_title_lbl.text = title
+	_action_sub_lbl.text = sub
+	UITheme.set_gel(_action_btn, accent if ready else REST_GEL, 0.95 if ready else 0.30, 24.0)
+	_action_sub_lbl.add_theme_color_override("font_color", Color.WHITE if ready else UITheme.ACCENT_AMBER)
+
+
+func _update_power_rows() -> void:
+	if _power_toggle == null or not is_instance_valid(_power_toggle):
+		return
+	var owned: int = _count_player_cities()
+	var unlocked: bool = owned >= SUPERWEAPON_UNLOCK_CITIES
+	var cooldowns: Dictionary = {"military": _cd_orbital, "economic": _cd_buyout, "religious": _cd_wave}
+	var ready_count: int = 0
+	var next_ready: float = INF
+	for id: String in cooldowns.keys():
+		var cd: float = maxf(0.0, _sanitize_finite(cooldowns[id], 0.0))
+		var state: String = "Bereit"
+		if not unlocked:
+			state = "%d/%d" % [owned, SUPERWEAPON_UNLOCK_CITIES]
+		elif cd > 0.05:
+			state = "%d s" % int(ceilf(cd))
+			next_ready = minf(next_ready, cd)
+		else:
+			ready_count += 1
+		var lbl: Label = _power_state_lbls.get(id) as Label
+		if lbl != null and is_instance_valid(lbl) and lbl.text != state:
+			lbl.text = state
+			for sp: Array in SUPERPOWERS:
+				if str(sp[0]) == id:
+					UITheme.set_gel(_power_btns[id] as Button, sp[4] as Color if state == "Bereit" else REST_GEL, 0.74 if state == "Bereit" else 0.22)
+
+	var txt: String = "Superkräfte ab %d Städten" % SUPERWEAPON_UNLOCK_CITIES
+	if _powers_open:
+		txt = "Zurück zu den Einheiten"
+	elif ready_count > 0:
+		txt = "Superkräfte · %d bereit" % ready_count
+	elif unlocked:
+		txt = "Superkräfte · %d s" % int(ceilf(next_ready))
+	if txt == _power_toggle.text:
+		return
+	_power_toggle.text = txt
+	var hot: bool = ready_count > 0 and not _powers_open
+	_power_toggle.icon = AssetLib.icon("undo" if _powers_open else "star", 18)
+	UITheme.set_gel(_power_toggle, UITheme.ACCENT_AMBER if hot else REST_GEL, 0.74 if hot else 0.42)
+	_power_toggle.add_theme_color_override("font_color", Color.WHITE)
 
 
 func _sync_touch_input_layout() -> void:
@@ -2384,9 +2557,8 @@ func _refresh_hud_exclusion_rects() -> void:
 			rects.append(orb.get_global_rect().grow(6.0))
 	if _radar != null and is_instance_valid(_radar) and _radar.visible:
 		rects.append(_radar.get_global_rect().grow(6.0))
-	for dorb: Button in _dock_orbs:
-		if dorb != null and is_instance_valid(dorb) and dorb.visible:
-			rects.append(dorb.get_global_rect().grow(6.0))
+	if _command_panel != null and is_instance_valid(_command_panel) and _command_panel.visible:
+		rects.append(_command_panel.get_global_rect().grow(6.0))
 	TouchInput.set_hud_exclusion_rects(rects)
 
 
@@ -3179,21 +3351,10 @@ func _refresh_diplomacy_list() -> void:
 
 
 func _style_compact_diplo_button(btn: Button) -> void:
-	btn.add_theme_font_override("font", UITheme.get_ui_font(700))
 	btn.add_theme_font_size_override("font_size", 13)
 	btn.add_theme_constant_override("h_separation", 5)
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var states: Array[String] = ["normal", "hover", "pressed", "focus", "disabled"]
-	for st_name: String in states:
-		var raw_sb: StyleBox = btn.get_theme_stylebox(st_name)
-		if raw_sb is StyleBoxFlat:
-			var sb: StyleBoxFlat = (raw_sb as StyleBoxFlat).duplicate() as StyleBoxFlat
-			sb.set_corner_radius_all(12)
-			sb.content_margin_left = 10
-			sb.content_margin_right = 10
-			sb.content_margin_top = 5
-			sb.content_margin_bottom = 5
-			btn.add_theme_stylebox_override(st_name, sb)
+	UITheme._set_bare_styles(btn, 10.0, 5.0)
 
 
 func _on_diplo_action(ci: int, action: String) -> void:
@@ -3234,7 +3395,7 @@ func _on_diplo_action(ci: int, action: String) -> void:
 		if bool(res.get("ok", false)) and bool(res.get("captured", false)):
 			_capture_city(ci, str(res.get("path", "economic")))
 			if before_owned < SUPERWEAPON_UNLOCK_CITIES and _count_player_cities() == SUPERWEAPON_UNLOCK_CITIES:
-				res["msg"] = "%s · SUPERWAFFEN FREIGESCHALTET!" % str(res.get("msg", ""))
+				res["msg"] = "%s · Superkräfte freigeschaltet!" % str(res.get("msg", ""))
 	elif action == "war":
 		res = CivDiplomacy.apply_declare_war(c)
 		if bool(res.get("ok", false)):
@@ -3319,6 +3480,11 @@ func _update_transition_banner_layout() -> void:
 func _finish_civ_stage() -> void:
 	if _transitioning_to_space or _cities.is_empty() or not is_instance_valid(_globe_root):
 		return
+	var missing: int = _cities.size() - _count_player_cities()
+	if missing > 0:
+		AudioSynth.play_click()
+		_set_status("Das Raumschiff braucht einen vereinten Planeten: Noch %s." % ("1 Stadt" if missing == 1 else "%d Städte" % missing))
+		return
 	if _planner_overlay != null and is_instance_valid(_planner_overlay):
 		_planner_overlay.visible = false
 	if _diplo_overlay != null and is_instance_valid(_diplo_overlay):
@@ -3335,12 +3501,10 @@ func _finish_civ_stage() -> void:
 		_update_transition_banner_layout()
 		_transition_banner.visible = true
 
-	# Spawn hero spaceship model (with fallback to GameState.spaceship_dna) ascending from Gloopopolis
+	# The ship the player designed ascends from Gloopopolis
 	var home_n: Vector3 = _cities[0]["normal"] as Vector3
-	_launch_ship = AssetLib.spawn_model("spaceship_hero", 0.62)
-	if _launch_ship == null:
-		_launch_ship = PartMeshFactory.build_creature_actor(GameState.spaceship_dna)
-		_launch_ship.scale = Vector3.ONE * 0.72
+	_launch_ship = PartMeshFactory.build_creature_actor(GameState.spaceship_dna)
+	_launch_ship.scale = Vector3.ONE * 0.72
 	_launch_ship.position = home_n * (CivGlobeNav.surface_radius_at(home_n) + 0.95)
 	_orient_to_normal(_launch_ship, home_n)
 	_globe_root.add_child(_launch_ship)
@@ -3378,12 +3542,35 @@ func _process_space_transition(delta: float) -> void:
 		GameState.add_sporebucks(5000)
 		GameState.add_timeline_event("Planet %s vereint! Archetyp: %s" % [GameState.planet_name, str(GameState.get_archetype_info(GameState.get_current_archetype()).get("name", "Wanderer"))])
 		SaveManager.save_game(0)
+		_run_closed = true
+		GameState.clear_stage_run(GameState.Stage.CIV)
 		GameState.play_story_cutscene("space_launch", GameState.Stage.SPACE)
 
 
 func _set_status(msg: String) -> void:
 	if _status_lbl != null and is_instance_valid(_status_lbl):
 		_status_lbl.text = msg
+	_status_ms = Time.get_ticks_msec()
+
+
+## Once a message has been read, the card names the next concrete step again.
+func _refresh_goal() -> void:
+	if _status_lbl == null or not is_instance_valid(_status_lbl) or Time.get_ticks_msec() - _status_ms < 5500:
+		return
+	var goal: String = _next_goal()
+	if _status_lbl.text != goal:
+		_status_lbl.text = goal
+
+
+func _next_goal() -> String:
+	var owned: int = _count_player_cities()
+	if owned >= _cities.size():
+		return "Ziel: Der Planet ist vereint. Starte das Raumschiff!"
+	if GameState.sporebucks < int(DOMAIN_COSTS["land"]):
+		return "Ziel: Sammle Lumen für die nächste Einheit."
+	if _count_player_geysers() <= 1:
+		return "Ziel: Sichere einen Glimmersalz-Schlot für mehr Einkommen."
+	return "Ziel: Vereine alle Städte (%d/%d) mit Militär, Handel oder Glauben." % [owned, _cities.size()]
 
 
 func _on_world_event_received(event_text: String) -> void:
@@ -3408,6 +3595,7 @@ func _get_civ_challenge_chip_info() -> Dictionary:
 
 
 func _update_hud() -> void:
+	_refresh_goal()
 	var owned: int = _count_player_cities()
 	var safe_inc: float = maxf(0.0, _sanitize_finite(_last_income_per_sec, 0.0))
 	var safe_ur_mult: float = maxf(1.0, _sanitize_finite(_last_ur_income_mult, 1.0))
@@ -3449,63 +3637,9 @@ func _update_hud() -> void:
 			cblips.append({"pos": Vector2(gn.x, gn.z) * 20.0, "color": UITheme.ACCENT_AMBER, "radius": 2.6})
 		_radar.set_radar_data(Vector2.ZERO, _orbit_yaw, cblips, 24.0)
 
-	# Update superweapon orbs (lock state < 3 cities, else radial cooldown badge)
-	var unlocked: bool = owned >= SUPERWEAPON_UNLOCK_CITIES
-	var sw_entries: Array[Array] = [
-		[_sw_orbital_btn, _cd_orbital, "Orbital", "Orb. %d/%d", "Orbital-Schlag (Militär-Superwaffe)"],
-		[_sw_buyout_btn, _cd_buyout, "Übernahme", "Kauf %d/%d", "Globale Übernahme (Handels-Superwaffe)"],
-		[_sw_wave_btn, _cd_wave, "Welle", "Welle %d/%d", "Bekehrungswelle (Religions-Superwaffe)"],
-	]
-	for entry: Array in sw_entries:
-		var sbtn: Button = entry[0] as Button
-		if sbtn == null or not is_instance_valid(sbtn):
-			continue
-		var cd_val: float = maxf(0.0, _sanitize_finite(entry[1], 0.0))
-		var base_lbl: String = str(entry[2])
-		var locked_fmt: String = str(entry[3])
-		var sw_desc: String = str(entry[4])
-		if not unlocked:
-			UITheme.set_orb_cooldown(sbtn, 0.0)
-			if not sbtn.disabled:
-				sbtn.disabled = true
-			_set_orb_label_text(sbtn, locked_fmt % [owned, SUPERWEAPON_UNLOCK_CITIES])
-			sbtn.tooltip_text = "%s — ab %d Städten (%d/%d)" % [sw_desc, SUPERWEAPON_UNLOCK_CITIES, owned, SUPERWEAPON_UNLOCK_CITIES]
-		else:
-			if unlocked != _was_sw_unlocked:
-				sbtn.disabled = cd_val > 0.05
-			UITheme.set_orb_cooldown(sbtn, cd_val)
-			_set_orb_label_text(sbtn, base_lbl)
-			sbtn.tooltip_text = sw_desc
-	_was_sw_unlocked = unlocked
-
-	if _city_info_lbl != null and is_instance_valid(_city_info_lbl):
-		if _selected_geyser_idx >= 0 and _selected_geyser_idx < _geysers.size():
-			var g: Dictionary = _geysers[_selected_geyser_idx]
-			var g_max_hp: float = maxf(1.0, _sanitize_finite(g.get("max_hp", 55.0), 55.0))
-			var g_hp: float = clampf(_sanitize_finite(g.get("hp", g_max_hp), g_max_hp), 0.0, g_max_hp)
-			_city_info_lbl.text = "%s (%s) · Verteidigung %d/%d HP · Domäne: %s" % [
-				str(g.get("name", "Glimmersalz-Schlot")),
-				_owner_label(str(g.get("owner", "neutral"))),
-				int(round(g_hp)),
-				int(round(g_max_hp)),
-				_domain_label(_selected_domain),
-			]
-		elif _selected_city_idx >= 0 and _selected_city_idx < _cities.size():
-			var sc: Dictionary = _cities[_selected_city_idx]
-			var sc_max_hp: float = maxf(1.0, _sanitize_finite(sc.get("max_hp", 140.0), 140.0))
-			var sc_hp: float = clampf(_sanitize_finite(sc.get("hp", sc_max_hp), sc_max_hp), 0.0, sc_max_hp)
-			var sc_handle: String = str(sc.get("owner_handle", "")).strip_edges()
-			var sc_online_badge: String = " · ● %s" % sc_handle if (bool(sc.get("is_online_player", false)) and not sc_handle.is_empty()) else ""
-			_city_info_lbl.text = "Stadt: %s (%s)%s · HP %d/%d · Handel %d%% · Bekehrung %d%% · Glück %d%%" % [
-				str(sc.get("name", "Stadt")),
-				CivDiplomacy.status_label(str(sc.get("diplomacy_status", "neutral"))),
-				sc_online_badge,
-				int(round(sc_hp)),
-				int(round(sc_max_hp)),
-				int(round(clampf(_sanitize_finite(sc.get("trade", 0.0), 0.0), 0.0, 100.0))),
-				int(round(clampf(_sanitize_finite(sc.get("convert", 0.0), 0.0), 0.0, 100.0))),
-				int(round(clampf(_sanitize_finite(sc.get("happiness", 0.0), 0.0), 0.0, 1.0) * 100.0)),
-			]
+	_update_action_button()
+	_update_power_rows()
+	_update_target_card()
 
 
 func _on_layout_changed(_info: Dictionary) -> void:
@@ -3528,13 +3662,14 @@ func _on_layout_changed(_info: Dictionary) -> void:
 		_dock_wrap.add_theme_constant_override("margin_right", 10 + safe_right)
 		_dock_wrap.add_theme_constant_override("margin_bottom", 12 + safe_bottom)
 	var cur_narrow: bool = LayoutManager.is_narrow_phone()
-	var cur_short_land: bool = (not LayoutManager.is_portrait) and LayoutManager.viewport_size.y < 520.0
 	if _top_bar_box != null and is_instance_valid(_top_bar_box):
 		var stack_top: bool = cur_narrow or LayoutManager.is_portrait
 		_top_bar_box.vertical = stack_top
 		_top_bar_box.add_theme_constant_override("separation", 10 if stack_top else 8)
-	if cur_narrow != _last_is_narrow or cur_short_land != _last_short_land:
-		_rebuild_thumb_dock()
+	if cur_narrow != _last_is_narrow:
+		_last_is_narrow = cur_narrow
+		_build_command_panel()
+	_update_command_layout()
 	_update_info_pill_layout()
 	_update_planner_modal_layout()
 	_update_diplo_modal_layout()

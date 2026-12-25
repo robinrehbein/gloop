@@ -261,7 +261,7 @@ const SPACE_TOOLS: Array[Dictionary] = [
 	# --- ERKUNDUNG & DIPLOMATIE / EXPLORE (9) ---
 	{
 		"id": "abduction_beam",
-		"name": "Entführungsstrahl",
+		"name": "Leuchtfaden",
 		"short": "Strahl",
 		"icon": "ufo",
 		"category": "explore",
@@ -383,13 +383,13 @@ const SPICE_PRICES: Dictionary = {
 }
 
 const EMPIRE_PROFILES: Array[Dictionary] = [
-	{"name": "Kristall-Bund", "trait": "Händler", "seed": 1101, "color": Color(0.32, 0.78, 0.98)},
-	{"name": "Blatt-Republik", "trait": "Ökologe", "seed": 2202, "color": Color(0.34, 0.88, 0.48)},
-	{"name": "Sternen-Gilde", "trait": "Diplomat", "seed": 3303, "color": Color(0.95, 0.78, 0.30)},
-	{"name": "Vortex-Orden", "trait": "Wissenschaftler", "seed": 4404, "color": Color(0.72, 0.46, 0.98)},
-	{"name": "Plasmoiden", "trait": "Barde", "seed": 5505, "color": Color(0.98, 0.46, 0.78)},
-	{"name": "Solar-Pakt", "trait": "Ritter", "seed": 6606, "color": Color(0.98, 0.62, 0.28)},
-	{"name": "Eisenschwarm", "trait": "Krieger", "seed": 9999, "color": Color(0.96, 0.24, 0.28)},
+	{"name": "Kristall-Bund", "trait": "Goldader", "seed": 1101, "color": Color(0.32, 0.78, 0.98)},
+	{"name": "Blatt-Republik", "trait": "Moorhüter", "seed": 2202, "color": Color(0.34, 0.88, 0.48)},
+	{"name": "Sternen-Gilde", "trait": "Mündung", "seed": 3303, "color": Color(0.95, 0.78, 0.30)},
+	{"name": "Vortex-Orden", "trait": "Lotgänger", "seed": 4404, "color": Color(0.72, 0.46, 0.98)},
+	{"name": "Plasmoiden", "trait": "Nachhall", "seed": 5505, "color": Color(0.98, 0.46, 0.78)},
+	{"name": "Solar-Pakt", "trait": "Dammwacht", "seed": 6606, "color": Color(0.98, 0.62, 0.28)},
+	{"name": "Eisenschwarm", "trait": "Brandung", "seed": 9999, "color": Color(0.96, 0.24, 0.28)},
 ]
 
 
@@ -440,11 +440,11 @@ static func get_next_rank(current_rank: int) -> Dictionary:
 static func get_empire_profile(empire_name: String) -> Dictionary:
 	var clean_name: String = empire_name.strip_edges()
 	if clean_name.is_empty():
-		return {"name": "Unbekannt", "trait": "Wanderer", "seed": 0, "color": Color(0.45, 0.85, 0.95)}
+		return {"name": "Unbekannt", "trait": "Treibgut", "seed": 0, "color": Color(0.45, 0.85, 0.95)}
 	for ep: Dictionary in EMPIRE_PROFILES:
 		if str(ep.get("name", "")) == clean_name:
 			return ep
-	return {"name": clean_name, "trait": "Wanderer", "seed": clean_name.hash() & 0x7fffffff, "color": Color(0.45, 0.85, 0.95)}
+	return {"name": clean_name, "trait": "Treibgut", "seed": clean_name.hash() & 0x7fffffff, "color": Color(0.45, 0.85, 0.95)}
 
 
 static func get_relation_label(rel: int) -> String:

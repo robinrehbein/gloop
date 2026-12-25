@@ -6,10 +6,13 @@ enum ZoomTier {
 	GALAXY,
 }
 
+const GameFeel: Script = preload("res://src/visual/game_feel.gd")
 const SpaceCatalogScript = preload("res://src/stages/space/space_catalog.gd")
 const SpaceDiplomacyScript = preload("res://src/stages/space/space_diplomacy_dialog.gd")
 
 const SPACE_TOOLS: Array[Dictionary] = SpaceCatalogScript.SPACE_TOOLS
+
+const GALAXY_TOOLS: Array[String] = ["wormhole_key", "return_beacon", "super_drive", "cash_converter"]
 
 var _zoom_tier: int = ZoomTier.SYSTEM
 var _cam: Camera3D
@@ -35,6 +38,17 @@ var _speed_boost_timer: float = 0.0
 var _superpower_cd: float = 0.0
 var _tool_cooldowns: Dictionary = {}
 var _core_reached: bool = false
+
+## The swarm guards the core: the captain needs this rank and has to win these waves.
+const CORE_RANK: int = 5
+const CORE_RANGE: float = 6.5
+const CORE_WAVES: Array[int] = [3, 4, 6]
+var _core_fight: bool = false
+var _core_wave: int = 0
+var _core_hint_cd: float = 0.0
+var _shake: float = 0.0
+var _status_ms: int = 0
+var _galaxy_blank: Array[int] = []
 
 # Captain progression & badges
 var _captain_xp: int = 0
@@ -157,6 +171,7 @@ var _next_p_btn: Button
 var _bot_panel: PanelContainer
 var _tool_scroll_box: HBoxContainer
 var _active_tool_cat: String = "terra"
+var _tool_cat_before_galaxy: String = ""
 var _selected_tool_id: String = "heater"
 var _dip_dialog: Control
 var _finale_overlay: Control
@@ -227,6 +242,10 @@ func _ready() -> void:
 	TouchInput.world_tap.connect(_on_world_tap)
 	_apply_consequence_bonuses()
 	_generate_galaxy()
+	for sys: Dictionary in _systems:
+		_galaxy_blank.append(_plain_system(sys).hash())
+	_restore_run()
+	add_to_group("stage_run")
 	_build_3d_universe()
 	_build_ui()
 	_set_zoom_tier(ZoomTier.SYSTEM)
@@ -241,6 +260,93 @@ func _ready() -> void:
 	_live.use_marker = true
 	_live.setup("space", _ship)
 	add_child(_live)
+
+
+const RUN_KEYS: Array[String] = [
+	"_ship_hp", "_ship_shield", "_drive_level", "_spice_cargo", "_spice_cargo_cap", "_bio_samples",
+	"_staff_charges", "_wormhole_unlocked", "_core_reached", "_captain_xp", "_badges",
+	"_active_mission", "_enemies_defeated", "_wormholes_used", "_empire_stats", "_current_sys_idx",
+]
+
+
+## The part of a system that can change while playing, without its scene nodes.
+static func _plain_system(sys: Dictionary) -> Dictionary:
+	var planets: Array = []
+	for p: Dictionary in (sys["planets"] as Array):
+		var plain: Dictionary = {}
+		for key: Variant in p.keys():
+			var val: Variant = p[key]
+			if val is Dictionary or val is String or val is bool or val is int or val is float:
+				if str(key) != "orbit_ang":
+					plain[str(key)] = val
+		planets.append(plain)
+	return {"relation": int(sys["relation"]), "planets": planets}
+
+
+## Only systems that differ from the freshly drawn galaxy are stored.
+func store_run() -> void:
+	if _systems.is_empty():
+		return
+	var run: Dictionary = {}
+	for key: String in RUN_KEYS:
+		var val: Variant = get(key)
+		run[key] = (val as Dictionary).duplicate(true) if val is Dictionary else val
+	run["visited"] = _systems_visited.keys()
+	var systems: Dictionary = {}
+	for i: int in range(_systems.size()):
+		var plain: Dictionary = _plain_system(_systems[i])
+		if i >= _galaxy_blank.size() or plain.hash() != _galaxy_blank[i]:
+			systems[str(i)] = plain.duplicate(true)
+	run["systems"] = systems
+	GameState.set_stage_run(GameState.Stage.SPACE, run)
+
+
+func _restore_run() -> void:
+	var run: Dictionary = GameState.get_stage_run(GameState.Stage.SPACE)
+	if run.is_empty():
+		_active_mission = {
+			"type": "spice_delivery",
+			"icon": "gold",
+			"title": "Erste Ernte",
+			"desc": "Verkaufe 4 Einheiten Glimmersalz. Ernte sie auf dem Heimatplaneten, dann öffne „Diplo“.",
+			"target": 4,
+			"progress": 0,
+			"reward_sb": 1200,
+			"reward_xp": 150,
+		}
+		return
+	var live: Dictionary = {}
+	for key: String in RUN_KEYS:
+		live[key] = get(key)
+	var saved: Dictionary = {}
+	for key: String in RUN_KEYS:
+		if run.has(key):
+			saved[key] = run[key]
+	GameState.merge_run(live, saved)
+	for key: String in RUN_KEYS:
+		set(key, live[key])
+	_drive_level = clampi(_drive_level, 1, 5)
+	_ship_hp = clampf(_ship_hp, 1.0, _ship_max_hp)
+	_ship_shield = clampf(_ship_shield, 0.0, _ship_max_shield)
+	_current_sys_idx = clampi(_current_sys_idx, 0, _systems.size() - 1)
+	var visited: Variant = run.get("visited", [])
+	if visited is Array:
+		for v: Variant in (visited as Array):
+			_systems_visited[int(v)] = true
+	var systems: Variant = run.get("systems", {})
+	if systems is Dictionary:
+		for key: Variant in (systems as Dictionary).keys():
+			var i: int = str(key).to_int()
+			var sv: Variant = (systems as Dictionary)[key]
+			if i < 0 or i >= _systems.size() or not (sv is Dictionary):
+				continue
+			_systems[i]["relation"] = clampi(int((sv as Dictionary).get("relation", 50)), 0, 100)
+			var saved_planets: Variant = (sv as Dictionary).get("planets", [])
+			var planets: Array = _systems[i]["planets"] as Array
+			if saved_planets is Array:
+				for pi: int in range(mini(planets.size(), (saved_planets as Array).size())):
+					if (saved_planets as Array)[pi] is Dictionary:
+						GameState.merge_run(planets[pi] as Dictionary, (saved_planets as Array)[pi] as Dictionary)
 
 
 func _exit_tree() -> void:
@@ -539,18 +645,17 @@ func _build_3d_universe() -> void:
 	_sky_dome.rotation_degrees = Vector3(24.0, -28.0, 10.0)
 	add_child(_sky_dome)
 
-	# 1. Spiral Galaxy Layer (High-res seamless hand-painted spiral galaxy panorama)
+	# 1. Galaxy layer: a droplet of light with veins instead of spiral arms
 	_galaxy_group = Node3D.new()
 	add_child(_galaxy_group)
 
 	var bg_quad: MeshInstance3D = MeshInstance3D.new()
 	var pm: PlaneMesh = PlaneMesh.new()
 	pm.size = Vector2(360.0, 210.0)
+	bg_quad.name = "GalaxyBackdrop"
 	bg_quad.mesh = pm
 	bg_quad.position = Vector3(0.0, -4.5, 0.0)
-	var bg_mat: StandardMaterial3D = AssetLib.make_galaxy_material()
-	bg_mat.albedo_color = Color(0.56, 0.62, 0.76, 1.0)
-	bg_quad.material_override = bg_mat
+	bg_quad.material_override = LookKit.make_galaxy_material(pm.size)
 	bg_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_galaxy_group.add_child(bg_quad)
 
@@ -2037,6 +2142,8 @@ func _planet_color_for_tscore(t_sc: int) -> Color:
 
 
 func _set_zoom_tier(tier: int) -> void:
+	if tier != ZoomTier.GALAXY:
+		_end_core_fight()
 	_zoom_tier = tier
 	_galaxy_group.visible = (tier == ZoomTier.GALAXY)
 	_system_group.visible = (tier == ZoomTier.SYSTEM)
@@ -2056,7 +2163,24 @@ func _set_zoom_tier(tier: int) -> void:
 		_ship_pos = Vector3(0.0, 9.2, 3.0)
 	else:
 		_ship_pos = Vector3(0.0, 2.5, 9.0)
+	_apply_tier_tools()
 	call_deferred("_sync_hud_geometry")
+
+
+## The galaxy map only offers travel tools; planet tools would just cover it.
+func _apply_tier_tools() -> void:
+	var in_galaxy: bool = (_zoom_tier == ZoomTier.GALAXY and not _core_fight)
+	for cat_id: String in _cat_orbs.keys():
+		var orb: Button = _cat_orbs[cat_id] as Button
+		if orb != null:
+			orb.visible = (not in_galaxy) or cat_id == "explore"
+	if in_galaxy and _tool_cat_before_galaxy.is_empty():
+		_tool_cat_before_galaxy = _active_tool_cat
+		_select_tool_category("explore")
+	elif not in_galaxy and not _tool_cat_before_galaxy.is_empty():
+		var back_to: String = _tool_cat_before_galaxy
+		_tool_cat_before_galaxy = ""
+		_select_tool_category(back_to)
 
 
 func _process(delta: float) -> void:
@@ -2075,7 +2199,7 @@ func _process(delta: float) -> void:
 	var mv: Vector2 = TouchInput.move_vector
 	var bon: Dictionary = GameState.get_consequence_passive_bonuses()
 	var spd_mult: float = float(bon.get("speed_mult", 1.0)) * (1.75 if _speed_boost_timer > 0.0 else 1.0)
-	var spd: float = ((20.0 if _zoom_tier == ZoomTier.GALAXY else 11.5) + float(_drive_level) * 2.5) * spd_mult
+	var spd: float = ((20.0 if _zoom_tier == ZoomTier.GALAXY and not _core_fight else 11.5) + float(_drive_level) * 2.5) * spd_mult
 	var is_moving: bool = mv.length() > 0.05
 	if is_moving:
 		var step: Vector3 = Vector3(mv.x, 0.0, mv.y).normalized() * spd * delta
@@ -2089,6 +2213,8 @@ func _process(delta: float) -> void:
 		var trail_col: Color = UITheme.ACCENT_AMBER if _speed_boost_timer > 0.0 else UITheme.ACCENT_CYAN
 		_spawn_warp_trail_puff(_ship_pos - fwd * 0.95, trail_col)
 
+	_shake = GameFeel.shake(_cam, _shake, delta)
+
 	# Passive spice production & climate drift
 	_tick_economy_and_eco(delta)
 	_tick_random_events(delta)
@@ -2101,10 +2227,9 @@ func _process(delta: float) -> void:
 
 	if _zoom_tier == ZoomTier.GALAXY:
 		_ship.position = _ship_pos
-		_cam.look_at_from_position(_ship_pos + Vector3(0.0, 34.0, 20.0), _ship_pos)
+		_cam.look_at_from_position(_ship_pos + (Vector3(0.0, 21.0, 15.0) if _core_fight else Vector3(0.0, 34.0, 20.0)), _ship_pos)
 		_tick_galaxy_visuals(delta)
-		if not _core_reached and Vector2(_ship_pos.x, _ship_pos.z).length() < 6.5:
-			_trigger_galactic_core_finale()
+		_tick_core_guard(delta)
 	elif _zoom_tier == ZoomTier.SYSTEM:
 		var planets: Array = _systems[_current_sys_idx]["planets"]
 		for pi: int in range(planets.size()):
@@ -2377,7 +2502,7 @@ func _spawn_enemy_wave(count: int, is_iron_swarm: bool) -> void:
 		var e_node: Node3D = _make_enemy_ship_mesh(is_iron_swarm)
 		e_node.position = _ship_pos + Vector3(cos(ang) * dist, 0.0, sin(ang) * dist)
 		_combat_group.add_child(e_node)
-		var max_hp: float = 95.0 if is_iron_swarm else 65.0
+		var max_hp: float = (95.0 if is_iron_swarm else 65.0) * GameState.get_difficulty_health_mult()
 		_enemies.append({
 			"node": e_node,
 			"hp": max_hp,
@@ -2627,6 +2752,7 @@ func _tick_combat(delta: float) -> void:
 				en.queue_free()
 			_on_enemy_destroyed(bool(e.get("is_swarm", false)))
 			continue
+		GameFeel.update_hp_bar(en, float(e["hp"]) / maxf(1.0, float(e["max_hp"])), 1.6, 2.4)
 		var stasis: float = maxf(0.0, float(e.get("stasis", 0.0)) - delta)
 		e["stasis"] = stasis
 		if stasis <= 0.0:
@@ -2641,7 +2767,7 @@ func _tick_combat(delta: float) -> void:
 			var fcd: float = float(e["fire_cd"]) - delta
 			if fcd <= 0.0 and dist < 24.0:
 				fcd = 1.65 if bool(e["is_swarm"]) else 2.2
-				var dmg: float = 14.0 if bool(e["is_swarm"]) else 9.0
+				var dmg: float = (14.0 if bool(e["is_swarm"]) else 9.0) * GameState.get_difficulty_damage_mult()
 				if bool(cur_p.get("bio_protected", false)):
 					dmg *= 0.5
 				_spawn_projectile(en.position, to_ship, false, dmg, 18.0, UITheme.ACCENT_RED)
@@ -2706,9 +2832,12 @@ func _damage_player(dmg: float) -> void:
 		var absorbed: float = minf(_ship_shield, safe_dmg)
 		_ship_shield = maxf(0.0, _ship_shield - absorbed)
 		safe_dmg -= absorbed
+	_shake = maxf(_shake, 0.18 if safe_dmg <= 0.0 else 0.32)
 	if safe_dmg > 0.0:
+		GameFeel.sound(["play_hurt", "play_bite"])
 		_ship_hp = maxf(0.0, _ship_hp - safe_dmg)
 	if _ship_hp <= 0.0:
+		GameFeel.sound(["play_player_down", "play_splash"])
 		# Emergency warp back to homeworld with hull restored
 		_ship_hp = _ship_max_hp * 0.75
 		_ship_shield = _ship_max_shield
@@ -2729,6 +2858,8 @@ func _on_enemy_destroyed(is_swarm: bool) -> void:
 	_award_badge("Raumjäger", _enemies_defeated)
 	_advance_mission("defend_colony", 1)
 	AudioSynth.play_dna()
+	_shake = maxf(_shake, 0.2)
+	GameFeel.hit_stop(self, 0.07)
 	_spawn_world_float(_ship_pos + Vector3(0.0, 1.8, 0.0), "+%d Lumen" % reward_sb, UITheme.ACCENT_AMBER, 18)
 	_set_status("Feind zerstört! +%d LM & +%d XP" % [reward_sb, reward_xp])
 
@@ -3077,12 +3208,12 @@ func _use_tool(tool_id: String) -> void:
 			elif stab_t >= 1 or flora_small > 0:
 				_bio_samples = mini(12, _bio_samples + 2)
 				AudioSynth.play_dna()
-				_set_status("Entführungsstrahl: +2 Flora/Fauna-Proben gebeamt (Vorrat: %d)!" % _bio_samples)
+				_set_status("Leuchtfaden: +2 Lebensproben gesammelt (Vorrat: %d)!" % _bio_samples)
 				spent = true
 			else:
 				_bio_samples = mini(12, _bio_samples + 1)
 				AudioSynth.play_dna()
-				_set_status("Entführungsstrahl: +1 Mikro-Probe gesammelt (Vorrat: %d)." % _bio_samples)
+				_set_status("Leuchtfaden: +1 Mikro-Probe gesammelt (Vorrat: %d)." % _bio_samples)
 				spent = true
 		"scanner":
 			if not bool(p.get("scanned", false)):
@@ -3263,11 +3394,11 @@ func _trigger_superpower() -> void:
 		"raider_rally":
 			_spawn_ally_wingmen(3, 18.0, false)
 			_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_RED, 4.5, 0.6)
-			_set_status("Kaper-Flotte: 3 Kampfschiffe zur Unterstützung gerufen!")
+			_set_status("Drei Wogen: Drei Geleitschiffe brechen an deiner Seite hervor!")
 		"return_ticket":
 			_ship_shield = minf(_ship_max_shield, _ship_shield + _ship_max_shield * 0.5)
 			_jump_to_system(_home_sys_idx)
-			_set_status("Heimkehr-Portal aktiviert! Schilde +50%.")
+			_set_status("Rückfluss: Du bist zu Hause. Schilde +50 %.")
 		"cash_infusion":
 			_spice_cargo = maxi(0, _spice_cargo)
 			var bonus_cargo: int = _spice_cargo * 700
@@ -3275,7 +3406,7 @@ func _trigger_superpower() -> void:
 			var total_gain: int = maxi(0, 3500 + bonus_cargo)
 			GameState.add_sporebucks(total_gain)
 			_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+%d Lumen" % total_gain, UITheme.ACCENT_AMBER, 20)
-			_set_status("Kapital-Spritze: +%d Lumen sofort erhalten!" % total_gain)
+			_set_status("Lumenregen: +%d Lumen!" % total_gain)
 		"fanatical_frenzy":
 			var sys: Dictionary = _systems[_current_sys_idx]
 			var p: Dictionary = _get_current_planet()
@@ -3287,19 +3418,19 @@ func _trigger_superpower() -> void:
 			_rebuild_allied_starlanes()
 			_award_xp(90)
 			_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "Kolonie gegründet!", UITheme.ACCENT_AMBER, 20)
-			_set_status("Fanatischer Aufstand: %s friedlich übernommen!" % str(sys["name"]))
+			_set_status("Mitströmen: %s schließt sich dir an!" % str(sys["name"]))
 		"gravitation_wave":
 			_spawn_vfx_burst(_ship_pos, Color(0.72, 0.42, 1.0), 14.0, 0.9)
 			for e: Dictionary in _enemies:
 				e["hp"] = 0.0
-			_set_status("Gravitationswelle entfesselt! Alle Feindschiffe im Sektor vernichtet!")
+			_set_status("Druckstoß! Alle Feindschiffe im Sektor zerschellt!")
 		"soothing_song":
 			for s: Dictionary in _systems:
 				if str(s["owner"]) != "Unbesiedelt":
 					_apply_relation_delta(s, 25)
 			_clear_combat_entities()
 			_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_CYAN, 7.0, 0.7)
-			_set_status("Beruhigendes Lied: Alle Imperien +25 Beziehung & Frieden im Sektor!")
+			_set_status("Ruhige See: Alle Reiche +25 Beziehung, Frieden im Sektor!")
 		"safari_vacuum":
 			var p2: Dictionary = _get_current_planet()
 			var sv_old_raw: int = compute_t_score(float(p2["temp"]), float(p2["atmo"]))
@@ -3313,16 +3444,16 @@ func _trigger_superpower() -> void:
 			if sv_new_stab > sv_old_stab or sv_new_raw > sv_old_raw:
 				_record_space_terra_upgrade(p2, sv_new_raw, sv_new_stab, _ship_pos + Vector3(0.0, 1.8, 0.0))
 			_refresh_planet_visuals()
-			_set_status("Safari-Vakuum hat Klima & 2 Ökosystem-Slots stabilisiert!")
+			_set_status("Grüner Regen: Klima und zwei Lebensräume geheilt!")
 		"static_cling":
 			for e: Dictionary in _enemies:
 				e["stasis"] = 12.0
 			_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_BLUE, 8.0, 0.65)
-			_set_status("Stasis-Feld: Alle Feindschiffe für 12s eingefroren!")
+			_set_status("Windstille: Alle Feindschiffe treiben 12 s antriebslos!")
 		"summon_mini_u":
 			_spawn_ally_wingmen(1, 25.0, true)
 			_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_AMBER, 3.8, 0.55)
-			_set_status("Mini-Begleiter beschworen! Begleitschiff kämpft 25s an deiner Seite!")
+			_set_status("Dein Beiboot kämpft 25 s an deiner Seite!")
 		_:
 			# wanderer_boost
 			_ship_hp = _ship_max_hp
@@ -3331,7 +3462,7 @@ func _trigger_superpower() -> void:
 			_spice_cargo = mini(maxi(0, _spice_cargo_cap), maxi(0, _spice_cargo) + 3)
 			_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_CYAN, 4.5, 0.55)
 			_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+3 Glimmersalz", UITheme.ACCENT_PURPLE, 18)
-			_set_status("Hyper-Impuls: Hülle & Schild 100%, Turbo 12s & +3 Glimmersalz!")
+			_set_status("Quellschub: Hülle & Schild 100%, Turbo 12s & +3 Glimmersalz!")
 
 
 func _apply_relation_delta(sys: Dictionary, delta_rel: int) -> int:
@@ -3528,6 +3659,79 @@ func _on_diplomacy_action(action_id: String, payload: Dictionary) -> void:
 
 	if _dip_dialog != null and _dip_dialog.visible:
 		_dip_dialog.refresh_state(_build_diplomacy_state())
+
+
+## Entering the core starts the last battle; the First Glow only lights up once it is won.
+func _tick_core_guard(delta: float) -> void:
+	if _core_reached:
+		return
+	_core_hint_cd = maxf(0.0, _core_hint_cd - delta)
+	if _core_fight:
+		_tick_combat(delta)
+		if not _core_fight or not _enemies.is_empty():
+			return
+		_core_wave += 1
+		if _core_wave < CORE_WAVES.size():
+			# A breather between waves: the shield is back up for the next one.
+			_ship_shield = _ship_max_shield
+			_spawn_enemy_wave(CORE_WAVES[_core_wave], true)
+			var last: bool = _core_wave == CORE_WAVES.size() - 1
+			_set_status("Die letzte Wache des Eisenschwarms greift an!" if last else "Eine weitere Welle verlässt den Kern!")
+			AudioSynth.play_alpha_warning()
+			return
+		_end_core_fight()
+		_trigger_galactic_core_finale()
+		return
+	if Vector2(_ship_pos.x, _ship_pos.z).length() >= CORE_RANGE:
+		return
+	var rank: int = int(SpaceCatalogScript.get_rank_for_xp(_captain_xp).get("rank", 1))
+	if rank < CORE_RANK:
+		if _core_hint_cd <= 0.0:
+			_core_hint_cd = 6.0
+			AudioSynth.play_alpha_warning()
+			_set_status("Der Eisenschwarm riegelt den Kern ab. Erst ab Rang %d kommst du durch (jetzt Rang %d)." % [CORE_RANK, rank])
+		# Push the ship back to the edge so the barrier can be felt.
+		var out: Vector3 = Vector3(_ship_pos.x, 0.0, _ship_pos.z)
+		out = out.normalized() if out.length_squared() > 0.01 else Vector3.BACK
+		_ship_pos = Vector3(out.x * CORE_RANGE, _ship_pos.y, out.z * CORE_RANGE)
+		return
+	_clear_combat_entities()
+	_core_fight = true
+	_set_star_map_visible(false)
+	_core_wave = 0
+	_combat_group.visible = true
+	_apply_tier_tools()
+	_select_tool_category("weapon")
+	_spawn_enemy_wave(CORE_WAVES[0], true)
+	AudioSynth.play_alpha_warning()
+	_set_status("Die Wächter des Kerns! Besiege den Eisenschwarm, um das Erste Leuchten zu entfachen.")
+
+
+## The stars around the core would hide the guards, so the battle gets an empty sky.
+func _set_star_map_visible(shown: bool) -> void:
+	for child: Node in _galaxy_group.get_children():
+		var n: Node3D = child as Node3D
+		if n == null or n.name == "IronSwarmFortressCore" or n.name == "GalaxyBackdrop":
+			continue
+		if shown:
+			if not n.has_meta("map_visible"):
+				continue
+			n.visible = bool(n.get_meta("map_visible", n.visible))
+			n.remove_meta("map_visible")
+		else:
+			n.set_meta("map_visible", n.visible)
+			n.visible = false
+
+
+func _end_core_fight() -> void:
+	if not _core_fight:
+		return
+	_core_fight = false
+	_set_star_map_visible(true)
+	_clear_combat_entities()
+	if _zoom_tier == ZoomTier.GALAXY:
+		_combat_group.visible = false
+	_apply_tier_tools()
 
 
 func _trigger_galactic_core_finale() -> void:
@@ -3750,8 +3954,8 @@ func _show_finale_celebration() -> void:
 	arch_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	arch_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if arch_wrap else TextServer.AUTOWRAP_OFF
 	arch_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL if arch_wrap else Control.SIZE_SHRINK_CENTER
-	arch_lbl.text = "Archetyp: %s · Rang: %s (%d XP)" % [
-		str(arch_info.get("name", "Wanderer")),
+	arch_lbl.text = "Strömung: %s · Rang: %s (%d XP)" % [
+		str(arch_info.get("name", "Treibgut")),
 		str(rank_info.get("name", "Neuling")),
 		_captain_xp,
 	]
@@ -4318,6 +4522,7 @@ func _rebuild_responsive_orbs(orb_d: float) -> void:
 		_tab_row.add_child(_super_btn)
 
 	_select_tool_category(_active_tool_cat)
+	_apply_tier_tools()
 
 
 func _update_info_pill_layout() -> void:
@@ -4336,7 +4541,7 @@ func _update_info_pill_layout() -> void:
 	info_sb.border_color = Color(0.36, 0.95, 0.88, 0.34)
 	info_sb.set_border_width_all(1)
 	info_sb.border_blend = true
-	info_sb.set_corner_radius_all(12)
+	UITheme._apply_drop_shape(info_sb, 12)
 	info_sb.corner_detail = 12
 	info_sb.anti_aliasing = true
 	info_sb.anti_aliasing_size = 1.2
@@ -4441,6 +4646,8 @@ func _select_tool_category(cat: String) -> void:
 	var has_selected: bool = false
 	for t: Dictionary in tools:
 		var tid: String = str(t["id"])
+		if _zoom_tier == ZoomTier.GALAXY and not _core_fight and not GALAXY_TOOLS.has(tid):
+			continue
 		if first_id.is_empty():
 			first_id = tid
 		if tid == _selected_tool_id:
@@ -4510,6 +4717,31 @@ func _set_selected_tool(tid: String) -> void:
 func _set_status(msg: String) -> void:
 	if _status_lbl != null:
 		_status_lbl.text = msg
+	_status_ms = Time.get_ticks_msec()
+
+
+## Once a message has been read, the pill names the next concrete step again.
+func _refresh_goal() -> void:
+	if _status_lbl == null or Time.get_ticks_msec() - _status_ms < 5500:
+		return
+	var goal: String = _next_goal()
+	if _status_lbl.text != goal:
+		_status_lbl.text = goal
+
+
+func _next_goal() -> String:
+	if not _active_mission.is_empty():
+		var prog: int = int(_active_mission.get("progress", 0))
+		var targ: int = maxi(1, int(_active_mission.get("target", 1)))
+		if prog >= targ:
+			return "Ziel: Hole dir in der Diplomatie die Belohnung für „%s“." % str(_active_mission.get("title", ""))
+		return "Ziel: %s (%d/%d)" % [str(_active_mission.get("desc", "")), prog, targ]
+	if _core_reached:
+		return "Das Erste Leuchten brennt. Besiedle und verbünde die Galaxie."
+	var rank: int = int(SpaceCatalogScript.get_rank_for_xp(_captain_xp).get("rank", 1))
+	if rank < CORE_RANK:
+		return "Ziel: Rang %d für den Galaxiekern (jetzt %d). Missionen bringen Erfahrung." % [CORE_RANK, rank]
+	return "Ziel: Öffne die Galaxie und fliege zum Kern."
 
 
 func _on_shared_world_event(event_text: String) -> void:
@@ -4559,6 +4791,7 @@ func _get_space_challenge_chip_info() -> Dictionary:
 
 
 func _update_hud() -> void:
+	_refresh_goal()
 	GloopHUD.update_stat_chip(_chip_sb, "%d LM" % GameState.sporebucks, UITheme.ACCENT_AMBER)
 
 	var hp_ratio: float = _ship_hp / maxf(1.0, _ship_max_hp)

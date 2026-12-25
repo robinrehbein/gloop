@@ -60,6 +60,7 @@ func save_game(slot_id: int = 0, base_dir: String = SAVE_DIR) -> bool:
 		push_error("SaveManager: failed creating directory %s (%d)" % [clean_dir, dir_err])
 		return false
 	var now_unix: int = _to_unix(Time.get_unix_time_from_system(), 0)
+	GameState.capture_stage_run()
 	var raw_payload: Dictionary = GameState.serialize_state()
 	if now_unix > 0:
 		raw_payload["last_active_unix"] = now_unix
@@ -375,6 +376,12 @@ func _sanitize_save_data(raw: Dictionary) -> Dictionary:
 	out["pending_idle_reward"] = _sanitize_idle_reward(raw.get("pending_idle_reward", null))
 	out["weekly_challenge_progress"] = _sanitize_weekly_challenges(raw.get("weekly_challenge_progress", null))
 	out["run_stats"] = _sanitize_run_stats(raw.get("run_stats", null))
+	out["stage_runs"] = _sanitize_stage_runs(raw.get("stage_runs", null))
+	out["highest_stage"] = clampi(
+		_to_int(raw.get("highest_stage", raw.get("current_stage", GameState.Stage.CELL)), GameState.Stage.CELL),
+		GameState.Stage.CELL,
+		GameState.Stage.SPACE
+	)
 
 	if raw.has("pollen_creations"):
 		out["pollen_creations"] = _sanitize_pollen_creations(raw["pollen_creations"])
@@ -382,6 +389,41 @@ func _sanitize_save_data(raw: Dictionary) -> Dictionary:
 		out["pollen_entries"] = _sanitize_pollen_creations(raw["pollen_entries"])
 
 	return out
+
+
+func _sanitize_stage_runs(raw_var: Variant) -> Dictionary:
+	var out: Dictionary = {}
+	if raw_var is Dictionary:
+		for st: int in range(GameState.Stage.CELL, GameState.Stage.SPACE + 1):
+			var run: Variant = (raw_var as Dictionary).get(str(st), null)
+			if run is Dictionary:
+				out[str(st)] = _sanitize_plain(run, 0)
+	return out
+
+
+## Keeps only plain, finite, bounded JSON values.
+func _sanitize_plain(val: Variant, depth: int) -> Variant:
+	if val is bool or val is int:
+		return val
+	if val is float:
+		return val if is_finite(val) else 0.0
+	if val is String or val is StringName:
+		return str(val).substr(0, MAX_EVENT_LEN)
+	if depth >= 8:
+		return null
+	if val is Array:
+		var arr: Array = []
+		for item: Variant in (val as Array).slice(0, MAX_LIST_ITEMS):
+			arr.append(_sanitize_plain(item, depth + 1))
+		return arr
+	if val is Dictionary:
+		var dict: Dictionary = {}
+		for key: Variant in (val as Dictionary).keys():
+			if dict.size() >= MAX_LIST_ITEMS:
+				break
+			dict[str(key).substr(0, MAX_NAME_LEN)] = _sanitize_plain((val as Dictionary)[key], depth + 1)
+		return dict
+	return null
 
 
 func _sanitize_dna(raw_var: Variant, fallback: Dictionary) -> Dictionary:

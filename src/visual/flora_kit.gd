@@ -1,0 +1,820 @@
+class_name FloraKit
+extends RefCounted
+
+## Gloop's own plants and stones, built in code. Every plant is one cached mesh with one
+## shared material, so a tree costs a single draw call. Vertex layout: see gloop_foliage.gdshader.
+
+const KIND_LEAF: float = 0.0
+const KIND_BARK: float = 1.0
+const KIND_CAP: float = 2.0
+const KIND_DROP: float = 3.0
+
+const TREE_VARIANTS: int = 6
+const MUSHROOM_VARIANTS: int = 4
+const BUSH_VARIANTS: int = 3
+const ROCK_VARIANTS: int = 4
+const FERN_VARIANTS: int = 3
+const PALM_VARIANTS: int = 3
+const FLOWER_VARIANTS: int = 4
+const REED_VARIANTS: int = 3
+const ARCH_VARIANTS: int = 3
+
+const AMBER: Color = Color(1.0, 0.58, 0.14)
+const TEAL_GLOW: Color = Color(0.16, 0.86, 0.74)
+
+## Crown colours from the shaded inside to the lit tip, plus the accent leaves.
+const TREE_PALETTES: Array = [
+	[Color(0.08, 0.32, 0.32), Color(0.20, 0.58, 0.47), Color(0.60, 0.80, 0.44), Color(1.0, 0.76, 0.34)],
+	[Color(0.36, 0.16, 0.27), Color(0.78, 0.35, 0.33), Color(0.98, 0.62, 0.40), Color(1.0, 0.82, 0.46)],
+	[Color(0.10, 0.29, 0.39), Color(0.16, 0.52, 0.56), Color(0.42, 0.78, 0.64), Color(0.98, 0.60, 0.48)],
+]
+
+static var _meshes: Dictionary = {}
+static var _foliage_mat: ShaderMaterial = null
+static var _rock_mat: ShaderMaterial = null
+
+
+## Growing vertex buffers of one plant.
+class Builder:
+	extends RefCounted
+
+	var verts: PackedVector3Array = PackedVector3Array()
+	var normals: PackedVector3Array = PackedVector3Array()
+	var colors: PackedColorArray = PackedColorArray()
+	var uvs: PackedVector2Array = PackedVector2Array()
+	var uv2s: PackedVector2Array = PackedVector2Array()
+	var indices: PackedInt32Array = PackedInt32Array()
+
+	func add(p: Vector3, n: Vector3, c: Color, uv: Vector2, sway: float, kind: float) -> int:
+		verts.append(p)
+		normals.append(n)
+		colors.append(c)
+		uvs.append(uv)
+		uv2s.append(Vector2(sway, kind))
+		return verts.size() - 1
+
+	func tri(a: int, b: int, c: int) -> void:
+		indices.append(a)
+		indices.append(b)
+		indices.append(c)
+
+	## Joins rows of (cols + 1) vertices, wound so the outside faces the viewer.
+	func grid(first: int, rows: int, cols: int) -> void:
+		for r: int in range(rows):
+			for c: int in range(cols):
+				var i0: int = first + r * (cols + 1) + c
+				var i1: int = i0 + cols + 1
+				tri(i0, i0 + 1, i1 + 1)
+				tri(i0, i1 + 1, i1)
+
+	func commit() -> ArrayMesh:
+		var arrays: Array = []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = verts
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		arrays[Mesh.ARRAY_COLOR] = colors
+		arrays[Mesh.ARRAY_TEX_UV] = uvs
+		arrays[Mesh.ARRAY_TEX_UV2] = uv2s
+		arrays[Mesh.ARRAY_INDEX] = indices
+		var mesh: ArrayMesh = ArrayMesh.new()
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		return mesh
+
+
+# --- Public API ---------------------------------------------------------------------------------
+
+static func foliage_material() -> ShaderMaterial:
+	if _foliage_mat == null:
+		_foliage_mat = ShaderMaterial.new()
+		_foliage_mat.shader = load("res://src/shaders/gloop_foliage.gdshader") as Shader
+	return _foliage_mat
+
+
+static func rock_material() -> ShaderMaterial:
+	if _rock_mat == null:
+		_rock_mat = ShaderMaterial.new()
+		_rock_mat.shader = load("res://src/shaders/gloop_rock.gdshader") as Shader
+	return _rock_mat
+
+
+## 0 = bright day, 1 = deep night. Plants and seams glow stronger in the dark.
+static func set_night(amount: float) -> void:
+	var safe: float = clampf(amount, 0.0, 1.0) if is_finite(amount) else 0.0
+	foliage_material().set_shader_parameter("night", safe)
+	rock_material().set_shader_parameter("night", safe)
+
+
+static func make_tree(variant: int, scale_val: float = 1.0) -> MeshInstance3D:
+	return _instance("GloopTree", _cached("tree", variant, TREE_VARIANTS, _build_tree), foliage_material(), scale_val)
+
+
+static func make_mushroom(variant: int, scale_val: float = 1.0) -> MeshInstance3D:
+	return _instance("GloopLightcap", _cached("cap", variant, MUSHROOM_VARIANTS, _build_mushroom), foliage_material(), scale_val)
+
+
+static func make_berry_bush(variant: int, scale_val: float = 1.0) -> MeshInstance3D:
+	return _instance("GloopDewBush", _cached("bush", variant, BUSH_VARIANTS, _build_bush), foliage_material(), scale_val)
+
+
+static func make_rock(variant: int, scale_val: float = 1.0) -> MeshInstance3D:
+	return _instance("GloopRock", _cached("rock", variant, ROCK_VARIANTS, _build_rock), rock_material(), scale_val)
+
+
+static func make_fern(variant: int, scale_val: float = 1.0) -> MeshInstance3D:
+	return _instance("GloopFern", _cached("fern", variant, FERN_VARIANTS, _build_fern), foliage_material(), scale_val)
+
+
+static func make_palm(variant: int, scale_val: float = 1.0) -> MeshInstance3D:
+	return _instance("GloopPalm", _cached("palm", variant, PALM_VARIANTS, _build_palm), foliage_material(), scale_val)
+
+
+static func make_flowers(variant: int, scale_val: float = 1.0) -> MeshInstance3D:
+	return _instance("GloopFlowers", _cached("flowers", variant, FLOWER_VARIANTS, _build_flowers), foliage_material(), scale_val)
+
+
+static func make_reeds(variant: int, scale_val: float = 1.0) -> MeshInstance3D:
+	return _instance("GloopReeds", _cached("reeds", variant, REED_VARIANTS, _build_reeds), foliage_material(), scale_val)
+
+
+## Walk-through arch, spanning x with its opening along z. The leaves are a child mesh.
+static func make_arch(variant: int, scale_val: float = 1.0) -> MeshInstance3D:
+	var arch: MeshInstance3D = _instance("GloopArch", _cached("arch", variant, ARCH_VARIANTS, _build_arch), rock_material(), scale_val)
+	arch.add_child(_instance("ArchLeaves", _cached("arch_leaves", variant, ARCH_VARIANTS, _build_arch_leaves), foliage_material(), 1.0))
+	return arch
+
+
+## Meadow grass clump for MultiMesh use; instance colour tints it.
+static func grass_mesh() -> ArrayMesh:
+	return _cached("grass", 0, 1, _build_grass)
+
+
+## Small drop-petalled meadow flower for MultiMesh use; instance colour tints the petals.
+static func blossom_mesh() -> ArrayMesh:
+	return _cached("blossom", 0, 1, _build_blossom)
+
+
+## Stable variant from a world position, so placement random streams stay untouched.
+static func variant_at(x: float, z: float, count: int) -> int:
+	if count <= 0 or not (is_finite(x) and is_finite(z)):
+		return 0
+	return posmod(hash(Vector2i(roundi(x * 10.0), roundi(z * 10.0))), count)
+
+
+static func _instance(node_name: String, mesh: ArrayMesh, mat: Material, scale_val: float) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.name = node_name
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.scale = Vector3.ONE * (scale_val if is_finite(scale_val) and scale_val > 0.0 else 1.0)
+	return mi
+
+
+static func _cached(kind: String, variant: int, count: int, builder: Callable) -> ArrayMesh:
+	var v: int = posmod(variant, count)
+	var key: String = "%s_%d" % [kind, v]
+	if not _meshes.has(key):
+		var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+		rng.seed = hash(key)
+		_meshes[key] = builder.call(v, rng)
+	return _meshes[key] as ArrayMesh
+
+
+# --- Shape helpers ------------------------------------------------------------------------------
+
+static func _with_alpha(c: Color, a: float) -> Color:
+	return Color(c.r, c.g, c.b, a)
+
+
+static func _shade(c: Color, f: float, a: float = 0.0) -> Color:
+	return Color(clampf(c.r * f, 0.0, 1.0), clampf(c.g * f, 0.0, 1.0), clampf(c.b * f, 0.0, 1.0), a)
+
+
+static func _side_of(axis: Vector3) -> Vector3:
+	var ref: Vector3 = Vector3.RIGHT if absf(axis.y) > 0.9 else Vector3.UP
+	return ref.cross(axis).normalized()
+
+
+## Gloop's signature outline: round belly, one drawn-in tip. t runs from belly to tip.
+static func _drop_profile(t: float) -> float:
+	return 2.9 * sqrt(maxf(t, 0.0)) * pow(maxf(1.0 - t, 0.0), 1.3)
+
+
+static func _drop_point(center: Vector3, axis: Vector3, side: Vector3, r: float, length: float, curl: Vector3, t: float, ang: float) -> Vector3:
+	var fwd: Vector3 = axis.cross(side)
+	var radial: Vector3 = side * cos(ang) + fwd * sin(ang)
+	return center + axis * ((t - 0.28) * length) + radial * (r * _drop_profile(t)) + curl * (t * t * t)
+
+
+static func _add_drop(b: Builder, center: Vector3, axis: Vector3, r: float, length: float, curl: Vector3, segs: int, rings: int, low: Color, high: Color, sway: float, kind: float) -> void:
+	var side: Vector3 = _side_of(axis)
+	var first: int = b.verts.size()
+	for ri: int in range(rings + 1):
+		var t: float = float(ri) / float(rings)
+		for si: int in range(segs + 1):
+			var ang: float = float(si) / float(segs) * TAU
+			var p: Vector3 = _drop_point(center, axis, side, r, length, curl, t, ang)
+			var radial: Vector3 = side * cos(ang) + axis.cross(side) * sin(ang)
+			var n: Vector3 = (radial + axis * lerpf(-1.2, 0.8, t)).normalized()
+			b.add(p, n, low.lerp(high, t), Vector2(0.5, t), sway, kind)
+	b.grid(first, rings, segs)
+
+
+static func _add_tube(b: Builder, pts: PackedVector3Array, radii: PackedFloat32Array, sides: int, low: Color, high: Color, sway_low: float, sway_high: float, kind: float = KIND_BARK, ridge: float = 0.0) -> void:
+	var first: int = b.verts.size()
+	var last: int = pts.size() - 1
+	var along: float = 0.0
+	var side: Vector3 = Vector3.ZERO
+	for i: int in range(last + 1):
+		var dir: Vector3 = (pts[mini(i + 1, last)] - pts[maxi(i - 1, 0)]).normalized()
+		# Carry the frame along the curve so the tube does not twist.
+		side = _side_of(dir) if i == 0 else (side - dir * side.dot(dir)).normalized()
+		var fwd: Vector3 = dir.cross(side)
+		if i > 0:
+			along += pts[i].distance_to(pts[i - 1])
+		var t: float = float(i) / float(last)
+		for s: int in range(sides + 1):
+			var ang: float = float(s) / float(sides) * TAU
+			var radial: Vector3 = side * cos(ang) + fwd * sin(ang)
+			var rr: float = radii[i] * (1.0 + ridge * (1.0 - t) * (1.0 - t) * cos(ang * 5.0 + t * 2.0))
+			b.add(pts[i] + radial * rr, radial, low.lerp(high, t), Vector2(float(s) / float(sides), along), lerpf(sway_low, sway_high, t * t), kind)
+	b.grid(first, last, sides)
+
+
+## Folded drop-shaped leaf with a drooping tip. vol is the outward normal of its crown.
+static func _add_leaf(b: Builder, base: Vector3, dir: Vector3, vol: Vector3, length: float, width: float, col: Color, tip_col: Color, glow: float, sway: float, droop: float, fine: bool = false) -> void:
+	var side: Vector3 = dir.cross(vol)
+	side = side.normalized() if side.length_squared() > 0.0001 else _side_of(dir)
+	var face: Vector3 = side.cross(dir).normalized()
+	var n: Vector3 = (vol * 0.72 + face * 0.42).normalized()
+	var nl: Vector3 = (n - side * 0.34).normalized()
+	var nr: Vector3 = (n + side * 0.34).normalized()
+	var c0: Color = _with_alpha(col, glow * 0.3)
+	var c1: Color = _with_alpha(col.lerp(tip_col, 0.45), glow * 0.7)
+	var c2: Color = _with_alpha(tip_col, glow)
+	var sag: Vector3 = Vector3.DOWN * (droop * length)
+	var i0: int = b.add(base, n, c0, Vector2(0.0, 0.0), sway, KIND_LEAF)
+	if not fine:
+		# Flat four-triangle leaf: same rounded outline, the fold comes from the normals.
+		var ring: PackedInt32Array = PackedInt32Array()
+		for row: Vector3 in [Vector3(0.28, 0.48, 0.08), Vector3(0.62, 0.35, 0.40)]:
+			var at: Vector3 = base + dir * (length * row.x) + sag * row.z
+			var rc: Color = c0.lerp(c2, row.x)
+			ring.append(b.add(at - side * (width * row.y), nl, rc, Vector2(-1.0, row.x), sway, KIND_LEAF))
+			ring.append(b.add(at + side * (width * row.y), nr, rc, Vector2(1.0, row.x), sway, KIND_LEAF))
+		var end: int = b.add(base + dir * length + sag, n, c2, Vector2(0.0, 1.0), sway, KIND_LEAF)
+		b.tri(i0, ring[0], ring[1])
+		b.tri(ring[0], ring[2], ring[3])
+		b.tri(ring[0], ring[3], ring[1])
+		b.tri(ring[2], end, ring[3])
+		return
+	var mid: Vector3 = base + dir * (length * 0.36) - face * (width * 0.16) + sag * 0.12
+	var im: int = b.add(mid, n, c1, Vector2(0.0, 0.36), sway, KIND_LEAF)
+	var il: int = b.add(mid - side * (width * 0.5) + face * (width * 0.20), nl, c1, Vector2(-1.0, 0.36), sway, KIND_LEAF)
+	var ir: int = b.add(mid + side * (width * 0.5) + face * (width * 0.20), nr, c1, Vector2(1.0, 0.36), sway, KIND_LEAF)
+	var tip: int = b.add(base + dir * length + sag, n, c2, Vector2(0.0, 1.0), sway, KIND_LEAF)
+	b.tri(i0, il, im)
+	b.tri(i0, im, ir)
+	var up: Vector3 = base + dir * (length * 0.70) - face * (width * 0.08) + sag * 0.48
+	var jm: int = b.add(up, n, c1.lerp(c2, 0.5), Vector2(0.0, 0.70), sway, KIND_LEAF)
+	var jl: int = b.add(up - side * (width * 0.27) + face * (width * 0.10), nl, c1.lerp(c2, 0.5), Vector2(-1.0, 0.70), sway, KIND_LEAF)
+	var jr: int = b.add(up + side * (width * 0.27) + face * (width * 0.10), nr, c1.lerp(c2, 0.5), Vector2(1.0, 0.70), sway, KIND_LEAF)
+	b.tri(il, jl, jm)
+	b.tri(il, jm, im)
+	b.tri(im, jm, jr)
+	b.tri(im, jr, ir)
+	b.tri(jl, tip, jm)
+	b.tri(jm, tip, jr)
+
+
+# --- Drop tree: forked trunk, drop-shaped crowns of layered leaves, dew threads -----------------
+
+static func _build_tree(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	var pal: Array = TREE_PALETTES[variant % TREE_PALETTES.size()]
+	var tall: bool = variant >= TREE_PALETTES.size()
+	var bark_low: Color = Color(0.34, 0.28, 0.30, 1.0)
+	var bark_high: Color = Color(0.60, 0.47, 0.40, 0.15)
+
+	var fork: Vector3 = Vector3(rng.randf_range(-0.22, 0.22), 1.75 if tall else 1.55, rng.randf_range(-0.22, 0.22))
+	var bow: Vector3 = Vector3(rng.randf_range(-0.28, 0.28), 0.0, rng.randf_range(-0.28, 0.28))
+	var trunk: PackedVector3Array = PackedVector3Array()
+	var radii: PackedFloat32Array = PackedFloat32Array()
+	for i: int in range(7):
+		var t: float = float(i) / 6.0
+		trunk.append(Vector3(0.0, -0.18, 0.0).lerp(fork, t) + bow * sin(t * PI))
+		radii.append(0.19 + 0.34 * pow(1.0 - t, 2.6))
+	_add_tube(b, trunk, radii, 10, bark_low, bark_high, 0.0, 0.25, KIND_BARK, 0.24)
+
+	# Crowns: one leading drop and smaller ones around it, each with its own lean.
+	var lobes: Array[Dictionary] = []
+	if tall:
+		lobes.append({"c": Vector3(0.10, 3.15, 0.0), "r": 1.05, "l": 2.5, "a": Vector3(0.16, 1.0, 0.05)})
+		lobes.append({"c": Vector3(0.95, 2.25, 0.30), "r": 0.74, "l": 1.6, "a": Vector3(0.62, 1.0, 0.20)})
+		lobes.append({"c": Vector3(-0.82, 2.45, 0.42), "r": 0.78, "l": 1.7, "a": Vector3(-0.55, 1.0, 0.30)})
+		lobes.append({"c": Vector3(-0.12, 2.15, -0.92), "r": 0.72, "l": 1.5, "a": Vector3(-0.05, 1.0, -0.62)})
+	else:
+		lobes.append({"c": Vector3(-0.25, 2.80, -0.10), "r": 1.22, "l": 2.4, "a": Vector3(-0.30, 1.0, 0.0)})
+		lobes.append({"c": Vector3(1.05, 2.35, 0.25), "r": 0.92, "l": 1.8, "a": Vector3(0.72, 1.0, 0.10)})
+		lobes.append({"c": Vector3(0.05, 2.30, 1.05), "r": 0.80, "l": 1.5, "a": Vector3(0.05, 1.0, 0.75)})
+		lobes.append({"c": Vector3(0.10, 2.25, -1.05), "r": 0.80, "l": 1.6, "a": Vector3(0.18, 1.0, -0.70)})
+
+	for li: int in range(lobes.size()):
+		var c: Vector3 = lobes[li]["c"] as Vector3
+		var r: float = float(lobes[li]["r"])
+		var length: float = float(lobes[li]["l"])
+		var axis: Vector3 = (lobes[li]["a"] as Vector3).normalized()
+		var curl: Vector3 = Vector3(axis.x, 0.0, axis.z) * (length * 0.42)
+		var start: Vector3 = trunk[5]
+		var elbow: Vector3 = start.lerp(c, 0.5) + Vector3(c.x, -0.25, c.z) * 0.22
+		_add_tube(b, PackedVector3Array([start, elbow, c]), PackedFloat32Array([0.15, 0.11, 0.05]), 6, _with_alpha(bark_high, 0.0), _with_alpha(bark_high, 0.0), 0.2, 0.7)
+		_add_crown(b, rng, c, axis, r, length, curl, pal, int(108.0 * r * (r + 0.55)))
+		# Dew threads: a few glowing drops hang from the shaded belly.
+		for di: int in range(2 if li < 3 else 1):
+			var ang: float = rng.randf_range(0.0, TAU)
+			var top: Vector3 = c + Vector3(cos(ang) * r * 0.62, -r * 0.42, sin(ang) * r * 0.62)
+			var bottom: Vector3 = top + Vector3(0.0, -rng.randf_range(0.35, 0.70), 0.0)
+			_add_tube(b, PackedVector3Array([top, bottom]), PackedFloat32Array([0.018, 0.012]), 3, _with_alpha(pal[0] as Color, 0.0), _with_alpha(pal[1] as Color, 0.0), 0.8, 1.3)
+			var glow_c: Color = AMBER if variant % 3 != 1 else TEAL_GLOW
+			_add_drop(b, bottom + Vector3(0.0, -0.05, 0.0), Vector3.UP, 0.075, 0.26, Vector3.ZERO, 5, 4, _with_alpha(glow_c, 1.0), _with_alpha(glow_c, 0.5), 1.3, KIND_DROP)
+	return b.commit()
+
+
+static func _add_crown(b: Builder, rng: RandomNumberGenerator, c: Vector3, axis: Vector3, r: float, length: float, curl: Vector3, pal: Array, leaves: int) -> void:
+	var deep: Color = pal[0] as Color
+	var mid: Color = pal[1] as Color
+	var light: Color = pal[2] as Color
+	var accent: Color = pal[3] as Color
+	# Dark heart closes the gaps between the leaves.
+	_add_drop(b, c, axis, r * 0.70, length * 0.80, curl * 0.65, 8, 5, _shade(deep, 1.0), _shade(deep.lerp(mid, 0.45), 1.0), 0.75, KIND_LEAF)
+	var side: Vector3 = _side_of(axis)
+	var warm_ang: float = rng.randf_range(0.0, TAU)
+	for i: int in range(leaves):
+		var u: float = (float(i) + 0.5) / float(leaves)
+		var t: float = lerpf(0.03, 0.97, pow(u, 1.12))
+		var ang: float = float(i) * 2.39996 + rng.randf_range(-0.25, 0.25)
+		var p: Vector3 = _drop_point(c, axis, side, r * 0.86, length * 0.94, curl, t, ang)
+		var ahead: Vector3 = _drop_point(c, axis, side, r * 0.86, length * 0.94, curl, minf(t + 0.04, 1.0), ang)
+		var radial: Vector3 = side * cos(ang) + axis.cross(side) * sin(ang)
+		var up_t: Vector3 = (ahead - p).normalized()
+		var vol: Vector3 = (radial + axis * lerpf(-0.85, 0.75, t)).normalized()
+		# Shingles hang from the crown; the last ones gather into the drawn-in tip.
+		var hang: float = smoothstep(0.97, 0.72, t)
+		var dir: Vector3 = (up_t * lerpf(0.9, -0.62, hang) + vol * lerpf(0.25, 0.72, hang)
+			+ Vector3(rng.randf_range(-0.3, 0.3), rng.randf_range(-0.25, 0.15), rng.randf_range(-0.3, 0.3))).normalized()
+		var sun: float = clampf(vol.y * 0.5 + 0.5, 0.0, 1.0) * lerpf(0.72, 1.0, t)
+		var col: Color = deep.lerp(mid, smoothstep(0.02, 0.42, sun)).lerp(light, smoothstep(0.42, 0.90, sun) * 0.90)
+		# One flank of each crown ripens into the accent colour.
+		var ripe: float = maxf(0.0, cos(ang - warm_ang)) * smoothstep(0.35, 0.95, t)
+		col = col.lerp(accent, clampf(ripe * 0.75 + (0.45 if rng.randf() < 0.07 else 0.0), 0.0, 0.85))
+		col = _shade(col, rng.randf_range(0.80, 1.16))
+		var size: float = rng.randf_range(0.46, 0.72) * lerpf(1.0, 0.60, t) * (0.72 + r * 0.28)
+		_add_leaf(b, p, dir, vol, size, size * 0.66, _shade(col, 0.82), col.lerp(light, 0.22), 0.35 if rng.randf() < 0.25 else 0.0, lerpf(0.7, 1.25, t), 0.18)
+
+
+# --- Lightcap: drooping drop hood with a dripping rim and a lit underside ------------------------
+
+static func _build_mushroom(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	var warm: bool = variant % 2 == 1
+	var top: Color = Color(0.30, 0.13, 0.27) if warm else Color(0.05, 0.25, 0.32)
+	var body: Color = Color(0.78, 0.32, 0.34) if warm else Color(0.10, 0.52, 0.52)
+	var rim: Color = Color(1.0, 0.70, 0.38) if warm else Color(0.62, 0.90, 0.66)
+	var under: Color = Color(1.0, 0.56, 0.32) if warm else Color(0.26, 0.86, 0.74)
+	var turn: float = rng.randf_range(0.0, TAU)
+	_add_lightcap(b, rng, Vector3.ZERO, Vector3(cos(turn), 0.0, sin(turn)) * 0.34, 2.15, 1.08, 28, top, body, rim, under)
+	for i: int in range(2 if variant < 2 else 3):
+		var a: float = turn + 2.0 + float(i) * 1.75 + rng.randf_range(-0.2, 0.2)
+		var out: Vector3 = Vector3(cos(a), 0.0, sin(a))
+		var k: float = rng.randf_range(0.34, 0.60)
+		_add_lightcap(b, rng, out * rng.randf_range(0.34, 0.50), out * (0.55 * k + 0.12), 1.9 * k, 0.92 * k, 15, top, body, rim, under)
+	return b.commit()
+
+
+static func _add_lightcap(b: Builder, rng: RandomNumberGenerator, foot: Vector3, lean: Vector3, height: float, r: float, segs: int, top: Color, body: Color, rim: Color, under: Color) -> void:
+	var neck: Vector3 = foot + lean + Vector3(0.0, height, 0.0)
+	var pts: PackedVector3Array = PackedVector3Array()
+	var radii: PackedFloat32Array = PackedFloat32Array()
+	for i: int in range(6):
+		var t: float = float(i) / 5.0
+		pts.append(foot + Vector3(0.0, -0.12, 0.0) + (neck - foot + Vector3(0.0, 0.12, 0.0)) * t + lean * (sin(t * PI) * -0.45))
+		radii.append(r * (0.10 + 0.12 * pow(1.0 - t, 2.2) + 0.04 * t * t))
+	_add_tube(b, pts, radii, 8, Color(0.46, 0.44, 0.44, 1.0), Color(0.92, 0.80, 0.68, 0.8), 0.0, 0.30, KIND_BARK, 0.14)
+
+	# Hood. Rows run from the wavy rim up to the tip, which nods to one side.
+	var tilt: Basis = Basis(Quaternion(Vector3.UP, (Vector3.UP + lean * 0.55 / maxf(height, 0.1)).normalized()))
+	var nod: Vector3 = lean.normalized() * (r * 0.62)
+	var tall: float = r * 1.18
+	var drips: int = 5 if segs < 18 else 7
+	var phase: float = rng.randf_range(0.0, TAU)
+	var rows: int = 9
+	var first: int = b.verts.size()
+	for ri: int in range(rows + 1):
+		var t: float = float(ri) / float(rows)
+		var rad: float = r * pow(1.0 - smoothstep(0.0, 1.0, t), 1.08)
+		var y: float = tall * (t * 0.80 + smoothstep(0.60, 1.0, t) * 0.20)
+		for si: int in range(segs + 1):
+			var ang: float = float(si) / float(segs) * TAU
+			var wave: float = pow(0.5 + 0.5 * cos(ang * float(drips) + phase), 2.2)
+			var edge: float = pow(1.0 - t, 5.0)
+			var radial: Vector3 = Vector3(cos(ang), 0.0, sin(ang))
+			var p: Vector3 = radial * (rad * (1.0 - edge * wave * 0.06)) + Vector3(0.0, y - edge * (0.06 + wave * 0.26) * r, 0.0) + nod * pow(t, 2.4)
+			var n: Vector3 = (radial * (1.0 - t * 0.55) + Vector3.UP * lerpf(0.30, 0.9, sqrt(t))).normalized()
+			var c: Color = rim.lerp(body, smoothstep(0.0, 0.30, t)).lerp(top, smoothstep(0.35, 0.95, t))
+			c.a = 0.22 * pow(1.0 - t, 4.0)
+			b.add(neck + tilt * p, tilt * n, c, Vector2(float(si) / float(segs) * float(drips), t), 0.42, KIND_CAP)
+	b.grid(first, rows, segs)
+
+	# Lit underside, shallow so light spills onto the stalk.
+	first = b.verts.size()
+	for ri: int in range(4):
+		var t: float = float(ri) / 3.0
+		for si: int in range(segs + 1):
+			var ang: float = float(si) / float(segs) * TAU
+			var wave: float = pow(0.5 + 0.5 * cos(ang * float(drips) + phase), 2.2)
+			var radial: Vector3 = Vector3(cos(ang), 0.0, sin(ang))
+			var edge: float = 1.0 - smoothstep(0.0, 0.4, t)
+			var pleat: float = 0.05 * r * (1.0 if si % 2 == 0 else -1.0) * sin(t * PI)
+			var p: Vector3 = radial * (r * lerpf(1.0 - wave * 0.06 * edge, 0.12, t)) + Vector3(0.0, -edge * (0.06 + wave * 0.26) * r + r * 0.22 * smoothstep(0.0, 1.0, t) + pleat, 0.0)
+			var c: Color = under.lerp(_shade(top, 1.4), t * 0.55)
+			c.a = lerpf(0.75, 0.30, t)
+			b.add(neck + tilt * p, tilt * (Vector3.DOWN + radial * 0.25).normalized(), c, Vector2(float(si) / float(segs) * float(segs) * 0.5, 0.4), 0.42, KIND_CAP)
+	b.grid(first, 3, segs)
+
+	# Every second drip lets go of a glowing drop.
+	for di: int in range(drips):
+		if di % 2 == 1:
+			continue
+		var ang: float = (float(di) * TAU - phase) / float(drips)
+		var p: Vector3 = Vector3(cos(ang) * r * 0.94, -r * rng.randf_range(0.44, 0.58), sin(ang) * r * 0.94)
+		_add_drop(b, neck + tilt * p, Vector3.UP, r * 0.062, r * 0.24, Vector3.ZERO, 6, 5, _with_alpha(under, 1.0), _with_alpha(rim, 0.7), 0.42, KIND_DROP)
+
+
+# --- Dew bush: arching leaves around upright stems that carry glowing berries --------------------
+
+static func _build_bush(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	var deep: Color = Color(0.05, 0.22, 0.24)
+	var mid: Color = [Color(0.12, 0.45, 0.36), Color(0.13, 0.42, 0.45), Color(0.24, 0.48, 0.30)][variant] as Color
+	var light: Color = [Color(0.50, 0.74, 0.38), Color(0.42, 0.74, 0.64), Color(0.72, 0.76, 0.36)][variant] as Color
+	var berry: Color = [Color(1.0, 0.44, 0.08), Color(0.98, 0.56, 0.10), Color(1.0, 0.68, 0.16)][variant] as Color
+	_add_drop(b, Vector3(0.0, 0.24, 0.0), Vector3.UP, 0.56, 0.92, Vector3.ZERO, 9, 5, _shade(deep, 0.7), deep, 0.15, KIND_LEAF)
+	var count: int = 96
+	for i: int in range(count):
+		var u: float = (float(i) + 0.5) / float(count)
+		var ang: float = float(i) * 2.39996
+		var elev: float = lerpf(0.08, 1.45, pow(u, 0.85))
+		var radial: Vector3 = Vector3(cos(ang), 0.0, sin(ang))
+		var vol: Vector3 = (radial * cos(elev) + Vector3.UP * sin(elev)).normalized()
+		var p: Vector3 = radial * (0.46 * cos(elev)) + Vector3(0.0, 0.10 + 0.62 * sin(elev), 0.0)
+		var dir: Vector3 = (radial * lerpf(0.9, 0.45, u) + Vector3.UP * lerpf(0.30, 0.85, u)
+			+ Vector3(rng.randf_range(-0.28, 0.28), rng.randf_range(-0.15, 0.2), rng.randf_range(-0.28, 0.28))).normalized()
+		var col: Color = deep.lerp(mid, smoothstep(0.0, 0.45, u)).lerp(light, smoothstep(0.45, 1.0, u) * 0.75)
+		if rng.randf() < 0.08:
+			col = col.lerp(berry, 0.55)
+		col = _shade(col, rng.randf_range(0.80, 1.18))
+		var size: float = rng.randf_range(0.40, 0.58)
+		_add_leaf(b, p, dir, vol, size, size * 0.46, _shade(col, 0.72), col.lerp(light, 0.35), 0.4 if rng.randf() < 0.3 else 0.0, lerpf(0.2, 0.7, u), 0.42, true)
+	# Berries nod on bowed stems above the leaves so they read as food from afar.
+	for i: int in range(9):
+		var ang: float = float(i) * 2.39996 + 0.4
+		var reach: float = rng.randf_range(0.34, 0.80)
+		var radial: Vector3 = Vector3(cos(ang), 0.0, sin(ang))
+		var h: float = lerpf(1.34, 0.86, (reach - 0.34) / 0.46) + rng.randf_range(-0.05, 0.05)
+		var bow_top: Vector3 = radial * (reach * 0.72) + Vector3(0.0, h, 0.0)
+		var end: Vector3 = radial * reach + Vector3(0.0, h - 0.10, 0.0)
+		_add_tube(b, PackedVector3Array([Vector3(0.0, 0.4, 0.0), bow_top, end]), PackedFloat32Array([0.025, 0.018, 0.012]), 3, _with_alpha(mid, 0.0), _with_alpha(light, 0.0), 0.2, 0.9)
+		_add_drop(b, end + Vector3(0.0, -0.06, 0.0), Vector3.UP, 0.092, 0.30, Vector3.ZERO, 8, 6, _with_alpha(berry, 0.85), _with_alpha(berry.lerp(Color(1.0, 0.80, 0.40), 0.5), 0.45), 0.9, KIND_DROP)
+	return b.commit()
+
+
+# --- Fronds: ferns and palms share one builder ---------------------------------------------------
+
+## Arching rib with paired leaflets. elev_from/elev_to are the rib's pitch at base and end,
+## curl rolls the last part inwards. Returns the end point.
+static func _add_frond(b: Builder, rng: RandomNumberGenerator, base: Vector3, yaw: float, length: float, elev_from: float, elev_to: float, curl: float, pairs: int, leaf_len: float, leaf_width: float, rib: float, deep: Color, light: Color, tip_col: Color, sway: float) -> Vector3:
+	var out: Vector3 = Vector3(cos(yaw), 0.0, sin(yaw))
+	var side: Vector3 = Vector3(-sin(yaw), 0.0, cos(yaw))
+	var pts: PackedVector3Array = PackedVector3Array([base])
+	var radii: PackedFloat32Array = PackedFloat32Array([rib])
+	var p: Vector3 = base
+	var shade: float = rng.randf_range(0.86, 1.12)
+	for i: int in range(pairs):
+		var t: float = float(i + 1) / float(pairs)
+		var rolled: float = smoothstep(0.68, 1.0, t)
+		var pitch: float = lerpf(elev_from, elev_to, t) - curl * rolled
+		var dir: Vector3 = out * cos(pitch) + Vector3.UP * sin(pitch)
+		var up: Vector3 = Vector3.UP * cos(pitch) - out * sin(pitch)
+		p += dir * (length / float(pairs) * lerpf(1.0, 0.62, rolled))
+		pts.append(p)
+		radii.append(rib * lerpf(1.0, 0.35, t))
+		var span: float = leaf_len * (0.35 + 0.65 * sin(PI * clampf(t * 0.86 + 0.10, 0.0, 1.0))) * (1.0 - rolled * 0.45)
+		var col: Color = _shade(deep.lerp(light, 0.20 + 0.70 * t), shade * rng.randf_range(0.90, 1.10))
+		for s: float in [-1.0, 1.0]:
+			var ldir: Vector3 = (side * s * 0.86 + dir * 0.52 - up * 0.10).normalized()
+			_add_leaf(b, p, ldir, (up + side * s * 0.30).normalized(), span, leaf_width, _shade(col, 0.80), col.lerp(tip_col, 0.12 + 0.45 * t * t), 0.0, sway * t, 0.20)
+	_add_tube(b, pts, radii, 3, _with_alpha(deep, 0.0), _with_alpha(light, 0.0), 0.0, sway)
+	return p
+
+
+static func _build_fern(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	var deep: Color = [Color(0.08, 0.33, 0.28), Color(0.08, 0.31, 0.37), Color(0.11, 0.35, 0.26)][variant] as Color
+	var light: Color = [Color(0.36, 0.66, 0.36), Color(0.28, 0.68, 0.62), Color(0.46, 0.70, 0.34)][variant] as Color
+	var tip_col: Color = [Color(0.76, 0.84, 0.42), Color(0.62, 0.92, 0.78), Color(0.94, 0.80, 0.38)][variant] as Color
+	for i: int in range(8):
+		var yaw: float = float(i) / 8.0 * TAU + rng.randf_range(-0.2, 0.2)
+		var root: Vector3 = Vector3(cos(yaw), 0.0, sin(yaw)) * 0.05
+		_add_frond(b, rng, root, yaw, rng.randf_range(0.98, 1.22), rng.randf_range(0.95, 1.20), -0.42, 0.0, 9, 0.30, 0.125, 0.017, deep, light, tip_col, 0.45)
+	# Young shoots are still rolled up around a glowing drop.
+	for i: int in range(3):
+		var yaw: float = float(i) * 2.2 + rng.randf_range(0.0, 0.6)
+		var end: Vector3 = _add_frond(b, rng, Vector3.ZERO, yaw, rng.randf_range(0.58, 0.78), 1.45, 1.10, 4.0, 7, 0.10, 0.06, 0.020, deep, light, tip_col, 0.40)
+		_add_drop(b, end, Vector3.UP, 0.036, 0.12, Vector3.ZERO, 5, 4, _with_alpha(TEAL_GLOW, 0.9), _with_alpha(TEAL_GLOW, 0.5), 0.40, KIND_DROP)
+	return b.commit()
+
+
+static func _build_palm(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	var deep: Color = [Color(0.07, 0.32, 0.31), Color(0.09, 0.30, 0.38), Color(0.10, 0.36, 0.28)][variant] as Color
+	var light: Color = [Color(0.42, 0.78, 0.48), Color(0.36, 0.76, 0.68), Color(0.52, 0.78, 0.40)][variant] as Color
+	var tip_col: Color = [Color(0.88, 0.88, 0.46), Color(0.74, 0.92, 0.70), Color(0.98, 0.80, 0.38)][variant] as Color
+	# Bowed stem of stacked, slightly flared collars.
+	var lean_yaw: float = rng.randf_range(0.0, TAU)
+	var lean: Vector3 = Vector3(cos(lean_yaw), 0.0, sin(lean_yaw)) * rng.randf_range(0.55, 0.85)
+	var pts: PackedVector3Array = PackedVector3Array()
+	var radii: PackedFloat32Array = PackedFloat32Array()
+	var collars: int = 9
+	for i: int in range(collars * 2 + 1):
+		var t: float = float(i) / float(collars * 2)
+		pts.append(Vector3(0.0, lerpf(-0.18, 3.85, t), 0.0) + lean * (t * t))
+		radii.append((0.13 + 0.17 * pow(1.0 - t, 2.4)) * (1.14 if i % 2 == 0 else 0.90))
+	_add_tube(b, pts, radii, 7, Color(0.36, 0.32, 0.33, 1.0), Color(0.68, 0.56, 0.46, 0.3), 0.0, 0.55)
+	var top: Vector3 = pts[pts.size() - 1]
+	for i: int in range(9):
+		var yaw: float = float(i) * 2.39996 + rng.randf_range(-0.15, 0.15)
+		var high: float = float(i) / 8.0
+		_add_frond(b, rng, top, yaw, rng.randf_range(2.45, 2.90), lerpf(0.55, 1.15, high), lerpf(-1.25, -0.75, high), 0.35, 9, 0.76, 0.27, 0.038, deep, light, tip_col, 1.3)
+	# Amber fruit drops under the crown.
+	for i: int in range(5):
+		var yaw: float = float(i) / 5.0 * TAU + 0.4
+		var hang: Vector3 = top + Vector3(cos(yaw) * 0.25, -rng.randf_range(0.22, 0.42), sin(yaw) * 0.25)
+		_add_drop(b, hang, Vector3.UP, 0.10, 0.32, Vector3.ZERO, 6, 5, _with_alpha(AMBER, 0.8), _with_alpha(AMBER, 0.4), 0.62, KIND_DROP)
+	return b.commit()
+
+
+# --- Bell flowers: cupped drop petals around a lit heart -------------------------------------------
+
+static func _build_flowers(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	var green: Color = Color(0.12, 0.38, 0.33)
+	var lit: Color = Color(0.42, 0.68, 0.40)
+	var inner: Color = [Color(0.86, 0.30, 0.30), Color(0.92, 0.50, 0.16), Color(0.16, 0.56, 0.60), Color(0.52, 0.22, 0.42)][variant] as Color
+	var outer: Color = [Color(1.0, 0.66, 0.50), Color(1.0, 0.82, 0.44), Color(0.68, 0.94, 0.82), Color(0.94, 0.58, 0.58)][variant] as Color
+	var heart: Color = AMBER if variant != 1 else TEAL_GLOW
+	for i: int in range(8):
+		var yaw: float = float(i) * 2.39996
+		var out: Vector3 = Vector3(cos(yaw), 0.0, sin(yaw))
+		_add_leaf(b, out * 0.02, (out + Vector3.UP * rng.randf_range(0.45, 1.0)).normalized(), (Vector3.UP + out * 0.2).normalized(), rng.randf_range(0.26, 0.38), 0.10, _shade(green, 0.85), lit, 0.0, 0.25, 0.35)
+	for f: int in range(6):
+		var yaw: float = float(f) * 2.39996 + 0.7
+		var out: Vector3 = Vector3(cos(yaw), 0.0, sin(yaw))
+		var reach: float = 0.06 + 0.036 * float(f)
+		var head: Vector3 = out * reach + Vector3(0.0, 0.60 - 0.052 * float(f) + rng.randf_range(-0.03, 0.03), 0.0)
+		_add_tube(b, PackedVector3Array([Vector3.ZERO, out * reach * 0.35 + Vector3(0.0, head.y * 0.6, 0.0), head]), PackedFloat32Array([0.013, 0.011, 0.009]), 3, _with_alpha(green, 0.0), _with_alpha(lit, 0.0), 0.0, 0.5)
+		var axis: Vector3 = (Vector3.UP + out * 0.55).normalized()
+		var side: Vector3 = _side_of(axis)
+		var size: float = rng.randf_range(0.125, 0.165)
+		for p: int in range(9):
+			# Six open petals and three upright ones that close the cup.
+			var open: bool = p < 6
+			var pa: float = float(p) / (6.0 if open else 3.0) * TAU + (0.0 if open else 0.5)
+			var pr: Vector3 = side * cos(pa) + axis.cross(side) * sin(pa)
+			var dir: Vector3 = (pr + axis * (0.45 if open else 1.7)).normalized()
+			_add_leaf(b, head, dir, (axis + pr * 0.25).normalized(), size * (1.0 if open else 0.72), size * 0.66, inner, outer, 0.0, 0.5, 0.12 if open else 0.0)
+		_add_drop(b, head + axis * 0.035, axis, 0.026, 0.10, Vector3.ZERO, 5, 4, _with_alpha(heart, 0.9), _with_alpha(heart, 0.5), 0.5, KIND_DROP)
+	return b.commit()
+
+
+# --- Lagoon reeds: slim blades and stalks that carry a drop-shaped seed lantern --------------------
+
+static func _build_reeds(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	var deep: Color = Color(0.08, 0.32, 0.34)
+	var light: Color = [Color(0.42, 0.70, 0.46), Color(0.34, 0.70, 0.62), Color(0.62, 0.70, 0.40)][variant] as Color
+	for i: int in range(15):
+		var yaw: float = float(i) * 2.39996 + rng.randf_range(-0.3, 0.3)
+		var out: Vector3 = Vector3(cos(yaw), 0.0, sin(yaw))
+		var foot: Vector3 = out * (0.30 * sqrt(float(i) / 15.0)) + Vector3(0.0, -0.10, 0.0)
+		var h: float = rng.randf_range(0.85, 1.55)
+		_add_leaf(b, foot, (Vector3.UP + out * rng.randf_range(0.10, 0.34)).normalized(), (out + Vector3.UP * 0.7).normalized(), h, 0.085, _shade(deep, rng.randf_range(0.85, 1.15)), light, 0.25, 0.7, 0.10, true)
+	for i: int in range(4 + variant % 2):
+		var yaw: float = float(i) * 1.7 + rng.randf_range(0.0, 0.5)
+		var out: Vector3 = Vector3(cos(yaw), 0.0, sin(yaw))
+		var h: float = rng.randf_range(1.15, 1.75)
+		var top: Vector3 = out * (0.12 + h * 0.13) + Vector3(0.0, h, 0.0)
+		_add_tube(b, PackedVector3Array([out * 0.10 + Vector3(0.0, -0.10, 0.0), out * 0.15 + Vector3(0.0, h * 0.55, 0.0), top]), PackedFloat32Array([0.022, 0.017, 0.012]), 4, _with_alpha(deep, 0.0), _with_alpha(light, 0.0), 0.0, 0.9)
+		_add_drop(b, top, Vector3.UP, 0.058, 0.36, out * 0.05, 6, 6, Color(0.92, 0.46, 0.16, 0.55), Color(1.0, 0.74, 0.34, 0.8), 0.9, KIND_DROP)
+	return b.commit()
+
+
+# --- Meadow filler ------------------------------------------------------------------------------
+
+static func _build_grass(_variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	for i: int in range(7):
+		var ang: float = float(i) * 2.39996
+		var out: Vector3 = Vector3(cos(ang), 0.0, sin(ang))
+		var h: float = rng.randf_range(0.30, 0.54)
+		var dir: Vector3 = (Vector3.UP + out * rng.randf_range(0.18, 0.55)).normalized()
+		var col: Color = Color(0.84, 0.88, 0.80)
+		_add_leaf(b, out * rng.randf_range(0.02, 0.11), dir, (Vector3.UP + out * 0.3).normalized(), h, 0.085, _shade(col, 0.70), Color(1.0, 1.0, 0.90), 0.0, 0.5, 0.22)
+	return b.commit()
+
+
+static func _build_blossom(_variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	var green: Color = Color(0.20, 0.46, 0.36)
+	for f: int in range(3):
+		var ang: float = float(f) * 2.2 + 0.3
+		var out: Vector3 = Vector3(cos(ang), 0.0, sin(ang))
+		var head: Vector3 = out * rng.randf_range(0.08, 0.20) + Vector3(0.0, rng.randf_range(0.22, 0.42), 0.0)
+		_add_tube(b, PackedVector3Array([Vector3(0.0, -0.05, 0.0), head]), PackedFloat32Array([0.014, 0.010]), 3, _with_alpha(green, 0.0), _with_alpha(green, 0.0), 0.0, 0.5)
+		for p: int in range(5):
+			var pa: float = float(p) / 5.0 * TAU + ang
+			var pr: Vector3 = Vector3(cos(pa), 0.0, sin(pa))
+			_add_leaf(b, head, (pr + Vector3.UP * 0.55).normalized(), Vector3.UP, 0.13, 0.10, Color(0.80, 0.76, 0.76), Color(1.0, 1.0, 1.0), 0.0, 0.5, 0.10)
+		_add_drop(b, head + Vector3(0.0, 0.03, 0.0), Vector3.UP, 0.026, 0.08, Vector3.ZERO, 5, 3, Color(1.0, 0.86, 0.55, 0.9), Color(1.0, 0.92, 0.70, 0.6), 0.5, KIND_DROP)
+	return b.commit()
+
+
+# --- Rocks: stones cut by random planes, one leaning tip each -------------------------------------
+
+static func _build_rock(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	var lean: float = rng.randf_range(0.0, TAU)
+	_add_stone(b, rng, Vector3(-0.15, 0.30, 0.0), Vector3(1.22, 1.16, 1.02), Vector3(cos(lean), 0.0, sin(lean)) * 0.42, 22, 14)
+	var extra: int = 2 + variant % 2
+	for i: int in range(extra):
+		var a: float = lean + 1.1 + float(i) * TAU / float(extra) + rng.randf_range(-0.3, 0.3)
+		var k: float = rng.randf_range(0.42, 0.66)
+		var at: Vector3 = Vector3(cos(a) * 1.10, -0.18 + k * 0.3, sin(a) * 0.95)
+		_add_stone(b, rng, at, Vector3(k * 1.15, k, k), Vector3(cos(a), 0.0, sin(a)) * (k * 0.3), 14, 9)
+	return b.commit()
+
+
+static func _add_stone(b: Builder, rng: RandomNumberGenerator, center: Vector3, size: Vector3, lean: Vector3, cols: int, rows: int) -> void:
+	var planes: Array[Vector4] = []
+	for i: int in range(17):
+		var y: float = 1.0 - 2.0 * (float(i) + 0.5) / 17.0
+		var ang: float = float(i) * 2.39996 + rng.randf_range(-0.35, 0.35)
+		var s: float = sqrt(1.0 - y * y)
+		var d: Vector3 = (Vector3(cos(ang) * s, y, sin(ang) * s) + Vector3(0.0, rng.randf_range(-0.2, 0.2), 0.0)).normalized()
+		planes.append(Vector4(d.x, d.y, d.z, rng.randf_range(0.74, 1.02)))
+	var first: int = b.verts.size()
+	for ri: int in range(rows + 1):
+		var th: float = float(ri) / float(rows) * PI
+		for ci: int in range(cols + 1):
+			var ph: float = float(ci % cols) / float(cols) * TAU
+			var d: Vector3 = Vector3(cos(ph) * sin(th), -cos(th), sin(ph) * sin(th))
+			# Soft minimum over the cutting planes keeps worn, slightly rounded edges.
+			var acc: float = 0.0
+			for pl: Vector4 in planes:
+				var facing: float = d.x * pl.x + d.y * pl.y + d.z * pl.z
+				if facing > 0.05:
+					acc += pow(facing / pl.w, 34.0)
+			var rad: float = pow(maxf(acc, 0.0000001), -1.0 / 34.0)
+			var p: Vector3 = d * rad
+			var up: float = clampf(p.y * 0.5 + 0.5, 0.0, 1.0)
+			p = Vector3(p.x * size.x, p.y * size.y, p.z * size.z) + lean * (up * up)
+			var ao: float = lerpf(0.78, 1.22, smoothstep(0.10, 0.75, up))
+			b.add(center + p, Vector3.UP, Color(ao, ao, ao, 1.0), Vector2.ZERO, 0.0, 0.0)
+	b.grid(first, rows, cols)
+	_smooth_normals(b, first, rows, cols)
+
+
+## Area-weighted normals of a closed grid, welded over the seam and both poles.
+static func _smooth_normals(b: Builder, first: int, rows: int, cols: int) -> void:
+	var stride: int = cols + 1
+	var acc: PackedVector3Array = PackedVector3Array()
+	acc.resize((rows + 1) * cols)
+	for r: int in range(rows):
+		for c: int in range(cols):
+			var c1: int = (c + 1) % cols
+			var p00: Vector3 = b.verts[first + r * stride + c]
+			var p01: Vector3 = b.verts[first + r * stride + c + 1]
+			var p10: Vector3 = b.verts[first + (r + 1) * stride + c]
+			var p11: Vector3 = b.verts[first + (r + 1) * stride + c + 1]
+			var n: Vector3 = (p11 - p00).cross(p01 - p10)
+			for k: int in [r * cols + c, r * cols + c1, (r + 1) * cols + c, (r + 1) * cols + c1]:
+				acc[k] += n
+	for r: int in range(rows + 1):
+		for c: int in range(cols + 1):
+			var n: Vector3 = acc[r * cols + (c % cols)]
+			if r == 0:
+				n = Vector3.DOWN
+			elif r == rows:
+				n = Vector3.UP
+			b.normals[first + r * stride + c] = n.normalized()
+
+
+# --- Stone arch: fused, plane-cut blocks with one drawn-in horn ------------------------------------
+
+static func _arch_point(t: float) -> Vector3:
+	var a: float = lerpf(-0.14, PI + 0.14, t)
+	return Vector3(-2.32 * cos(a), 3.55 * signf(sin(a)) * pow(absf(sin(a)), 0.88), 0.12 * sin(a * 2.0))
+
+
+static func _arch_radius(t: float) -> float:
+	return lerpf(0.50, 0.78, pow(absf(t * 2.0 - 1.0), 1.7))
+
+
+## Tube of cut blocks along pts, wound like the stones so the rock shader can cull back faces.
+static func _add_blocks(b: Builder, rng: RandomNumberGenerator, pts: PackedVector3Array, radii: PackedFloat32Array, per_block: int, cols: int, low: float, high: float) -> void:
+	var first: int = b.verts.size()
+	var last: int = pts.size() - 1
+	var cuts: Array[Vector2] = []
+	for i: int in range(last + 1):
+		if i % per_block == 0:
+			cuts.clear()
+			for c: int in range(6):
+				cuts.append(Vector2(float(c) / 6.0 * TAU + rng.randf_range(-0.32, 0.32), rng.randf_range(0.86, 1.10)))
+		var dir: Vector3 = (pts[mini(i + 1, last)] - pts[maxi(i - 1, 0)]).normalized()
+		var side: Vector3 = Vector3.BACK
+		var fwd: Vector3 = side.cross(dir).normalized()
+		var seam: bool = i % per_block == 0 and i > 0 and i < last
+		for s: int in range(cols + 1):
+			var ang: float = float(s % cols) / float(cols) * TAU
+			var acc: float = 0.0
+			for cut: Vector2 in cuts:
+				var facing: float = cos(ang - cut.x)
+				if facing > 0.05:
+					acc += pow(facing / cut.y, 18.0)
+			var rr: float = radii[i] * minf(pow(maxf(acc, 0.000001), -1.0 / 18.0), 1.25) * (0.88 if seam else 1.0)
+			var p: Vector3 = pts[i] + (side * cos(ang) + fwd * sin(ang)) * rr
+			var tone: float = lerpf(low, high, smoothstep(0.0, 1.6, p.y)) * (0.66 if seam else 1.0)
+			b.add(p, Vector3.UP, Color(tone, tone, tone, 1.0), Vector2.ZERO, 0.0, 0.0)
+	b.grid(first, last, cols)
+	_smooth_normals(b, first, last, cols)
+
+
+static func _build_arch(_variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	var pts: PackedVector3Array = PackedVector3Array()
+	var radii: PackedFloat32Array = PackedFloat32Array()
+	var rings: int = 33
+	for i: int in range(rings + 1):
+		var t: float = float(i) / float(rings)
+		pts.append(_arch_point(t))
+		radii.append(_arch_radius(t) * rng.randf_range(0.96, 1.05))
+	_add_blocks(b, rng, pts, radii, 3, 14, 0.80, 1.20)
+	# The horn: Gloop's drawn-in tip sweeping off the crown.
+	var horn: PackedVector3Array = PackedVector3Array()
+	var horn_r: PackedFloat32Array = PackedFloat32Array()
+	var root: Vector3 = _arch_point(0.44)
+	for i: int in range(7):
+		var t: float = float(i) / 6.0
+		horn.append(root + Vector3(0.95 * t + 0.35 * t * t, 0.10 + 0.95 * t - 0.12 * t * t, 0.0))
+		horn_r.append(0.50 * pow(1.0 - t, 0.85) + 0.012)
+	_add_blocks(b, rng, horn, horn_r, 6, 10, 1.0, 1.20)
+	for foot: float in [-1.0, 1.0]:
+		for i: int in range(2):
+			var k: float = rng.randf_range(0.46, 0.66)
+			var at: Vector3 = Vector3(foot * (2.55 + 0.25 * float(i)), 0.10, (0.62 if i == 0 else -0.60) * rng.randf_range(0.85, 1.1))
+			_add_stone(b, rng, at, Vector3(k * 1.15, k, k), Vector3(foot * k * 0.3, 0.0, 0.0), 14, 9)
+	return b.commit()
+
+
+static func _build_arch_leaves(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	var pal: Array = TREE_PALETTES[0 if variant != 1 else 2]
+	var deep: Color = pal[0] as Color
+	var mid: Color = pal[1] as Color
+	var light: Color = pal[2] as Color
+	var accent: Color = pal[3] as Color
+	# Shingled leaves ride on the back of the arch, densest at the crown.
+	for i: int in range(150):
+		var t: float = clampf(0.5 + rng.randfn(0.0, 0.14), 0.24, 0.76)
+		var along: Vector3 = (_arch_point(t + 0.02) - _arch_point(t - 0.02)).normalized()
+		var outward: Vector3 = Vector3.BACK.cross(along).normalized()
+		if outward.dot(_arch_point(t) - Vector3(0.0, 1.0, 0.0)) < 0.0:
+			outward = -outward
+		var around: float = rng.randf_range(-1.15, 1.15)
+		var vol: Vector3 = (outward * cos(around) + Vector3.BACK * sin(around)).normalized()
+		var p: Vector3 = _arch_point(t) + vol * (_arch_radius(t) * 0.80)
+		var dir: Vector3 = (Vector3.DOWN * 0.55 + vol * 0.55 + Vector3(signf(t - 0.5) * 0.35, 0.0, sin(around) * 0.6)
+			+ Vector3(rng.randf_range(-0.35, 0.35), rng.randf_range(-0.1, 0.35), rng.randf_range(-0.3, 0.3))).normalized()
+		var col: Color = deep.lerp(mid, rng.randf_range(0.35, 1.0)).lerp(light, maxf(vol.y, 0.0) * 0.55)
+		if rng.randf() < 0.10:
+			col = col.lerp(accent, 0.65)
+		var size: float = rng.randf_range(0.42, 0.66)
+		_add_leaf(b, p, dir, vol, size, size * 0.62, _shade(col, 0.80), col.lerp(light, 0.25), 0.3 if rng.randf() < 0.2 else 0.0, 0.25, 0.25)
+	# Short dew vines hang from the vault, well above the heads of passers-by.
+	for i: int in range(6):
+		var t: float = lerpf(0.30, 0.70, (float(i) + rng.randf_range(0.2, 0.8)) / 6.0)
+		var top: Vector3 = _arch_point(t) + Vector3(0.0, -_arch_radius(t) * 0.85, rng.randf_range(-0.25, 0.25))
+		var end: Vector3 = top + Vector3(0.0, -rng.randf_range(0.30, 0.62), 0.0)
+		_add_tube(b, PackedVector3Array([top, end]), PackedFloat32Array([0.018, 0.011]), 3, _with_alpha(mid, 0.0), _with_alpha(light, 0.0), 0.0, 0.8)
+		for s: float in [-1.0, 1.0]:
+			_add_leaf(b, top.lerp(end, 0.45), Vector3(s, -0.7, 0.2).normalized(), Vector3(0.0, 0.4, 1.0).normalized(), 0.17, 0.10, mid, light, 0.0, 0.4, 0.2)
+		_add_drop(b, end, Vector3.UP, 0.062, 0.22, Vector3.ZERO, 5, 4, _with_alpha(TEAL_GLOW, 1.0), _with_alpha(TEAL_GLOW, 0.5), 0.8, KIND_DROP)
+	return b.commit()

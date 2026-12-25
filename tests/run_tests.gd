@@ -59,6 +59,7 @@ func _run_all() -> void:
 	_test_assets_shaders_and_icons()
 	await _test_helium_wave_2_3()
 	_test_goal_core_loop_pollen_and_icon(gs)
+	_test_goals_and_kept_progress(gs, sm)
 	await _test_responsive_bounds_portrait_and_tablet(lm, gs)
 	test_round42_adversarial_regressions()
 	test_round43_shared_world_multiplayer()
@@ -513,7 +514,7 @@ func _test_mobile_ui_kit_and_layout(lm: Node, ti: Node, gs: Node) -> void:
 
 	# 2. UITheme Action Orb, Cooldown, Active Ring
 	var orb: Button = UITheme.make_action_orb("boost", "Schub", UITheme.ACCENT_CYAN, 52.0)
-	_assert(orb != null and orb.get_node_or_null("OrbIcon") != null and orb.get_node_or_null("TopGloss") != null and orb.get_node_or_null("OrbLabel") != null, "M6 UITheme: make_action_orb builds glossy orb children")
+	_assert(orb != null and orb.get_node_or_null("OrbIcon") != null and orb.get_node_or_null("GelBody") != null and orb.get_node_or_null("OrbLabel") != null, "M6 UITheme: make_action_orb builds gel orb children")
 	UITheme.set_orb_cooldown(orb, 2.3)
 	var cd_lbl: Label = orb.get_node_or_null("CooldownLabel") as Label
 	_assert(orb.disabled and cd_lbl != null and cd_lbl.visible and cd_lbl.text == "3", "M6 UITheme: set_orb_cooldown(2.3) disables orb and shows '3'")
@@ -743,7 +744,7 @@ func _get_scroll_ancestor(ctrl: Control, stop_at: Node) -> ScrollContainer:
 func _collect_bounds_violations(root_node: Node, vp_size: Vector2, gear_clearance: float, check_gear: bool) -> Array[String]:
 	var issues: Array[String] = []
 	var gear_rect: Rect2 = Rect2(vp_size.x - gear_clearance + 4.0, 0.0, gear_clearance, 56.0)
-	var skip_names: PackedStringArray = PackedStringArray(["ActiveRing", "OrbLabel", "InnerRim", "TopGloss", "CooldownOverlay", "CooldownLabel"])
+	var skip_names: PackedStringArray = PackedStringArray(["ActiveRing", "OrbLabel", "GelBody", "CooldownOverlay", "CooldownLabel"])
 	var stack: Array[Node] = [root_node]
 	while not stack.is_empty():
 		var cur: Node = stack.pop_back()
@@ -1167,7 +1168,7 @@ func _test_goal_core_loop_pollen_and_icon(gs: Node) -> void:
 	var f_disp: Font = UITheme.get_display_font(650)
 	var f_ui: Font = UITheme.get_ui_font(700)
 	var g_theme: Theme = UITheme.build_global_theme()
-	_assert(ResourceLoader.exists("res://assets/fonts/Fredoka.ttf") and ResourceLoader.exists("res://assets/fonts/Nunito.ttf"), "Goal Theme: Fredoka.ttf & Nunito.ttf imported cleanly")
+	_assert(ResourceLoader.exists("res://assets/fonts/GloopTropfen.ttf") and ResourceLoader.exists("res://assets/fonts/Nunito.ttf"), "Goal Theme: GloopTropfen.ttf & Nunito.ttf imported cleanly")
 	_assert(f_disp != null and f_ui != null and g_theme != null and g_theme.default_font != null, "Goal Theme: UITheme display/ui fonts & global theme valid")
 	UITheme.clear_font_caches()
 	gs.call("reset_new_game")
@@ -1602,7 +1603,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 
 	var civ_src: String = FileAccess.get_file_as_string("res://src/stages/civ/civ_stage.gd")
 	_assert(civ_src.contains("Start %d/%d") and not civ_src.contains("All %d/%d"), "R44: Civ top orb uses 'Start %d/%d' (no truncated 'All')")
-	_assert(civ_src.contains("Orb. %d/%d") and civ_src.contains("Kauf %d/%d") and civ_src.contains("Welle %d/%d"), "R44: Civ locked superweapon orbs show distinct German labels")
+	_assert(civ_src.contains('"Orbital-Schlag"') and civ_src.contains('"Welt-Übernahme"') and civ_src.contains('"Fanatische Welle"'), "R44: Civ locked superweapon orbs show distinct German labels")
 
 	var space_src: String = FileAccess.get_file_as_string("res://src/stages/space/space_stage.gd")
 	_assert(space_src.contains('make_action_orb("ufo", "Schiff"'), "R44: Space 'Schiff' orb uses 'ufo' icon instead of 'vehicle'")
@@ -2504,8 +2505,8 @@ func test_round44_ui_and_retry_ramp() -> void:
 
 	var sc_src_r86: String = FileAccess.get_file_as_string("res://src/ui/story_cutscene.gd")
 	_assert(
-		sc_src_r86.contains("_clamp_model_emission(jelly_a, 0.52)") and sc_src_r86.contains("am.set_shader_parameter(\"intensity\", 0.62)") and sc_src_r86.contains("_card_style.content_margin_bottom = 30"),
-		"R86: StoryCutscene softens meteor_intro glare, clamps jellyfish emission & clears Weiter pill"
+		sc_src_r86.contains("_build_origin_scene(") and sc_src_r86.contains("_card_style.content_margin_bottom = 30"),
+		"R86: StoryCutscene tells the origin with its own drop scene & clears Weiter pill"
 	)
 
 	var civ_scr_r86: GDScript = load("res://src/stages/civ/civ_stage.gd") as GDScript
@@ -2534,8 +2535,8 @@ func test_round44_ui_and_retry_ramp() -> void:
 	# R87: Meteor Intro equatorial ocean tilt, zero-scrollbar Civ Diplomacy & Portrait Timeline expansion
 	var sc_src_r87: String = FileAccess.get_file_as_string("res://src/ui/story_cutscene.gd")
 	_assert(
-		sc_src_r87.contains("planet_ocean.rotation_degrees = Vector3(68.0, 25.0, 0.0)") and sc_src_r87.contains("clouds.rotation_degrees = Vector3(68.0, 25.0, 0.0)"),
-		"R87: StoryCutscene tilts meteor_intro planet & clouds toward equatorial ocean horizon"
+		sc_src_r87.contains("OriginOcean") and sc_src_r87.contains("OriginAbyss"),
+		"R87: StoryCutscene opens on a dark ocean surface and dives into the abyss"
 	)
 
 	if civ_scr_r86 != null:
@@ -2586,8 +2587,8 @@ func test_round44_ui_and_retry_ramp() -> void:
 	# R88: MainMenu 3D diorama anti-glare, Space finale icon header & Portrait Timeline full-card fit
 	var mm_src_r88: String = FileAccess.get_file_as_string("res://src/ui/main_menu.gd")
 	_assert(
-		mm_src_r88.contains("sun.light_energy = 0.88") and mm_src_r88.contains("env.glow_intensity = 0.16") and mm_src_r88.contains("StoryCutscene._clamp_model_emission(ring_glb, 0.45)") and mm_src_r88.contains("StoryCutscene._clamp_model_emission(model_node, 0.60)"),
-		"R88: MainMenu tones down 3D diorama sun/glow & clamps ring/orbiter GLB emission"
+		mm_src_r88.contains('LookKit.apply_environment(env, "space")') and not mm_src_r88.contains("make_galaxy_material"),
+		"R88: MainMenu uses the shared space look and no galaxy photo"
 	)
 
 	var sp_src_r88: String = FileAccess.get_file_as_string("res://src/stages/space/space_stage.gd")
@@ -2782,14 +2783,13 @@ func test_round44_ui_and_retry_ramp() -> void:
 		and cs_src_r94.contains("_prop_b.position = Vector3(4.35, 0.16, 0.0)")
 		and cs_src_r94.contains("_prop_b.position = Vector3(cos(a) * 4.35, 0.16, sin(a) * 4.35)")
 		and cs_src_r94.contains("_clamp_model_emission(_prop_a, 0.58)")
-		and cs_src_r94.contains("_clamp_model_emission(hall_l, 0.55)")
 		and cs_src_r94.contains("_card_style.content_margin_bottom = 30.0"),
 		"R94: StoryCutscene first_city grounds vehicle on plaza, clamps dome emission & keeps 30px bottom card margin"
 	)
 	_assert(
-		cs_src_r94.contains("sun.light_energy = 0.80")
-		and cs_src_r94.contains('sea_mat.set_shader_parameter("shallow_color", Color(0.10, 0.56, 0.72, 0.88))')
-		and cs_src_r94.contains('sea_mat.set_shader_parameter("deep_color", Color(0.03, 0.28, 0.54, 0.95))'),
+		cs_src_r94.contains("sun.light_energy = 1.30")
+		and cs_src_r94.contains('"shallow_color", Color(0.12, 0.54, 0.58, 0.80)')
+		and cs_src_r94.contains('"deep_color", Color(0.03, 0.28, 0.36, 0.96)'),
 		"R94: StoryCutscene landfall softens sun & deepens ocean shader colors against pale glare"
 	)
 
@@ -2830,8 +2830,8 @@ func test_round44_ui_and_retry_ramp() -> void:
 	# R96: Deep-space galaxy backdrop contrast, City Planner factory gear icon & full-height Portrait SpaceDiplomacyDialog
 	var sp_src_r96: String = FileAccess.get_file_as_string("res://src/stages/space/space_stage.gd")
 	_assert(
-		sp_src_r96.contains("bg_mat.albedo_color = Color(0.56, 0.62, 0.76, 1.0)") and (not sp_src_r96.contains("bg_mat.albedo_color = Color(0.80, 0.84, 0.92, 1.0)")),
-		"R96: SpaceStage deepens galaxy spiral backdrop albedo for crisp star system & wormhole contrast"
+		sp_src_r96.contains("LookKit.make_galaxy_material(pm.size)") and (not sp_src_r96.contains("AssetLib.make_galaxy_material")),
+		"R96: SpaceStage draws the galaxy with Gloop's own droplet shader instead of a photo"
 	)
 
 	var civ_src_r96: String = FileAccess.get_file_as_string("res://src/stages/civ/civ_stage.gd")
@@ -3044,7 +3044,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 		cr_src_r101.contains('"diplomacy" if is_soc else "combat"')
 		and (not cr_src_r101.contains('"diplomacy" if is_soc else "bite"'))
 		and tr_src_r101.contains('make_action_orb("combat", "Überfall"')
-		and cv_src_r101.contains('make_action_orb("combat", "Militär"')
+		and cv_src_r101.contains('["military", "Militär", "combat", UITheme.ACCENT_RED]')
 		and cv_src_r101.contains('make_danger_button("Krieg", Vector2(0.0, 36.0), "combat")')
 		and ed_src_r101.contains('["combat", "Kampf"'),
 		"R101: CreatureStage/TribalStage/CivStage/UnifiedEditor wire bespoke combat icon"
@@ -3704,11 +3704,10 @@ func test_round44_ui_and_retry_ramp() -> void:
 
 	# R116: Blender PBR Cell intro meteor & Space Waffen/Explore semantic icons
 	var cell_src_r116: String = FileAccess.get_file_as_string("res://src/stages/cell/cell_stage.gd")
+	var cell_src_drop: String = FileAccess.get_file_as_string("res://src/stages/cell/cell_stage.gd")
 	_assert(
-		cell_src_r116.contains('AssetLib.spawn_model("asteroid_rock", 0.95)')
-		and cell_src_r116.contains('AssetLib.spawn_model("crystal_cluster", 0.42)')
-		and cell_src_r116.contains("BaseMaterial3D.BLEND_MODE_ADD"),
-		"R116: CellStage intro meteor uses Blender PBR asteroid_rock & crystal_cluster with additive translucent plasma tail"
+		cell_src_drop.contains("gloop_menu_droplet.gdshader") and not cell_src_drop.contains("_meteor_node"),
+		"R116: CellStage opens with the first drop falling into the ocean instead of a meteor"
 	)
 
 	var sp_src_r116: String = FileAccess.get_file_as_string("res://src/stages/space/space_stage.gd")
@@ -4168,9 +4167,9 @@ func test_round44_ui_and_retry_ramp() -> void:
 	_assert(
 		tr_src_r132.contains("func _rival_mood_icon_name(")
 		and tr_src_r132.contains('r_btn_i.set_meta("mood_ic", next_ic)')
-		and tr_src_r132.contains('Color(0.36, 0.95, 0.88, 0.95) if is_sel_r')
+		and tr_src_r132.contains("UITheme.set_gel(r_btn_i, base_rim, 0.95 if is_sel_r else 0.42)")
 		and (not tr_src_r132.contains('var prefix: String = "▶ "')),
-		"R132: TribalStage adds dynamic _rival_mood_icon_name & Aqua-Mint active rim with zero raw ▶ prefix"
+		"R132: TribalStage adds dynamic _rival_mood_icon_name & brighter gel for the selected rival with zero raw ▶ prefix"
 	)
 
 	var tm_ok_r132: bool = false
@@ -4785,27 +4784,20 @@ func test_round44_ui_and_retry_ramp() -> void:
 		"R145-A: SpaceStage builds 64-star additive radial corona GalaxyStarHalos MultiMesh"
 	)
 
-	# R145-B: MainMenu orbiting saucer MenuUfoHalo anti-grav ring
+	# R145-B: MainMenu halo behind the large drop
 	var mm_ok_r145: bool = false
 	var mm_scr_r145: GDScript = load("res://src/ui/main_menu.gd") as GDScript
 	if mm_scr_r145 != null:
 		var mm_r145: Node = mm_scr_r145.new() as Node
 		root.add_child(mm_r145)
-		var gp_r145: Node = mm_r145.get("_galaxy_pivot") as Node
-		var ufo_h: MeshInstance3D = gp_r145.find_child("MenuUfoHalo", true, false) as MeshInstance3D if gp_r145 != null else null
-		var ufo_mat: StandardMaterial3D = ufo_h.material_override as StandardMaterial3D if ufo_h != null else null
-		mm_ok_r145 = (
-			ufo_h != null and ufo_h.mesh is TorusMesh
-			and ufo_h.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			and ufo_mat != null
-			and ufo_mat.blend_mode == BaseMaterial3D.BLEND_MODE_ADD
-			and ufo_mat.albedo_color.b > ufo_mat.albedo_color.r
-		)
+		var dp_r145: Node = mm_r145.get("_drop_pivot") as Node
+		var dh_r145: MeshInstance3D = dp_r145.find_child("MenuDropHalo", true, false) as MeshInstance3D if dp_r145 != null else null
+		mm_ok_r145 = dh_r145 != null and dh_r145.mesh is QuadMesh and dh_r145.material_override is ShaderMaterial
 		root.remove_child(mm_r145)
 		mm_r145.free()
 	_assert(
 		mm_ok_r145,
-		"R145-B: MainMenu attaches additive Aqua-Cyan MenuUfoHalo torus beneath orbiting saucer"
+		"R145-B: MainMenu lights the large drop with MenuDropHalo"
 	)
 
 	# R146-A: UnifiedEditor 6-mode studio switcher semantic icons
@@ -5128,8 +5120,10 @@ func test_round44_ui_and_retry_ramp() -> void:
 		"R152-A: PartMeshFactory builds sculpted Rathaus Gloop dome finial/beacon/ring, spire collar/ring & arch portal/crest"
 	)
 
-	# R152-B: Sculpted USS Gloop flying-saucer starfighter sub-meshes
-	var shp_actor_r152: Node3D = PartMeshFactory.build_creature_actor(_gs_script._make_default_spaceship_dna())
+	# R152-B: Sculpted flying-saucer starfighter sub-meshes
+	var shp_dna_r152: Dictionary = _gs_script._make_default_spaceship_dna()
+	(shp_dna_r152["parts"] as Array).append({"id": "ship_hull_saucer", "pos": [0.0, 0.50, 0.02], "rot": [0.0, 0.0, 0.0], "scale": 1.10, "mirrored": false})
+	var shp_actor_r152: Node3D = PartMeshFactory.build_creature_actor(shp_dna_r152)
 	var shp_ok_r152: bool = false
 	if shp_actor_r152 != null:
 		shp_ok_r152 = (
@@ -5142,7 +5136,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 		shp_actor_r152.free()
 	_assert(
 		shp_ok_r152,
-		"R152-B: PartMeshFactory builds sculpted USS Gloop saucer disc/trim/rim/dome with swept DeltaWingBody"
+		"R152-B: PartMeshFactory builds sculpted saucer disc/trim/rim/dome with swept DeltaWingBody"
 	)
 
 	# R153-A & R153-B: Sculpted Tribal Outfitter feather crown & layered pauldrons
@@ -5182,13 +5176,12 @@ func test_round44_ui_and_retry_ramp() -> void:
 		root.add_child(mm_r154)
 		var herb_b: Button = mm_r154.get("_diet_herb_btn") as Button
 		var carn_b: Button = mm_r154.get("_diet_carn_btn") as Button
-		var herb_sb: StyleBoxFlat = herb_b.get_theme_stylebox("normal") as StyleBoxFlat if herb_b != null else null
-		var carn_sb: StyleBoxFlat = carn_b.get_theme_stylebox("normal") as StyleBoxFlat if carn_b != null else null
+		var herb_gel: ColorRect = herb_b.get_node_or_null("GelBody") as ColorRect if herb_b != null else null
+		var carn_gel: ColorRect = carn_b.get_node_or_null("GelBody") as ColorRect if carn_b != null else null
 		diet_ok_r154 = (
-			herb_sb != null and carn_sb != null
-			and herb_sb.border_width_left == 2
-			and herb_sb.border_color.g > 0.85
-			and carn_sb.border_width_left == 1
+			herb_gel != null and carn_gel != null
+			and float((herb_gel.material as ShaderMaterial).get_shader_parameter("fill")) > 0.8
+			and float((carn_gel.material as ShaderMaterial).get_shader_parameter("fill")) < 0.5
 		)
 		root.remove_child(mm_r154)
 		mm_r154.free()
@@ -5212,13 +5205,12 @@ func test_round44_ui_and_retry_ramp() -> void:
 		var p_btns: Dictionary = mn_r154.get("_pause_stage_btns") as Dictionary
 		var tri_b: Button = p_btns.get(_gs_script.Stage.TRIBAL, null) as Button
 		var cel_b: Button = p_btns.get(_gs_script.Stage.CELL, null) as Button
-		var tri_sb: StyleBoxFlat = tri_b.get_theme_stylebox("normal") as StyleBoxFlat if tri_b != null else null
-		var cel_sb: StyleBoxFlat = cel_b.get_theme_stylebox("normal") as StyleBoxFlat if cel_b != null else null
+		var tri_gel: ColorRect = tri_b.get_node_or_null("GelBody") as ColorRect if tri_b != null else null
+		var cel_gel: ColorRect = cel_b.get_node_or_null("GelBody") as ColorRect if cel_b != null else null
 		pause_ok_r154 = (
-			tri_sb != null and cel_sb != null
-			and tri_sb.border_width_left == 2
-			and tri_sb.border_color.g > 0.85
-			and cel_sb.border_width_left == 1
+			tri_gel != null and cel_gel != null
+			and float((tri_gel.material as ShaderMaterial).get_shader_parameter("fill")) > 0.8
+			and float((cel_gel.material as ShaderMaterial).get_shader_parameter("fill")) < 0.5
 		)
 		root.remove_child(mn_r154)
 		mn_r154.free()
@@ -5227,7 +5219,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 		gs_r154.set("story_cutscene_router", prev_cr_r154)
 	_assert(
 		pause_ok_r154,
-		"R154-B: Main Pause modal highlights active stage pill (TRIBAL) with glowing Aqua-Mint border"
+		"R154-B: Main Pause modal highlights the active stage button (TRIBAL) with brighter gel"
 	)
 
 	# R155-A: CivStage Spice Geyser owner collar ring & pulsing additive aura halo
@@ -5486,47 +5478,33 @@ func test_round44_ui_and_retry_ramp() -> void:
 		"R157-B: UnifiedEditor adds additive pulsing TurntableHologramHalo & rotating TurntableCompassTicks"
 	)
 
-	# R158-A: MainMenu MenuHeroOrbitalHalo & 3 graduated MenuUfoTrail plasma motes
+	# R158-A: MainMenu world inside the drop & rising droplets
 	var mm_ok_r158: bool = false
 	var mm_scr_r158: GDScript = load("res://src/ui/main_menu.gd") as GDScript
 	if mm_scr_r158 != null:
 		var mm_r158: Node = mm_scr_r158.new() as Node
 		root.add_child(mm_r158)
-		var p_nodes_r158: Array = mm_r158.get("_planet_nodes") as Array
-		var hh_ref: MeshInstance3D = mm_r158.get("_hero_orbital_halo") as MeshInstance3D
-		var p0: Node3D = p_nodes_r158[0] as Node3D if not p_nodes_r158.is_empty() else null
-		var hh_node: MeshInstance3D = p0.get_node_or_null("MenuHeroOrbitalHalo") as MeshInstance3D if p0 != null else null
-		var hh_mat: StandardMaterial3D = hh_node.material_override as StandardMaterial3D if hh_node != null else null
-		var trails_ok: bool = true
-		for ti: int in range(3):
-			var tr_n: MeshInstance3D = mm_r158.find_child("MenuUfoTrail_%d" % ti, true, false) as MeshInstance3D
-			var tr_m: StandardMaterial3D = tr_n.material_override as StandardMaterial3D if tr_n != null else null
-			if (
-				tr_n == null or tr_n.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				or tr_m == null
-				or tr_m.transparency != BaseMaterial3D.TRANSPARENCY_ALPHA
-				or tr_m.blend_mode != BaseMaterial3D.BLEND_MODE_ADD
-			):
-				trails_ok = false
-		var hh_ok: bool = (
-			hh_node != null and hh_node == hh_ref
-			and hh_node.mesh is TorusMesh
-			and hh_node.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			and hh_mat != null
-			and hh_mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA
-			and hh_mat.blend_mode == BaseMaterial3D.BLEND_MODE_ADD
-		)
-		var anim_ok_r158a: bool = false
-		if hh_ok and trails_ok:
-			var y0: float = hh_node.rotation.y
+		var world_r158: MeshInstance3D = mm_r158.find_child("MenuDropWorld", true, false) as MeshInstance3D
+		var drops_ok: bool = true
+		var moved_r158: bool = false
+		var before_r158: Array[Vector3] = []
+		for di: int in range(16):
+			var dn: Node3D = mm_r158.find_child("MenuRisingDrop_%d" % di, true, false) as Node3D
+			if dn == null:
+				drops_ok = false
+				break
+			before_r158.append(dn.position)
+		if drops_ok:
 			mm_r158.call("_process", 0.2)
-			anim_ok_r158a = hh_node.rotation.y > y0 + 0.03
-		mm_ok_r158 = hh_ok and trails_ok and anim_ok_r158a
+			for di: int in range(16):
+				if (mm_r158.find_child("MenuRisingDrop_%d" % di, true, false) as Node3D).position != before_r158[di]:
+					moved_r158 = true
+		mm_ok_r158 = world_r158 != null and world_r158.material_override is ShaderMaterial and drops_ok and moved_r158
 		root.remove_child(mm_r158)
 		mm_r158.free()
 	_assert(
 		mm_ok_r158,
-		"R158-A: MainMenu adds rotating MenuHeroOrbitalHalo & 3 graduated additive MenuUfoTrail motes"
+		"R158-A: MainMenu shows a world inside the drop and 16 moving droplets"
 	)
 
 	# R158-B: SpaceStage double-ring HomeStarBeacon & rotating/pulsing JumpRangeRing
@@ -5576,7 +5554,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 		"R158-B: SpaceStage builds counter-rotating HomeStar double ring & rotating/pulsing JumpRangeRing"
 	)
 
-	# R159-A: StoryCutscene meteor_intro MeteorCometHalo & 5 MeteorSpark_0..4 motes
+	# R159-A: StoryCutscene chapter 1 falling drop, splash & first light
 	var met_ok_r159: bool = false
 	var cs_scr_r159: GDScript = load("res://src/ui/story_cutscene.gd") as GDScript
 	if cs_scr_r159 != null:
@@ -5587,33 +5565,20 @@ func test_round44_ui_and_retry_ramp() -> void:
 			cs_r159.set("_cutscene_id", "meteor_intro")
 		root.add_child(cs_r159)
 		var pa_r159: Node3D = cs_r159.get("_prop_a") as Node3D
-		var halo_r159: MeshInstance3D = pa_r159.get_node_or_null("MeteorCometHalo") as MeshInstance3D if pa_r159 != null else null
-		var hmat_r159: StandardMaterial3D = halo_r159.material_override as StandardMaterial3D if halo_r159 != null else null
-		var halo_ok: bool = (
-			halo_r159 != null and halo_r159.mesh is SphereMesh
-			and halo_r159.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			and hmat_r159 != null
-			and hmat_r159.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA
-			and hmat_r159.blend_mode == BaseMaterial3D.BLEND_MODE_ADD
+		met_ok_r159 = (
+			pa_r159 != null
+			and pa_r159.find_child("OriginDropCore", true, false) != null
+			and pa_r159.find_child("OriginDropHalo", true, false) != null
+			and cs_r159.find_child("FirstLight", true, false) != null
 		)
-		var sparks_ok: bool = pa_r159 != null
-		for si: int in range(5):
-			var sp_n: MeshInstance3D = pa_r159.get_node_or_null("MeteorSpark_%d" % si) as MeshInstance3D if pa_r159 != null else null
-			var sp_m: StandardMaterial3D = sp_n.material_override as StandardMaterial3D if sp_n != null else null
-			if (
-				sp_n == null or not (sp_n.mesh is SphereMesh)
-				or sp_n.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				or sp_m == null
-				or sp_m.transparency != BaseMaterial3D.TRANSPARENCY_ALPHA
-				or sp_m.blend_mode != BaseMaterial3D.BLEND_MODE_ADD
-			):
-				sparks_ok = false
-		met_ok_r159 = halo_ok and sparks_ok
+		for si: int in range(12):
+			if cs_r159.find_child("OriginSplash_%d" % si, true, false) == null:
+				met_ok_r159 = false
 		root.remove_child(cs_r159)
 		cs_r159.free()
 	_assert(
 		met_ok_r159,
-		"R159-A: StoryCutscene meteor_intro adds additive MeteorCometHalo & 5 MeteorSpark_0..4 motes"
+		"R159-A: StoryCutscene chapter 1 builds the falling drop, 12 splash drops and the first light"
 	)
 
 	# R159-B: CivStage Diplomacy modal semantic DiploStatusBadge pills
@@ -6125,3 +6090,235 @@ func test_round44_ui_and_retry_ramp() -> void:
 		fin_ok_r166,
 		"R166-B: SpaceStage Galaxy Core Finale wraps reward & 3 stats in Ocean-Glass trophy pills"
 	)
+
+	# R167: Galaxy map offers travel tools only and restores the previous category afterwards
+	var sp_r167: Node = (load("res://src/stages/space/space_stage.gd") as GDScript).new() as Node
+	root.add_child(sp_r167)
+	sp_r167.call("_set_zoom_tier", 0)
+	sp_r167.call("_select_tool_category", "weapon")
+	sp_r167.call("_set_zoom_tier", 2)
+	var gal_tools_r167: Array = (sp_r167.get("_tool_orbs") as Dictionary).keys()
+	gal_tools_r167.sort()
+	var cats_r167: Dictionary = sp_r167.get("_cat_orbs") as Dictionary
+	var gal_ok_r167: bool = gal_tools_r167 == ["cash_converter", "return_beacon", "super_drive", "wormhole_key"] and not (cats_r167["terra"] as Button).visible
+	sp_r167.call("_set_zoom_tier", 0)
+	_assert(
+		gal_ok_r167 and str(sp_r167.get("_active_tool_cat")) == "weapon" and (cats_r167["terra"] as Button).visible,
+		"R167: SpaceStage galaxy map shows travel tools only and restores the previous tool category"
+	)
+	root.remove_child(sp_r167)
+	sp_r167.free()
+
+
+func _open_stage(script: Script) -> Node:
+	var stage: Node = script.new() as Node
+	root.add_child(stage)
+	return stage
+
+
+func _close_stage(stage: Node) -> void:
+	root.remove_child(stage)
+	stage.free()
+
+
+## Goals gate the next phase, and what was reached survives editor visits and save files.
+func _test_goals_and_kept_progress(gs: Node, sm: Node) -> void:
+	var backup: Dictionary = (gs.call("serialize_state") as Dictionary).duplicate(true)
+	var router: Callable = gs.get("stage_router") as Callable
+	var story: Callable = gs.get("story_cutscene_router") as Callable
+	gs.set("stage_router", func(_s: int, _p: Dictionary) -> void: pass)
+	var shown: Array[String] = []
+	gs.set("story_cutscene_router", func(id: String, _n: int) -> void: shown.append(id))
+	gs.call("reset_new_game")
+
+	# Cell
+	var cell: Node = _open_stage(_cell_script)
+	cell.call("_finish_cell_stage")
+	_assert(shown.is_empty(), "R168-A: Cell phase refuses landfall before growth is complete")
+	cell.set("_growth_progress", 0.6)
+	cell.set("_herb_eats", 7)
+	gs.call("open_editor", "cell", 2)
+	_close_stage(cell)
+	cell = _open_stage(_cell_script)
+	_assert(
+		is_equal_approx(float(cell.get("_growth_progress")), 0.6) and int(cell.get("_herb_eats")) == 7 and not bool(cell.get("_intro_active")),
+		"R168-B: Cell growth survives the editor and skips the drop intro"
+	)
+	cell.set("_growth_progress", 1.0)
+	cell.call("_finish_cell_stage")
+	_assert(shown == ["landfall"] and (gs.call("get_stage_run", 2) as Dictionary).is_empty(), "R168-C: Full growth allows landfall and closes the run")
+	_close_stage(cell)
+
+	# Creature, through a real save file
+	var cr: Node = _open_stage(_creature_script)
+	cr.call("_on_evolve_pressed")
+	_assert(not bool(cr.get("_transitioning_to_tribal")), "R168-D: Creature phase needs a full brain before the first fire")
+	var rivals: Array = cr.get("_rivals") as Array
+	cr.call("_on_rival_allied", rivals[0])
+	(cr.call("_apply_damage_to_rival", rivals[1], 99999.0, false))
+	var brain: float = float(cr.get("_brain_progress"))
+	var pack: int = (cr.get("_packmates") as Array).size()
+	var dir: String = "user://test_runs"
+	var saved: bool = bool(sm.call("save_game", 7, dir))
+	_close_stage(cr)
+	gs.set("stage_runs", {})
+	var loaded: bool = bool(sm.call("load_game", 7, dir))
+	cr = _open_stage(_creature_script)
+	rivals = cr.get("_rivals") as Array
+	_assert(
+		saved and loaded and brain > 0.4
+		and is_equal_approx(float(cr.get("_brain_progress")), brain)
+		and (cr.get("_packmates") as Array).size() == pack
+		and bool(rivals[0]["allied"]) and bool(rivals[1]["extinct"]) and not bool(rivals[2]["extinct"]),
+		"R168-E: Creature brain, friends, prey and pack come back from a save file"
+	)
+	# Each attack uses its own stat
+	var target: Dictionary = rivals[2]
+	(cr.get("_player") as Node3D).position = (target["node"] as Node3D).position + Vector3(0.0, 0.0, 2.0)
+	cr.set("_stats", {"bite": 0, "strike": 0, "spit": 9, "charge": 0})
+	var hp0: float = float(target["hp"])
+	cr.call("_perform_attack", 0, null, 1.0)
+	var bite: float = hp0 - float(target["hp"])
+	hp0 = float(target["hp"])
+	cr.call("_perform_attack", 2, null, 1.0)
+	var spit: float = hp0 - float(target["hp"])
+	_assert(spit > bite and bite > 0.0 and float(target["poison"]) > 0.0, "R168-F: A spitter's spit outclasses its bite and leaves poison")
+	hp0 = float(target["hp"])
+	cr.call("_perform_attack", 2, null, 1.0)
+	_assert(is_equal_approx(hp0, float(target["hp"])), "R168-G: Attacks have their own cooldown")
+	# Offspring
+	gs.set("dna_points", 100)
+	(cr.get("_player") as Node3D).position = (cr.get("_nest_pos") as Vector3) + Vector3(30.0, 0.0, 0.0)
+	var before: int = (cr.get("_packmates") as Array).size()
+	cr.call("_trigger_mating_call")
+	var far_ok: bool = (cr.get("_packmates") as Array).size() == before and int(gs.get("dna_points")) == 100
+	_assert(far_ok, "R168-H: Offspring hatches at the nest only")
+	# Tribe wears the player's own body
+	var body: Dictionary = gs.get("active_creature_dna") as Dictionary
+	(body["colors"] as Dictionary)["base"] = "#123456"
+	cr.call("_finish_creature_stage")
+	var worn: Dictionary = gs.get("outfit_dna") as Dictionary
+	var has_crown: bool = false
+	for p: Variant in (worn["parts"] as Array):
+		has_crown = has_crown or str((p as Dictionary)["id"]) == "outfit_feather_crown"
+	_assert(str((worn["colors"] as Dictionary)["base"]) == "#123456" and has_crown, "R168-I: Tribe keeps the player's creature and adds its clothes")
+	_close_stage(cr)
+
+	# Tribal
+	var tr: Node = _open_stage(_tribal_script)
+	tr.call("_begin_city_hall_transition")
+	_assert(not bool(tr.get("_transitioning")), "R168-J: City hall needs all neighbours united")
+	gs.set("food_points", 60)
+	tr.call("_buy_hut", (_tribal_script.get_script_constant_map()["HUT_CATALOG"] as Array)[0])
+	tr.call("_complete_rival", 0, "allied")
+	tr.call("_complete_rival", 1, "conquered")
+	gs.call("open_editor", "outfit", 4)
+	var food: int = int(gs.get("food_points"))
+	_close_stage(tr)
+	tr = _open_stage(_tribal_script)
+	_assert(
+		int(tr.get("_allied_count")) == 1 and int(tr.get("_conquered_count")) == 1
+		and (tr.get("_built_huts") as Array).size() == 1 and (tr.get("_totem_segments") as Array).size() == 2
+		and int(gs.get("food_points")) == food,
+		"R168-K: Tribal huts, neighbours and totem survive the editor without paying rewards twice"
+	)
+	# A raided village fights back
+	var village: Dictionary = (tr.get("_rivals") as Array)[2]
+	for m: Dictionary in (tr.get("_members") as Array):
+		(m["node"] as Node3D).position = village["pos"] as Vector3
+		m["role"] = "raid"
+		m["target_idx"] = 2
+	for _i: int in range(80):
+		tr.call("_defend_village", 2, 0.5)
+	var resting: int = 0
+	for m: Dictionary in (tr.get("_members") as Array):
+		if str(m["role"]) == "rest":
+			resting += 1
+	_assert(resting == (tr.get("_members") as Array).size(), "R168-L: A raided village beats back an unarmed tribe")
+	_close_stage(tr)
+
+	# Civilisation
+	var civ: Node = _open_stage(_civ_script)
+	civ.call("_finish_civ_stage")
+	_assert(not bool(civ.get("_transitioning_to_space")), "R168-M: Spaceship stays grounded until the planet is united")
+	civ.call("_capture_city", 1, "economic")
+	civ.call("_capture_city", 2, "military")
+	civ.call("_lose_city", 2)
+	((civ.get("_cities") as Array)[1]["slots"] as Array)[0] = "turret"
+	gs.call("open_editor", "vehicle", 5)
+	_close_stage(civ)
+	civ = _open_stage(_civ_script)
+	var cities: Array = civ.get("_cities") as Array
+	_assert(
+		str(cities[1]["owner"]) == "player" and str(cities[2]["owner"]) == "rival"
+		and str(cities[2]["diplomacy_status"]) == "war" and str((cities[1]["slots"] as Array)[0]) == "turret",
+		"R168-N: Civ cities, losses and buildings survive the editor"
+	)
+	civ.call("_capture_city", 2, "military")
+	gs.set("sporebucks", 100)
+	civ.call("_trigger_superweapon", "economic")
+	_assert(is_zero_approx(float(civ.get("_cd_buyout"))), "R168-O: Superpowers have a price")
+	_close_stage(civ)
+
+	# Space
+	var sp: Node = _open_stage(_space_script)
+	_assert(str((sp.get("_active_mission") as Dictionary).get("title", "")) == "Erste Ernte", "R168-P: Space phase opens with a mission")
+	sp.call("_set_zoom_tier", 2)
+	sp.set("_ship_pos", Vector3(1.0, 2.0, 0.0))
+	sp.call("_tick_core_guard", 0.1)
+	_assert(not bool(sp.get("_core_reached")) and not bool(sp.get("_core_fight")) and (sp.get("_ship_pos") as Vector3).length() > 6.0, "R168-Q: Swarm keeps low ranks out of the core")
+	sp.set("_captain_xp", 1200)
+	sp.set("_ship_pos", Vector3(1.0, 2.0, 0.0))
+	sp.call("_tick_core_guard", 0.1)
+	var waves: int = 0
+	var early: bool = bool(sp.get("_core_reached"))
+	while bool(sp.get("_core_fight")) and waves < 9:
+		waves += 1
+		for e: Dictionary in (sp.get("_enemies") as Array):
+			e["hp"] = 0.0
+		sp.call("_tick_core_guard", 0.1)
+	_assert(not early and waves == 3 and bool(sp.get("_core_reached")), "R168-R: Core lights up after all guard waves are beaten")
+	(((sp.get("_systems") as Array)[3]["planets"] as Array)[0] as Dictionary)["colonized"] = true
+	gs.call("open_editor", "spaceship", 6)
+	var changed: int = ((gs.call("get_stage_run", 6) as Dictionary)["systems"] as Dictionary).size()
+	_close_stage(sp)
+	sm.call("save_game", 7, dir)
+	sm.call("load_game", 7, dir)
+	sp = _open_stage(_space_script)
+	_assert(
+		changed == 1 and int(sp.get("_captain_xp")) >= 1200 and bool(sp.get("_core_reached"))
+		and bool((((sp.get("_systems") as Array)[3]["planets"] as Array)[0] as Dictionary)["colonized"]),
+		"R168-S: Captain rank, core and colonies survive editor and save file"
+	)
+	_close_stage(sp)
+
+	# Editor purse
+	gs.set("dna_points", 500)
+	var ed: Node = _editor_script.new() as Node
+	ed.call("setup_stage", {"mode": "creature", "return_stage": 3})
+	root.add_child(ed)
+	ed.call("_attach_part", "detail_horn")
+	var paid: int = int(gs.get("dna_points"))
+	ed.call("_do_undo")
+	var undone: int = int(gs.get("dna_points"))
+	ed.call("_do_redo")
+	var redone: int = int(gs.get("dna_points"))
+	ed.call("_delete_part_with_refund", 0, Vector2.ZERO)
+	ed.call("_do_undo")
+	var after_trick: int = int(gs.get("dna_points"))
+	ed.call("_on_cancel")
+	_assert(
+		paid < 500 and undone == 500 and redone == paid and after_trick == paid and int(gs.get("dna_points")) == 500,
+		"R168-T: Editor books undo, redo, delete and cancel without creating or losing DNA"
+	)
+	_close_stage(ed)
+
+	# Difficulty
+	gs.set("difficulty", "easy")
+	var soft: float = float(gs.call("get_difficulty_damage_mult"))
+	gs.set("difficulty", "hard")
+	_assert(soft < 1.0 and float(gs.call("get_difficulty_damage_mult")) > 1.0, "R168-U: Difficulty changes how hard enemies hit")
+
+	gs.set("stage_router", router)
+	gs.set("story_cutscene_router", story)
+	gs.call("deserialize_state", backup)

@@ -1,5 +1,7 @@
 extends Node3D
 
+const GameFeel: Script = preload("res://src/visual/game_feel.gd")
+
 const ARENA_RADIUS: float = 44.0
 
 var _cam: Camera3D
@@ -12,6 +14,9 @@ var _player_hp: float = 100.0
 var _player_max_hp: float = 100.0
 var _growth_progress: float = 0.0 # 0.0 .. 1.0 -> Landfall
 var _growth_level: int = 1
+var _resumed: bool = false
+var _food_hint_cd: float = 0.0
+var _run_closed: bool = false
 var _herb_eats: int = 0
 var _carn_eats: int = 0
 var _boost_cd: float = 0.0
@@ -41,11 +46,11 @@ var _radar_refresh_accum: float = 0.0
 var _status_fade_timer: float = 0.0
 var _ai_spawn_counter: int = 0
 
-# Meteor-splash intro & landfall outro states
+# First-drop intro & landfall outro states
 var _intro_active: bool = true
 var _intro_timer: float = 0.0
-var _meteor_node: Node3D = null
-var _meteor_splashed: bool = false
+var _drop_node: Node3D = null
+var _drop_splashed: bool = false
 var _landfall_active: bool = false
 var _landfall_timer: float = 0.0
 var _fade_rect: ColorRect = null
@@ -133,6 +138,8 @@ func _ready() -> void:
 	_milestone_announced = GameState.has_milestone("cell_complete")
 	if _milestone_announced:
 		_growth_progress = 1.0
+	_restore_run()
+	add_to_group("stage_run")
 	GameState.start_micro_run("cell")
 	TouchInput.set_gameplay_capture(true)
 	TouchInput.pinch_zoom.connect(_on_pinch_zoom)
@@ -146,7 +153,11 @@ func _ready() -> void:
 	_spawn_player()
 	_spawn_ocean_eddies()
 	_spawn_initial_soup()
-	_start_meteor_intro()
+	if _resumed:
+		_intro_active = false
+		_apply_growth_scale(false)
+	else:
+		_start_drop_intro()
 	_build_ui()
 	LayoutManager.layout_changed.connect(_on_layout_changed)
 	_on_layout_changed(LayoutManager.get_layout_info())
@@ -157,6 +168,27 @@ func _ready() -> void:
 	_live = LivePresence.new()
 	_live.setup("cell", _player)
 	add_child(_live)
+
+
+## Growth and eating habits survive a visit to the editor and a saved game.
+func store_run() -> void:
+	if _run_closed:
+		return
+	GameState.set_stage_run(GameState.Stage.CELL, {
+		"growth": _growth_progress,
+		"herb": _herb_eats,
+		"carn": _carn_eats,
+	})
+
+
+func _restore_run() -> void:
+	var run: Dictionary = GameState.get_stage_run(GameState.Stage.CELL)
+	if run.is_empty():
+		return
+	_growth_progress = clampf(maxf(_growth_progress, float(run.get("growth", 0.0))), 0.0, 1.0)
+	_herb_eats = maxi(0, int(run.get("herb", 0)))
+	_carn_eats = maxi(0, int(run.get("carn", 0)))
+	_resumed = _growth_progress > 0.0
 
 
 func _exit_tree() -> void:
@@ -859,55 +891,29 @@ func _sample_ocean_current(pos: Vector3) -> Vector3:
 	return flow
 
 
-func _start_meteor_intro() -> void:
+func _start_drop_intro() -> void:
 	_intro_active = true
 	_intro_timer = 0.0
-	_meteor_splashed = false
+	_drop_splashed = false
 	if _player != null:
 		_player.visible = false
 
-	_meteor_node = Node3D.new()
-	var rock_glb: Node3D = AssetLib.spawn_model("asteroid_rock", 0.95)
-	if rock_glb != null:
-		_meteor_node.add_child(rock_glb)
-	else:
-		var rock: MeshInstance3D = MeshInstance3D.new()
-		var sm: SphereMesh = SphereMesh.new()
-		sm.radius = 0.78
-		sm.height = 1.45
-		rock.mesh = sm
-		rock.material_override = PartMeshFactory.make_solid_material(Color(0.32, 0.36, 0.44), 0.75, 0.2, Color(0.98, 0.55, 0.16))
-		_meteor_node.add_child(rock)
+	_drop_node = Node3D.new()
+	var drop: MeshInstance3D = MeshInstance3D.new()
+	var sm: SphereMesh = SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 2.0
+	drop.mesh = sm
+	var drop_mat: ShaderMaterial = ShaderMaterial.new()
+	drop_mat.shader = load("res://src/shaders/gloop_menu_droplet.gdshader") as Shader
+	drop.material_override = drop_mat
+	drop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_drop_node.add_child(drop)
 
-	var crystal_glb: Node3D = AssetLib.spawn_model("crystal_cluster", 0.42)
-	if crystal_glb != null:
-		crystal_glb.position = Vector3(0.0, 0.22, 0.0)
-		StoryCutscene._clamp_model_emission(crystal_glb, 0.72)
-		_meteor_node.add_child(crystal_glb)
-
-	var tail: MeshInstance3D = MeshInstance3D.new()
-	var cm: CylinderMesh = CylinderMesh.new()
-	cm.top_radius = 0.05
-	cm.bottom_radius = 0.65
-	cm.height = 3.2
-	tail.mesh = cm
-	tail.position = Vector3(0.0, 1.8, 0.0)
-	var tail_mat: StandardMaterial3D = StandardMaterial3D.new()
-	tail_mat.albedo_color = Color(0.36, 0.88, 1.0, 0.34)
-	tail_mat.emission_enabled = true
-	tail_mat.emission = Color(0.42, 0.92, 1.0)
-	tail_mat.emission_energy_multiplier = 0.75
-	tail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	tail_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	tail_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	tail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	tail_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	tail.material_override = tail_mat
-	_meteor_node.add_child(tail)
-
-	_meteor_node.position = Vector3(-9.0, 16.0, -7.0)
-	_meteor_node.rotation_degrees = Vector3(24.0, 0.0, -32.0)
-	add_child(_meteor_node)
+	_drop_node.position = Vector3(-9.0, 16.0, -7.0)
+	# The tip trails behind the fall.
+	_drop_node.quaternion = Quaternion(Vector3.UP, _drop_node.position.normalized())
+	add_child(_drop_node)
 
 
 func _spawn_player() -> void:
@@ -1426,6 +1432,7 @@ func _process(delta: float) -> void:
 	_player_hurt_popup_cd = maxf(0.0, _player_hurt_popup_cd - delta)
 	_player_bite_fx_cd = maxf(0.0, _player_bite_fx_cd - delta)
 	_thorns_fx_cd = maxf(0.0, _thorns_fx_cd - delta)
+	_food_hint_cd = maxf(0.0, _food_hint_cd - delta)
 	if _status_fade_timer > 0.0:
 		_status_fade_timer = maxf(0.0, _status_fade_timer - delta)
 		if _status_fade_timer < 0.8:
@@ -1435,11 +1442,8 @@ func _process(delta: float) -> void:
 				_status_pill.visible = s_alpha > 0.01
 			elif _status_lbl != null:
 				_status_lbl.modulate.a = s_alpha
-	elif _status_pill != null and _status_pill.visible:
-		_status_pill.modulate.a = 0.0
-		_status_pill.visible = false
-	elif _status_lbl != null and _status_lbl.modulate.a > 0.0:
-		_status_lbl.modulate.a = 0.0
+	elif not _intro_active and not _landfall_active:
+		_show_goal()
 
 	# Spin eddies and drift current motes
 	for ed: Dictionary in _eddies:
@@ -1582,7 +1586,7 @@ func _process(delta: float) -> void:
 				lv_root.position.x = 62.0
 
 	if _intro_active:
-		_update_meteor_intro(delta)
+		_update_drop_intro(delta)
 		_update_camera(delta)
 		_update_hud()
 		return
@@ -1615,24 +1619,23 @@ func _process(delta: float) -> void:
 	_update_hud()
 
 
-func _update_meteor_intro(delta: float) -> void:
+func _update_drop_intro(delta: float) -> void:
 	_intro_timer += delta
 	# Allow skipping intro as soon as player moves
 	if TouchInput.move_vector.length() > 0.25 and _intro_timer > 0.35:
-		_finish_meteor_intro()
+		_finish_drop_intro()
 		return
 
 	var fall_dur: float = 1.15
-	if _intro_timer < fall_dur and _meteor_node != null:
+	if _intro_timer < fall_dur and _drop_node != null:
 		var prog: float = _intro_timer / fall_dur
 		var ease_p: float = prog * prog
-		_meteor_node.position = Vector3(-9.0, 16.0, -7.0).lerp(Vector3.ZERO, ease_p)
-		_meteor_node.rotation.y += delta * 6.0
-	elif not _meteor_splashed:
-		_meteor_splashed = true
-		if _meteor_node != null:
-			_meteor_node.queue_free()
-			_meteor_node = null
+		_drop_node.position = Vector3(-9.0, 16.0, -7.0).lerp(Vector3.ZERO, ease_p)
+	elif not _drop_splashed:
+		_drop_splashed = true
+		if _drop_node != null:
+			_drop_node.queue_free()
+			_drop_node = null
 		AudioSynth.play_splash()
 		_vfx.spawn_shockwave_ring(Vector3.ZERO, Color(0.42, 0.96, 1.0), 0.6, 8.5, 0.95)
 		_vfx.spawn_sparkle_burst(Vector3.ZERO, Color(0.55, 0.98, 1.0), 14, 5.2, 0.85)
@@ -1640,21 +1643,21 @@ func _update_meteor_intro(delta: float) -> void:
 		if _player != null:
 			_player.visible = true
 			_player.scale = Vector3.ONE * 0.25
-		_set_status("Ein Meteor bringt Leben in den Urozean! Schwimme & wachse!")
+		_set_status("Ein Tropfen des Ersten Leuchtens weckt das Leben! Schwimm und wachse!")
 	else:
 		var pop_prog: float = clampf((_intro_timer - fall_dur) / 0.85, 0.0, 1.0)
 		var target_sc: float = 0.82
 		if _player != null:
 			_player.scale = Vector3.ONE * lerpf(0.25, target_sc, pop_prog)
 		if pop_prog >= 1.0:
-			_finish_meteor_intro()
+			_finish_drop_intro()
 
 
-func _finish_meteor_intro() -> void:
+func _finish_drop_intro() -> void:
 	_intro_active = false
-	if _meteor_node != null:
-		_meteor_node.queue_free()
-		_meteor_node = null
+	if _drop_node != null:
+		_drop_node.queue_free()
+		_drop_node = null
 	if _player != null:
 		_player.visible = true
 		_apply_growth_scale(false)
@@ -1805,6 +1808,9 @@ func _update_foods_and_drops(delta: float) -> void:
 				_apply_growth_scale(true)
 				# Respawn elsewhere
 				fn.position = Vector3(_rng.randf_range(-ARENA_RADIUS * 0.85, ARENA_RADIUS * 0.85), 0.0, _rng.randf_range(-ARENA_RADIUS * 0.85, ARENA_RADIUS * 0.85))
+			elif _food_hint_cd <= 0.0:
+				_food_hint_cd = 5.0
+				_set_status("Das kannst du nicht fressen – dein Maul ist für %s gebaut." % ("Pflanzen" if player_diet == "herbivore" else "Fleisch"))
 
 	# Breakable glowing part-drop pods
 	var keep_drops: Array[Dictionary] = []
@@ -2075,7 +2081,7 @@ func _update_ai_cells(delta: float) -> void:
 			if is_alpha:
 				# Skill-based Alpha duel: player deals bite damage & Alpha bites back
 				ai["hp"] = float(ai["hp"]) - (16.0 + player_bite * 1.1) * delta * 3.0
-				var alpha_dmg: float = (18.0 + float(alpha_tier) * 4.5) * delta * 1.8
+				var alpha_dmg: float = (18.0 + float(alpha_tier) * 4.5) * delta * 1.8 * GameState.get_difficulty_damage_mult()
 				_player_hp -= alpha_dmg
 				_player_vel += to_player_dir * 5.8
 				if not _player_vel.is_finite():
@@ -2107,7 +2113,7 @@ func _update_ai_cells(delta: float) -> void:
 					if p_anim != null:
 						p_anim.trigger_emote("bite", 0.26)
 			else:
-				var dmg: float = 16.0 * delta * 2.0
+				var dmg: float = 16.0 * delta * 2.0 * GameState.get_difficulty_damage_mult()
 				_player_hp -= dmg
 				_player_vel += to_player_dir * 6.5
 				if not _player_vel.is_finite():
@@ -2134,8 +2140,10 @@ func _update_ai_cells(delta: float) -> void:
 				TouchInput.vibrate(40)
 				_vfx.spawn_shockwave_ring(Vector3.ZERO, Color(0.32, 0.92, 0.88), 0.5, 4.5, 0.7)
 				_add_camera_shake(0.36)
-				_spawn_world_popup(Vector3(0.0, 0.8, 0.0), "Regeneriert!", Color(0.45, 0.96, 1.0), 20)
-				_set_status("Zelle regeneriert!")
+				GameFeel.sound(["play_player_down", "play_splash"])
+				GameFeel.hit_stop(self, 0.14)
+				_spawn_world_popup(Vector3(0.0, 0.8, 0.0), "Neu geschlüpft!", Color(0.45, 0.96, 1.0), 20)
+				_set_status("Du wurdest gefressen! Größere Zellen erkennst du daran, dass sie auf dich zuschwimmen.")
 
 		if float(ai["hp"]) <= 0.0:
 			var base_reward: int = int(ai["dna_reward"])
@@ -2433,7 +2441,7 @@ func _build_ui() -> void:
 	info_sb.border_color = Color(0.36, 0.95, 0.88, 0.48)
 	info_sb.set_border_width_all(1)
 	info_sb.border_blend = true
-	info_sb.set_corner_radius_all(12)
+	UITheme._apply_drop_shape(info_sb, 12)
 	info_sb.corner_detail = 12
 	info_sb.anti_aliasing = true
 	info_sb.anti_aliasing_size = 1.2
@@ -2584,7 +2592,7 @@ func _rebuild_thumb_dock() -> void:
 	)
 
 	var g_pct: int = int(round(_growth_progress * 100.0))
-	var land_ready: bool = _growth_progress >= 1.0 or GameState.has_milestone("cell_complete")
+	var land_ready: bool = _is_landfall_ready()
 	var lf_lbl: String = "LAND!" if land_ready else "%d%%" % g_pct
 	_evolve_btn = UITheme.make_action_orb("play" if land_ready else "egg", lf_lbl, UITheme.ACCENT_GREEN, orb_d)
 	_evolve_btn.pressed.connect(_finish_cell_stage)
@@ -2644,8 +2652,38 @@ func _refresh_hud_exclusions() -> void:
 	TouchInput.set_hud_exclusion_rects(rects)
 
 
+## Whenever no message is up, the pill names the next concrete step.
+func _show_goal() -> void:
+	if _status_lbl == null:
+		return
+	var goal: String = "Ziel: Tippe auf LAND! und verlasse das Meer"
+	if not _is_landfall_ready():
+		var diet: String = str(_stats.get("diet", "omnivore"))
+		var food: String = "Friss"
+		if diet == "herbivore":
+			food = "Friss Pflanzen"
+		elif diet == "carnivore":
+			food = "Friss Fleisch"
+		goal = "Ziel: %s und wachse (%d %%)" % [food, int(floorf(_growth_progress * 100.0))]
+	if _status_lbl.text != goal:
+		_status_lbl.text = goal
+		_fit_status_pill_width()
+	_status_lbl.modulate.a = 1.0
+	if _status_pill != null:
+		_status_pill.visible = true
+		_status_pill.modulate.a = 0.82
+
+
+func _is_landfall_ready() -> bool:
+	return _growth_progress >= 1.0 or GameState.has_milestone("cell_complete")
+
+
 func _finish_cell_stage() -> void:
 	if _landfall_active:
+		return
+	if not _is_landfall_ready():
+		AudioSynth.play_click()
+		_set_status("Für den Landgang musst du noch wachsen: %d %% von 100 %%." % int(floorf(_growth_progress * 100.0)))
 		return
 	if DisplayServer.get_name() == "headless":
 		_complete_landfall_now()
@@ -2665,6 +2703,8 @@ func _complete_landfall_now() -> void:
 	GameState.add_timeline_event("Landgang abgeschlossen! Konsequenz: %s" % GameState.get_trait_label(int(GameState.consequence_history.get("cell", GameState.TraitColor.BLUE))))
 	AudioSynth.play_evolve()
 	SaveManager.save_game(0)
+	_run_closed = true
+	GameState.clear_stage_run(GameState.Stage.CELL)
 	GameState.play_story_cutscene("landfall", GameState.Stage.CREATURE)
 
 
@@ -2805,7 +2845,7 @@ func _update_hud() -> void:
 		UITheme.set_orb_pulse(_editor_orb, ready_editor)
 
 	if _evolve_btn != null:
-		var ready_landfall: bool = _growth_progress >= 1.0 or GameState.has_milestone("cell_complete")
+		var ready_landfall: bool = _is_landfall_ready()
 		var orb_lbl: Label = _evolve_btn.get_node_or_null("OrbLabel") as Label
 		var desired_txt: String = "LAND!" if ready_landfall else "%d%%" % g_pct
 		if orb_lbl != null and orb_lbl.text != desired_txt:

@@ -15,9 +15,10 @@ const ACCENT_BLUE: Color = Color(0.28, 0.66, 0.96, 1.0)
 const ACCENT_PURPLE: Color = Color(0.58, 0.48, 0.92, 1.0)
 const TEXT_PRIMARY: Color = Color(0.96, 0.99, 1.0, 1.0)
 const TEXT_MUTED: Color = Color(0.72, 0.85, 0.94, 1.0)
+const INK: Color = Color(0.012, 0.070, 0.090, 0.92)
 const TEXT_SHADOW: Color = Color(0.01, 0.04, 0.09, 0.55)
 
-const _DISPLAY_FONT_PATH: String = "res://assets/fonts/Fredoka.ttf"
+const _DISPLAY_FONT_PATH: String = "res://assets/fonts/GloopTropfen.ttf"
 const _UI_FONT_PATH: String = "res://assets/fonts/Nunito.ttf"
 const _WGHT_AXIS_TAG: int = 0x77676874
 
@@ -53,6 +54,10 @@ static func _load_variable_font(path: String, weight: int, cache: Dictionary, is
 		if res is Font and is_instance_valid(res):
 			base = res as Font
 			if is_display:
+				# Rare symbols missing in our own font come from the text font.
+				var text_font: Font = get_ui_font(600)
+				if text_font != null:
+					base.fallbacks = [text_font]
 				_display_base_font = base
 			else:
 				_ui_base_font = base
@@ -60,7 +65,11 @@ static func _load_variable_font(path: String, weight: int, cache: Dictionary, is
 		return ThemeDB.fallback_font
 	var fv: FontVariation = FontVariation.new()
 	fv.base_font = base
-	fv.variation_opentype = {_WGHT_AXIS_TAG: safe_weight}
+	if is_display:
+		# The display font has one cut; heavier requests are thickened slightly.
+		fv.variation_embolden = clampf(float(safe_weight - 650) / 500.0, -0.2, 0.35)
+	else:
+		fv.variation_opentype = {_WGHT_AXIS_TAG: safe_weight}
 	cache[safe_weight] = fv
 	return fv
 
@@ -69,7 +78,10 @@ static func get_display_font(weight: int = 650) -> Font:
 	return _load_variable_font(_DISPLAY_FONT_PATH, weight, _display_font_cache, true)
 
 
+## Bold UI lettering uses our own font, running text stays in the calmer text font.
 static func get_ui_font(weight: int = 700) -> Font:
+	if weight >= 700:
+		return get_display_font(weight - 50)
 	return _load_variable_font(_UI_FONT_PATH, weight, _ui_font_cache, false)
 
 
@@ -106,7 +118,7 @@ static func build_global_theme() -> Theme:
 	if _global_theme != null and is_instance_valid(_global_theme):
 		return _global_theme
 	var theme: Theme = Theme.new()
-	var ui_font: Font = get_ui_font(700)
+	var ui_font: Font = get_ui_font(650)
 	var ui_font_semi: Font = get_ui_font(600)
 	theme.default_font = ui_font
 	theme.default_font_size = 14
@@ -258,8 +270,9 @@ static func make_panel_style(bg: Color = BG_PANEL, _border: Color = GLASS_RIM, r
 		rim_a
 	)
 	sb.set_border_width_all(maxi(1, border_w))
+	sb.border_width_bottom = maxi(1, border_w) + 2
 	sb.border_blend = true
-	sb.set_corner_radius_all(maxi(0, radius))
+	_apply_drop_shape(sb, maxi(0, radius))
 	sb.corner_detail = 12
 	sb.anti_aliasing = true
 	sb.anti_aliasing_size = 1.2
@@ -430,33 +443,18 @@ static func _build_styled_button(
 	text: String,
 	min_size: Vector2,
 	icon_name: String,
-	normal_bg: Color,
-	normal_border: Color,
-	hover_bg: Color,
-	hover_border: Color,
-	pressed_bg: Color,
-	pressed_border: Color,
-	shadow_col: Color,
-	shadow_sz: int
+	accent: Color,
+	fill: float
 ) -> Button:
 	var safe_min_size: Vector2 = Vector2(
 		maxf(0.0, _finite_float(min_size.x, 116.0)),
 		maxf(0.0, _finite_float(min_size.y, 44.0))
 	)
-	var safe_normal_bg: Color = _sanitize_color(normal_bg, BG_PANEL_LIGHT)
-	var safe_normal_border: Color = _sanitize_color(normal_border, GLASS_RIM)
-	var safe_hover_bg: Color = _sanitize_color(hover_bg, BG_PANEL_LIGHT)
-	var safe_hover_border: Color = _sanitize_color(hover_border, GLASS_RIM)
-	var safe_pressed_bg: Color = _sanitize_color(pressed_bg, BG_PANEL)
-	var safe_pressed_border: Color = _sanitize_color(pressed_border, GLASS_RIM)
-	var safe_shadow_col: Color = _sanitize_color(shadow_col, TEXT_SHADOW)
-	var safe_shadow_sz: int = maxi(0, shadow_sz)
-
 	var btn: Button = Button.new()
 	btn.text = text
 	btn.custom_minimum_size = safe_min_size
-	btn.add_theme_font_override("font", get_ui_font(700))
-	btn.add_theme_font_size_override("font_size", 15)
+	btn.add_theme_font_override("font", get_display_font(650))
+	btn.add_theme_font_size_override("font_size", 17)
 	btn.add_theme_color_override("font_color", Color.WHITE)
 	btn.add_theme_color_override("font_hover_color", Color.WHITE)
 	btn.add_theme_color_override("font_pressed_color", Color.WHITE)
@@ -474,190 +472,107 @@ static func _build_styled_button(
 			btn.expand_icon = false
 			btn.add_theme_constant_override("h_separation", 8)
 
-	var normal: StyleBoxFlat = StyleBoxFlat.new()
-	normal.bg_color = safe_normal_bg
-	normal.border_color = safe_normal_border
-	normal.set_border_width_all(1)
-	normal.border_blend = true
-	normal.set_corner_radius_all(16)
-	normal.corner_detail = 12
-	normal.anti_aliasing = true
-	normal.anti_aliasing_size = 1.2
-	normal.shadow_color = safe_shadow_col
-	normal.shadow_size = safe_shadow_sz
-	normal.shadow_offset = Vector2(0.0, 3.0)
-	normal.content_margin_left = 14
-	normal.content_margin_right = 14
-	normal.content_margin_top = 7
-	normal.content_margin_bottom = 7
-
-	var hover: StyleBoxFlat = normal.duplicate()
-	hover.bg_color = safe_hover_bg
-	hover.border_color = safe_hover_border
-	hover.shadow_size = safe_shadow_sz + 3
-
-	var pressed: StyleBoxFlat = normal.duplicate()
-	pressed.bg_color = safe_pressed_bg
-	pressed.border_color = safe_pressed_border
-	pressed.shadow_size = 2
-	pressed.shadow_offset = Vector2(0.0, 1.0)
-
-	var disabled_sb: StyleBoxFlat = normal.duplicate()
-	disabled_sb.bg_color = Color(0.064, 0.154, 0.185, 0.50)
-	disabled_sb.border_color = Color(0.46, 0.68, 0.84, 0.20)
-	disabled_sb.shadow_size = 2
-
-	btn.add_theme_stylebox_override("normal", normal)
-	btn.add_theme_stylebox_override("hover", hover)
-	btn.add_theme_stylebox_override("pressed", pressed)
-	btn.add_theme_stylebox_override("focus", hover)
-	btn.add_theme_stylebox_override("disabled", disabled_sb)
+	_set_bare_styles(btn, 16.0, 7.0)
+	_add_gel_body(btn, _sanitize_color(accent, ACCENT_CYAN), minf(22.0, safe_min_size.y * 0.5), fill, 0.7)
 	_attach_tactile_feedback(btn, 0.94, 8)
 	return btn
 
 
 static func make_primary_button(text: String, min_size: Vector2 = Vector2(124.0, 48.0), icon_name: String = "") -> Button:
-	return _build_styled_button(
-		text,
-		min_size,
-		icon_name,
-		Color(0.07, 0.44, 0.48, 0.94),
-		Color(0.36, 0.95, 0.88, 0.82),
-		Color(0.10, 0.54, 0.58, 0.98),
-		Color(0.60, 1.0, 0.94, 0.96),
-		Color(0.05, 0.35, 0.40, 1.0),
-		Color(0.48, 0.98, 0.92, 0.90),
-		Color(0.08, 0.72, 0.72, 0.36),
-		10
-	)
+	return _build_styled_button(text, min_size, icon_name, Color(0.10, 0.80, 0.70), 0.92)
 
 
 static func make_secondary_button(text: String, min_size: Vector2 = Vector2(116.0, 44.0), icon_name: String = "") -> Button:
-	return _build_styled_button(
-		text,
-		min_size,
-		icon_name,
-		Color(0.072, 0.187, 0.224, 0.88),
-		Color(0.46, 0.80, 0.96, 0.36),
-		Color(0.13, 0.24, 0.38, 0.94),
-		Color(0.62, 0.89, 1.0, 0.68),
-		Color(0.056, 0.154, 0.185, 0.98),
-		Color(0.50, 0.84, 0.98, 0.56),
-		Color(0.01, 0.04, 0.09, 0.40),
-		6
-	)
+	return _build_styled_button(text, min_size, icon_name, Color(0.20, 0.56, 0.62), 0.42)
 
 
 static func make_danger_button(text: String, min_size: Vector2 = Vector2(116.0, 44.0), icon_name: String = "") -> Button:
-	return _build_styled_button(
-		text,
-		min_size,
-		icon_name,
-		Color(0.38, 0.12, 0.18, 0.90),
-		Color(0.95, 0.46, 0.50, 0.65),
-		Color(0.48, 0.16, 0.23, 0.96),
-		Color(1.0, 0.64, 0.66, 0.86),
-		Color(0.30, 0.09, 0.14, 1.0),
-		Color(0.95, 0.54, 0.58, 0.76),
-		Color(0.28, 0.04, 0.08, 0.38),
-		8
-	)
+	return _build_styled_button(text, min_size, icon_name, Color(0.94, 0.34, 0.30), 0.74)
 
 
 static func make_button(text: String, accent: Color = ACCENT_CYAN, min_size: Vector2 = Vector2(116.0, 48.0), icon_name: String = "") -> Button:
 	var safe_accent: Color = _sanitize_color(accent, ACCENT_CYAN)
-	# Route all legacy rainbow accents into the cohesive Bioluminescent Deep-Ocean Glass palette
 	if safe_accent.r > 0.72 and safe_accent.g < 0.45:
 		return make_danger_button(text, min_size, icon_name)
 	if safe_accent.g > 0.68 and safe_accent.r < 0.55 and safe_accent.b > 0.35:
 		return make_primary_button(text, min_size, icon_name)
+	return _build_styled_button(text, min_size, icon_name, Color(0.20, 0.56, 0.62).lerp(safe_accent, 0.35), 0.48)
 
-	var subtle_rim: Color = Color(
-		lerpf(ICE_CYAN_RIM.r, safe_accent.r, 0.30),
-		lerpf(ICE_CYAN_RIM.g, safe_accent.g, 0.30),
-		lerpf(ICE_CYAN_RIM.b, safe_accent.b, 0.30),
-		0.40
+
+const GEL_PAD: float = 8.0
+
+
+## Puts the gel body behind a button. The shader follows the button's own state.
+static func _add_gel_body(btn: Button, accent: Color, corner: float, fill: float, wobble: float) -> void:
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = load("res://src/shaders/gloop_gel.gdshader") as Shader
+	mat.set_shader_parameter("accent", accent)
+	mat.set_shader_parameter("fill", fill)
+	mat.set_shader_parameter("wobble", wobble)
+	mat.set_shader_parameter("pad", GEL_PAD)
+	mat.set_shader_parameter("seed", float(btn.get_instance_id() % 97))
+	var gel: ColorRect = ColorRect.new()
+	gel.name = "GelBody"
+	gel.material = mat
+	gel.show_behind_parent = true
+	gel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	gel.offset_left = -GEL_PAD
+	gel.offset_top = -GEL_PAD
+	gel.offset_right = GEL_PAD
+	gel.offset_bottom = GEL_PAD
+	btn.add_child(gel)
+	var fit: Callable = func() -> void:
+		var r: float = minf(corner, minf(btn.size.x, btn.size.y) * 0.5)
+		mat.set_shader_parameter("rect_size", btn.size + Vector2(GEL_PAD, GEL_PAD) * 2.0)
+		mat.set_shader_parameter("corner", r)
+		mat.set_shader_parameter("shine", 1.0 if btn.size.x < btn.size.y * 1.3 else 0.0)
+		mat.set_shader_parameter("tip", maxf(3.0, r * 0.28))
+	btn.resized.connect(fit)
+	fit.call()
+	# A button redraws whenever its state changes, so this needs no polling.
+	btn.draw.connect(func() -> void:
+		var mode: int = btn.get_draw_mode()
+		mat.set_shader_parameter("hover", 1.0 if (mode == BaseButton.DRAW_HOVER or btn.has_focus()) else 0.0)
+		mat.set_shader_parameter("press", 1.0 if (mode == BaseButton.DRAW_PRESSED or mode == BaseButton.DRAW_HOVER_PRESSED) else 0.0)
+		mat.set_shader_parameter("dim", 1.0 if mode == BaseButton.DRAW_DISABLED else 0.0)
 	)
-	var hover_rim: Color = Color(
-		minf(1.0, subtle_rim.r + 0.18),
-		minf(1.0, subtle_rim.g + 0.18),
-		minf(1.0, subtle_rim.b + 0.18),
-		0.72
-	)
-	return _build_styled_button(
-		text,
-		min_size,
-		icon_name,
-		Color(0.072, 0.187, 0.224, 0.88),
-		subtle_rim,
-		Color(0.13, 0.24, 0.38, 0.94),
-		hover_rim,
-		Color(0.056, 0.154, 0.185, 0.98),
-		subtle_rim,
-		Color(0.01, 0.04, 0.09, 0.40),
-		6
-	)
 
 
-class _OrbGlossOverlay extends Control:
-	var accent: Color = Color(0.22, 0.78, 0.92, 1.0)
-	var _bounce_col: Color = Color(0.36, 0.82, 0.95, 0.24)
-	var _last_size: Vector2 = Vector2(-1.0, -1.0)
-	var _cached_pts: PackedVector2Array = PackedVector2Array()
-	var _cached_center: Vector2 = Vector2.ZERO
-	var _cached_radius: float = 0.0
+## Gives any button the gel look, or recolours it when it already has one.
+static func set_gel(btn: Button, accent: Color, fill: float = 0.62, corner: float = 22.0) -> void:
+	if btn == null or not is_instance_valid(btn):
+		return
+	var gel: ColorRect = btn.get_node_or_null("GelBody") as ColorRect
+	if gel == null:
+		_add_gel_body(btn, _sanitize_color(accent, ACCENT_CYAN), corner, fill, 0.7)
+		return
+	var mat: ShaderMaterial = gel.material as ShaderMaterial
+	mat.set_shader_parameter("accent", _sanitize_color(accent, ACCENT_CYAN))
+	mat.set_shader_parameter("fill", fill)
 
-	func _init(orb_accent: Color) -> void:
-		accent = Color(
-			clampf(orb_accent.r, 0.0, 1.0) if is_finite(orb_accent.r) else 0.22,
-			clampf(orb_accent.g, 0.0, 1.0) if is_finite(orb_accent.g) else 0.82,
-			clampf(orb_accent.b, 0.0, 1.0) if is_finite(orb_accent.b) else 0.94,
-			clampf(orb_accent.a, 0.0, 1.0) if is_finite(orb_accent.a) else 1.0
-		)
-		_bounce_col = Color(
-			lerpf(0.42, accent.r, 0.32),
-			lerpf(0.84, accent.g, 0.32),
-			lerpf(0.96, accent.b, 0.32),
-			0.24
-		)
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		set_anchors_preset(Control.PRESET_FULL_RECT)
 
-	func _rebuild_geometry(w: float, h: float) -> void:
-		_last_size = Vector2(w, h)
-		_cached_center = Vector2(w * 0.5, h * 0.5)
-		_cached_radius = minf(w, h) * 0.5
-		_cached_pts.clear()
-		var segs: int = 20
-		var rx: float = _cached_radius * 0.66
-		var ry_top: float = _cached_radius * 0.68
-		var ry_bot: float = _cached_radius * 0.24
-		var top_cy: float = _cached_center.y - _cached_radius * 0.13
-		for i: int in range(segs + 1):
-			var t: float = float(i) / float(segs)
-			var ang: float = lerpf(PI * 1.12, PI * 1.88, t)
-			_cached_pts.append(Vector2(_cached_center.x + cos(ang) * rx, top_cy + sin(ang) * ry_top))
-		for i: int in range(segs, -1, -1):
-			var t: float = float(i) / float(segs)
-			var ang: float = lerpf(PI * 1.12, PI * 1.88, t)
-			_cached_pts.append(Vector2(_cached_center.x + cos(ang) * (rx * 0.96), (_cached_center.y - _cached_radius * 0.26) + sin(ang) * ry_bot))
+## Button styleboxes only carry the margins; the gel body does the drawing.
+static func _set_bare_styles(btn: Button, margin_h: float, margin_v: float) -> void:
+	var bare: StyleBoxEmpty = StyleBoxEmpty.new()
+	bare.content_margin_left = margin_h
+	bare.content_margin_right = margin_h
+	bare.content_margin_top = margin_v
+	bare.content_margin_bottom = margin_v
+	for state: String in ["normal", "hover", "pressed", "focus", "disabled", "hover_pressed"]:
+		btn.add_theme_stylebox_override(state, bare)
 
-	func _draw() -> void:
-		var w: float = size.x
-		var h: float = size.y
-		if not is_finite(w) or not is_finite(h) or w <= 2.0 or h <= 2.0:
-			return
-		if _last_size.x != w or _last_size.y != h or _cached_pts.is_empty():
-			_rebuild_geometry(w, h)
-		var c: Vector2 = _cached_center
-		var r: float = _cached_radius
-		# Subtle lower internal caustic bounce glow (deep ocean-glass depth)
-		if r > 5.5:
-			draw_arc(c, r - 5.0, PI * 0.16, PI * 0.84, 24, _bounce_col, maxf(1.6, r * 0.08), true)
-		# Crisp translucent upper specular dome crescent
-		draw_colored_polygon(_cached_pts, Color(1.0, 1.0, 1.0, 0.22))
-		# Small bright pearl specular glint near top-left
-		draw_circle(Vector2(c.x - r * 0.30, c.y - r * 0.44), maxf(1.6, r * 0.075), Color(1.0, 1.0, 1.0, 0.48))
+
+## Outline of a drop whose tip points along dir (for custom drawing).
+static func drop_points(center: Vector2, rad: float, dir: Vector2, stretch: float = 1.9) -> PackedVector2Array:
+	var pts: PackedVector2Array = PackedVector2Array([center + dir * rad * stretch])
+	var ang: float = dir.angle()
+	# Start where the tangent from the tip meets the belly, so the outline never folds.
+	var open: float = acos(1.0 / maxf(stretch, 1.05))
+	for i: int in range(17):
+		var a: float = ang + lerpf(open, TAU - open, float(i) / 16.0)
+		pts.append(center + Vector2(cos(a), sin(a)) * rad)
+	return pts
 
 
 ## Gloop's signature shape: a droplet with one drawn-in corner.
@@ -678,127 +593,11 @@ static func make_action_orb(icon_name: String, short_label: String = "", accent:
 	btn.set_meta("_orb_accent", safe_accent)
 	btn.set_meta("_orb_diameter", safe_diameter)
 
-	var r: int = maxi(4, int(round(safe_diameter * 0.5)))
-	# Refined crisp thin luminous outer ring (toned away from raw neon rainbow)
-	var bright_rim: Color = Color(
-		lerpf(0.48, safe_accent.r, 0.38),
-		lerpf(0.84, safe_accent.g, 0.38),
-		lerpf(0.98, safe_accent.b, 0.38),
-		0.76
-	)
-	var normal: StyleBoxFlat = StyleBoxFlat.new()
-	# Deep sapphire-ocean glass dome base softly blended ~18% with accent
-	normal.bg_color = Color(
-		lerpf(0.03, safe_accent.r, 0.26),
-		lerpf(0.10, safe_accent.g, 0.26),
-		lerpf(0.12, safe_accent.b, 0.26),
-		0.94
-	)
-	normal.border_color = bright_rim
-	normal.set_border_width_all(2)
-	normal.border_blend = true
-	_apply_drop_shape(normal, r)
-	normal.corner_detail = 16
-	normal.anti_aliasing = true
-	normal.anti_aliasing_size = 1.5
-	normal.shadow_color = Color(
-		lerpf(0.01, safe_accent.r, 0.16),
-		lerpf(0.04, safe_accent.g, 0.16),
-		lerpf(0.10, safe_accent.b, 0.16),
-		0.52
-	)
-	normal.shadow_size = 10
-	normal.shadow_offset = Vector2(0.0, 3.0)
-	normal.content_margin_left = 0
-	normal.content_margin_right = 0
-	normal.content_margin_top = 0
-	normal.content_margin_bottom = 0
+	_set_bare_styles(btn, 0.0, 0.0)
+	_add_gel_body(btn, safe_accent, safe_diameter * 0.5, 0.62, 1.1)
 
-	var hover: StyleBoxFlat = normal.duplicate()
-	hover.bg_color = Color(
-		minf(1.0, normal.bg_color.r + 0.08),
-		minf(1.0, normal.bg_color.g + 0.10),
-		minf(1.0, normal.bg_color.b + 0.12),
-		0.95
-	)
-	hover.border_color = Color(
-		lerpf(bright_rim.r, 1.0, 0.50),
-		lerpf(bright_rim.g, 1.0, 0.50),
-		lerpf(bright_rim.b, 1.0, 0.50),
-		0.96
-	)
-	hover.shadow_size = 13
-
-	var pressed: StyleBoxFlat = normal.duplicate()
-	pressed.bg_color = Color(
-		minf(1.0, normal.bg_color.r + 0.14),
-		minf(1.0, normal.bg_color.g + 0.16),
-		minf(1.0, normal.bg_color.b + 0.18),
-		1.0
-	)
-	pressed.border_color = Color(1.0, 1.0, 1.0, 1.0)
-	pressed.shadow_size = 3
-	pressed.shadow_offset = Vector2(0.0, 1.0)
-
-	var disabled_sb: StyleBoxFlat = normal.duplicate()
-	disabled_sb.bg_color = Color(0.048, 0.121, 0.145, 0.56)
-	disabled_sb.border_color = Color(0.46, 0.68, 0.84, 0.24)
-	disabled_sb.shadow_size = 3
-
-	btn.add_theme_stylebox_override("normal", normal)
-	btn.add_theme_stylebox_override("hover", hover)
-	btn.add_theme_stylebox_override("pressed", pressed)
-	btn.add_theme_stylebox_override("focus", hover)
-	btn.add_theme_stylebox_override("disabled", disabled_sb)
-
-	# Luminous jewel inner rim highlight
-	var inner_rim: Panel = Panel.new()
-	inner_rim.name = "InnerRim"
-	inner_rim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	inner_rim.set_anchors_preset(Control.PRESET_FULL_RECT)
-	inner_rim.offset_left = 3.0
-	inner_rim.offset_top = 3.0
-	inner_rim.offset_right = -3.0
-	inner_rim.offset_bottom = -3.0
-	var inner_sb: StyleBoxFlat = StyleBoxFlat.new()
-	inner_sb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
-	inner_sb.border_color = Color(1.0, 1.0, 1.0, 0.22)
-	inner_sb.set_border_width_all(1)
-	inner_sb.border_blend = true
-	_apply_drop_shape(inner_sb, maxi(4, r - 3))
-	inner_sb.corner_detail = 14
-	inner_sb.anti_aliasing = true
-	inner_sb.anti_aliasing_size = 1.2
-	inner_rim.add_theme_stylebox_override("panel", inner_sb)
-	btn.add_child(inner_rim)
-
-	# Glossy pearl-white upper highlight crescent & lower caustic bounce
-	var gloss: Panel = Panel.new()
-	gloss.name = "TopGloss"
-	gloss.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	gloss.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	var gloss_inset: float = safe_diameter * 0.17
-	gloss.offset_left = gloss_inset
-	gloss.offset_right = -gloss_inset
-	gloss.offset_top = 4.0
-	gloss.offset_bottom = 4.0 + safe_diameter * 0.30
-	var gloss_sb: StyleBoxFlat = StyleBoxFlat.new()
-	gloss_sb.bg_color = Color(1.0, 1.0, 1.0, 0.05)
-	gloss_sb.border_blend = true
-	gloss_sb.set_corner_radius_all(maxi(1, int(safe_diameter * 0.22)))
-	gloss_sb.corner_detail = 12
-	gloss_sb.anti_aliasing = true
-	gloss_sb.anti_aliasing_size = 1.2
-	gloss.add_theme_stylebox_override("panel", gloss_sb)
-	btn.add_child(gloss)
-
-	var gloss_arc: _OrbGlossOverlay = _OrbGlossOverlay.new(safe_accent)
-	gloss_arc.name = "GlossArc"
-	gloss_arc.visible = false
-	btn.add_child(gloss_arc)
-
-	# Pure crisp white centered icon (zero muddy dimming)
-	var icon_px: int = int(clampf(safe_diameter * 0.54, 22.0, 36.0))
+	# Icons are drawn at twice their size on screen so they stay sharp on phones
+	var icon_px: int = int(clampf(safe_diameter * 0.60, 22.0, 40.0)) * 2
 	if not icon_name.is_empty():
 		var ic: Texture2D = AssetLib.icon(icon_name, icon_px)
 		if ic != null and is_instance_valid(ic):
@@ -810,38 +609,16 @@ static func make_action_orb(icon_name: String, short_label: String = "", accent:
 			icon_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
 			icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			var pad: float = maxf(6.0, safe_diameter * 0.21)
+			var pad: float = maxf(6.0, safe_diameter * 0.20)
 			icon_rect.offset_left = pad
 			icon_rect.offset_top = pad
 			icon_rect.offset_right = -pad
 			icon_rect.offset_bottom = -pad
 			btn.add_child(icon_rect)
 
-	# Optional compact frosted dark pill label cleanly BELOW the circular orb rim
-	# Kept directly named "OrbLabel" on btn so existing callers using get_node_or_null("OrbLabel") work cleanly
+	# Label below the orb: plain lettering with an ink outline, no box.
+	# Kept directly named "OrbLabel" on btn so callers can look it up.
 	if not short_label.is_empty():
-		var pill_sb: StyleBoxFlat = StyleBoxFlat.new()
-		pill_sb.bg_color = Color(0.032, 0.099, 0.119, 0.90)
-		pill_sb.border_color = Color(
-			lerpf(0.46, safe_accent.r, 0.28),
-			lerpf(0.80, safe_accent.g, 0.28),
-			lerpf(0.96, safe_accent.b, 0.28),
-			0.40
-		)
-		pill_sb.set_border_width_all(1)
-		pill_sb.border_blend = true
-		pill_sb.set_corner_radius_all(9)
-		pill_sb.corner_detail = 12
-		pill_sb.anti_aliasing = true
-		pill_sb.anti_aliasing_size = 1.2
-		pill_sb.content_margin_left = 7
-		pill_sb.content_margin_right = 7
-		pill_sb.content_margin_top = 1
-		pill_sb.content_margin_bottom = 1
-		pill_sb.shadow_color = Color(0.01, 0.04, 0.09, 0.48)
-		pill_sb.shadow_size = 4
-		pill_sb.shadow_offset = Vector2(0.0, 1.0)
-
 		var lbl: Label = Label.new()
 		lbl.name = "OrbLabel"
 		lbl.text = short_label
@@ -857,12 +634,11 @@ static func make_action_orb(icon_name: String, short_label: String = "", accent:
 		lbl.offset_bottom = 19.0
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		lbl.add_theme_stylebox_override("normal", pill_sb)
-		lbl.add_theme_font_override("font", get_ui_font(700))
-		lbl.add_theme_font_size_override("font_size", 10 if safe_diameter < 54.0 else 11)
+		lbl.add_theme_font_override("font", get_display_font(700))
+		lbl.add_theme_font_size_override("font_size", 12 if safe_diameter < 54.0 else 13)
 		lbl.add_theme_color_override("font_color", TEXT_PRIMARY)
-		lbl.add_theme_color_override("font_shadow_color", TEXT_SHADOW)
-		lbl.add_theme_constant_override("shadow_offset_y", 1)
+		lbl.add_theme_color_override("font_outline_color", INK)
+		lbl.add_theme_constant_override("outline_size", 6)
 		btn.add_child(lbl)
 
 	_attach_tactile_feedback(btn, 0.90, 10)
@@ -942,7 +718,7 @@ static func set_orb_cooldown(btn: Button, remaining_sec: float) -> void:
 				var ov_sb: StyleBoxFlat = StyleBoxFlat.new()
 				ov_sb.bg_color = Color(0.024, 0.077, 0.092, 0.60)
 				ov_sb.border_blend = true
-				ov_sb.set_corner_radius_all(int(round(diam * 0.5)))
+				_apply_drop_shape(ov_sb, int(round(diam * 0.5)))
 				ov_sb.corner_detail = 12
 				ov_sb.anti_aliasing = true
 				ov_sb.anti_aliasing_size = 1.2

@@ -14,8 +14,6 @@ var _ctrl_btn: Button = null
 var _audio_btn: Button = null
 var _orient_btn: Button = null
 var _pause_stage_btns: Dictionary = {}
-var _pause_stage_active_sb: StyleBoxFlat = null
-var _pause_stage_idle_sb: StyleBoxFlat = null
 var _gloopedia: GloopediaModal = null
 var _timeline: TimelineModal = null
 var _pause_tween: Tween = null
@@ -33,6 +31,10 @@ func _ready() -> void:
 	var root: Window = get_tree().root if get_tree() != null else null
 	if root != null:
 		root.theme = UITheme.build_global_theme()
+		# Controls below a CanvasLayer do not inherit the window theme, so the
+		# engine's default theme carries our look as well.
+		ThemeDB.get_default_theme().merge_with(root.theme)
+		ThemeDB.fallback_font = UITheme.get_ui_font(600)
 	GameState.stage_router = Callable(self, "_switch_stage")
 	GameState.story_cutscene_router = Callable(self, "_play_story_cutscene")
 	_build_global_pause_ui()
@@ -630,7 +632,8 @@ func _build_global_pause_ui() -> void:
 	ph_hdr.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
 	ph_hdr_row.add_child(ph_hdr)
 
-	var ph_flow: HFlowContainer = HFlowContainer.new()
+	var ph_flow: GridContainer = GridContainer.new()
+	ph_flow.columns = 2
 	ph_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ph_flow.add_theme_constant_override("h_separation", 6)
 	ph_flow.add_theme_constant_override("v_separation", 6)
@@ -651,16 +654,6 @@ func _build_global_pause_ui() -> void:
 		var ic_name: String = str(item[2])
 		var jb: Button = UITheme.make_secondary_button(lbl, Vector2(118.0, 42.0), ic_name)
 		jb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if _pause_stage_idle_sb == null:
-			var base_sb: StyleBox = jb.get_theme_stylebox("normal")
-			if base_sb is StyleBoxFlat:
-				_pause_stage_idle_sb = (base_sb as StyleBoxFlat).duplicate() as StyleBoxFlat
-				_pause_stage_active_sb = (base_sb as StyleBoxFlat).duplicate() as StyleBoxFlat
-				_pause_stage_active_sb.bg_color = Color(0.07, 0.40, 0.44, 0.94)
-				_pause_stage_active_sb.border_color = Color(0.36, 0.95, 0.88, 0.86)
-				_pause_stage_active_sb.set_border_width_all(2)
-				_pause_stage_active_sb.shadow_color = Color(0.08, 0.72, 0.72, 0.34)
-				_pause_stage_active_sb.shadow_size = 8
 		_pause_stage_btns[st_id] = jb
 		jb.pressed.connect(func() -> void:
 			_hide_submodals()
@@ -771,15 +764,18 @@ func _refresh_modal_labels() -> void:
 
 
 func _sync_pause_stage_highlights() -> void:
-	if _pause_stage_active_sb == null or _pause_stage_idle_sb == null:
-		return
 	var cur_st: int = GameState.current_stage if GameState != null else -1
 	for st_k: Variant in _pause_stage_btns.keys():
 		var b: Button = _pause_stage_btns[st_k] as Button
 		if b == null or not is_instance_valid(b):
 			continue
 		var is_cur: bool = (int(st_k) == cur_st)
-		b.add_theme_stylebox_override("normal", _pause_stage_active_sb if is_cur else _pause_stage_idle_sb)
+		# Phases open up by playing; the main menu still offers all of them for practice.
+		var locked: bool = int(st_k) <= GameState.Stage.SPACE and int(st_k) > GameState.highest_stage
+		b.disabled = locked
+		b.modulate.a = 0.45 if locked else 1.0
+		b.tooltip_text = "Diese Phase erreichst du im Spiel." if locked else ""
+		UITheme.set_gel(b, Color(0.10, 0.80, 0.70) if is_cur else Color(0.20, 0.56, 0.62), 0.92 if is_cur else 0.42)
 
 
 func _stage_icon_name(stage: int) -> String:

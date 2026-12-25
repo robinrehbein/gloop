@@ -1,18 +1,29 @@
 #!/usr/bin/env python3
-"""Lightweight shared-world multiplayer server for Gloop (pure Python 3 stdlib)."""
+"""Lightweight shared-world multiplayer server for Gloop (pure Python 3 stdlib).
+
+Creatures and the encounters other players had with them live in SQLite, so they
+outlast a session and a restart. Who is online right now is only kept in memory.
+"""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import hmac
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 import math
 import os
 import re
+import signal
+import sqlite3
+import sys
 import threading
 import time
 from typing import Any
+import uuid
 from urllib.parse import parse_qs, urlparse
 
 PEER_TTL_SEC: int = 300
@@ -21,6 +32,29 @@ MAX_EVENTS: int = 40
 MAX_EVENT_RESPONSE: int = 20
 MAX_PEERS: int = 256
 WORLD_VERSION: int = 1
+
+# Stored creatures: the least recently seen go first.
+MAX_STORED_PLAYERS: int = 5000
+MAX_STORED_AGE_SEC: int = 90 * 86400
+PRUNE_INTERVAL_SEC: int = 3600
+# The client rejects answers above 512 KiB, so the peer list stays well below.
+MAX_PEER_RESPONSE: int = 40
+MAX_PEER_BYTES: int = 380_000
+
+DAY_SEC: int = 86400
+ENCOUNTER_DNA: dict[str, int] = {"befriended": 10, "defeated": 3, "visited": 2, "gift": 10}
+MAX_GIFT_DNA: int = 25
+MAX_DNA_PER_DAY: int = 120
+MAX_DNA_PER_INBOX: int = 300
+MAX_PENDING_ENCOUNTERS: int = 200
+MAX_SENT_PER_DAY: int = 100
+MAX_INBOX_HANDLES: int = 5
+
+# Requests per second and burst. One player sends about 6 live poses per second.
+IP_RATE: tuple[float, float] = (120.0, 300.0)
+PLAYER_RATE: tuple[float, float] = (15.0, 60.0)
+NEW_PLAYER_RATE: tuple[float, float] = (60.0 / 3600.0, 60.0)
+MAX_RATE_BUCKETS: int = 10_000
 
 MAX_PLAYER_ID_LEN: int = 64
 MAX_HANDLE_LEN: int = 24
@@ -45,7 +79,9 @@ DNA_BUNDLE_KEYS: tuple[str, ...] = (
     "spaceship",
 )
 
-_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+# Lone surrogates are valid in JSON but cannot be encoded again.
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f\ud800-\udfff]")
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 _HEX_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 
 
@@ -463,17 +499,148 @@ LIVE_TTL_SEC = 6.0
 MAX_LIVE_RESPONSE = 12
 
 
-class WorldStore:
-    """Thread-safe in-memory store for online peers and world events."""
+class AuthError(Exception):
+    """The player ID belongs to someone else, or the token is missing."""
 
-    def __init__(self, seed_demo: bool = False) -> None:
+
+class RateLimited(Exception):
+    """Too many requests."""
+
+
+class RateLimiter:
+    """Token buckets per key with a bounded table."""
+
+    def __init__(self, rate: float, burst: float) -> None:
+        self._rate = rate
+        self._burst = burst
         self._lock = threading.Lock()
+        self._buckets: dict[str, tuple[float, float]] = {}
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            level, seen = self._buckets.pop(key, (self._burst, now))
+            level = min(self._burst, level + (now - seen) * self._rate)
+            allowed = level >= 1.0
+            # Re-inserting keeps the table ordered by last use.
+            self._buckets[key] = (level - 1.0 if allowed else level, now)
+            if len(self._buckets) > MAX_RATE_BUCKETS:
+                self._buckets.pop(next(iter(self._buckets)))
+            return allowed
+
+
+def hash_token(token: str) -> str:
+    """Return the hash of a client token, or an empty string if none was sent."""
+    if not token:
+        return ""
+    if not _TOKEN_RE.match(token):
+        raise ValueError("Malformed token")
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS players (
+    player_id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL DEFAULT '',
+    profile TEXT NOT NULL,
+    last_seen REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS players_seen ON players (last_seen);
+CREATE TABLE IF NOT EXISTS encounters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recipient TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    sender_handle TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    dna INTEGER NOT NULL,
+    created REAL NOT NULL,
+    delivered INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS encounters_recipient ON encounters (recipient, delivered);
+CREATE INDEX IF NOT EXISTS encounters_sender ON encounters (sender, created);
+"""
+
+
+class WorldStore:
+    """Thread-safe store: online peers and events in memory, creatures and encounters in SQLite."""
+
+    def __init__(
+        self,
+        seed_demo: bool = False,
+        db_path: str = "",
+        player_rate: tuple[float, float] = PLAYER_RATE,
+        new_player_rate: tuple[float, float] = NEW_PLAYER_RATE,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._player_limiter = RateLimiter(*player_rate)
+        self._new_player_limiter = RateLimiter(*new_player_rate)
+        # Every access happens under the lock, so one connection serves all threads.
+        self._db = sqlite3.connect(db_path or ":memory:", check_same_thread=False, isolation_level=None)
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA synchronous=NORMAL")
+        self._db.executescript(_SCHEMA)
+        self._db.execute("INSERT OR IGNORE INTO meta VALUES ('world_id', ?)", (uuid.uuid4().hex,))
+        self._world_id: str = self._db.execute("SELECT value FROM meta WHERE key = 'world_id'").fetchone()[0]
+        self._next_prune: float = 0.0
         self._peers: dict[str, dict[str, Any]] = {}
         self._events: list[dict[str, Any]] = []
-        self._next_event_id: int = 1
+        # Clients skip event IDs they know, so a restarted server must not reuse them.
+        self._next_event_id: int = int(time.time())
         self._live: dict[str, dict[str, Any]] = {}
+        self._prune_db_locked(time.time())
         if seed_demo:
             self._seed_demo_data()
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    def _prune_db_locked(self, now: float) -> None:
+        self._next_prune = now + PRUNE_INTERVAL_SEC
+        cutoff = now - MAX_STORED_AGE_SEC
+        self._db.execute("DELETE FROM players WHERE last_seen < ?", (cutoff,))
+        self._db.execute(
+            "DELETE FROM players WHERE player_id IN"
+            " (SELECT player_id FROM players ORDER BY last_seen DESC LIMIT -1 OFFSET ?)",
+            (MAX_STORED_PLAYERS,),
+        )
+        # Delivered encounters stay for a day, because the daily limits count them.
+        self._db.execute(
+            "DELETE FROM encounters WHERE created < ? OR (delivered = 1 AND created < ?)"
+            " OR recipient NOT IN (SELECT player_id FROM players)",
+            (cutoff, now - DAY_SEC),
+        )
+
+    def _authorize_locked(self, player_id: str, token_hash: str) -> tuple[bool, bool]:
+        """Check the token of a player and return (is stored, is bound to a token)."""
+        if player_id.startswith("demo_"):
+            raise AuthError("Reserved player ID")
+        row = self._db.execute("SELECT token_hash FROM players WHERE player_id = ?", (player_id,)).fetchone()
+        bound = row is not None and bool(row[0])
+        if bound and not hmac.compare_digest(row[0], token_hash):
+            raise AuthError("Player ID is bound to another token")
+        # Counted only now, so nobody can use up the limit of someone else.
+        if not self._player_limiter.allow(player_id):
+            raise RateLimited()
+        return row is not None, bound
+
+    def _stored_profile_locked(self, player_id: str) -> dict[str, Any] | None:
+        row = self._db.execute("SELECT profile, last_seen FROM players WHERE player_id = ?", (player_id,)).fetchone()
+        if row is None:
+            return None
+        return {**json.loads(row[0]), "is_demo": False, "last_seen_unix": row[1]}
+
+    def _revive_locked(self, player_id: str, now: float) -> bool:
+        """Bring a stored player back online without a new profile."""
+        if player_id not in self._peers:
+            profile = self._stored_profile_locked(player_id)
+            if profile is None:
+                return False
+            self._evict_if_full_locked(player_id)
+            self._peers[player_id] = profile
+        self._peers[player_id]["last_seen_unix"] = now
+        return True
 
     def _seed_demo_data(self) -> None:
         now = time.time()
@@ -546,37 +713,142 @@ class WorldStore:
         return dict(event)
 
     def _format_peers_locked(self, exclude_id: str = "", stage_filter: str = "") -> list[dict[str, Any]]:
-        peers = [dict(p) for pid, p in self._peers.items() if pid != exclude_id]
+        """Return who is online, filled up with the most recent offline creatures."""
+        peers = [{**p, "online": True} for pid, p in self._peers.items() if pid != exclude_id]
+        peers.sort(key=lambda p: (bool(p.get("is_demo")), -float(p["last_seen_unix"]), str(p["player_id"])))
+        peers = peers[:MAX_PEER_RESPONSE]
+        recent = self._db.execute(
+            "SELECT player_id FROM players ORDER BY last_seen DESC LIMIT ?",
+            (MAX_PEER_RESPONSE + len(self._peers) + 1,),
+        ).fetchall()
+        for (pid,) in recent:
+            if len(peers) >= MAX_PEER_RESPONSE:
+                break
+            if pid == exclude_id or pid in self._peers:
+                continue
+            profile = self._stored_profile_locked(pid)
+            if profile is not None:
+                peers.append({**profile, "online": False})
+
+        budget = MAX_PEER_BYTES
+        fitting: list[dict[str, Any]] = []
+        for peer in peers:
+            size = len(json.dumps(peer, ensure_ascii=False).encode("utf-8"))
+            if size <= budget:
+                budget -= size
+                fitting.append(peer)
+
         if stage_filter in STAGE_ORDER:
             target_rank = STAGE_ORDER[stage_filter]
 
-            def sort_key(peer: dict[str, Any]) -> tuple[int, int, float, str]:
+            def sort_key(peer: dict[str, Any]) -> tuple[int, int, bool, float, str]:
                 peer_rank = STAGE_ORDER.get(str(peer.get("stage", "")), 0)
                 bucket = 0 if peer_rank >= target_rank else 1
                 dist = abs(peer_rank - target_rank)
-                return (bucket, dist, -float(peer.get("last_seen_unix", 0.0)), str(peer.get("player_id", "")))
+                return (bucket, dist, not peer["online"], -float(peer["last_seen_unix"]), str(peer["player_id"]))
 
-            peers.sort(key=sort_key)
-        else:
-            peers.sort(key=lambda p: (-float(p.get("last_seen_unix", 0.0)), str(p.get("player_id", ""))))
-        return peers
+            fitting.sort(key=sort_key)
+        return fitting
+
+    def _inbox_locked(self, player_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Confirm what the client already has and summarize what is new since then."""
+        # IDs only mean something within one database, a fresh one counts from 1 again.
+        acks = payload.get("inbox_acks")
+        ack = _safe_int(acks.get(self._world_id), 0, 0, 2**53) if isinstance(acks, dict) else 0
+        if ack > 0:
+            self._db.execute(
+                "UPDATE encounters SET delivered = 1 WHERE recipient = ? AND delivered = 0 AND id <= ?",
+                (player_id, ack),
+            )
+        rows = self._db.execute(
+            "SELECT id, sender_handle, kind, dna FROM encounters WHERE recipient = ? AND delivered = 0 ORDER BY id",
+            (player_id,),
+        ).fetchall()
+        if not rows:
+            return {}
+        counts: dict[str, int] = {}
+        for row in rows:
+            counts[row[2]] = counts.get(row[2], 0) + 1
+        return {
+            "world": self._world_id,
+            "up_to": rows[-1][0],
+            "counts": counts,
+            "dna": min(MAX_DNA_PER_INBOX, sum(row[3] for row in rows)),
+            "from": list(dict.fromkeys(row[1] for row in rows))[:MAX_INBOX_HANDLES],
+        }
+
+    def report_encounter(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Record what the sender did with the creature of another player."""
+        sender = sanitize_player_id(payload.get("player_id"))
+        recipient = sanitize_player_id(payload.get("target_id"))
+        if not sender or not recipient:
+            raise ValueError("Missing or invalid 'player_id' or 'target_id'")
+        kind = payload.get("kind")
+        if not isinstance(kind, str) or kind not in ENCOUNTER_DNA:
+            raise ValueError("Unknown 'kind'")
+        if sender == recipient:
+            raise ValueError("Encounters with yourself do not count")
+        token_hash = hash_token(token)
+        dna = ENCOUNTER_DNA[kind]
+        if kind == "gift":
+            dna = _safe_int(payload.get("dna"), dna, 1, MAX_GIFT_DNA)
+
+        now = time.time()
+        day_ago = now - DAY_SEC
+        with self._lock:
+            _, bound = self._authorize_locked(sender, token_hash)
+            if not bound:
+                raise AuthError("Sync presence with a token first")
+            row = self._db.execute("SELECT token_hash FROM players WHERE player_id = ?", (recipient,)).fetchone()
+            # Demo players and old clients without a token have no inbox.
+            if row is None or not row[0]:
+                return {"ok": True, "counted": False}
+            if hmac.compare_digest(row[0], token_hash):
+                raise ValueError("Encounters with yourself do not count")
+
+            def count(where: str, *args: Any) -> int:
+                return int(self._db.execute(f"SELECT COUNT(*) FROM encounters WHERE {where}", args).fetchone()[0])
+
+            if (
+                count("sender = ? AND recipient = ? AND kind = ? AND created > ?", sender, recipient, kind, day_ago) > 0
+                or count("sender = ? AND created > ?", sender, day_ago) >= MAX_SENT_PER_DAY
+                or count("recipient = ? AND delivered = 0", recipient) >= MAX_PENDING_ENCOUNTERS
+            ):
+                return {"ok": True, "counted": False}
+            earned = self._db.execute(
+                "SELECT COALESCE(SUM(dna), 0) FROM encounters WHERE recipient = ? AND created > ?", (recipient, day_ago)
+            ).fetchone()[0]
+            dna = max(0, min(dna, MAX_DNA_PER_DAY - int(earned)))
+            profile = self._stored_profile_locked(sender) or {}
+            self._db.execute(
+                "INSERT INTO encounters (recipient, sender, sender_handle, kind, dna, created) VALUES (?, ?, ?, ?, ?, ?)",
+                (recipient, sender, str(profile.get("handle", "@Gloop")), kind, dna, now),
+            )
+        return {"ok": True, "counted": True}
 
     def health(self) -> dict[str, Any]:
         now = time.time()
         with self._lock:
             self._prune_locked(now)
             players_online = len(self._peers)
+            players_known = int(self._db.execute("SELECT COUNT(*) FROM players").fetchone()[0])
         return {
             "ok": True,
             "players_online": players_online,
+            "players_known": players_known,
             "world_version": WORLD_VERSION,
             "server_time": int(now),
         }
 
-    def sync_presence(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def sync_presence(self, payload: dict[str, Any], token: str = "", client_ip: str = "") -> dict[str, Any]:
+        """Store the creature of a player and return the others, plus what is in the inbox.
+
+        With "observe" nothing is stored: a client whose savegame is not loaded yet only has a default creature.
+        """
         player_id = sanitize_player_id(payload.get("player_id"))
         if not player_id:
             raise ValueError("Missing or invalid 'player_id'")
+        token_hash = hash_token(token)
 
         now = time.time()
         handle = sanitize_handle(payload.get("handle"), fallback="@Gloop")
@@ -589,39 +861,62 @@ class WorldStore:
         dna_bundle = sanitize_dna_bundle(payload.get("dna_bundle"))
 
         with self._lock:
+            stored, bound = self._authorize_locked(player_id, token_hash)
             self._prune_locked(now)
-            self._evict_if_full_locked(player_id)
-            existing = self._peers.get(player_id)
-            is_demo = bool(existing.get("is_demo")) if existing else False
-            self._peers[player_id] = {
-                "player_id": player_id,
-                "handle": handle,
-                "species_name": species_name,
-                "planet_name": planet_name,
-                "stage": stage,
-                "trait": trait,
-                "diet": diet,
-                "city_style": city_style,
-                "dna_bundle": dna_bundle,
-                "is_demo": is_demo,
-                "last_seen_unix": now,
-            }
+            if now >= self._next_prune:
+                self._prune_db_locked(now)
+            if payload.get("observe") is True:
+                if stored:
+                    self._revive_locked(player_id, now)
+                    self._db.execute("UPDATE players SET last_seen = ? WHERE player_id = ?", (now, player_id))
+            else:
+                if not stored and not self._new_player_limiter.allow(client_ip):
+                    raise RateLimited()
+                profile = {
+                    "player_id": player_id,
+                    "handle": handle,
+                    "species_name": species_name,
+                    "planet_name": planet_name,
+                    "stage": stage,
+                    "trait": trait,
+                    "diet": diet,
+                    "city_style": city_style,
+                    "dna_bundle": dna_bundle,
+                }
+                self._db.execute(
+                    "INSERT INTO players (player_id, token_hash, profile, last_seen) VALUES (?, ?, ?, ?)"
+                    " ON CONFLICT (player_id) DO UPDATE SET"
+                    " token_hash = excluded.token_hash, profile = excluded.profile, last_seen = excluded.last_seen",
+                    (player_id, token_hash, json.dumps(profile, ensure_ascii=False), now),
+                )
+                if not stored:
+                    bound = bool(token_hash)
+                    known = int(self._db.execute("SELECT COUNT(*) FROM players").fetchone()[0])
+                    if known > MAX_STORED_PLAYERS:
+                        self._prune_db_locked(now)
+                self._evict_if_full_locked(player_id)
+                self._peers[player_id] = {**profile, "is_demo": False, "last_seen_unix": now}
+            inbox = self._inbox_locked(player_id, payload) if (stored and bound) else {}
             players_online = len(self._peers)
             peers = self._format_peers_locked(exclude_id=player_id)
             events = [dict(e) for e in self._events[-MAX_EVENT_RESPONSE:]]
 
-        return {
+        result: dict[str, Any] = {
             "ok": True,
             "players_online": players_online,
             "peers": peers,
             "world_events": events,
         }
+        if inbox:
+            result["inbox"] = inbox
+        return result
 
-    def sync_live(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def sync_live(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
         """Store one player's live pose and return the other poses of that stage."""
         player_id = sanitize_player_id(payload.get("player_id"))
         if not player_id:
             raise ValueError("Missing or invalid 'player_id'")
+        token_hash = hash_token(token)
         now = time.time()
         stage = sanitize_allowlist(payload.get("stage"), VALID_STAGES, "cell")
         pose = {
@@ -635,10 +930,10 @@ class WorldStore:
             "seen": now,
         }
         with self._lock:
+            self._authorize_locked(player_id, token_hash)
             # Only players known through presence sync may appear live.
-            if player_id not in self._peers:
+            if not self._revive_locked(player_id, now):
                 raise ValueError("Unknown player, sync presence first")
-            self._peers[player_id]["last_seen_unix"] = now
             self._live[player_id] = pose
             for pid in [p for p, v in self._live.items() if now - v["seen"] > LIVE_TTL_SEC or p not in self._peers]:
                 self._live.pop(pid)
@@ -667,16 +962,18 @@ class WorldStore:
             "world_events": events,
         }
 
-    def announce_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def announce_event(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
         player_id = sanitize_player_id(payload.get("player_id"))
         if not player_id:
             raise ValueError("Missing or invalid 'player_id'")
         text = sanitize_text(payload.get("text"))
         if not text:
             raise ValueError("Missing or invalid 'text'")
+        token_hash = hash_token(token)
 
         now = time.time()
         with self._lock:
+            self._authorize_locked(player_id, token_hash)
             self._prune_locked(now)
             peer = self._peers.get(player_id)
             default_handle = str(peer.get("handle", "@Gloop")) if peer else "@Gloop"
@@ -711,9 +1008,21 @@ class GloopWorldHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, server_address: tuple[str, int], store: WorldStore) -> None:
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        store: WorldStore,
+        trust_proxy: bool = False,
+        ip_rate: tuple[float, float] = IP_RATE,
+    ) -> None:
         self.store = store
+        self.trust_proxy = trust_proxy
+        self.ip_limiter = RateLimiter(*ip_rate)
         super().__init__(server_address, GloopWorldRequestHandler)
+
+    def server_close(self) -> None:
+        super().server_close()
+        self.store.close()
 
 
 class GloopWorldRequestHandler(BaseHTTPRequestHandler):
@@ -724,6 +1033,24 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
 
+    def _client_ip(self) -> str:
+        raw = str(self.client_address[0])
+        if self.server.trust_proxy:
+            # Our proxy appends the address it saw; everything left of it comes from the client.
+            forwarded = ",".join(self.headers.get_all("X-Forwarded-For") or [])
+            raw = forwarded.split(",")[-1].strip() or raw
+        try:
+            address = ipaddress.ip_address(raw)
+        except ValueError:
+            return str(self.client_address[0])
+        if address.version == 6:
+            # One household usually owns a whole /64.
+            return str(ipaddress.ip_network((address, 64), strict=False))
+        return str(address)
+
+    def _send_rate_limited(self) -> None:
+        self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"ok": False, "error": "Too many requests"})
+
     def _send_json(self, status: int, body: dict[str, Any]) -> None:
         encoded = json.dumps(body, allow_nan=False, ensure_ascii=False).encode("utf-8")
         try:
@@ -732,6 +1059,8 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(encoded)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            if status == HTTPStatus.TOO_MANY_REQUESTS:
+                self.send_header("Retry-After", "5")
             self.end_headers()
             self.wfile.write(encoded)
         except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
@@ -759,24 +1088,37 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             return None, HTTPStatus.REQUEST_ENTITY_TOO_LARGE, f"Payload exceeds {MAX_BODY_BYTES} bytes"
         try:
             parsed = parse_json_object(raw_body)
-        except (UnicodeDecodeError, ValueError) as exc:
+        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
             return None, HTTPStatus.BAD_REQUEST, f"Invalid JSON: {exc}"
         return parsed, HTTPStatus.OK, ""
+
+    def _send_storage_error(self, exc: sqlite3.Error) -> None:
+        print(f"Storage error: {exc}", file=sys.stderr, flush=True)
+        self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "Storage unavailable"})
 
     def do_GET(self) -> None:  # noqa: N802
         if len(self.path) > self.MAX_PATH_LEN:
             self._send_json(HTTPStatus.REQUEST_URI_TOO_LONG, {"ok": False, "error": "URI too long"})
             return
+        if not self.server.ip_limiter.allow(self._client_ip()):
+            self._send_rate_limited()
+            return
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
         if route == "/v1/health":
-            self._send_json(HTTPStatus.OK, self.server.store.health())
+            try:
+                self._send_json(HTTPStatus.OK, self.server.store.health())
+            except sqlite3.Error as exc:
+                self._send_storage_error(exc)
             return
         if route == "/v1/world/snapshot":
             qs = parse_qs(parsed.query, keep_blank_values=False)
             stage = qs.get("stage", [""])[0][:32]
             exclude = qs.get("exclude", [""])[0][:64]
-            self._send_json(HTTPStatus.OK, self.server.store.snapshot(stage_filter=stage, exclude_id=exclude))
+            try:
+                self._send_json(HTTPStatus.OK, self.server.store.snapshot(stage_filter=stage, exclude_id=exclude))
+            except sqlite3.Error as exc:
+                self._send_storage_error(exc)
             return
         self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
 
@@ -786,7 +1128,7 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
-        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live"):
+        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live", "/v1/encounters"):
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
             return
 
@@ -794,16 +1136,34 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
         if payload is None:
             self._send_json(status, {"ok": False, "error": error})
             return
+        # Checked after reading the body, otherwise closing the socket may swallow the answer.
+        client_ip = self._client_ip()
+        if not self.server.ip_limiter.allow(client_ip):
+            self._send_rate_limited()
+            return
 
+        token = (self.headers.get("X-Gloop-Token") or "").strip()
+        store = self.server.store
         try:
             if route == "/v1/presence/sync":
-                result = self.server.store.sync_presence(payload)
+                result = store.sync_presence(payload, token, client_ip)
             elif route == "/v1/live":
-                result = self.server.store.sync_live(payload)
+                result = store.sync_live(payload, token)
+            elif route == "/v1/encounters":
+                result = store.report_encounter(payload, token)
             else:
-                result = self.server.store.announce_event(payload)
+                result = store.announce_event(payload, token)
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+        except AuthError as exc:
+            self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": str(exc), "code": "token_mismatch"})
+            return
+        except RateLimited:
+            self._send_rate_limited()
+            return
+        except sqlite3.Error as exc:
+            self._send_storage_error(exc)
             return
 
         self._send_json(HTTPStatus.OK, result)
@@ -835,9 +1195,20 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
         self._send_method_not_allowed()
 
 
-def create_server(host: str, port: int, seed_demo: bool = False) -> ThreadingHTTPServer:
-    store = WorldStore(seed_demo=seed_demo)
-    return GloopWorldHTTPServer((host, port), store)
+def create_server(
+    host: str,
+    port: int,
+    seed_demo: bool = False,
+    db_path: str = "",
+    trust_proxy: bool = False,
+    ip_rate: tuple[float, float] = IP_RATE,
+    player_rate: tuple[float, float] = PLAYER_RATE,
+    new_player_rate: tuple[float, float] = NEW_PLAYER_RATE,
+) -> ThreadingHTTPServer:
+    store = WorldStore(
+        seed_demo=seed_demo, db_path=db_path, player_rate=player_rate, new_player_rate=new_player_rate
+    )
+    return GloopWorldHTTPServer((host, port), store, trust_proxy=trust_proxy, ip_rate=ip_rate)
 
 
 def main() -> int:
@@ -850,21 +1221,44 @@ def main() -> int:
         help="Bind port",
     )
     parser.add_argument(
+        "--db",
+        default=os.environ.get("GLOOP_WORLD_DB", ""),
+        help="SQLite file for creatures and encounters (default: memory only)",
+    )
+    parser.add_argument(
         "--seed-demo",
         action="store_true",
         help="Seed 4 persistent virtual players (@Kora, @Milo, @Zara, @Lukas)",
     )
     args = parser.parse_args()
+    trust_proxy = os.environ.get("GLOOP_TRUST_PROXY", "") == "1"
 
-    server = create_server(args.host, args.port, seed_demo=args.seed_demo)
+    try:
+        server = create_server(
+            args.host, args.port, seed_demo=args.seed_demo, db_path=args.db, trust_proxy=trust_proxy
+        )
+    except sqlite3.Error as exc:
+        print(f"Cannot open database {args.db!r}: {exc}. Is the directory writable?", file=sys.stderr, flush=True)
+        return 1
+
+    def stop(_signum: int, _frame: Any) -> None:
+        # shutdown() waits for serve_forever(), which runs in this very thread.
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
     host, port = server.server_address[:2]
-    print(f"Gloop world server listening on http://{host}:{port} (seed_demo={args.seed_demo})", flush=True)
+    print(
+        f"Gloop world server listening on http://{host}:{port}"
+        f" (seed_demo={args.seed_demo}, db={args.db or 'memory'}, trust_proxy={trust_proxy})",
+        flush=True,
+    )
     try:
         server.serve_forever()
-    except KeyboardInterrupt:
-        pass
     finally:
         server.server_close()
+    print("Gloop world server stopped", flush=True)
     return 0
 
 

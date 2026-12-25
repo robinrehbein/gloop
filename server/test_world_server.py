@@ -5,9 +5,15 @@ from __future__ import annotations
 
 import json
 import os
+import signal
+import socket
+import subprocess
 import sys
+import tempfile
 import threading
+import time
 import unittest
+from unittest import mock
 from typing import Any
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -303,6 +309,277 @@ class TestGloopWorldServer(unittest.TestCase):
             self.assertEqual(nosniff_hdr, "nosniff")
             body = json.loads(raw)
             self.assertFalse(body["ok"])
+
+
+TOKEN_A = "a" * 64
+TOKEN_B = "b" * 64
+TOKEN_C = "c" * 64
+
+
+class TestAsyncMultiplayer(unittest.TestCase):
+    """Creatures and encounters outlast sessions and restarts."""
+
+    def setUp(self) -> None:
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.db_path = os.path.join(self._dir.name, "gloop.db")
+        self.server: Any = None
+        self.start()
+        self.addCleanup(self.stop)
+
+    def start(self, **options: Any) -> None:
+        self.server = gws.create_server("127.0.0.1", 0, db_path=self.db_path, **options)
+        self.base_url = "http://%s:%d" % self.server.server_address[:2]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+            self.thread.join(timeout=5.0)
+            self.server = None
+
+    def restart(self, **options: Any) -> None:
+        self.stop()
+        self.start(**options)
+
+    def request(
+        self, path: str, payload: Any = None, token: str = "", headers: dict[str, str] | None = None
+    ) -> tuple[int, dict[str, Any]]:
+        all_headers = {"Content-Type": "application/json", **(headers or {})}
+        if token:
+            all_headers["X-Gloop-Token"] = token
+        data = None if payload is None else json.dumps(payload).encode("utf-8")
+        try:
+            with urlopen(Request(self.base_url + path, data=data, headers=all_headers), timeout=5.0) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except HTTPError as err:
+            return err.code, json.loads(err.read().decode("utf-8"))
+
+    def sync(self, pid: str, token: str = "", **extra: Any) -> dict[str, Any]:
+        payload = {"player_id": pid, "handle": "@" + pid, "species_name": pid.title(), "stage": "creature", **extra}
+        status, body = self.request("/v1/presence/sync", payload, token)
+        self.assertEqual(status, 200, body)
+        return body
+
+    def meet(self, sender: str, token: str, target: str, kind: str, **extra: Any) -> tuple[int, dict[str, Any]]:
+        return self.request("/v1/encounters", {"player_id": sender, "target_id": target, "kind": kind, **extra}, token)
+
+    def test_creature_survives_restart_as_offline_resident(self) -> None:
+        dna = {"creature": {"mode": "creature", "name": "Mia", "colors": {"base": "#112233"}}}
+        self.sync("mia", TOKEN_A, dna_bundle=dna)
+        self.restart()
+        body = self.sync("tom", TOKEN_B)
+        self.assertEqual(body["players_online"], 1)
+        self.assertEqual([p["player_id"] for p in body["peers"]], ["mia"])
+        mia = body["peers"][0]
+        self.assertIs(mia["online"], False)
+        self.assertEqual(mia["species_name"], "Mia")
+        self.assertEqual(mia["dna_bundle"]["creature"]["colors"]["base"], "#112233")
+
+        _, live = self.request("/v1/live", {"player_id": "tom", "stage": "creature", "pos": [0, 0, 0]}, TOKEN_B)
+        self.assertEqual(live["players"], [])
+        self.sync("mia", TOKEN_A)
+        self.assertIs(self.sync("tom", TOKEN_B)["peers"][0]["online"], True)
+
+    def test_expired_peer_becomes_offline(self) -> None:
+        self.sync("mia", TOKEN_A)
+        with mock.patch.object(gws, "PEER_TTL_SEC", -1):
+            body = self.sync("tom", TOKEN_B)
+        self.assertEqual([(p["player_id"], p["online"]) for p in body["peers"]], [("mia", False)])
+
+    def test_live_works_right_after_restart(self) -> None:
+        self.sync("mia", TOKEN_A)
+        self.restart()
+        status, _ = self.request("/v1/live", {"player_id": "mia", "stage": "creature", "pos": [0, 0, 0]}, TOKEN_A)
+        self.assertEqual(status, 200)
+
+    def test_token_protects_every_write(self) -> None:
+        self.sync("mia", TOKEN_A)
+        self.restart()
+        live = {"player_id": "mia", "stage": "creature", "pos": [0, 0, 0]}
+        for token in ("", TOKEN_B):
+            for path, payload in (
+                ("/v1/presence/sync", {"player_id": "mia", "handle": "@Dieb"}),
+                ("/v1/presence/sync", {"player_id": "mia", "observe": True}),
+                ("/v1/live", live),
+                ("/v1/events/announce", {"player_id": "mia", "text": "Hallo"}),
+                ("/v1/encounters", {"player_id": "mia", "target_id": "tom", "kind": "visited"}),
+            ):
+                status, body = self.request(path, payload, token)
+                self.assertEqual(status, 403, path)
+                self.assertEqual(body["code"], "token_mismatch")
+        self.assertEqual(self.sync("tom", TOKEN_B)["peers"][0]["handle"], "@mia")
+
+    def test_token_never_leaves_the_server(self) -> None:
+        self.sync("mia", TOKEN_A)
+        self.sync("tom", TOKEN_B)
+        self.meet("tom", TOKEN_B, "mia", "visited")
+        for body in (self.sync("mia", TOKEN_A), self.request("/v1/world/snapshot")[1]):
+            text = json.dumps(body)
+            self.assertNotIn("token", text)
+            self.assertNotIn(TOKEN_A, text)
+            self.assertNotIn(gws.hash_token(TOKEN_A), text)
+
+    def test_old_client_works_until_the_id_is_bound(self) -> None:
+        self.sync("alt")
+        self.sync("alt")
+        self.assertEqual(self.meet("alt", "", "alt2", "visited")[0], 403)
+        self.sync("alt", TOKEN_A)
+        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "alt"})[0], 403)
+
+    def test_malformed_token_and_demo_ids_are_rejected(self) -> None:
+        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "mia"}, "kurz")[0], 400)
+        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "demo_kora"}, TOKEN_A)[0], 403)
+
+    def test_observe_does_not_overwrite_the_creature(self) -> None:
+        self.sync("mia", TOKEN_A, species_name="Mein Wesen")
+        self.restart()
+        self.sync("mia", TOKEN_A, species_name="Gloopito", observe=True)
+        self.assertEqual(self.sync("tom", TOKEN_B)["peers"][0]["species_name"], "Mein Wesen")
+        self.sync("neu", TOKEN_C, observe=True)
+        self.assertNotIn("neu", [p["player_id"] for p in self.sync("tom", TOKEN_B)["peers"]])
+
+    def test_inbox_is_delivered_exactly_once(self) -> None:
+        self.sync("mia", TOKEN_A)
+        self.sync("tom", TOKEN_B)
+        self.sync("eva", TOKEN_C)
+        self.assertEqual(self.meet("tom", TOKEN_B, "mia", "befriended"), (200, {"ok": True, "counted": True}))
+        self.restart()
+        self.meet("eva", TOKEN_C, "mia", "befriended")
+        self.meet("eva", TOKEN_C, "mia", "defeated")
+
+        first = self.sync("mia", TOKEN_A)["inbox"]
+        self.assertEqual(first["counts"], {"befriended": 2, "defeated": 1})
+        self.assertEqual(first["dna"], 23)
+        self.assertEqual(first["from"], ["@tom", "@eva"])
+        # Not confirmed yet, so a lost answer costs nothing.
+        self.assertEqual(self.sync("mia", TOKEN_A)["inbox"], first)
+        # What arrives before the confirmation is not swallowed by it.
+        self.meet("tom", TOKEN_B, "mia", "visited")
+        second = self.sync("mia", TOKEN_A, inbox_acks={first["world"]: first["up_to"]})["inbox"]
+        self.assertEqual(second["counts"], {"visited": 1})
+        self.assertNotIn("inbox", self.sync("mia", TOKEN_A, inbox_acks={second["world"]: float(second["up_to"])}))
+        self.restart()
+        self.assertNotIn("inbox", self.sync("mia", TOKEN_A))
+
+    def test_ack_of_another_world_is_ignored(self) -> None:
+        self.sync("mia", TOKEN_A)
+        self.sync("tom", TOKEN_B)
+        self.meet("tom", TOKEN_B, "mia", "visited")
+        self.assertIn("inbox", self.sync("mia", TOKEN_A, inbox_acks={"andere": 999}))
+
+    def test_farming_is_limited(self) -> None:
+        self.sync("mia", TOKEN_A)
+        self.sync("mia2", TOKEN_A)
+        self.sync("tom", TOKEN_B)
+        self.sync("alt")
+        self.assertEqual(self.meet("mia", TOKEN_A, "mia", "gift")[0], 400)
+        self.assertEqual(self.meet("mia2", TOKEN_A, "mia", "gift")[0], 400)
+        self.assertEqual(self.meet("tom", TOKEN_B, "mia", "geklaut")[0], 400)
+        self.assertFalse(self.meet("tom", TOKEN_B, "alt", "visited")[1]["counted"])
+        self.assertFalse(self.meet("tom", TOKEN_B, "niemand", "visited")[1]["counted"])
+
+        self.assertTrue(self.meet("tom", TOKEN_B, "mia", "gift", dna=99999)[1]["counted"])
+        self.assertFalse(self.meet("tom", TOKEN_B, "mia", "gift")[1]["counted"])
+        inbox = self.sync("mia", TOKEN_A)["inbox"]
+        self.assertEqual(inbox["dna"], gws.MAX_GIFT_DNA)
+        # The confirmation must not reopen the daily limit.
+        self.sync("mia", TOKEN_A, inbox_acks={inbox["world"]: inbox["up_to"]})
+        self.assertFalse(self.meet("tom", TOKEN_B, "mia", "gift")[1]["counted"])
+
+    def test_daily_dna_is_capped(self) -> None:
+        self.sync("mia", TOKEN_A)
+        for i in range(8):
+            token = f"{i:064d}"
+            self.sync(f"freund{i}", token)
+            self.assertTrue(self.meet(f"freund{i}", token, "mia", "gift", dna=25)[1]["counted"])
+        inbox = self.sync("mia", TOKEN_A)["inbox"]
+        self.assertEqual(inbox["counts"], {"gift": 8})
+        self.assertEqual(inbox["dna"], gws.MAX_DNA_PER_DAY)
+
+    def test_storage_is_bounded(self) -> None:
+        with mock.patch.object(gws, "MAX_STORED_PLAYERS", 3):
+            for i in range(6):
+                self.sync(f"p{i}")
+            self.assertEqual(self.request("/v1/health")[1]["players_known"], 3)
+        with mock.patch.object(gws, "MAX_STORED_AGE_SEC", -1):
+            self.restart()
+        self.assertEqual(self.request("/v1/health")[1]["players_known"], 0)
+
+    def test_answer_stays_below_client_limit(self) -> None:
+        parts = [{"id": "x" * 60, "pos": [1.2345, 2.3456, 3.4567]} for _ in range(48)]
+        bundle = {mode: {"parts": parts} for mode in gws.DNA_BUNDLE_KEYS}
+        for i in range(gws.MAX_PEER_RESPONSE + 5):
+            self.sync(f"p{i}", dna_bundle=bundle)
+        body = self.sync("tom", TOKEN_B)
+        self.assertLess(len(json.dumps(body, ensure_ascii=False).encode("utf-8")), 524288)
+        self.assertGreater(len(body["peers"]), 5)
+        self.assertLessEqual(len(body["peers"]), gws.MAX_PEER_RESPONSE)
+
+    def test_lone_surrogate_does_not_break_answers(self) -> None:
+        self.sync("mia", TOKEN_A, species_name="M\ud800ia")
+        self.assertEqual(self.sync("tom", TOKEN_B)["peers"][0]["species_name"], "Mia")
+
+    def test_player_limit(self) -> None:
+        self.restart(player_rate=(0.001, 3.0))
+        for _ in range(3):
+            self.sync("mia", TOKEN_A)
+        # A stranger without the token cannot use up the limit either.
+        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "mia"}, TOKEN_B)[0], 403)
+        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "mia"}, TOKEN_A)[0], 429)
+        self.sync("tom", TOKEN_B)
+
+    def test_ip_limit_ignores_forwarded_header_by_default(self) -> None:
+        self.restart(ip_rate=(0.001, 2.0))
+        codes = [self.request("/v1/health", headers={"X-Forwarded-For": f"10.0.0.{i}"})[0] for i in range(3)]
+        self.assertEqual(codes, [200, 200, 429])
+        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "mia"})[0], 429)
+
+    def test_ip_limit_behind_proxy_uses_last_address(self) -> None:
+        self.restart(ip_rate=(0.001, 2.0), trust_proxy=True)
+        codes = [self.request("/v1/health", headers={"X-Forwarded-For": f"9.9.9.{i}, 10.0.0.1"})[0] for i in range(3)]
+        self.assertEqual(codes, [200, 200, 429])
+        self.assertEqual(self.request("/v1/health", headers={"X-Forwarded-For": "10.0.0.2"})[0], 200)
+
+    def test_new_players_per_ip_are_limited(self) -> None:
+        self.restart(new_player_rate=(0.001, 2.0))
+        self.sync("p1")
+        self.sync("p2")
+        self.assertEqual(self.request("/v1/presence/sync", {"player_id": "p3"})[0], 429)
+        self.sync("p1")
+
+    def test_default_limits_allow_live_play(self) -> None:
+        self.sync("mia", TOKEN_A)
+        pose = {"player_id": "mia", "stage": "creature", "pos": [0, 0, 0]}
+        codes = {self.request("/v1/live", pose, TOKEN_A)[0] for _ in range(40)}
+        self.assertEqual(codes, {200})
+
+    def test_sigterm_stops_cleanly_and_keeps_data(self) -> None:
+        self.stop()
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        script = os.path.join(SERVER_DIR, "gloop_world_server.py")
+        process = subprocess.Popen(
+            [sys.executable, script, "--host", "127.0.0.1", "--port", str(port), "--db", self.db_path],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            self.assertIn("listening", process.stdout.readline())
+            self.base_url = f"http://127.0.0.1:{port}"
+            self.sync("mia", TOKEN_A)
+            started = time.monotonic()
+            process.send_signal(signal.SIGTERM)
+            self.assertEqual(process.wait(timeout=5.0), 0)
+            self.assertLess(time.monotonic() - started, 3.0)
+        finally:
+            process.kill()
+            process.communicate()
+        self.start()
+        self.assertEqual(self.request("/v1/health")[1]["players_known"], 1)
 
 
 if __name__ == "__main__":

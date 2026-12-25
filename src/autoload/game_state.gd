@@ -126,6 +126,12 @@ var run_stats: Dictionary = {
 
 var stage_router: Callable = Callable()
 
+## Progress inside a running phase, keyed by the stage number as text. A phase writes
+## its entry before the player leaves it or saves, and reads it when it is built again.
+var stage_runs: Dictionary = {}
+## Furthest phase the player has entered; the pause menu only offers phases up to here.
+var highest_stage: int = Stage.CELL
+
 
 func _ready() -> void:
 	_init_default_dnas()
@@ -160,8 +166,10 @@ func reset_new_game() -> void:
 	pending_idle_reward = {}
 	weekly_challenge_progress = {}
 	run_stats = _make_default_run_stats()
+	stage_runs.clear()
+	highest_stage = Stage.CELL
 	_init_default_dnas()
-	add_timeline_event("Meteor-Einschlag auf %s: Erste Zelle '%s' erwacht!" % [planet_name, species_name])
+	add_timeline_event("Der erste Tropfen fällt auf %s: Erste Zelle '%s' erwacht!" % [planet_name, species_name])
 	resources_changed.emit()
 
 
@@ -189,7 +197,7 @@ func configure_new_planet_game(p_species: String, p_planet: String, p_diet: Stri
 		cols["coat"] = "#167a8c"
 		cols["detail"] = "#ffe680"
 	timeline_events.clear()
-	add_timeline_event("Meteor-Einschlag auf %s: %s (%s) beginnt die Evolution!" % [
+	add_timeline_event("Der erste Tropfen fällt auf %s: %s (%s) beginnt die Evolution!" % [
 		planet_name, species_name, "Fleischfresser" if p_diet == "carnivore" else "Pflanzenfresser"
 	])
 	resources_changed.emit()
@@ -242,7 +250,86 @@ func stage_from_slug(slug: String) -> int:
 			return Stage.MAIN_MENU
 
 
+## Asks the running phase to write its progress into stage_runs.
+func capture_stage_run() -> void:
+	if is_inside_tree():
+		get_tree().call_group("stage_run", "store_run")
+
+
+func set_stage_run(stage: int, run: Dictionary) -> void:
+	stage_runs[str(stage)] = run
+
+
+func get_stage_run(stage: int) -> Dictionary:
+	var run: Variant = stage_runs.get(str(stage), null)
+	return (run as Dictionary).duplicate(true) if run is Dictionary else {}
+
+
+func clear_stage_run(stage: int) -> void:
+	stage_runs.erase(str(stage))
+
+
+## Copies saved values into a live dictionary. JSON turns every number into a float,
+## so each value takes the type it already has in the target.
+static func merge_run(target: Dictionary, saved: Dictionary) -> void:
+	for key: Variant in saved.keys():
+		var val: Variant = saved[key]
+		var old: Variant = target.get(key, null)
+		if old is Dictionary and val is Dictionary:
+			merge_run(old as Dictionary, val as Dictionary)
+		elif old is bool:
+			target[key] = bool(val) if (val is bool or val is float or val is int) else old
+		elif old is int:
+			target[key] = int(val) if (val is float or val is int) else old
+		elif old is float:
+			target[key] = float(val) if (val is float or val is int) else old
+		elif old is String:
+			target[key] = str(val)
+		elif old == null:
+			target[key] = int(val) if (val is float and val == floorf(val) and absf(val) < 1e9) else val
+
+
+func get_difficulty_damage_mult() -> float:
+	match difficulty:
+		"easy":
+			return 0.6
+		"hard":
+			return 1.45
+	return 1.0
+
+
+func get_difficulty_health_mult() -> float:
+	match difficulty:
+		"easy":
+			return 0.8
+		"hard":
+			return 1.3
+	return 1.0
+
+
+## The tribe wears its clothes on the creature the player built, not on a stock body.
+func dress_creature_for_tribe() -> void:
+	var dressed: Dictionary = active_creature_dna.duplicate(true)
+	var parts: Array = []
+	var raw_parts: Variant = dressed.get("parts", [])
+	if raw_parts is Array:
+		for p: Variant in (raw_parts as Array):
+			if p is Dictionary and not str((p as Dictionary).get("id", "")).begins_with("outfit_"):
+				parts.append(p)
+	var worn: Variant = outfit_dna.get("parts", [])
+	if worn is Array:
+		for p: Variant in (worn as Array):
+			if p is Dictionary and str((p as Dictionary).get("id", "")).begins_with("outfit_"):
+				parts.append((p as Dictionary).duplicate(true))
+	dressed["parts"] = parts
+	dressed["mode"] = str(outfit_dna.get("mode", "outfit"))
+	outfit_dna = dressed
+
+
 func go_to_stage(stage: int, params: Dictionary = {}) -> void:
+	capture_stage_run()
+	if stage >= Stage.CELL and stage <= Stage.SPACE:
+		highest_stage = maxi(highest_stage, stage)
 	previous_stage = current_stage
 	current_stage = stage
 	if stage_router.is_valid():
@@ -757,110 +844,110 @@ static func get_archetype_info(arch: int) -> Dictionary:
 		Archetype.WARRIOR:
 			return {
 				"id": "warrior",
-				"name": "Krieger",
+				"name": "Brandung",
 				"icon": "combat",
 				"color": Color(0.95, 0.32, 0.28),
-				"description": "Meister der Eroberung – ruft eine Kampfflotte zur Unterstützung.",
-				"superpower_name": "Kaper-Flotte",
+				"description": "Kommt mit Wucht und nie allein. Drei Wogen brechen als Geleitschiffe an deiner Seite hervor.",
+				"superpower_name": "Drei Wogen",
 				"superpower_id": "raider_rally",
 				"cooldown": 25.0,
 			}
 		Archetype.SHAMAN:
 			return {
 				"id": "shaman",
-				"name": "Schamane",
+				"name": "Quellkind",
 				"icon": "planet",
 				"color": Color(0.32, 0.88, 0.48),
-				"description": "Verbunden mit dem Kosmos – kehrt augenblicklich in die Heimatwelt zurück.",
-				"superpower_name": "Heimkehr-Portal",
+				"description": "Spürt den ersten Tropfen, egal wie fern. Der Rückfluss trägt dich sofort zur Heimatwelt.",
+				"superpower_name": "Rückfluss",
 				"superpower_id": "return_ticket",
 				"cooldown": 15.0,
 			}
 		Archetype.TRADER:
 			return {
 				"id": "trader",
-				"name": "Händler",
+				"name": "Goldader",
 				"icon": "gold",
 				"color": Color(0.32, 0.68, 0.98),
-				"description": "Galaktischer Ökonom – kauft ganze Sternensysteme mit Sofortkapital.",
-				"superpower_name": "Kapital-Spritze",
+				"description": "Wo andere Leere sehen, sammelt sich Licht. Ein Regen aus Lumen füllt deine Speicher.",
+				"superpower_name": "Lumenregen",
 				"superpower_id": "cash_infusion",
 				"cooldown": 22.0,
 			}
 		Archetype.ZEALOT:
 			return {
 				"id": "zealot",
-				"name": "Zelot",
+				"name": "Tiefensog",
 				"icon": "charm",
 				"color": Color(0.95, 0.62, 0.25),
-				"description": "Missionar der Sterne – übernimmt sofort fremde Kolonien im System.",
-				"superpower_name": "Fanatischer Aufstand",
+				"description": "Zieht Welten an, bis sie freiwillig mitströmen. Eine fremde Kolonie im System schließt sich an.",
+				"superpower_name": "Mitströmen",
 				"superpower_id": "fanatical_frenzy",
 				"cooldown": 35.0,
 			}
 		Archetype.SCIENTIST:
 			return {
 				"id": "scientist",
-				"name": "Wissenschaftler",
+				"name": "Lotgänger",
 				"icon": "dna",
 				"color": Color(0.68, 0.45, 0.98),
-				"description": "Entfesselt gewaltige Gravitationswellen über feindliche Flotten.",
-				"superpower_name": "Gravitationswelle",
+				"description": "Misst, was unter allem liegt. Ein Druckstoß aus der Tiefe wirft feindliche Flotten zurück.",
+				"superpower_name": "Druckstoß",
 				"superpower_id": "gravitation_wave",
 				"cooldown": 30.0,
 			}
 		Archetype.BARD:
 			return {
 				"id": "bard",
-				"name": "Barde",
+				"name": "Nachhall",
 				"icon": "sing",
 				"color": Color(0.45, 0.92, 0.84),
-				"description": "Befriedet verfeindete Imperien mit kosmischer Musik.",
-				"superpower_name": "Beruhigendes Lied",
+				"description": "Jeder Ton zieht Kreise. Die Stille danach beruhigt alle Reiche im Sektor.",
+				"superpower_name": "Ruhige See",
 				"superpower_id": "soothing_song",
 				"cooldown": 25.0,
 			}
 		Archetype.ECOLOGIST:
 			return {
 				"id": "ecologist",
-				"name": "Ökologe",
+				"name": "Moorhüter",
 				"icon": "leaf",
 				"color": Color(0.42, 0.90, 0.36),
-				"description": "Sammelt alle Spezies eines Planeten per Öko-Vakuum für Terraforming.",
-				"superpower_name": "Safari-Vakuum",
+				"description": "Kennt jede Wurzel und jeden Tümpel. Grüner Regen heilt Klima und Leben eines Planeten.",
+				"superpower_name": "Grüner Regen",
 				"superpower_id": "safari_vacuum",
 				"cooldown": 20.0,
 			}
 		Archetype.DIPLOMAT:
 			return {
 				"id": "diplomat",
-				"name": "Diplomat",
+				"name": "Mündung",
 				"icon": "diplomacy",
 				"color": Color(0.46, 0.78, 0.96),
-				"description": "Legt feindliche Schiffe und Geschütze im Umkreis per Stasis-Feld lahm.",
-				"superpower_name": "Stasis-Feld",
+				"description": "Wo Flüsse sich treffen, ruht der Streit. Windstille legt feindliche Schiffe und Geschütze lahm.",
+				"superpower_name": "Windstille",
 				"superpower_id": "static_cling",
 				"cooldown": 20.0,
 			}
 		Archetype.KNIGHT:
 			return {
 				"id": "knight",
-				"name": "Ritter",
+				"name": "Dammwacht",
 				"icon": "shield",
 				"color": Color(0.98, 0.82, 0.34),
-				"description": "Beschwört einen treuen Mini-Begleitjäger für Raumschlachten.",
-				"superpower_name": "Mini-Begleiter",
+				"description": "Steht, wenn andere weichen. Ein treues Beiboot kämpft an deiner Seite.",
+				"superpower_name": "Beiboot",
 				"superpower_id": "summon_mini_u",
 				"cooldown": 25.0,
 			}
 		_:
 			return {
 				"id": "wanderer",
-				"name": "Wanderer",
+				"name": "Treibgut",
 				"icon": "boost",
 				"color": Color(0.75, 0.82, 0.90),
-				"description": "Freier Entdecker der Galaxie – vielseitig und anpassungsfähig.",
-				"superpower_name": "Hyper-Impuls",
+				"description": "Gehört nirgendwohin und kommt überall an. Ein Quellschub lädt Schiff und Schilde auf.",
+				"superpower_name": "Quellschub",
 				"superpower_id": "wanderer_boost",
 				"cooldown": 12.0,
 			}
@@ -945,6 +1032,8 @@ func serialize_state() -> Dictionary:
 		"pending_idle_reward": _sanitize_idle_reward(pending_idle_reward),
 		"weekly_challenge_progress": _sanitize_weekly_challenge_progress(weekly_challenge_progress),
 		"run_stats": _sanitize_run_stats(run_stats),
+		"stage_runs": stage_runs.duplicate(true),
+		"highest_stage": clampi(highest_stage, Stage.CELL, Stage.SPACE),
 	}
 
 
@@ -1028,6 +1117,9 @@ func deserialize_state(data: Dictionary) -> void:
 	pending_idle_reward = _sanitize_idle_reward(data.get("pending_idle_reward", null))
 	weekly_challenge_progress = _sanitize_weekly_challenge_progress(data.get("weekly_challenge_progress", null))
 	run_stats = _sanitize_run_stats(data.get("run_stats", null))
+	var runs_raw: Variant = data.get("stage_runs", null)
+	stage_runs = (runs_raw as Dictionary).duplicate(true) if runs_raw is Dictionary else {}
+	highest_stage = clampi(_safe_int(data.get("highest_stage", current_stage), current_stage), Stage.CELL, Stage.SPACE)
 
 	resources_changed.emit()
 
@@ -1323,20 +1415,21 @@ static func _make_default_building_dna() -> Dictionary:
 
 
 static func _make_default_spaceship_dna() -> Dictionary:
+	# A drop on its way back up: pointed bow, the weight at the stern.
 	return {
 		"mode": "spaceship",
-		"name": "USS Gloop",
+		"name": "Erster Tropfen",
 		"spine_nodes": [
-			{"pos": [0.0, 0.50, 0.56], "radius": 0.24},
-			{"pos": [0.0, 0.50, 0.0], "radius": 0.42},
-			{"pos": [0.0, 0.50, -0.58], "radius": 0.26},
+			{"pos": [0.0, 0.56, 1.02], "radius": 0.14},
+			{"pos": [0.0, 0.53, 0.52], "radius": 0.24},
+			{"pos": [0.0, 0.50, 0.0], "radius": 0.38},
+			{"pos": [0.0, 0.50, -0.50], "radius": 0.42},
 		],
 		"parts": [
-			{"id": "ship_hull_saucer", "pos": [0.0, 0.50, 0.02], "rot": [0.0, 0.0, 0.0], "scale": 1.10, "mirrored": false},
-			{"id": "ship_cockpit", "pos": [0.0, 0.78, 0.10], "rot": [0.0, 0.0, 0.0], "scale": 0.95, "mirrored": false},
-			{"id": "ship_wings", "pos": [0.76, 0.50, -0.14], "rot": [0.0, 0.0, 0.0], "scale": 1.02, "mirrored": true},
-			{"id": "ship_thruster", "pos": [0.0, 0.50, -0.90], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": false},
-			{"id": "ship_beam", "pos": [0.0, 0.22, 0.0], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": false},
+			{"id": "ship_cockpit", "pos": [0.0, 0.80, 0.16], "rot": [0.0, 0.0, 0.0], "scale": 0.95, "mirrored": false},
+			{"id": "ship_wings", "pos": [0.46, 0.50, -0.34], "rot": [0.0, 0.0, 0.0], "scale": 1.02, "mirrored": true},
+			{"id": "ship_thruster", "pos": [0.0, 0.50, -0.96], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": false},
+			{"id": "ship_beam", "pos": [0.0, 0.14, -0.20], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": false},
 		],
 		"colors": {
 			"base": "#5ce1e6",

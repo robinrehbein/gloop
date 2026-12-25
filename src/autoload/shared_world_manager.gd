@@ -3,6 +3,8 @@ extends Node
 signal connection_changed(is_online: bool, peer_count: int)
 signal peers_updated(peers: Array)
 signal world_event_received(event_text: String)
+## Other players met our creature. The reward waits in claim_inbox().
+signal inbox_received(summary: Dictionary)
 
 const DEFAULT_DESKTOP_URL: String = "http://127.0.0.1:8787"
 const DEFAULT_ANDROID_URL: String = "http://10.0.2.2:8787"
@@ -35,6 +37,13 @@ const MAX_WORLD_EVENTS: int = 32
 const MAX_EVENT_SCAN: int = 64
 const MAX_SEEN_EVENT_IDS: int = 256
 const MAX_ANNOUNCE_QUEUE: int = 8
+const MAX_ENCOUNTER_QUEUE: int = 32
+const MAX_ENCOUNTER_TRIES: int = 5
+const MAX_INBOX_DNA: int = 300
+const MAX_INBOX_CREDIT: int = 1000
+const MAX_INBOX_WORLDS: int = 8
+const MAX_INBOX_COUNT: int = 9999
+const ENCOUNTER_KINDS: Array[String] = ["befriended", "defeated", "visited", "gift"]
 
 const _FALLBACK_STAGE_NAMES: Dictionary = {
 	0: "Hauptmenü",
@@ -55,6 +64,8 @@ var player_handle: String = "@Spieler"
 var peers: Array[Dictionary] = []
 var world_events: Array[Dictionary] = []
 var is_headless: bool = false
+## Device identity with the secret token. Kept apart from savegames, because those can be shared.
+var identity_path: String = "user://shared_identity.json"
 
 var _sync_http: HTTPRequest = null
 var _announce_http: HTTPRequest = null
@@ -69,11 +80,38 @@ var _seen_event_ids: Dictionary = {}
 var _seen_event_order: Array[String] = []
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _exiting: bool = false
+var _token: String = ""
+var _device_player_id: String = ""
+var _identity_loaded: bool = false
+var _identity_renewed: bool = false
+## Connection settings of this device, known before a savegame is loaded.
+var _device_settings: Dictionary = {}
+## False until a phase was played: before that GameState only holds the default creature.
+var _game_live: bool = false
+## Fetched but not collected yet: {"counts": {}, "dna": 0, "from": []}.
+var _inbox: Dictionary = {}
+## Collected DNA that no game has received yet.
+var _inbox_credit: int = 0
+## Highest confirmed message per server world.
+var _inbox_acks: Dictionary = {}
+var _confirm_inbox: bool = false
+var _sync_is_observe: bool = false
+var _profile_synced: bool = false
+var _encounter_http: HTTPRequest = null
+var _encounter_in_flight: bool = false
+var _encounter_queue: Array[Dictionary] = []
+var _encounters_sent: Dictionary = {}
 
 
 func _ready() -> void:
 	is_headless = (DisplayServer.get_name() == "headless")
 	_rng.randomize()
+	if not is_headless:
+		for arg: String in OS.get_cmdline_user_args():
+			# Lets two copies of the game on one computer be two players.
+			if arg.begins_with("--profile="):
+				identity_path = "user://shared_identity_%s.json" % _sanitize_id(arg.substr(10))
+		load_identity()
 	apply_settings_from_gamestate()
 	if server_url.is_empty():
 		server_url = _default_server_url()
@@ -97,9 +135,17 @@ func _exit_tree() -> void:
 	_sync_http = null
 	_free_http_node(_announce_http, Callable(self, "_on_announce_completed"))
 	_announce_http = null
+	_free_http_node(_encounter_http, Callable(self, "_on_encounter_completed"))
+	_encounter_http = null
 
 
 func _process(delta: float) -> void:
+	if not _game_live:
+		var stage: int = _get_gamestate_int("current_stage", 0)
+		if stage >= 2 and stage <= 6:
+			_game_live = true
+			# Now the real creature is known, so publish it right away.
+			_sync_timer = 0.0
 	if _exiting or is_headless or not online_enabled:
 		return
 	if not _announce_in_flight and not _announce_queue.is_empty() and is_online:
@@ -136,11 +182,289 @@ func apply_settings_from_gamestate() -> void:
 			var clean_url: String = _sanitize_server_url(url_val as String)
 			if not clean_url.is_empty():
 				server_url = clean_url
+	if _identity_loaded:
+		_apply_device_settings()
 
+
+## True once GameState holds a real game. Saving earlier would replace the savegame with defaults.
+func is_game_live() -> bool:
+	return _game_live
+
+
+## Headers for every request; the token proves that the player ID is ours.
+func auth_headers() -> PackedStringArray:
+	var headers: PackedStringArray = PackedStringArray(["Content-Type: application/json"])
+	if not _token.is_empty():
+		headers.append("X-Gloop-Token: " + _token)
+	return headers
+
+
+## Reads the identity of this device or creates one.
+func load_identity() -> void:
+	var data: Dictionary = {}
+	if FileAccess.file_exists(identity_path):
+		var parser: JSON = JSON.new()
+		if parser.parse(FileAccess.get_file_as_string(identity_path)) == OK and parser.data is Dictionary:
+			data = parser.data
+	_device_player_id = _sanitize_id(str(data.get("player_id", "")))
+	_token = _sanitize_id(str(data.get("token", "")))
+	var is_new: bool = _device_player_id.is_empty() or _token.length() < 32
+	if is_new:
+		_new_credentials()
+	var settings: Variant = data.get("settings")
+	_device_settings = settings if settings is Dictionary else {}
+	var acks: Variant = data.get("acks")
+	_inbox_acks = acks if acks is Dictionary else {}
+	_inbox = _sanitize_inbox(data.get("inbox"))
+	_inbox_credit = _clamp_number(data.get("credit"), MAX_INBOX_CREDIT)
+	_identity_loaded = true
+	if is_new:
+		save_identity()
+
+
+func save_identity() -> bool:
+	if not _identity_loaded:
+		return false
+	var tmp_path: String = identity_path + ".tmp"
+	var file: FileAccess = FileAccess.open(tmp_path, FileAccess.WRITE)
+	if file == null:
+		push_warning("SharedWorldManager: cannot write %s (%d)" % [tmp_path, FileAccess.get_open_error()])
+		return false
+	file.store_string(JSON.stringify({
+		"player_id": _device_player_id,
+		"token": _token,
+		"settings": _device_settings,
+		"acks": _inbox_acks,
+		"inbox": _inbox,
+		"credit": _inbox_credit,
+	}))
+	file.close()
+	FileAccess.set_unix_permissions(tmp_path, FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER)
+	return DirAccess.rename_absolute(tmp_path, identity_path) == OK
+
+
+func _store_device_setting(key: String, value: Variant) -> void:
+	if not _identity_loaded or (_device_settings.has(key) and _device_settings[key] == value):
+		return
+	_device_settings[key] = value
+	save_identity()
+
+
+## The settings of the device win over those of a savegame; missing ones are adopted from it.
+func _apply_device_settings() -> void:
+	player_id = _device_player_id
+	_set_gamestate_prop("player_id", player_id)
+	# During _ready no savegame is loaded, so there is nothing to adopt yet.
+	var adopt: bool = is_node_ready()
+	if _device_settings.has("online"):
+		online_enabled = bool(_device_settings["online"])
+		_set_gamestate_prop("online_enabled", online_enabled)
+	elif adopt:
+		_store_device_setting("online", online_enabled)
+	if _device_settings.has("handle"):
+		player_handle = _sanitize_handle(_device_settings["handle"])
+		_set_gamestate_prop("player_handle", player_handle)
+	elif adopt:
+		_store_device_setting("handle", player_handle)
+	if _device_settings.has("url"):
+		server_url = _sanitize_server_url(str(_device_settings["url"]))
+		if server_url.is_empty():
+			server_url = _default_server_url()
+		_set_gamestate_prop("server_url", server_url)
+	elif adopt and not server_url.is_empty():
+		_store_device_setting("url", _url_for_storage())
+		_sync_timer = 0.0
+
+
+## The default address may change with an update, so it is stored as "no choice made".
+func _url_for_storage() -> String:
+	return "" if server_url == _default_server_url() else server_url
+
+
+func _clamp_number(raw: Variant, limit: int) -> int:
+	return clampi(int(raw), 0, limit) if _is_finite_number(raw) else 0
+
+
+func _sanitize_inbox(raw: Variant) -> Dictionary:
+	if not (raw is Dictionary):
+		return {}
+	var counts: Dictionary = {}
+	var raw_counts: Variant = (raw as Dictionary).get("counts")
+	if raw_counts is Dictionary:
+		for kind: String in ENCOUNTER_KINDS:
+			var amount: int = _clamp_number((raw_counts as Dictionary).get(kind), MAX_INBOX_COUNT)
+			if amount > 0:
+				counts[kind] = amount
+	if counts.is_empty():
+		return {}
+	var handles: Array[String] = []
+	var raw_from: Variant = (raw as Dictionary).get("from")
+	if raw_from is Array:
+		for item: Variant in (raw_from as Array).slice(0, 5):
+			handles.append(_sanitize_handle(item))
+	return {"counts": counts, "dna": _clamp_number((raw as Dictionary).get("dna"), MAX_INBOX_DNA), "from": handles}
+
+
+## Takes over what the server collected for us. Returns false for anything invalid or already known.
+func ingest_inbox(raw: Dictionary) -> bool:
+	var world: String = _sanitize_id(str(raw.get("world", "")))
+	var up_to: int = _clamp_number(raw.get("up_to"), 9007199254740991)
+	var fresh: Dictionary = _sanitize_inbox(raw)
+	if world.is_empty() or fresh.is_empty() or up_to <= _clamp_number(_inbox_acks.get(world), 9007199254740991):
+		return false
+	var before: Array = [_inbox, _inbox_acks]
+	var merged: Dictionary = fresh.duplicate(true)
+	if not _inbox.is_empty():
+		for kind: String in (_inbox["counts"] as Dictionary):
+			merged["counts"][kind] = int(merged["counts"].get(kind, 0)) + int(_inbox["counts"][kind])
+		merged["dna"] = mini(int(merged["dna"]) + int(_inbox["dna"]), MAX_INBOX_DNA)
+		for handle: String in _inbox["from"]:
+			if not merged["from"].has(handle) and merged["from"].size() < 5:
+				merged["from"].append(handle)
+	_inbox = merged
+	_inbox_acks = _inbox_acks.duplicate()
+	_inbox_acks.erase(world)
+	_inbox_acks[world] = up_to
+	while _inbox_acks.size() > MAX_INBOX_WORLDS:
+		_inbox_acks.erase(_inbox_acks.keys()[0])
+	# Confirm only what is safely on disk; otherwise the server sends it again.
+	if not _persist():
+		_inbox = before[0]
+		_inbox_acks = before[1]
+		return false
+	_confirm_inbox = true
+	inbox_received.emit(get_inbox())
+	return true
+
+
+func get_inbox() -> Dictionary:
+	return _inbox.duplicate(true)
+
+
+## Collects the reward. The game receives it with apply_inbox_credit().
+func claim_inbox() -> Dictionary:
+	if _inbox.is_empty():
+		return {}
+	var claimed: Dictionary = _inbox
+	var old_credit: int = _inbox_credit
+	_inbox = {}
+	_inbox_credit = mini(old_credit + int(claimed["dna"]), MAX_INBOX_CREDIT)
+	if not _persist():
+		_inbox = claimed
+		_inbox_credit = old_credit
+		return {}
+	return claimed
+
+
+## Books collected DNA into the loaded game. Call it after loading and before the phase starts.
+func apply_inbox_credit() -> int:
+	var amount: int = _inbox_credit
+	if amount <= 0:
+		return 0
+	# Cleared first, so a crash can never pay out twice.
+	_inbox_credit = 0
+	if not _persist():
+		_inbox_credit = amount
+		return 0
+	var gs: Node = _get_gamestate()
+	if gs != null:
+		gs.call("add_dna", amount)
+		gs.call("add_timeline_event", "Post aus der Shared World: +%d DNA" % amount)
+	return amount
+
+
+## "Deine Kreatur wurde 3-mal befreundet und einmal besucht"
+func inbox_text(summary: Dictionary) -> String:
+	var words: Dictionary = {"befriended": "befreundet", "gift": "beschenkt", "visited": "besucht", "defeated": "besiegt"}
+	var counts: Dictionary = summary.get("counts", {})
+	var parts: PackedStringArray = PackedStringArray()
+	for kind: String in words:
+		var amount: int = int(counts.get(kind, 0))
+		if amount > 0:
+			parts.append(("einmal " if amount == 1 else "%d-mal " % amount) + str(words[kind]))
+	if parts.is_empty():
+		return ""
+	var last: String = parts[parts.size() - 1]
+	parts.remove_at(parts.size() - 1)
+	return "Deine Kreatur wurde " + (", ".join(parts) + " und " if not parts.is_empty() else "") + last
+
+
+## Tells the owner of another creature what happened to it. Unknown IDs, bots and repeats are ignored.
+func report_encounter(target_id: String, kind: String, gift_dna: int = 0) -> bool:
+	var clean_id: String = _sanitize_id(target_id)
+	if not online_enabled or clean_id.is_empty() or clean_id == player_id or clean_id.begins_with("demo_"):
+		return false
+	var key: String = clean_id + ":" + kind
+	if not ENCOUNTER_KINDS.has(kind) or _encounters_sent.has(key) or _encounter_queue.size() >= MAX_ENCOUNTER_QUEUE:
+		return false
+	_encounters_sent[key] = true
+	var entry: Dictionary = {"target_id": clean_id, "kind": kind}
+	if kind == "gift" and gift_dna > 0:
+		entry["dna"] = gift_dna
+	_encounter_queue.append({"body": entry, "tries": 0})
+	_flush_encounters()
+	return true
+
+
+func _flush_encounters() -> void:
+	if _exiting or is_headless or not online_enabled or not is_online or _encounter_in_flight:
+		return
+	# The server only accepts reports from players it already knows.
+	if _encounter_queue.is_empty() or not _profile_synced or not is_inside_tree():
+		return
+	_ensure_http_clients()
+	var body: Dictionary = (_encounter_queue[0]["body"] as Dictionary).duplicate()
+	body["player_id"] = player_id
+	_encounter_in_flight = _encounter_http.request(
+		server_url + "/v1/encounters", auth_headers(), HTTPClient.METHOD_POST, JSON.stringify(body)
+	) == OK
+
+
+func _on_encounter_completed(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+	_encounter_in_flight = false
+	if _exiting or _encounter_queue.is_empty():
+		return
+	var entry: Dictionary = _encounter_queue[0]
+	entry["tries"] = int(entry["tries"]) + 1
+	var retry: bool = result != HTTPRequest.RESULT_SUCCESS or code == 429 or code >= 500
+	if retry and int(entry["tries"]) < MAX_ENCOUNTER_TRIES:
+		return # The next sync tries again.
+	_encounter_queue.pop_front()
+	_flush_encounters()
+
+
+## Another device owns our player ID, e.g. after copied app data. Start over once with a new one.
+func _renew_identity() -> void:
+	_identity_renewed = true
+	_profile_synced = false
+	_new_credentials()
+	player_id = _device_player_id
+	_set_gamestate_prop("player_id", player_id)
+	save_identity()
+	_sync_timer = 1.0
+
+
+func _new_credentials() -> void:
+	var crypto: Crypto = Crypto.new()
+	_device_player_id = "glp_" + crypto.generate_random_bytes(8).hex_encode()
+	_token = crypto.generate_random_bytes(32).hex_encode()
+
+
+func _persist() -> bool:
+	return not _identity_loaded or save_identity()
+
+
+func _present_count() -> int:
+	var count: int = 0
+	for peer: Dictionary in peers:
+		if bool(peer.get("online", true)):
+			count += 1
+	return count
 
 func set_online_enabled(enabled: bool) -> void:
 	online_enabled = enabled
 	_set_gamestate_prop("online_enabled", enabled)
+	_store_device_setting("online", enabled)
 	if not enabled:
 		_announce_queue.clear()
 		_cancel_in_flight()
@@ -162,11 +486,14 @@ func set_server_url(url: String) -> void:
 		clean_url = _default_server_url()
 	server_url = clean_url
 	_set_gamestate_prop("server_url", server_url)
+	_store_device_setting("url", _url_for_storage())
+	_profile_synced = false
 
 
 func set_player_handle(handle: String) -> void:
 	player_handle = _sanitize_handle(handle)
 	_set_gamestate_prop("player_handle", player_handle)
+	_store_device_setting("handle", player_handle)
 
 
 func sync_now() -> void:
@@ -185,9 +512,12 @@ func sync_now() -> void:
 	if _sync_http == null or not is_instance_valid(_sync_http):
 		return
 	var payload: Dictionary = _build_presence_payload()
+	payload["inbox_acks"] = _inbox_acks
+	_sync_is_observe = not _game_live
+	if _sync_is_observe:
+		payload["observe"] = true
 	var body_str: String = JSON.stringify(payload)
-	var headers: PackedStringArray = PackedStringArray(["Content-Type: application/json"])
-	var err: Error = _sync_http.request(server_url + "/v1/presence/sync", headers, HTTPClient.METHOD_POST, body_str)
+	var err: Error = _sync_http.request(server_url + "/v1/presence/sync", auth_headers(), HTTPClient.METHOD_POST, body_str)
 	if err == OK:
 		_sync_in_flight = true
 		if not is_online and not _ever_synced:
@@ -253,10 +583,12 @@ func ingest_world_snapshot(payload: Dictionary) -> bool:
 
 	is_online = true
 	peers = clean_peers
-	connection_changed.emit(is_online, peers.size())
+	connection_changed.emit(is_online, _present_count())
 	peers_updated.emit(peers.duplicate(true))
 	for ev_text: String in new_event_texts:
 		world_event_received.emit(ev_text)
+	if payload.get("inbox") is Dictionary:
+		ingest_inbox(payload["inbox"] as Dictionary)
 	return true
 
 
@@ -270,7 +602,7 @@ func clear_online_peers() -> void:
 
 
 func get_online_count() -> int:
-	return (peers.size() + 1) if (is_online and online_enabled) else 0
+	return (_present_count() + 1) if (is_online and online_enabled) else 0
 
 
 func announce_graduation(new_stage_or_key: Variant, _trait_val: Variant = null) -> void:
@@ -331,6 +663,9 @@ func get_online_peers_for_stage(stage_key: String, max_count: int = 8) -> Array[
 				return a_exact
 		if a_rank != b_rank:
 			return a_rank > b_rank
+		var a_present: bool = bool(a.get("online", true))
+		if a_present != bool(b.get("online", true)):
+			return a_present
 		return str(a.get("player_id", "")) < str(b.get("player_id", ""))
 	)
 	var limit: int = mini(sorted_peers.size(), maxi(0, max_count))
@@ -357,6 +692,7 @@ func pick_stage_rival(stage_key: String, slot_index: int) -> Dictionary:
 	var display_color: Color = col_var as Color if col_var is Color else UITheme.ACCENT_GREEN
 	return {
 		"is_online_player": true,
+		"is_present": bool(peer.get("online", true)),
 		"player_id": pid,
 		"handle": str(peer.get("handle", "@Spieler")),
 		"species_name": sp_name,
@@ -373,7 +709,7 @@ func pick_stage_rival(stage_key: String, slot_index: int) -> Dictionary:
 
 func get_status_badge() -> Dictionary:
 	if is_online and online_enabled:
-		var count: int = peers.size()
+		var count: int = _present_count()
 		return {
 			"online": true,
 			"connecting": false,
@@ -427,6 +763,13 @@ func _ensure_http_clients() -> void:
 		_announce_http.body_size_limit = MAX_RESPONSE_BYTES
 		_announce_http.request_completed.connect(_on_announce_completed)
 		add_child(_announce_http)
+	if _encounter_http == null or not is_instance_valid(_encounter_http):
+		_encounter_http = HTTPRequest.new()
+		_encounter_http.name = "SharedWorldEncounterHTTP"
+		_encounter_http.timeout = REQUEST_TIMEOUT_SEC
+		_encounter_http.body_size_limit = MAX_RESPONSE_BYTES
+		_encounter_http.request_completed.connect(_on_encounter_completed)
+		add_child(_encounter_http)
 
 
 func _free_http_node(node: HTTPRequest, cb: Callable) -> void:
@@ -445,8 +788,11 @@ func _cancel_in_flight() -> void:
 		_sync_http.cancel_request()
 	if _announce_http != null and is_instance_valid(_announce_http):
 		_announce_http.cancel_request()
+	if _encounter_http != null and is_instance_valid(_encounter_http):
+		_encounter_http.cancel_request()
 	_sync_in_flight = false
 	_announce_in_flight = false
+	_encounter_in_flight = false
 
 
 func _flush_announce_queue() -> void:
@@ -464,8 +810,7 @@ func _flush_announce_queue() -> void:
 		return
 	var payload: Dictionary = _announce_queue.pop_front()
 	var body_str: String = JSON.stringify(payload)
-	var headers: PackedStringArray = PackedStringArray(["Content-Type: application/json"])
-	var err: Error = _announce_http.request(clean_url + "/v1/events/announce", headers, HTTPClient.METHOD_POST, body_str)
+	var err: Error = _announce_http.request(clean_url + "/v1/events/announce", auth_headers(), HTTPClient.METHOD_POST, body_str)
 	if err == OK:
 		_announce_in_flight = true
 	else:
@@ -476,6 +821,15 @@ func _on_sync_completed(result: int, response_code: int, _headers: PackedStringA
 	_sync_in_flight = false
 	if _exiting or not online_enabled:
 		return
+	if result == HTTPRequest.RESULT_SUCCESS and response_code == 429 and is_online:
+		_next_sync_delay = BACKOFF_INTERVAL_SEC
+		_sync_timer = BACKOFF_INTERVAL_SEC
+		return
+	if result == HTTPRequest.RESULT_SUCCESS and response_code == 403 and _identity_loaded and not _identity_renewed:
+		# A proxy may answer 403 as well, so look for the code of our server.
+		if body.get_string_from_utf8().contains("token_mismatch"):
+			_renew_identity()
+			return
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
 		_handle_network_failure()
 		return
@@ -496,7 +850,16 @@ func _on_sync_completed(result: int, response_code: int, _headers: PackedStringA
 		_ever_synced = true
 		_next_sync_delay = SYNC_INTERVAL_SEC
 		_sync_timer = SYNC_INTERVAL_SEC
+		if _confirm_inbox:
+			_confirm_inbox = false
+			_sync_timer = 1.0
+		if not _sync_is_observe:
+			_profile_synced = true
+		elif _game_live:
+			# The game started while this request was on its way.
+			_sync_timer = 0.0
 		_flush_announce_queue()
+		_flush_encounters()
 	else:
 		_handle_network_failure()
 
@@ -618,6 +981,7 @@ func _sanitize_peer(raw: Dictionary) -> Dictionary:
 	var display_color: Color = _extract_peer_color(raw.get("color", null), clean_bundle, clean_stage, clean_trait)
 	return {
 		"player_id": clean_pid,
+		"online": not (raw.get("online") is bool) or bool(raw["online"]),
 		"handle": clean_handle,
 		"species_name": clean_species,
 		"planet_name": clean_planet,

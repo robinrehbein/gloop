@@ -112,6 +112,16 @@ static func make_globe_material(radius: float, height_scale: float) -> ShaderMat
 	return mat
 
 
+static func make_galaxy_material(plane_size: Vector2, brightness: float = 1.0) -> ShaderMaterial:
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = load("res://src/shaders/gloop_galaxy.gdshader") as Shader
+	mat.set_shader_parameter("plane_size", plane_size)
+	mat.set_shader_parameter("brightness", brightness)
+	# After the star dome, before every halo and ring.
+	mat.render_priority = -90
+	return mat
+
+
 static func make_starfield_material(nebula: float = 1.0) -> ShaderMaterial:
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = load("res://src/shaders/gloop_starfield.gdshader") as Shader

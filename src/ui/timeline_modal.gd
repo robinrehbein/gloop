@@ -692,10 +692,10 @@ func refresh() -> void:
 	)
 	var arch_name: String = str(info.get("name", "")).strip_edges()
 	if arch_name.is_empty():
-		arch_name = "Wanderer"
+		arch_name = "Treibgut"
 	var sp_name: String = str(info.get("superpower_name", "")).strip_edges()
 	if sp_name.is_empty():
-		sp_name = "Hyper-Impuls"
+		sp_name = "Quellschub"
 	var arch_desc: String = str(info.get("description", "")).strip_edges()
 	if _arch_card != null and is_instance_valid(_arch_card):
 		_arch_card.add_theme_stylebox_override("panel", _make_section_card_style(Color(0.048, 0.154, 0.185, 0.84), arch_accent, 16, 12, 10, 8))
@@ -708,9 +708,9 @@ func refresh() -> void:
 			_arch_icon.texture = arch_tex
 		_arch_icon.modulate = Color.WHITE
 	if _arch_title_lbl != null and is_instance_valid(_arch_title_lbl):
-		_arch_title_lbl.text = "Weltraum-Archetyp: %s" % arch_name
+		_arch_title_lbl.text = "Deine Strömung: %s" % arch_name
 	if _archetype_lbl != null and is_instance_valid(_archetype_lbl):
-		_archetype_lbl.text = ("Superkraft: %s\n%s" % [sp_name, arch_desc]) if not arch_desc.is_empty() else ("Superkraft: %s" % sp_name)
+		_archetype_lbl.text = ("Kraft: %s\n%s" % [sp_name, arch_desc]) if not arch_desc.is_empty() else ("Kraft: %s" % sp_name)
 
 	_populate_jewel_badges(_milestones_row, _milestones_hdr, "MEILENSTEINE", MILESTONE_DEFS, GameState.unlocked_milestones, narrow)
 	_populate_jewel_badges(_mutations_row, _mutations_hdr, "UR-MUTATIONEN", UR_MUTATION_DEFS, GameState.ur_mutations, narrow)
@@ -740,7 +740,7 @@ func _populate_event_cards(narrow: bool) -> void:
 		if not ev_txt.is_empty():
 			entries.append(ev_txt)
 	if entries.is_empty():
-		entries.append("Der Meteor schlägt im Urozean ein – das Leben beginnt!")
+		entries.append("Ein Tropfen des Ersten Leuchtens fällt in den Urozean. Das Leben beginnt!")
 
 	if _events_hdr != null and is_instance_valid(_events_hdr):
 		_events_hdr.text = "SPEZIES-CHRONIK (%d)" % entries.size()

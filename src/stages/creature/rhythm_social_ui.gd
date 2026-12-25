@@ -96,7 +96,7 @@ func build_panel(parent: Control) -> PanelContainer:
 	panel_sb.border_color = GLASS_BORDER
 	panel_sb.set_border_width_all(2) # border_blend softens to ~1.5px visual weight
 	panel_sb.border_blend = true
-	panel_sb.set_corner_radius_all(18)
+	UITheme._apply_drop_shape(panel_sb, 18)
 	panel_sb.corner_detail = 12
 	panel_sb.anti_aliasing = true
 	panel_sb.anti_aliasing_size = 1.2

@@ -209,19 +209,13 @@ static func build_world(parent: Node3D) -> Dictionary:
 	var mm: MultiMesh = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	var tuft_mesh: SphereMesh = SphereMesh.new()
-	tuft_mesh.radius = 0.085
-	tuft_mesh.height = 0.14
-	tuft_mesh.radial_segments = 8
-	tuft_mesh.rings = 5
-	mm.mesh = tuft_mesh
+	mm.mesh = FloraKit.blossom_mesh()
 	var f_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	f_rng.seed = 31415
 	var t_transforms: Array[Transform3D] = []
 	var t_colors: Array[Color] = []
 	var f_pal: Array[Color] = [
-		Color(0.32, 0.82, 0.36), Color(0.42, 0.88, 0.38),
-		Color(1.0, 0.88, 0.28), Color(1.0, 0.54, 0.68), Color(0.62, 0.88, 1.0),
+		Color(1.0, 0.74, 0.34), Color(1.0, 0.54, 0.44), Color(0.98, 0.90, 0.78), Color(0.54, 0.88, 0.84),
 	]
 	for ti: int in range(360):
 		var a: float = f_rng.randf_range(0.0, TAU)
@@ -231,18 +225,16 @@ static func build_world(parent: Node3D) -> Dictionary:
 		var fy: float = sample_height(fx, fz)
 		if fy < WATER_LEVEL + 0.35 or sample_biome(fx, fz, fy) != Biome.FOREST:
 			continue
-		var xf: Transform3D = Transform3D(Basis().rotated(Vector3.UP, f_rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * f_rng.randf_range(0.7, 1.35)), Vector3(fx, fy + 0.14, fz))
+		var xf: Transform3D = Transform3D(Basis().rotated(Vector3.UP, f_rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * f_rng.randf_range(0.7, 1.35)), Vector3(fx, fy - 0.02, fz))
 		t_transforms.append(xf)
 		t_colors.append(f_pal[ti % f_pal.size()])
 	mm.instance_count = t_transforms.size()
 	for idx: int in range(t_transforms.size()):
 		mm.set_instance_transform(idx, t_transforms[idx])
 		mm.set_instance_color(idx, t_colors[idx])
-	var fmat: StandardMaterial3D = StandardMaterial3D.new()
-	fmat.vertex_color_use_as_albedo = true
-	fmat.roughness = 0.75
 	mm_inst.multimesh = mm
-	mm_inst.material_override = fmat
+	mm_inst.material_override = FloraKit.foliage_material()
+	mm_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mm_inst)
 
 	# Living-world tactile clay polish: shoreline foam, grass tufts & coastal pebbles
@@ -383,97 +375,25 @@ static func _build_shoreline_foam(parent: Node3D) -> void:
 	parent.add_child(foam_inst)
 
 
-static func _build_grass_tuft_mesh() -> ArrayMesh:
-	var st: SurfaceTool = SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	var blade_angles: Array[float] = [0.0, 2.12, 4.18]
-	var blade_heights: Array[float] = [0.38, 0.31, 0.43]
-	var blade_leans: Array[float] = [0.16, 0.19, 0.14]
-	var blade_radii: Array[float] = [0.056, 0.050, 0.058]
-
-	var col_base: Color = Color(0.72, 0.78, 0.68)
-	var col_mid: Color = Color(0.90, 0.96, 0.86)
-	var col_tip: Color = Color(1.0, 1.0, 0.96)
-
-	for bi: int in range(3):
-		var ang: float = blade_angles[bi]
-		var dir: Vector3 = Vector3(cos(ang), 0.0, sin(ang))
-		var side: Vector3 = Vector3(-dir.z, 0.0, dir.x)
-		var h: float = blade_heights[bi]
-		var lean: float = blade_leans[bi]
-		var r0: float = blade_radii[bi]
-		var r1: float = r0 * 0.62
-
-		var base_c: Vector3 = dir * 0.04 + Vector3(0.0, -0.02, 0.0)
-		var mid_c: Vector3 = dir * (0.04 + lean * 0.42) + Vector3(0.0, h * 0.56, 0.0)
-		var tip: Vector3 = dir * (0.04 + lean) + Vector3(0.0, h, 0.0)
-
-		# 3-sided plump clay prism ring helper
-		var b_ring: Array[Vector3] = [
-			base_c + dir * r0,
-			base_c - dir * (r0 * 0.55) + side * (r0 * 0.86),
-			base_c - dir * (r0 * 0.55) - side * (r0 * 0.86),
-		]
-		var m_ring: Array[Vector3] = [
-			mid_c + dir * r1,
-			mid_c - dir * (r1 * 0.55) + side * (r1 * 0.86),
-			mid_c - dir * (r1 * 0.55) - side * (r1 * 0.86),
-		]
-
-		for si: int in range(3):
-			var ns: int = (si + 1) % 3
-			var v0: Vector3 = b_ring[si]
-			var v1: Vector3 = b_ring[ns]
-			var v2: Vector3 = m_ring[ns]
-			var v3: Vector3 = m_ring[si]
-
-			# Lower quad (CW outward winding for Godot 4)
-			st.set_color(col_base)
-			st.add_vertex(v0)
-			st.set_color(col_base)
-			st.add_vertex(v1)
-			st.set_color(col_mid)
-			st.add_vertex(v2)
-
-			st.set_color(col_base)
-			st.add_vertex(v0)
-			st.set_color(col_mid)
-			st.add_vertex(v2)
-			st.set_color(col_mid)
-			st.add_vertex(v3)
-
-			# Upper tapered tip triangle (CW outward winding)
-			st.set_color(col_mid)
-			st.add_vertex(v3)
-			st.set_color(col_mid)
-			st.add_vertex(v2)
-			st.set_color(col_tip)
-			st.add_vertex(tip)
-
-	st.generate_normals()
-	return st.commit()
-
-
 static func _build_grass_tufts(parent: Node3D) -> void:
 	if not is_instance_valid(parent):
 		return
-	var target_count: int = 140
+	var target_count: int = 900
 	var g_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	g_rng.seed = 27182
 
 	var g_pal: Array[Color] = [
-		Color(0.28, 0.72, 0.30),
-		Color(0.36, 0.80, 0.34),
-		Color(0.44, 0.84, 0.32),
-		Color(0.24, 0.64, 0.30),
-		Color(0.50, 0.86, 0.38),
+		Color(0.30, 0.56, 0.30),
+		Color(0.38, 0.64, 0.32),
+		Color(0.50, 0.68, 0.32),
+		Color(0.22, 0.52, 0.40),
+		Color(0.62, 0.70, 0.36),
 	]
 
 	var g_transforms: Array[Transform3D] = []
 	var g_colors: Array[Color] = []
 	var attempts: int = 0
-	while g_transforms.size() < target_count and attempts < 1400:
+	while g_transforms.size() < target_count and attempts < 6000:
 		attempts += 1
 		var ang: float = g_rng.randf_range(0.0, TAU)
 		var dist: float = sqrt(g_rng.randf()) * (ISLAND_RADIUS * 0.82)
@@ -502,20 +422,16 @@ static func _build_grass_tufts(parent: Node3D) -> void:
 	var mm: MultiMesh = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	mm.mesh = _build_grass_tuft_mesh()
+	mm.mesh = FloraKit.grass_mesh()
 	mm.instance_count = g_transforms.size()
 	for idx: int in range(g_transforms.size()):
 		mm.set_instance_transform(idx, g_transforms[idx])
 		mm.set_instance_color(idx, g_colors[idx])
 
-	var gmat: StandardMaterial3D = StandardMaterial3D.new()
-	gmat.vertex_color_use_as_albedo = true
-	gmat.roughness = 0.78
-
 	var mm_inst: MultiMeshInstance3D = MultiMeshInstance3D.new()
 	mm_inst.name = "MeadowGrassTufts"
 	mm_inst.multimesh = mm
-	mm_inst.material_override = gmat
+	mm_inst.material_override = FloraKit.foliage_material()
 	mm_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mm_inst)
 
@@ -605,15 +521,6 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 9027
 
-	var reed_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.26, 0.72, 0.54), 0.58)
-	var mush_cap_cyan: StandardMaterial3D = PartMeshFactory.make_solid_material(
-		Color(0.25, 0.92, 0.95), 0.28, 0.05, Color(0.18, 0.88, 0.95)
-	)
-	var mush_cap_violet: StandardMaterial3D = PartMeshFactory.make_solid_material(
-		Color(0.74, 0.38, 0.98), 0.28, 0.05, Color(0.68, 0.28, 0.98)
-	)
-	glow_mats.append(mush_cap_cyan)
-	glow_mats.append(mush_cap_violet)
 
 	# 1. Forest trees, rocky boulders, coastal palms, lagoon reeds
 	for i: int in range(62):
@@ -636,34 +543,26 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 
 		if biome == Biome.FOREST:
 			var h_scale: float = rng.randf_range(0.85, 1.35)
-			var tree_tints: Array[Color] = [Color(1.0, 1.0, 1.0), Color(1.0, 0.86, 0.68), Color(0.82, 1.0, 0.96)]
-			var tree_m: Node3D = AssetLib.spawn_model("stylized_tree", h_scale, tree_tints[i % tree_tints.size()])
-			if is_instance_valid(tree_m):
-				prop.add_child(tree_m)
+			prop.add_child(FloraKit.make_tree(i, h_scale))
 			# Add cozy fern tuft nestling near tree roots
 			if i % 2 == 0:
-				var root_fern: Node3D = AssetLib.spawn_model("fern_tuft", rng.randf_range(0.70, 1.08), Color(0.88, 1.0, 0.88))
-				if is_instance_valid(root_fern):
-					root_fern.position = Vector3(rng.randf_range(0.65, 1.15), -0.04, rng.randf_range(-0.6, 0.6))
-					root_fern.rotation.y = rng.randf_range(0.0, TAU)
-					prop.add_child(root_fern)
+				var root_fern: MeshInstance3D = FloraKit.make_fern(i / 2, rng.randf_range(0.70, 1.08))
+				root_fern.position = Vector3(rng.randf_range(0.65, 1.15), -0.04, rng.randf_range(-0.6, 0.6))
+				root_fern.rotation.y = rng.randf_range(0.0, TAU)
+				prop.add_child(root_fern)
 		elif biome == Biome.ROCKY_RIDGE:
 			var r_sc: float = rng.randf_range(0.85, 1.65)
-			var rock_m: Node3D = AssetLib.spawn_model("sculpted_rock", r_sc)
-			if is_instance_valid(rock_m):
-				rock_m.position.y = r_sc * 0.25
-				prop.add_child(rock_m)
+			var rock_m: MeshInstance3D = FloraKit.make_rock(i, r_sc)
+			rock_m.position.y = r_sc * 0.25
+			prop.add_child(rock_m)
 		elif biome == Biome.BEACH:
 			var palm_sc: float = rng.randf_range(0.84, 1.22)
-			var palm_m: Node3D = AssetLib.spawn_model("palm_tree", palm_sc)
-			if is_instance_valid(palm_m):
-				prop.add_child(palm_m)
+			prop.add_child(FloraKit.make_palm(i, palm_sc))
 		elif biome == Biome.LAGOON:
 			for ri: int in range(3):
-				var reed: MeshInstance3D = PartMeshFactory._capsule(0.06, rng.randf_range(0.9, 1.5), reed_mat)
-				if is_instance_valid(reed):
-					reed.position = Vector3(float(ri - 1) * 0.18, 0.55, rng.randf_range(-0.15, 0.15))
-					prop.add_child(reed)
+				var reed: MeshInstance3D = FloraKit.make_reeds(ri, rng.randf_range(0.9, 1.5) * 0.72)
+				reed.position = Vector3(float(ri - 1) * 0.42, 0.0, rng.randf_range(-0.15, 0.15))
+				prop.add_child(reed)
 		else:
 			prop.free()
 			continue
@@ -672,6 +571,8 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 			prop.free()
 			continue
 		parent.add_child(prop)
+
+	_plant_inland_reeds(parent)
 
 	# 2. Dedicated Glowing Mushroom Grove props
 	for mi: int in range(18):
@@ -686,14 +587,8 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 		mush.position = Vector3(mx, my, mz)
 		mush.rotation.y = rng.randf_range(0.0, TAU)
 		var sc: float = rng.randf_range(0.75, 1.45)
-		var is_teal: bool = (mi % 2 == 0)
-		var m_glb: Node3D = AssetLib.spawn_model("alien_mushroom", sc, Color(1.0, 1.0, 1.0))
-		if is_instance_valid(m_glb):
-			_style_alien_mushroom(m_glb, is_teal)
-			mush.add_child(m_glb)
-			parent.add_child(mush)
-		else:
-			mush.free()
+		mush.add_child(FloraKit.make_mushroom(mi, sc))
+		parent.add_child(mush)
 
 	# 3. Sweeping stone_arch vista framing key island landmarks
 	var arch_specs: Array[Dictionary] = [
@@ -715,26 +610,19 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 		var to_look: Vector2 = look_delta.normalized() if (look_delta.is_finite() and look_delta.length_squared() > 1e-12) else Vector2(0.0, 1.0)
 		# Span faces along perpendicular axis so player walks smoothly through the archway
 		arch_root.rotation.y = atan2(to_look.x, to_look.y)
-		var arch_m: Node3D = AssetLib.spawn_model("stone_arch", asc, Color(0.96, 0.94, 0.90))
-		if is_instance_valid(arch_m):
-			arch_root.add_child(arch_m)
+		arch_root.add_child(FloraKit.make_arch(ai, asc))
 		# Frame arch bases with lush ferns and wildflowers
 		for side_i: int in range(2):
 			var side_sign: float = -1.0 if side_i == 0 else 1.0
 			var f_off: Vector3 = Vector3(side_sign * 2.75 * asc, 0.16, rng.randf_range(-0.5, 0.5))
-			var af: Node3D = AssetLib.spawn_model("fern_tuft", rng.randf_range(0.95, 1.28))
-			if is_instance_valid(af):
-				af.position = f_off
-				af.rotation.y = rng.randf_range(0.0, TAU)
-				arch_root.add_child(af)
-			var afl: Node3D = AssetLib.spawn_model("flower_cluster", rng.randf_range(0.85, 1.15))
-			if is_instance_valid(afl):
-				afl.position = f_off + Vector3(side_sign * 0.45, 0.0, 0.72)
-				afl.rotation.y = rng.randf_range(0.0, TAU)
-				arch_root.add_child(afl)
-		if arch_root.get_child_count() == 0:
-			arch_root.free()
-			continue
+			var af: MeshInstance3D = FloraKit.make_fern(ai + side_i, rng.randf_range(0.95, 1.28))
+			af.position = f_off
+			af.rotation.y = rng.randf_range(0.0, TAU)
+			arch_root.add_child(af)
+			var afl: MeshInstance3D = FloraKit.make_flowers(ai + side_i, rng.randf_range(0.85, 1.15))
+			afl.position = f_off + Vector3(side_sign * 0.45, 0.0, 0.72)
+			afl.rotation.y = rng.randf_range(0.0, TAU)
+			arch_root.add_child(afl)
 		parent.add_child(arch_root)
 
 	# 4. Glowing crystal_cluster landmarks (Mushroom Grove, Rocky Ridge & Lagoon cove)
@@ -772,12 +660,6 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 			c_node.free()
 
 	# 5. Lush flower_cluster bouquets across sunlit meadow & grove clearings
-	var flower_tints: Array[Color] = [
-		Color(1.0, 1.0, 1.0),
-		Color(1.0, 0.90, 0.86),
-		Color(0.92, 0.96, 1.0),
-		Color(1.0, 0.98, 0.80),
-	]
 	for fli: int in range(32):
 		var fa: float = rng.randf_range(0.0, TAU)
 		var fd: float = rng.randf_range(4.2, ISLAND_RADIUS * 0.78)
@@ -795,19 +677,13 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 		f_root.position = Vector3(flx, fly - 0.02, flz)
 		f_root.rotation.y = rng.randf_range(0.0, TAU)
 		var f_sc: float = rng.randf_range(0.78, 1.32)
-		var fl_glb: Node3D = AssetLib.spawn_model("flower_cluster", f_sc, flower_tints[fli % flower_tints.size()])
-		if is_instance_valid(fl_glb):
-			f_root.add_child(fl_glb)
+		f_root.add_child(FloraKit.make_flowers(fli, f_sc))
 		# Pair some flowers into fuller meadow bouquets
 		if fli % 3 == 0:
-			var fl2: Node3D = AssetLib.spawn_model("flower_cluster", f_sc * 0.76, flower_tints[(fli + 1) % flower_tints.size()])
-			if is_instance_valid(fl2):
-				fl2.position = Vector3(rng.randf_range(0.42, 0.78), 0.0, rng.randf_range(-0.4, 0.4))
-				fl2.rotation.y = rng.randf_range(0.0, TAU)
-				f_root.add_child(fl2)
-		if f_root.get_child_count() == 0:
-			f_root.free()
-			continue
+			var fl2: MeshInstance3D = FloraKit.make_flowers(fli + 1, f_sc * 0.76)
+			fl2.position = Vector3(rng.randf_range(0.42, 0.78), 0.0, rng.randf_range(-0.4, 0.4))
+			fl2.rotation.y = rng.randf_range(0.0, TAU)
+			f_root.add_child(fl2)
 		parent.add_child(f_root)
 
 	# 6. Lush fern_tuft undergrowth around forest, grove & lagoon edges
@@ -825,13 +701,9 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 		var fn_root: Node3D = Node3D.new()
 		fn_root.position = Vector3(fnx, fny - 0.04, fnz)
 		fn_root.rotation.y = rng.randf_range(0.0, TAU)
-		var fn_tint: Color = Color(0.84, 1.0, 0.96) if fn_biome == Biome.MUSHROOM_GROVE else Color(1.0, 1.0, 1.0)
-		var fn_glb: Node3D = AssetLib.spawn_model("fern_tuft", rng.randf_range(0.75, 1.35), fn_tint)
-		if is_instance_valid(fn_glb):
-			fn_root.add_child(fn_glb)
-			parent.add_child(fn_root)
-		else:
-			fn_root.free()
+		var fn_variant: int = 1 if fn_biome == Biome.MUSHROOM_GROVE else fni
+		fn_root.add_child(FloraKit.make_fern(fn_variant, rng.randf_range(0.75, 1.35)))
+		parent.add_child(fn_root)
 
 	# 7. Scenic ancient fossil_ribcage landmark sites (distinct from golden-beam collectibles)
 	var scenic_bones: Array[Dictionary] = [
@@ -851,16 +723,12 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 		var sb_glb: Node3D = AssetLib.spawn_model("fossil_ribcage", float(sb["scale"]), Color(0.90, 0.86, 0.76))
 		if is_instance_valid(sb_glb):
 			sb_root.add_child(sb_glb)
-		var sbf: Node3D = AssetLib.spawn_model("fern_tuft", 0.92)
-		if is_instance_valid(sbf):
-			sbf.position = Vector3(0.9, 0.08, 0.5)
-			sb_root.add_child(sbf)
-		if sb_root.get_child_count() == 0:
-			sb_root.free()
-			continue
+		var sbf: MeshInstance3D = FloraKit.make_fern(sbi, 0.92)
+		sbf.position = Vector3(0.9, 0.08, 0.5)
+		sb_root.add_child(sbf)
 		parent.add_child(sb_root)
 
-	# 8. Berry & Fruit bush groves (herbivore/omnivore food) via Blender GLB
+	# 8. Berry & Fruit bush groves (herbivore/omnivore food)
 	var grove_centers: Array[Vector2] = [
 		Vector2(6.5, 5.5),
 		Vector2(-8.0, 6.2),
@@ -884,9 +752,7 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 			bush_root.position = Vector3(bx, by - 0.04, bz)
 			bush_root.rotation.y = rng.randf_range(0.0, TAU)
 			var b_sc: float = rng.randf_range(0.84, 1.12)
-			var bush_m: Node3D = AssetLib.spawn_model("berry_bush", b_sc)
-			if is_instance_valid(bush_m):
-				bush_root.add_child(bush_m)
+			bush_root.add_child(FloraKit.make_berry_bush(berries.size(), b_sc))
 			parent.add_child(bush_root)
 			berries.append({"node": bush_root, "pos": bush_root.position, "cooldown": 0.0})
 		bush_idx += 1
@@ -901,126 +767,36 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 		var s_bush_root: Node3D = Node3D.new()
 		s_bush_root.position = Vector3(sx, sy2 - 0.04, sz)
 		s_bush_root.rotation.y = rng.randf_range(0.0, TAU)
-		var s_bush_m: Node3D = AssetLib.spawn_model("berry_bush", rng.randf_range(0.80, 1.05))
-		if is_instance_valid(s_bush_m):
-			s_bush_root.add_child(s_bush_m)
+		s_bush_root.add_child(FloraKit.make_berry_bush(berries.size(), rng.randf_range(0.80, 1.05)))
 		parent.add_child(s_bush_root)
 		berries.append({"node": s_bush_root, "pos": s_bush_root.position, "cooldown": 0.0})
 
 
-static func _style_alien_mushroom(m_glb: Node, is_teal: bool) -> void:
-	var stalk_mat: StandardMaterial3D = StandardMaterial3D.new()
-	stalk_mat.albedo_color = Color(0.84, 0.78, 0.68)
-	stalk_mat.albedo_texture = null
-	stalk_mat.emission_texture = null
-	stalk_mat.emission_enabled = false
-	stalk_mat.vertex_color_use_as_albedo = false
-	stalk_mat.roughness = 0.72
-	stalk_mat.metallic = 0.0
-	stalk_mat.rim_enabled = true
-	stalk_mat.rim = 0.32
-	stalk_mat.rim_tint = 0.35
-	stalk_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	var cap_mat: StandardMaterial3D = StandardMaterial3D.new()
-	if is_teal:
-		cap_mat.albedo_color = Color(0.18, 0.66, 0.68)
-		cap_mat.emission = Color(0.16, 0.78, 0.76)
-		cap_mat.emission_energy_multiplier = 0.38
-	else:
-		cap_mat.albedo_color = Color(0.76, 0.44, 0.68)
-		cap_mat.emission = Color(0.82, 0.42, 0.66)
-		cap_mat.emission_energy_multiplier = 0.36
-	cap_mat.albedo_texture = null
-	cap_mat.emission_texture = null
-	cap_mat.emission_enabled = true
-	cap_mat.vertex_color_use_as_albedo = false
-	cap_mat.roughness = 0.46
-	cap_mat.metallic = 0.0
-	cap_mat.rim_enabled = true
-	cap_mat.rim = 0.55
-	cap_mat.rim_tint = 0.22
-	cap_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	var gill_mat: StandardMaterial3D = StandardMaterial3D.new()
-	if is_teal:
-		gill_mat.albedo_color = Color(0.14, 0.48, 0.52)
-		gill_mat.emission = Color(0.20, 0.80, 0.74)
-		gill_mat.emission_energy_multiplier = 0.42
-	else:
-		gill_mat.albedo_color = Color(0.54, 0.28, 0.48)
-		gill_mat.emission = Color(0.84, 0.46, 0.62)
-		gill_mat.emission_energy_multiplier = 0.40
-	gill_mat.albedo_texture = null
-	gill_mat.emission_texture = null
-	gill_mat.emission_enabled = true
-	gill_mat.vertex_color_use_as_albedo = false
-	gill_mat.roughness = 0.64
-	gill_mat.metallic = 0.0
-	gill_mat.rim_enabled = true
-	gill_mat.rim = 0.28
-	gill_mat.rim_tint = 0.30
-	gill_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	var spot_mat: StandardMaterial3D = StandardMaterial3D.new()
-	if is_teal:
-		spot_mat.albedo_color = Color(0.74, 0.96, 0.88)
-		spot_mat.emission = Color(0.52, 0.92, 0.82)
-		spot_mat.emission_energy_multiplier = 0.46
-	else:
-		spot_mat.albedo_color = Color(0.98, 0.84, 0.78)
-		spot_mat.emission = Color(0.94, 0.72, 0.64)
-		spot_mat.emission_energy_multiplier = 0.44
-	spot_mat.albedo_texture = null
-	spot_mat.emission_texture = null
-	spot_mat.emission_enabled = true
-	spot_mat.vertex_color_use_as_albedo = false
-	spot_mat.roughness = 0.40
-	spot_mat.metallic = 0.0
-	spot_mat.rim_enabled = true
-	spot_mat.rim = 0.38
-	spot_mat.rim_tint = 0.24
-	spot_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	_apply_alien_mushroom_mats(m_glb, stalk_mat, cap_mat, gill_mat, spot_mat)
-
-
-static func _apply_alien_mushroom_mats(
-	node: Node,
-	stalk_mat: StandardMaterial3D,
-	cap_mat: StandardMaterial3D,
-	gill_mat: StandardMaterial3D,
-	spot_mat: StandardMaterial3D
-) -> void:
-	if not is_instance_valid(node):
-		return
-	if node is MeshInstance3D:
-		var mi: MeshInstance3D = node as MeshInstance3D
-		if is_instance_valid(mi.mesh):
-			var node_key: String = mi.name.to_lower()
-			var mesh_key: String = mi.mesh.resource_name.to_lower()
-			for s: int in range(mi.mesh.get_surface_count()):
-				var active_mat: Material = mi.get_surface_override_material(s)
-				if not is_instance_valid(active_mat):
-					active_mat = mi.mesh.surface_get_material(s)
-				var mat_key: String = ""
-				if is_instance_valid(active_mat) and active_mat is StandardMaterial3D:
-					mat_key = (active_mat as StandardMaterial3D).resource_name.to_lower()
-				var key: String = "%s %s %s" % [mat_key, node_key, mesh_key]
-				# Check cap/icosphere before sphere so Icosphere caps never match Spot spheres
-				if key.contains("cap") or key.contains("icosphere"):
-					mi.set_surface_override_material(s, cap_mat)
-				elif key.contains("gill") or key.contains("cylinder"):
-					mi.set_surface_override_material(s, gill_mat)
-				elif key.contains("spot") or key.contains("sphere"):
-					mi.set_surface_override_material(s, spot_mat)
-					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				elif key.contains("stalk") or key.contains("stem"):
-					mi.set_surface_override_material(s, stalk_mat)
-				else:
-					mi.set_surface_override_material(s, cap_mat)
-	for ch: Node in node.get_children():
-		_apply_alien_mushroom_mats(ch, stalk_mat, cap_mat, gill_mat, spot_mat)
+## Reed clumps at the island's inland water: the pond by the grove and the small lagoon pool.
+## Own random stream, so all other props keep their places.
+static func _plant_inland_reeds(parent: Node3D) -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 5077
+	for site: Dictionary in [
+		{"center": Vector2(-22.0, 0.0), "radius": 9.0, "count": 18, "max_h": WATER_LEVEL + 0.12},
+		{"center": LAGOON_CENTER, "radius": 1.6, "count": 5, "max_h": WATER_LEVEL + 0.75},
+	]:
+		var placed: Array[Vector2] = []
+		for i: int in range(500):
+			if placed.size() >= int(site["count"]):
+				break
+			var ang: float = rng.randf_range(0.0, TAU)
+			var p: Vector2 = (site["center"] as Vector2) + Vector2(cos(ang), sin(ang)) * (float(site["radius"]) * sqrt(rng.randf()))
+			var h: float = sample_height(p.x, p.y)
+			if h < WATER_LEVEL - 0.22 or h > float(site["max_h"]):
+				continue
+			if placed.any(func(o: Vector2) -> bool: return o.distance_squared_to(p) < 0.5):
+				continue
+			placed.append(p)
+			var reeds: MeshInstance3D = FloraKit.make_reeds(placed.size(), rng.randf_range(0.75, 1.15))
+			reeds.position = Vector3(p.x, h, p.y)
+			reeds.rotation.y = rng.randf_range(0.0, TAU)
+			parent.add_child(reeds)
 
 
 static func _style_crystal_cluster(c_glb: Node, accent_tint: Color, is_gold: bool) -> void:
@@ -1185,6 +961,7 @@ static func update_day_night(
 			sw.set_shader_parameter("deep_color", Color(0.02, 0.12, 0.28, 0.95).lerp(Color(0.04, 0.34, 0.62, 0.94), day_factor))
 
 	var night_glow: float = lerpf(0.74, 0.36, day_factor)
+	FloraKit.set_night(1.0 - day_factor)
 	for gm: StandardMaterial3D in glow_mats:
 		if is_instance_valid(gm):
 			gm.emission_energy_multiplier = night_glow

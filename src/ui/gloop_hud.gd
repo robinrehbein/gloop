@@ -85,22 +85,8 @@ class RadarMinimap extends Control:
 		draw_colored_polygon(inner_pts, Color(0.68, 0.98, 0.96, 0.095))
 		draw_arc(c, cone_r, heading_ang - wide_half, heading_ang + wide_half, 16, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.28), 1.4, true)
 
-		# Delicate inner concentric range rings & faint crosshairs
-		draw_arc(c, r * 0.66, 0.0, TAU, 56, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.18), 1.0, true)
-		draw_arc(c, r * 0.33, 0.0, TAU, 40, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.15), 1.0, true)
-		draw_line(c + Vector2(-r + 4.0, 0.0), c + Vector2(r - 4.0, 0.0), Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.10), 1.0, true)
-		draw_line(c + Vector2(0.0, -r + 4.0), c + Vector2(0.0, r - 4.0), Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.10), 1.0, true)
-
-		# Faint N/S/E/W cardinal ticks inside the outer rim (north slightly brighter)
-		var tick_outer: float = r - 1.5
-		var tick_len: float = minf(maxf(0.0, tick_outer - 1.0), maxf(4.5, r * 0.11))
-		var tick_inner: float = tick_outer - tick_len
-		var tick_col: Color = Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.42)
-		var tick_n_col: Color = Color(0.78, 0.99, 0.98, 0.68)
-		draw_line(c + Vector2(0.0, -tick_outer), c + Vector2(0.0, -minf(tick_outer, tick_inner + 1.0)), tick_n_col, 1.8, true)
-		draw_line(c + Vector2(0.0, tick_outer), c + Vector2(0.0, tick_inner), tick_col, 1.2, true)
-		draw_line(c + Vector2(tick_outer, 0.0), c + Vector2(tick_inner, 0.0), tick_col, 1.2, true)
-		draw_line(c + Vector2(-tick_outer, 0.0), c + Vector2(-tick_inner, 0.0), tick_col, 1.2, true)
+		# One soft range ring; north is marked by a small drop on the rim
+		draw_arc(c, r * 0.55, 0.0, TAU, 56, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.16), 1.6, true)
 
 		# Radar blips with subtle bioluminescent halo
 		var blip_max_r: float = maxf(0.5, r - 5.0)
@@ -135,32 +121,17 @@ class RadarMinimap extends Control:
 			draw_circle(dp, brad + 1.4, Color(bcol.r, bcol.g, bcol.b, 0.24), true, -1.0, true)
 			draw_circle(dp, brad, bcol, true, -1.0, true)
 
-		# Subtle Deep-Ocean Glass top specular dome arc, icy-cyan catchlight & lower caustic bounce
-		draw_arc(c + Vector2(0.0, 0.8), maxf(1.0, r - 3.6), PI * 1.18, PI * 1.82, 36, Color(0.88, 1.0, 1.0, 0.24), 1.6, true)
-		draw_arc(c, maxf(1.0, r - 1.05), PI * 1.10, PI * 1.44, 24, Color(0.76, 0.98, 1.0, 0.42), 1.15, true)
-		draw_arc(c + Vector2(0.0, -0.5), maxf(1.0, r - 3.4), PI * 0.24, PI * 0.76, 28, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.16), 1.2, true)
+		# Membrane: dark skin with light gathered along the lower edge
+		draw_arc(c, r - 1.2, 0.0, TAU, 72, Color(0.012, 0.070, 0.090, 0.95), 4.0, true)
+		draw_arc(c, r - 4.2, PI * 0.08, PI * 0.92, 44, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.80), 2.4, true)
+		draw_arc(c, r - 4.2, PI * 0.92, PI * 2.08, 44, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.26), 1.3, true)
+		draw_circle(c + Vector2(-r * 0.56, -r * 0.60), maxf(1.4, r * 0.05), Color(0.95, 1.0, 0.98, 0.70), true, -1.0, true)
+		draw_colored_polygon(UITheme.drop_points(c + Vector2(0.0, -r + 9.0), 3.0, Vector2.UP), Color(1.0, 0.72, 0.29, 0.95))
 
-		# Crisp anti-aliased Aqua-Mint outer rim & delicate hairline inner rim
-		draw_arc(c, r, 0.0, TAU, 72, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.86), 2.0, true)
-		draw_arc(c, maxf(1.0, r - 2.0), 0.0, TAU, 72, Color(0.86, 1.0, 1.0, 0.14), 1.0, true)
-
-		# Clean player directional chevron with dark outline at center
-		var chev_s: float = clampf(r / 52.0, 0.78, 1.05)
-		var chev_tip: Vector2 = c + fwd * (8.0 * chev_s)
-		var chev_r: Vector2 = c - fwd * (5.0 * chev_s) + right * (5.0 * chev_s)
-		var chev_notch: Vector2 = c - fwd * (2.2 * chev_s)
-		var chev_l: Vector2 = c - fwd * (5.0 * chev_s) - right * (5.0 * chev_s)
-		var chev: PackedVector2Array = PackedVector2Array([chev_tip, chev_r, chev_notch, chev_l])
-		var chev_shadow: PackedVector2Array = PackedVector2Array([
-			chev_tip + Vector2(0.0, 1.0),
-			chev_r + Vector2(0.0, 1.0),
-			chev_notch + Vector2(0.0, 1.0),
-			chev_l + Vector2(0.0, 1.0),
-		])
-		var chev_outline: PackedVector2Array = PackedVector2Array([chev_tip, chev_r, chev_notch, chev_l, chev_tip])
-		draw_colored_polygon(chev_shadow, Color(0.01, 0.04, 0.09, 0.55))
-		draw_colored_polygon(chev, Color(0.96, 0.99, 1.0, 0.98))
-		draw_polyline(chev_outline, Color(0.016, 0.077, 0.092, 0.92), 1.4, true)
+		# The player is a drop whose tip shows the heading
+		var drop_r: float = clampf(r / 52.0, 0.78, 1.05) * 4.6
+		draw_colored_polygon(UITheme.drop_points(c, drop_r + 1.6, fwd), Color(0.012, 0.070, 0.090, 0.95))
+		draw_colored_polygon(UITheme.drop_points(c, drop_r, fwd), Color(0.96, 1.0, 0.97, 1.0))
 
 
 static func _sanitize_color(c: Color, fallback: Color) -> Color:

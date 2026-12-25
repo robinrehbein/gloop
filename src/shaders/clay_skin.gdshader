@@ -10,6 +10,7 @@ uniform float metallic_val : hint_range(0.0, 1.0) = 0.03;
 uniform float roughness_val : hint_range(0.0, 1.0) = 0.54;
 uniform float pattern_scale : hint_range(1.0, 16.0) = 5.0;
 uniform vec4 part_tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+uniform float glow_marks : hint_range(0.0, 2.0) = 0.9;
 uniform float part_tint_amount : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_local_pos;
@@ -95,6 +96,19 @@ void fragment() {
 	// Optional per-part tint override
 	col = mix(col, balance_pigment(part_tint.rgb), part_tint_amount);
 
+	// Deeper back, lighter flank: reads as volume from a distance.
+	col *= mix(1.0, 0.62, smoothstep(0.35, 0.98, ln.y) * (1.0 - part_tint_amount));
+
+	// Gloop marks: a dotted light line along each upper flank.
+	// Measured along the surface, so the dots stay round on bodies of any size.
+	float girth = length(v_local_pos.xy);
+	vec2 cell = vec2(v_local_pos.z * 8.0, (ln.y - 0.56 - sin(v_local_pos.z * 3.2) * 0.10) * girth * 8.0);
+	float dot_r = mix(0.13, 0.27, hash3(vec3(floor(cell.x), 3.0, 7.0)));
+	float dot_d = length(vec2(fract(cell.x) - 0.5, cell.y));
+	float mark = (1.0 - smoothstep(dot_r * 0.72, dot_r, dot_d)) + 0.22 * (1.0 - smoothstep(dot_r, dot_r * 2.1, dot_d));
+	mark *= step(0.12, abs(ln.x)) * smoothstep(0.16, 0.26, girth) * (1.0 - part_tint_amount) * glow_marks;
+	vec3 mark_rgb = mix(vec3(0.30, 1.0, 0.86), detail_rgb, 0.35);
+
 	// Hand-smoothed dual-scale clay micro-pore bump (softened to avoid mobile specular sparkle)
 	float eps = 0.036;
 	vec3 pa = v_local_pos * 22.0;
@@ -140,5 +154,5 @@ void fragment() {
 	SPECULAR = 0.24;
 	RIM = clamp(rim_strength * 0.55, 0.0, 0.38);
 	RIM_TINT = 0.72;
-	EMISSION = rim_emit + sss_lift;
+	EMISSION = rim_emit + sss_lift + mark_rgb * mark * 0.62;
 }

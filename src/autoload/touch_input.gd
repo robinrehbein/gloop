@@ -131,15 +131,10 @@ class JoystickRingVisual extends Control:
 	func _draw() -> void:
 		var c: Vector2 = _center
 		var r: float = _radius
-		# Soft deep-ocean glass rim aura & crisp anti-aliased Aqua-Mint hairline ring
-		draw_arc(c, r - 2.6, 0.0, TAU, 64, Color(0.18, 0.78, 0.86, 0.14), 4.0, true)
-		draw_arc(c, r - 0.9, 0.0, TAU, 64, Color(0.32, 0.90, 0.94, 0.56), 1.4, true)
-		# Delicate upper dome sheen & faint bottom caustic reflection
-		draw_arc(c, r - 3.6, PI * 1.18, PI * 1.82, 28, Color(0.84, 0.99, 0.98, 0.24), 1.4, true)
-		draw_arc(c, r - 3.6, PI * 0.26, PI * 0.74, 22, Color(0.32, 0.90, 0.94, 0.16), 1.1, true)
-		# Faint inner guide ring & resting center pip
-		draw_arc(c, r * 0.62, 0.0, TAU, 52, Color(0.36, 0.88, 0.92, 0.13), 1.0, true)
-		draw_circle(c, 2.6, Color(0.42, 0.92, 0.95, 0.24), true, -1.0, true)
+		# Membrane: heavy below, thin above, like the gel buttons
+		draw_arc(c, r - 2.5, 0.0, TAU, 64, Color(0.012, 0.070, 0.090, 0.62), 5.0, true)
+		draw_arc(c, r - 4.6, PI * 0.08, PI * 0.92, 40, Color(0.25, 0.88, 0.77, 0.50), 2.6, true)
+		draw_arc(c, r - 4.6, PI * 0.92, PI * 2.08, 40, Color(0.25, 0.88, 0.77, 0.20), 1.4, true)
 
 		var mag: float = clampf(direction.length(), 0.0, 1.0)
 		var dir_norm: Vector2 = Vector2.ZERO
@@ -163,24 +158,19 @@ class JoystickRingVisual extends Control:
 				_wedge_cols[s + 1] = Color(0.32, 0.90, 0.94, base_alpha * _wedge_edge_fade[s])
 			draw_polygon(_wedge_pts, _wedge_cols)
 
-			draw_arc(c, r - 1.8, ang - _ARC_SPAN, ang + _ARC_SPAN, 24, Color(0.24, 0.88, 0.94, 0.34 * mag), 4.6, true)
-			draw_arc(c, r - 0.9, ang - _ARC_SPAN * 0.72, ang + _ARC_SPAN * 0.72, 18, Color(0.84, 1.0, 0.99, 0.92 * mag), 2.0, true)
-			# Delicate directional tether from center toward thumb knob
-			draw_line(c, c + direction * (r - 18.0), Color(0.32, 0.90, 0.94, 0.26 * mag), 1.8, true)
+			draw_arc(c, r - 3.4, ang - _ARC_SPAN * 0.72, ang + _ARC_SPAN * 0.72, 18, Color(0.72, 1.0, 0.92, 0.85 * mag), 3.2, true)
 
-		# Faint inner tick dots along N/S/E/W that brighten gently when steered toward them
-		var tick_r: float = r - 9.5
+		# Four small drops point outwards and light up when steered towards them
 		for i: int in range(4):
 			var dir_v: Vector2 = _tick_dirs[i]
 			var align: float = maxf(0.0, dir_norm.dot(dir_v)) * mag
-			var dot_pos: Vector2 = c + dir_v * tick_r
-			if align > 0.12:
-				draw_circle(dot_pos, 4.2, Color(0.32, 0.90, 0.94, 0.24 * align), true, -1.0, true)
-			draw_circle(dot_pos, lerpf(1.7, 2.4, align), Color(0.40, 0.94, 0.96, lerpf(0.28, 0.88, align)), true, -1.0, true)
+			var pts: PackedVector2Array = UITheme.drop_points(c + dir_v * (r - 14.0), lerpf(2.8, 4.2, align), dir_v)
+			draw_colored_polygon(pts, Color(0.72, 1.0, 0.92, lerpf(0.34, 0.95, align)))
 
 
 class JoystickKnobVisual extends Control:
 	var deflection: float = 0.0
+	var heading: Vector2 = Vector2.UP
 	var _center: Vector2 = Vector2.ZERO
 	var _radius: float = 0.0
 
@@ -202,25 +192,14 @@ class JoystickKnobVisual extends Control:
 		var r: float = _radius
 		var m: float = clampf(deflection, 0.0, 1.0)
 
-		# Soft contact shadow + outer rim glow scaling gently with deflection magnitude
-		draw_circle(c + Vector2(0.0, 1.8), r + 3.8 + m * 2.2, Color(0.02, 0.07, 0.13, 0.30), true, -1.0, true)
-		draw_arc(c, r + 1.8 + m * 1.4, 0.0, TAU, 48, Color(0.26, 0.88, 0.94, lerpf(0.16, 0.44, m)), lerpf(3.2, 5.4, m), true)
-		draw_arc(c, r + 0.4, 0.0, TAU, 48, Color(0.44, 0.96, 0.97, lerpf(0.22, 0.58, m)), lerpf(2.0, 3.0, m), true)
-
-		# Frosted Aqua-Mint glass puck layered fill
-		draw_circle(c, r, Color(0.08, 0.36, 0.46, lerpf(0.76, 0.86, m)), true, -1.0, true)
-		draw_circle(c, r - 1.5, Color(0.18, 0.72, 0.80, lerpf(0.46, 0.62, m)), true, -1.0, true)
-		draw_circle(c + Vector2(0.0, -r * 0.20), r * 0.68, Color(0.46, 0.94, 0.96, lerpf(0.20, 0.32, m)), true, -1.0, true)
-		draw_circle(c, r * 0.28, Color(0.74, 0.99, 0.98, lerpf(0.18, 0.40, m)), true, -1.0, true)
-
-		# Crisp outer glass hairline & subtle inner frosted bevel
-		draw_arc(c, r - 0.6, 0.0, TAU, 52, Color(0.62, 0.97, 0.98, lerpf(0.72, 0.96, m)), 1.4, true)
-		draw_arc(c, r - 3.0, 0.0, TAU, 44, Color(0.86, 1.0, 1.0, lerpf(0.16, 0.28, m)), 1.0, true)
-
-		# Delicate top specular highlight arc & subtle bottom caustic glint
-		draw_arc(c + Vector2(0.0, 0.6), r - 4.4, PI * 1.18, PI * 1.82, 24, Color(0.94, 1.0, 1.0, lerpf(0.56, 0.78, m)), 2.0, true)
-		draw_arc(c + Vector2(0.0, 1.6), r - 6.0, PI * 1.24, PI * 1.76, 20, Color(0.78, 0.99, 0.99, lerpf(0.20, 0.34, m)), 3.2, true)
-		draw_arc(c + Vector2(0.0, -0.5), r - 4.4, PI * 0.28, PI * 0.72, 18, Color(0.54, 0.98, 0.97, lerpf(0.22, 0.42, m)), 1.4, true)
+		# A drop of gel; the tip leans into the movement
+		var stretch: float = lerpf(1.18, 1.62, m)
+		draw_circle(c + Vector2(0.0, 3.0), r + 2.0, Color(0.0, 0.03, 0.04, 0.34), true, -1.0, true)
+		draw_colored_polygon(UITheme.drop_points(c, r, heading, stretch), Color(0.012, 0.070, 0.090, 0.94))
+		draw_colored_polygon(UITheme.drop_points(c, r - 2.6, heading, stretch), Color(0.05, 0.36, 0.36).lerp(Color(0.10, 0.62, 0.55), m))
+		draw_circle(c + Vector2(0.0, r * 0.22), r * 0.58, Color(0.25, 0.88, 0.77, lerpf(0.34, 0.62, m)), true, -1.0, true)
+		draw_arc(c, r - 5.0, PI * 0.18, PI * 0.82, 24, Color(0.72, 1.0, 0.92, lerpf(0.55, 0.9, m)), 2.4, true)
+		draw_circle(c + Vector2(-r * 0.36, -r * 0.40), r * 0.13, Color(0.95, 1.0, 0.98, 0.85), true, -1.0, true)
 
 
 const _JOY_DEADZONE_PX: float = 6.0
@@ -352,14 +331,14 @@ func _build_joystick_overlay() -> void:
 	_joy_base.custom_minimum_size = Vector2(diameter, diameter)
 	_joy_base.size = Vector2(diameter, diameter)
 	var style_base: StyleBoxFlat = StyleBoxFlat.new()
-	style_base.bg_color = Color(0.03, 0.09, 0.17, 0.42)
+	style_base.bg_color = Color(0.012, 0.070, 0.090, 0.36)
 	style_base.border_color = Color(0.32, 0.90, 0.94, 0.56)
 	style_base.set_border_width_all(0)
 	style_base.set_corner_radius_all(int(_joy_radius))
 	style_base.corner_detail = 20
 	style_base.anti_aliasing = true
 	style_base.anti_aliasing_size = 1.5
-	style_base.shadow_color = Color(0.06, 0.48, 0.62, 0.26)
+	style_base.shadow_color = Color(0.0, 0.03, 0.04, 0.26)
 	style_base.shadow_size = 14
 	style_base.shadow_offset = Vector2(0.0, 2.0)
 	_joy_base.add_theme_stylebox_override("panel", style_base)
@@ -515,6 +494,8 @@ func _process(delta: float) -> void:
 			var defl: float = clampf(_joy_visual_offset.length() / max_r, 0.0, 1.0)
 			if _joy_visual_offset == Vector2.ZERO:
 				defl = 0.0
+			if _joy_visual_dir.length_squared() > 0.0004:
+				_joy_knob_visual.heading = _joy_visual_dir.normalized()
 			_joy_knob_visual.set_deflection(defl)
 
 		var target_alpha: float = 0.96 if is_steered else 0.56

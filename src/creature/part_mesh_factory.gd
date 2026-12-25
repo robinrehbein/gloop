@@ -26,6 +26,16 @@ static func make_membrane_material(colors: Dictionary) -> ShaderMaterial:
 	return mat
 
 
+static func make_eye_material(colors: Dictionary) -> ShaderMaterial:
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = load("res://src/shaders/gloop_eye.gdshader")
+	var detail: Color = Color.from_string(str(colors.get("detail", "#ffe680")), Color(1.0, 0.88, 0.48))
+	var base: Color = Color.from_string(str(colors.get("base", "#2ed9b8")), Color(0.18, 0.85, 0.72))
+	mat.set_shader_parameter("iris_edge", detail)
+	mat.set_shader_parameter("iris_color", Color.from_hsv(base.h, clampf(base.s, 0.45, 0.85), 1.0))
+	return mat
+
+
 static func make_part_material(skin_mat: Material, part_color_hex: String) -> Material:
 	if part_color_hex.is_empty() or not part_color_hex.begins_with("#"):
 		return skin_mat
@@ -315,21 +325,8 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 	var recipe: String = str(info.get("mesh_recipe", part_id))
 	var root: Node3D = Node3D.new()
 
-	var white_mat: StandardMaterial3D = make_solid_material(Color(0.93, 0.92, 0.90), 0.18, 0.0)
-	white_mat.metallic_specular = 0.46
 	var cornea_mat: StandardMaterial3D = _make_cornea_glint_material()
-	var pupil_mat: StandardMaterial3D = make_solid_material(Color(0.05, 0.07, 0.11), 0.10, 0.0)
-	pupil_mat.metallic_specular = 0.55
-	pupil_mat.rim_enabled = false
 	var dark_mat: StandardMaterial3D = make_solid_material(Color(0.11, 0.14, 0.19), 0.56, 0.08)
-	var iris_mat: StandardMaterial3D = make_solid_material(Color(0.16, 0.64, 0.86), 0.14, 0.0)
-	iris_mat.metallic_specular = 0.52
-	iris_mat.rim_enabled = true
-	iris_mat.rim = 0.18
-	iris_mat.rim_tint = 0.45
-	var cyclops_iris_mat: StandardMaterial3D = make_solid_material(Color(0.94, 0.68, 0.20), 0.14, 0.0, Color(0.84, 0.56, 0.14))
-	cyclops_iris_mat.metallic_specular = 0.52
-	cyclops_iris_mat.emission_energy_multiplier = 0.34
 	var horn_mat: StandardMaterial3D = make_solid_material(Color(0.90, 0.83, 0.67), 0.54, 0.04)
 	var accent_col: Color = Color.from_string(str(colors.get("detail", "#ffe680")), Color(1.0, 0.86, 0.42))
 	var coat_col: Color = Color.from_string(str(colors.get("coat", "#f77f54")), Color(0.95, 0.50, 0.33))
@@ -359,6 +356,7 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 	var wood_mat: StandardMaterial3D = make_solid_material(Color(0.54, 0.34, 0.18), 0.68, 0.03)
 	var leaf_mat: StandardMaterial3D = make_solid_material(Color(0.22, 0.72, 0.34), 0.56, 0.03)
 
+	var eye_mat: ShaderMaterial = make_eye_material(colors)
 	match recipe:
 		# === EYES ===
 		"eye_button", "eye_fierce":
@@ -366,22 +364,10 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 			var socket: MeshInstance3D = _sphere(0.155, skin_mat)
 			socket.scale = Vector3(1.05, 1.05, 0.7)
 			socket.position = Vector3(0.0, 0.0, -0.03)
-			var ey: MeshInstance3D = _sphere(0.14, white_mat)
-			var iris: MeshInstance3D = _sphere(0.095, iris_mat)
-			iris.position = Vector3(0.0, 0.0, 0.068)
-			var pup: MeshInstance3D = _sphere(0.062, pupil_mat)
-			pup.position = Vector3(0.0, 0.0, 0.105)
-			var glint: MeshInstance3D = _sphere(0.021, cornea_mat)
-			glint.position = Vector3(0.030, 0.036, 0.148)
-			var glint_sm: MeshInstance3D = _sphere(0.010, cornea_mat)
-			glint_sm.position = Vector3(-0.022, -0.020, 0.156)
+			var ey: MeshInstance3D = _sphere(0.14, eye_mat)
 			root.add_child(eye_collar)
 			root.add_child(socket)
 			root.add_child(ey)
-			root.add_child(iris)
-			root.add_child(pup)
-			root.add_child(glint)
-			root.add_child(glint_sm)
 			if recipe == "eye_fierce":
 				var brow: MeshInstance3D = _box(Vector3(0.24, 0.055, 0.12), skin_mat)
 				brow.position = Vector3(0.0, 0.12, 0.07)
@@ -392,37 +378,19 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 			var stalk_collar: MeshInstance3D = _make_socket_collar(0.088, Vector3(1.25, 0.85, 1.18), Vector3(0.0, 0.0, -0.02), skin_mat)
 			var stalk: MeshInstance3D = _capsule(0.045, 0.32, skin_mat)
 			stalk.position = Vector3(0.0, 0.13, 0.0)
-			var bulb: MeshInstance3D = _sphere(0.125, white_mat)
+			var bulb: MeshInstance3D = _sphere(0.125, eye_mat)
 			bulb.position = Vector3(0.0, 0.28, 0.02)
-			var iris: MeshInstance3D = _sphere(0.08, iris_mat)
-			iris.position = Vector3(0.0, 0.28, 0.085)
-			var pup: MeshInstance3D = _sphere(0.052, pupil_mat)
-			pup.position = Vector3(0.0, 0.28, 0.118)
-			var glint_st: MeshInstance3D = _sphere(0.018, cornea_mat)
-			glint_st.position = Vector3(0.024, 0.306, 0.160)
-			var glint_st_sm: MeshInstance3D = _sphere(0.009, cornea_mat)
-			glint_st_sm.position = Vector3(-0.016, 0.264, 0.164)
 			root.add_child(stalk_collar)
 			root.add_child(stalk)
 			root.add_child(bulb)
-			root.add_child(iris)
-			root.add_child(pup)
-			root.add_child(glint_st)
-			root.add_child(glint_st_sm)
 
 		"eye_tri":
 			var tri_collar: MeshInstance3D = _make_socket_collar(0.145, Vector3(1.45, 0.88, 0.65), Vector3(0.0, 0.015, -0.038), skin_mat)
 			root.add_child(tri_collar)
 			for off_x: float in [-0.09, 0.0, 0.09]:
-				var e: MeshInstance3D = _sphere(0.082, white_mat)
+				var e: MeshInstance3D = _sphere(0.082, eye_mat)
 				e.position = Vector3(off_x, 0.045 if off_x == 0.0 else 0.0, 0.0)
-				var p: MeshInstance3D = _sphere(0.044, pupil_mat)
-				p.position = e.position + Vector3(0.0, 0.0, 0.062)
-				var g: MeshInstance3D = _sphere(0.013, cornea_mat)
-				g.position = e.position + Vector3(0.018, 0.022, 0.098)
 				root.add_child(e)
-				root.add_child(p)
-				root.add_child(g)
 
 		"eye_compound":
 			var comp_collar: MeshInstance3D = _make_socket_collar(0.185, Vector3(1.22, 1.04, 0.62), Vector3(0.0, 0.0, -0.048), skin_mat)
@@ -449,23 +417,11 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 			var cyc_collar: MeshInstance3D = _make_socket_collar(0.245, Vector3(1.18, 1.06, 0.58), Vector3(0.0, 0.0, -0.048), skin_mat)
 			var rim: MeshInstance3D = _sphere(0.22, skin_mat)
 			rim.scale = Vector3(1.1, 1.0, 0.65)
-			var orb: MeshInstance3D = _sphere(0.19, white_mat)
+			var orb: MeshInstance3D = _sphere(0.19, eye_mat)
 			orb.position = Vector3(0.0, 0.0, 0.03)
-			var iris: MeshInstance3D = _sphere(0.12, cyclops_iris_mat)
-			iris.position = Vector3(0.0, 0.0, 0.11)
-			var pup: MeshInstance3D = _sphere(0.065, pupil_mat)
-			pup.position = Vector3(0.0, 0.0, 0.165)
-			var g_cyc: MeshInstance3D = _sphere(0.024, cornea_mat)
-			g_cyc.position = Vector3(0.032, 0.036, 0.212)
-			var g_cyc_sm: MeshInstance3D = _sphere(0.012, cornea_mat)
-			g_cyc_sm.position = Vector3(-0.024, -0.026, 0.222)
 			root.add_child(cyc_collar)
 			root.add_child(rim)
 			root.add_child(orb)
-			root.add_child(iris)
-			root.add_child(pup)
-			root.add_child(g_cyc)
-			root.add_child(g_cyc_sm)
 
 		# === MOUTHS ===
 		"mouth_beak", "cell_filter_mouth":

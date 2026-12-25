@@ -4,7 +4,7 @@ const ISLAND_RADIUS: float = 46.0
 const TERRAIN_EXTENT: float = 54.0
 const GRID_STEPS: int = 108
 const WATER_LEVEL_Y: float = 0.04
-const GRASS_TUFT_TARGET: int = 120
+const GRASS_TUFT_TARGET: int = 460
 const PEBBLE_TARGET: int = 40
 
 
@@ -98,6 +98,8 @@ static func _biome_color(_x: float, _z: float, h: float) -> Color:
 
 
 static func build_terrain_mesh() -> MeshInstance3D:
+	# The valley has no night, so undo what the island day cycle left on the shared plants.
+	FloraKit.set_night(0.0)
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
@@ -146,6 +148,7 @@ static func build_terrain_mesh() -> MeshInstance3D:
 	mi.add_child(build_shoreline_foam())
 	mi.add_child(build_grass_tufts_multimesh())
 	mi.add_child(build_coastal_pebbles_multimesh())
+	mi.add_child(build_reeds())
 	return mi
 
 
@@ -294,69 +297,6 @@ static func build_shoreline_foam() -> MeshInstance3D:
 	return foam_mi
 
 
-static func _build_grass_tuft_mesh() -> ArrayMesh:
-	var st: SurfaceTool = SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	var root_col: Color = Color(0.70, 0.76, 0.66)
-	var mid_col: Color = Color(0.92, 0.96, 0.88)
-	var tip_col: Color = Color(1.0, 1.0, 0.92)
-
-	var blade_heights: Array[float] = [0.46, 0.56, 0.41]
-	var blade_angles: Array[float] = [0.0, 2.18, 4.18]
-	var blade_spreads: Array[float] = [0.09, 0.11, 0.08]
-
-	for b: int in range(3):
-		var ang: float = blade_angles[b]
-		var bh: float = blade_heights[b]
-		var spread: float = blade_spreads[b]
-		var out_dir: Vector3 = Vector3(cos(ang), 0.0, sin(ang))
-		var side_dir: Vector3 = Vector3(-sin(ang), 0.0, cos(ang))
-		var base_center: Vector3 = out_dir * 0.035
-		var n_soft: Vector3 = _safe_normalized_v3(Vector3.UP * 0.92 + out_dir * 0.34, Vector3.UP)
-
-		var b_l: Vector3 = base_center - side_dir * 0.085
-		var b_r: Vector3 = base_center + side_dir * 0.085
-		var m_center: Vector3 = base_center + out_dir * (spread * 0.55) + Vector3(0.0, bh * 0.56, 0.0)
-		var m_l: Vector3 = m_center - side_dir * 0.062
-		var m_r: Vector3 = m_center + side_dir * 0.062
-		var tip: Vector3 = base_center + out_dir * (spread * 1.35) + Vector3(0.0, bh, 0.0)
-
-		# Lower blade quad (2 triangles)
-		st.set_normal(n_soft)
-		st.set_color(root_col)
-		st.add_vertex(b_l)
-		st.set_normal(n_soft)
-		st.set_color(root_col)
-		st.add_vertex(b_r)
-		st.set_normal(n_soft)
-		st.set_color(mid_col)
-		st.add_vertex(m_r)
-
-		st.set_normal(n_soft)
-		st.set_color(root_col)
-		st.add_vertex(b_l)
-		st.set_normal(n_soft)
-		st.set_color(mid_col)
-		st.add_vertex(m_r)
-		st.set_normal(n_soft)
-		st.set_color(mid_col)
-		st.add_vertex(m_l)
-
-		# Tapered upper tip triangle
-		st.set_normal(n_soft)
-		st.set_color(mid_col)
-		st.add_vertex(m_l)
-		st.set_normal(n_soft)
-		st.set_color(mid_col)
-		st.add_vertex(m_r)
-		st.set_normal(n_soft)
-		st.set_color(tip_col)
-		st.add_vertex(tip)
-
-	return st.commit()
-
-
 static func build_grass_tufts_multimesh() -> MultiMeshInstance3D:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 4417
@@ -365,10 +305,10 @@ static func build_grass_tufts_multimesh() -> MultiMeshInstance3D:
 	var colors: Array[Color] = []
 	var placed_pts: Array[Vector2] = []
 	var palette: Array[Color] = [
-		Color(0.32, 0.72, 0.28),
-		Color(0.40, 0.76, 0.30),
-		Color(0.26, 0.64, 0.27),
-		Color(0.46, 0.78, 0.31),
+		Color(0.34, 0.58, 0.30),
+		Color(0.44, 0.64, 0.32),
+		Color(0.24, 0.52, 0.38),
+		Color(0.58, 0.68, 0.36),
 	]
 
 	var attempts: int = 0
@@ -389,7 +329,7 @@ static func build_grass_tufts_multimesh() -> MultiMeshInstance3D:
 		var p2: Vector2 = Vector2(px, pz)
 		var too_close: bool = false
 		for other: Vector2 in placed_pts:
-			if p2.distance_squared_to(other) < 1.32:
+			if p2.distance_squared_to(other) < 0.70:
 				too_close = true
 				break
 		if too_close:
@@ -417,7 +357,7 @@ static func build_grass_tufts_multimesh() -> MultiMeshInstance3D:
 	var mm: MultiMesh = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
-	mm.mesh = _build_grass_tuft_mesh()
+	mm.mesh = FloraKit.grass_mesh()
 	mm.instance_count = transforms.size()
 	for i: int in range(transforms.size()):
 		mm.set_instance_transform(i, transforms[i])
@@ -426,12 +366,7 @@ static func build_grass_tufts_multimesh() -> MultiMeshInstance3D:
 	var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
 	mmi.name = "ClayGrassTufts"
 	mmi.multimesh = mm
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.84
-	mat.metallic = 0.0
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mmi.material_override = mat
+	mmi.material_override = FloraKit.foliage_material()
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mmi
 
@@ -524,6 +459,33 @@ static func build_coastal_pebbles_multimesh() -> MultiMeshInstance3D:
 	return mmi
 
 
+## Reeds on the banks of the valley's inland water, clear of the villages.
+static func build_reeds() -> Node3D:
+	var group: Node3D = Node3D.new()
+	group.name = "ValleyReeds"
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 4441
+	var placed: Array[Vector2] = []
+	for i: int in range(3000):
+		if placed.size() >= 24:
+			break
+		var ang: float = rng.randf_range(0.0, TAU)
+		var rad: float = rng.randf_range(11.0, 32.0)
+		var p: Vector2 = Vector2(cos(ang), sin(ang)) * rad
+		var h: float = get_height(p.x, p.y)
+		if h < -0.20 or h > 0.12 or _is_in_village_clearing(p.x, p.y):
+			continue
+		if placed.any(func(o: Vector2) -> bool: return o.distance_squared_to(p) < 1.2):
+			continue
+		placed.append(p)
+		var reeds: MeshInstance3D = FloraKit.make_reeds(placed.size(), rng.randf_range(0.80, 1.20))
+		reeds.position = Vector3(p.x, h, p.y)
+		reeds.rotation.y = rng.randf_range(0.0, TAU)
+		reeds.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		group.add_child(reeds)
+	return group
+
+
 static func build_water_plane() -> MeshInstance3D:
 	var ocean: MeshInstance3D = MeshInstance3D.new()
 	ocean.name = "IslandWater"
@@ -579,15 +541,6 @@ static func _apply_terrain_prop_rim(node: Node, rim_val: float, rim_tint_val: fl
 						mi.set_surface_override_material(s, target)
 	for ch: Node in node.get_children():
 		_apply_terrain_prop_rim(ch, rim_val, rim_tint_val)
-
-
-static func _disable_shadows_recursive(node: Node) -> void:
-	if node == null or not is_instance_valid(node):
-		return
-	if node is GeometryInstance3D:
-		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	for ch: Node in node.get_children():
-		_disable_shadows_recursive(ch)
 
 
 static func build_fishing_dock(parent: Node3D, dock_origin: Vector3) -> Dictionary:
@@ -683,36 +636,23 @@ static func build_fruit_tree(parent: Node3D, pos: Vector3, has_berries: bool, rn
 
 	var radial: float = Vector2(safe_pos.x, safe_pos.z).length()
 	var is_coastal: bool = (not has_berries) and (y < 0.88 or radial > 31.5)
-	var model_name: String = "palm_tree" if is_coastal else "stylized_tree"
-	var tint: Color = Color(1.0, 1.0, 1.0) if (has_berries or is_coastal) else Color(0.88, 0.98, 0.90)
-	var glb: Node3D = AssetLib.spawn_model(model_name, 0.95 if is_coastal else 1.0, tint)
-	if glb != null and is_instance_valid(glb):
-		_apply_terrain_prop_rim(glb, 0.25 if is_coastal else 0.26, 0.32 if is_coastal else 0.30)
-		tree.add_child(glb)
+	if is_coastal:
+		tree.add_child(FloraKit.make_palm(FloraKit.variant_at(safe_pos.x, safe_pos.z, FloraKit.PALM_VARIANTS), 0.95))
+	else:
+		tree.add_child(FloraKit.make_tree(FloraKit.variant_at(safe_pos.x, safe_pos.z, FloraKit.TREE_VARIANTS)))
 
 	if has_berries:
-		var bush_a: Node3D = AssetLib.spawn_model("berry_bush", 0.78)
-		var bush_a_valid: bool = bush_a != null and is_instance_valid(bush_a)
-		if bush_a_valid:
-			_apply_terrain_prop_rim(bush_a, 0.28, 0.26)
-			_disable_shadows_recursive(bush_a)
-			bush_a.position = Vector3(0.88, 0.0, 0.42)
-			bush_a.rotation.y = rng.randf_range(0.0, TAU)
-			tree.add_child(bush_a)
-		var bush_b: Node3D = AssetLib.spawn_model("berry_bush", 0.68)
-		if bush_b != null and is_instance_valid(bush_b):
-			_apply_terrain_prop_rim(bush_b, 0.28, 0.26)
-			_disable_shadows_recursive(bush_b)
-			bush_b.position = Vector3(-0.74, 0.0, -0.52)
-			bush_b.rotation.y = rng.randf_range(0.0, TAU)
-			tree.add_child(bush_b)
-		if not bush_a_valid:
-			var berry_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.98, 0.28, 0.46), 0.25, 0.0, Color(0.70, 0.14, 0.26))
-			for bi: int in range(6):
-				var ba: float = float(bi) * TAU / 6.0
-				var berry: MeshInstance3D = PartMeshFactory._sphere(0.20, berry_mat)
-				berry.position = Vector3(cos(ba) * 1.15, 2.35 + sin(ba * 2.0) * 0.25, sin(ba) * 1.15)
-				tree.add_child(berry)
+		var bush_variant: int = FloraKit.variant_at(safe_pos.z, safe_pos.x, FloraKit.BUSH_VARIANTS)
+		var bush_a: MeshInstance3D = FloraKit.make_berry_bush(bush_variant, 0.78)
+		bush_a.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bush_a.position = Vector3(0.88, 0.0, 0.42)
+		bush_a.rotation.y = rng.randf_range(0.0, TAU)
+		tree.add_child(bush_a)
+		var bush_b: MeshInstance3D = FloraKit.make_berry_bush(bush_variant, 0.68)
+		bush_b.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bush_b.position = Vector3(-0.74, 0.0, -0.52)
+		bush_b.rotation.y = rng.randf_range(0.0, TAU)
+		tree.add_child(bush_b)
 
 	if parent != null and is_instance_valid(parent):
 		parent.add_child(tree)
@@ -726,15 +666,7 @@ static func build_scenic_rock(parent: Node3D, pos: Vector3, rng: RandomNumberGen
 	var y: float = get_surface_height(safe_pos.x, safe_pos.z)
 	rock.position = Vector3(safe_pos.x, y - 0.14 * sc, safe_pos.z)
 	rock.rotation.y = rng.randf_range(0.0, TAU)
-	var glb: Node3D = AssetLib.spawn_model("sculpted_rock", sc)
-	if glb != null and is_instance_valid(glb):
-		_apply_terrain_prop_rim(glb, 0.22, 0.38)
-		rock.add_child(glb)
-	else:
-		var mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.50, 0.50, 0.48), 0.88)
-		var sp: MeshInstance3D = PartMeshFactory._sphere(0.9 * sc, mat)
-		sp.scale = Vector3(1.2, 0.72, 1.0)
-		rock.add_child(sp)
+	rock.add_child(FloraKit.make_rock(FloraKit.variant_at(safe_pos.x, safe_pos.z, FloraKit.ROCK_VARIANTS), sc))
 	if parent != null and is_instance_valid(parent):
 		parent.add_child(rock)
 	return rock
@@ -894,13 +826,9 @@ static func scatter_flora_border(parent: Node3D, center: Vector3, inner_r: float
 			continue
 		var py: float = get_surface_height(px, pz)
 		var is_flower: bool = (placed % 2 == 0)
-		var model_name: String = "flower_cluster" if is_flower else "fern_tuft"
 		var sc: float = rng.randf_range(0.75, 1.15) if is_flower else rng.randf_range(0.82, 1.28)
-		var prop: Node3D = AssetLib.spawn_model(model_name, sc)
-		if prop == null or not is_instance_valid(prop):
-			continue
-		_apply_terrain_prop_rim(prop, 0.26 if is_flower else 0.24, 0.28 if is_flower else 0.32)
-		_disable_shadows_recursive(prop)
+		var prop: MeshInstance3D = FloraKit.make_flowers(placed / 2, sc) if is_flower else FloraKit.make_fern(placed / 2, sc)
+		prop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		prop.position = Vector3(px, py - 0.02, pz)
 		prop.rotation.y = rng.randf_range(0.0, TAU)
 		group.add_child(prop)

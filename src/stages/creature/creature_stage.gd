@@ -1,5 +1,7 @@
 extends Node3D
 
+const GameFeel: Script = preload("res://src/visual/game_feel.gd")
+
 const IslandBuilder = preload("res://src/stages/creature/island_world_builder.gd")
 const RhythmSocial = preload("res://src/stages/creature/rhythm_social_ui.gd")
 
@@ -49,6 +51,7 @@ var _damage_cd: float = 0.0
 
 # Progression & modes
 var _brain_progress: float = 0.0
+var _run_closed: bool = false
 var _social_score: int = 0
 var _combat_score: int = 0
 var _wheel_mode: String = "social" # "social" or "combat"
@@ -185,6 +188,8 @@ func _ready() -> void:
 	_spawn_player_and_pack()
 	_spawn_ecosystem()
 	_build_ui()
+	_restore_run()
+	add_to_group("stage_run")
 
 	if GameState.has_milestone("creature_complete"):
 		_tribal_unlocked_in_dock = true
@@ -205,7 +210,117 @@ func _ready() -> void:
 	add_child(_live)
 
 
+## Everything the player has built up in this phase, as plain values.
+func store_run() -> void:
+	if _run_closed or _player == null or not is_instance_valid(_player):
+		return
+	var rivals: Array = []
+	for i: int in range(mini(_rivals.size(), START_RIVALS)):
+		var r: Dictionary = _rivals[i]
+		rivals.append({
+			"allied": bool(r["allied"]),
+			"extinct": bool(r["extinct"]),
+			"in_pack": bool(r.get("in_pack", false)),
+			"hp": float(r["hp"]) / maxf(1.0, float(r["max_hp"])),
+			"ally": float(r["ally_progress"]),
+		})
+	var bones: Array = []
+	for bp: Dictionary in _bone_piles:
+		bones.append(str(bp.get("part_id", "")))
+	var own_mates: int = 0
+	for pd: Dictionary in _packmates:
+		if bool(pd.get("own", false)):
+			own_mates += 1
+	GameState.set_stage_run(GameState.Stage.CREATURE, {
+		"brain": _brain_progress,
+		"social": _social_score,
+		"combat": _combat_score,
+		"migration": _migration_stage,
+		"migrating": _migration_active,
+		"alphas": _alphas_handled,
+		"pos": [_player.position.x, _player.position.z],
+		"hp": _player_hp / maxf(1.0, _player_max_hp),
+		"hunger": _hunger,
+		"mode": _wheel_mode,
+		"new_part": _has_new_part_for_editor,
+		"own_mates": own_mates,
+		"rivals": rivals,
+		"bones": bones,
+	})
+
+
+func _restore_run() -> void:
+	var run: Dictionary = GameState.get_stage_run(GameState.Stage.CREATURE)
+	if run.is_empty():
+		return
+	_brain_progress = clampf(float(run.get("brain", 0.0)), 0.0, 1.0)
+	_social_score = maxi(0, int(run.get("social", 0)))
+	_combat_score = maxi(0, int(run.get("combat", 0)))
+	_alphas_handled = maxi(0, int(run.get("alphas", 0)))
+	_hunger = clampf(float(run.get("hunger", 100.0)), 10.0, 100.0)
+	_player_hp = clampf(float(run.get("hp", 1.0)), 0.2, 1.0) * _player_max_hp
+	_has_new_part_for_editor = bool(run.get("new_part", false))
+
+	var stage_idx: int = clampi(int(run.get("migration", 0)), 0, _nest_sites.size() - 1)
+	var migrating: bool = bool(run.get("migrating", false)) and stage_idx > 0
+	var nest_idx: int = stage_idx - 1 if migrating else stage_idx
+	if nest_idx > 0:
+		var site: Vector2 = _nest_sites[nest_idx]
+		_settle_nest(Vector3(site.x, maxf(0.8, island_height(site.x, site.y)), site.y))
+	_migration_stage = stage_idx
+	if migrating:
+		_start_migration(stage_idx)
+
+	for _i: int in range(clampi(int(run.get("own_mates", 2)), 2, PACK_MAX_SIZE) - 2):
+		_spawn_packmate(GameState.active_creature_dna, _nest_pos + Vector3(0.0, 0.0, -2.4))
+	var saved_rivals: Variant = run.get("rivals", [])
+	if saved_rivals is Array:
+		for i: int in range(mini((saved_rivals as Array).size(), _rivals.size())):
+			var sr: Variant = (saved_rivals as Array)[i]
+			var r: Dictionary = _rivals[i]
+			# A tamed or beaten alpha is always followed by a stronger one, so it stays fresh.
+			if not (sr is Dictionary) or bool(r["is_alpha"]):
+				continue
+			var srd: Dictionary = sr as Dictionary
+			r["hp"] = clampf(float(srd.get("hp", 1.0)), 0.0, 1.0) * float(r["max_hp"])
+			r["ally_progress"] = clampf(float(srd.get("ally", 0.0)), 0.0, 100.0)
+			var rn: Node3D = r["node"] as Node3D
+			if bool(srd.get("extinct", false)):
+				r["extinct"] = true
+				rn.visible = false
+			elif bool(srd.get("allied", false)):
+				r["allied"] = true
+				_show_rival_as_friend(r)
+				if bool(srd.get("in_pack", false)):
+					r["in_pack"] = true
+					_spawn_packmate(r["dna"] as Dictionary, _nest_pos + Vector3(1.5, 0.0, -2.0), false)
+
+	var bones_left: Variant = run.get("bones", null)
+	if bones_left is Array:
+		var keep: Array[Dictionary] = []
+		for bp: Dictionary in _bone_piles:
+			if (bones_left as Array).has(str(bp.get("part_id", ""))):
+				keep.append(bp)
+			else:
+				(bp["node"] as Node3D).queue_free()
+		_bone_piles = keep
+
+	var pos: Variant = run.get("pos", null)
+	if pos is Array and (pos as Array).size() == 2:
+		var px: float = clampf(float((pos as Array)[0]), -40.0, 40.0)
+		var pz: float = clampf(float((pos as Array)[1]), -40.0, 40.0)
+		_player.position = Vector3(px, maxf(IslandBuilder.WATER_LEVEL, island_height(px, pz)), pz)
+		_cam.look_at_from_position(_player.position + Vector3(0.0, 6.0, 10.5), _player.position + Vector3(0.0, 1.0, 0.0))
+		for pd: Dictionary in _packmates:
+			var mn: Node3D = pd["node"] as Node3D
+			mn.position = _player.position + Vector3(randf_range(-2.4, 2.4), 0.0, -2.2)
+	if str(run.get("mode", "social")) == "combat":
+		_wheel_mode = "combat"
+		_refresh_wheel_buttons()
+
+
 func _exit_tree() -> void:
+	GameFeel.set_view_line(Vector3.ZERO, Vector3.ZERO, 0.0)
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
 	if swm != null and swm.has_signal("world_event_received") and swm.is_connected("world_event_received", _on_world_event):
 		swm.disconnect("world_event_received", _on_world_event)
@@ -281,7 +396,7 @@ func _spawn_player_and_pack() -> void:
 	_build_ambient_pollen_field()
 
 
-func _spawn_packmate(dna: Dictionary, pos: Vector3) -> void:
+func _spawn_packmate(dna: Dictionary, pos: Vector3, own: bool = true) -> void:
 	if _packmates.size() >= PACK_MAX_SIZE:
 		return
 	var mate: Node3D = PartMeshFactory.build_creature_actor(dna)
@@ -296,6 +411,7 @@ func _spawn_packmate(dna: Dictionary, pos: Vector3) -> void:
 		"node": mate,
 		"attack_cd": 0.0,
 		"vy": 0.0,
+		"own": own,
 	})
 
 
@@ -485,17 +601,19 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 		name_tag.visible = false
 		actor.add_child(name_tag)
 
-	var max_hp: float = 80.0
-	var atk_dmg: float = 10.0
+	var max_hp: float = 380.0
+	var atk_dmg: float = 14.0
 	if is_epic:
-		max_hp = 380.0
-		atk_dmg = 28.0
+		max_hp = 1500.0
+		atk_dmg = 34.0
 	elif is_rogue:
-		max_hp = 165.0
-		atk_dmg = 16.0
+		max_hp = 540.0
+		atk_dmg = 19.0
 	elif is_alpha:
-		max_hp = 135.0 * (1.0 + float(stay_tier) * 0.35)
-		atk_dmg = 16.0 * (1.0 + float(stay_tier) * 0.22)
+		max_hp = 520.0 * (1.0 + float(stay_tier) * 0.35)
+		atk_dmg = 20.0 * (1.0 + float(stay_tier) * 0.22)
+	max_hp *= GameState.get_difficulty_health_mult()
+	atk_dmg *= GameState.get_difficulty_damage_mult()
 
 	var entry: Dictionary = {
 		"node": actor,
@@ -528,6 +646,24 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 	}
 	_rivals.append(entry)
 	return entry
+
+
+## Each attack leans on its own body stat: damage = base + stat * per_stat.
+const ATTACKS: Array[Dictionary] = [
+	{"id": "bite", "reach": 4.2, "base": 20.0, "per_stat": 6.0, "cd": 0.50},
+	{"id": "strike", "reach": 4.9, "base": 13.0, "per_stat": 6.0, "cd": 0.80},
+	{"id": "spit", "reach": 11.0, "base": 9.0, "per_stat": 5.0, "cd": 1.40},
+	{"id": "charge", "reach": 6.6, "base": 15.0, "per_stat": 6.0, "cd": 2.40},
+]
+const MATE_COST: int = 35
+const NEST_RANGE: float = 9.0
+
+var _attack_cds: Array[float] = [0.0, 0.0, 0.0, 0.0]
+var _shake: float = 0.0
+var _status_ms: int = 0
+
+## Encounters placed at the start; later alphas are appended behind them.
+const START_RIVALS: int = 7
 
 
 func _spawn_ecosystem() -> void:
@@ -650,6 +786,8 @@ func _process(delta: float) -> void:
 	_world_time += delta
 	_micro_run_elapsed += delta
 	_action_cd = maxf(0.0, _action_cd - delta)
+	for ai: int in range(_attack_cds.size()):
+		_attack_cds[ai] = maxf(0.0, _attack_cds[ai] - delta)
 	_food_hint_cd = maxf(0.0, _food_hint_cd - delta)
 	_damage_cd = maxf(0.0, _damage_cd - delta)
 	_alpha_warn_cd = maxf(0.0, _alpha_warn_cd - delta)
@@ -683,7 +821,7 @@ func _process(delta: float) -> void:
 	_update_vfx(delta)
 
 	if _rhythm != null:
-		_rhythm.set_target(_active_social_target)
+		_rhythm.set_target(_active_social_target if _wheel_mode == "social" else {})
 		_rhythm.update(delta)
 		_apply_sense_rhythm_assist()
 
@@ -941,7 +1079,13 @@ func _update_hunger_and_survival(delta: float) -> void:
 		_player.position = _nest_pos + Vector3(0.0, 0.5, 2.2)
 		_player_vel = Vector3.ZERO
 		_player_vy = 0.0
-		_set_status("Ohnmächtig! Du bist sicher im Nest wieder erwacht.")
+		for r: Dictionary in _rivals:
+			r["aggro_timer"] = 0.0
+			r["hunt"] = 0.0
+		_shake = 0.4
+		GameFeel.sound(["play_player_down", "play_splash"])
+		GameFeel.hit_stop(self, 0.16)
+		_set_status("Ohnmächtig! Dein Rudel hat dich ins Nest getragen. Dort bist du sicher.")
 
 
 func _update_pack(delta: float) -> void:
@@ -1065,6 +1209,10 @@ func _update_rivals(delta: float) -> void:
 		r["attack_cd"] = maxf(0.0, float(r.get("attack_cd", 0.0)) - delta)
 		r["aggro_timer"] = maxf(0.0, float(r.get("aggro_timer", 0.0)) - delta)
 
+		_tick_poison(r, delta)
+		if bool(r.get("extinct", false)):
+			continue
+
 		var is_epic: bool = bool(r["is_epic"])
 		var is_alpha: bool = bool(r["is_alpha"])
 		var is_rogue: bool = bool(r["is_rogue"])
@@ -1109,7 +1257,12 @@ func _update_rivals(delta: float) -> void:
 		var target: Vector3
 		var move_spd: float = 1.35
 
-		if is_epic:
+		GameFeel.update_hp_bar(rn, float(r["hp"]) / maxf(1.0, float(r["max_hp"])), 2.1)
+		_tick_hunting_instinct(r, d_player, delta)
+		r["stun"] = maxf(0.0, float(r.get("stun", 0.0)) - delta)
+		if float(r["stun"]) > 0.0:
+			target = rn.position
+		elif is_epic:
 			# Giant Epic patrols wide loop around outer island; lunges if player gets close
 			r["wander_ang"] = float(r["wander_ang"]) + delta * 0.14
 			var ang: float = float(r["wander_ang"])
@@ -1187,12 +1340,48 @@ func _update_rivals(delta: float) -> void:
 			_epic_warn_lbl.text = "ALPHA-RÄUBER (Stufe %d)!" % alpha_near_tier
 
 
+## Meat eaters and loners stalk whoever comes close. A song or dance keeps them calm.
+func _tick_hunting_instinct(r: Dictionary, d_player: float, delta: float) -> void:
+	r["calm"] = maxf(0.0, float(r.get("calm", 0.0)) - delta)
+	var predator: bool = str(r["diet"]) == "carnivore" or bool(r["is_rogue"])
+	if not predator or bool(r["allied"]) or bool(r["is_epic"]) or float(r["aggro_timer"]) > 0.0:
+		return
+	var stalking: bool = d_player < 7.5 and float(r["calm"]) <= 0.0 and _player.position.distance_to(_nest_pos) > NEST_RANGE
+	if not stalking:
+		r["hunt"] = maxf(0.0, float(r.get("hunt", 0.0)) - delta)
+		return
+	var before: float = float(r.get("hunt", 0.0))
+	r["hunt"] = before + delta
+	if before <= 0.0:
+		var rn: Node3D = r["node"] as Node3D
+		_spawn_world_float(rn.position + Vector3(0.0, 2.3, 0.0), "!", UITheme.ACCENT_RED, 30)
+		AudioSynth.play_vocal("angry", 0.8)
+		_set_status("%s wittert dich! Sing schnell, weiche aus oder kämpfe." % str(r["name"]))
+	elif float(r["hunt"]) > 1.7:
+		r["hunt"] = 0.0
+		r["aggro_timer"] = 6.0
+
+
+func _tick_poison(r: Dictionary, delta: float) -> void:
+	var left: float = float(r.get("poison", 0.0))
+	if left <= 0.0:
+		return
+	r["poison"] = left - delta
+	r["poison_tick"] = float(r.get("poison_tick", 0.0)) + delta
+	if float(r["poison_tick"]) >= 0.8:
+		r["poison_tick"] = 0.0
+		_apply_damage_to_rival(r, float(r.get("poison_dmg", 3.0)), false)
+
+
 func _damage_player(amount: float, msg: String, attacker: Dictionary = {}) -> void:
 	if _damage_cd > 0.0 or not is_finite(amount) or amount <= 0.0:
 		return
 	_damage_cd = 0.55
 	_player_hp = maxf(0.0, _player_hp - amount)
-	AudioSynth.play_bite()
+	GameFeel.sound(["play_hurt", "play_bite"])
+	_shake = maxf(_shake, 0.16 + minf(0.24, amount * 0.007))
+	GameFeel.hit_stop(self, 0.06)
+	_spawn_world_float(_player.position + Vector3(0.0, 2.1, 0.0), "-%d" % int(round(amount)), UITheme.ACCENT_RED, 22)
 	TouchInput.vibrate(28)
 	_set_status(msg)
 
@@ -1342,6 +1531,27 @@ func _start_migration(stage_idx: int) -> void:
 	_set_status("NEST-WANDERUNG! Führe dein Rudel zum grünen Leuchtfeuer!")
 
 
+## Moves the home nest with everything that belongs to it.
+func _settle_nest(pos: Vector3) -> void:
+	_nest_pos = pos
+	if _nest_ring != null and is_instance_valid(_nest_ring):
+		_nest_ring.position = _nest_pos + Vector3(0.0, -0.02, 0.0)
+	for hi: int in range(_hatchlings.size()):
+		var hd: Dictionary = _hatchlings[hi]
+		var hnode: Node3D = hd["node"] as Node3D
+		var h_ang: float = float(hi) * (TAU / maxf(1.0, float(_hatchlings.size())))
+		var h_pos: Vector3 = _nest_pos + Vector3(cos(h_ang) * 2.5, 0.0, sin(h_ang) * 2.5)
+		h_pos.y = maxf(IslandBuilder.WATER_LEVEL, island_height(h_pos.x, h_pos.z))
+		hd["home"] = _nest_pos
+		if hnode != null and is_instance_valid(hnode):
+			hnode.position = h_pos
+	if _migration_beacon != null and is_instance_valid(_migration_beacon):
+		_migration_beacon.queue_free()
+		_migration_beacon = null
+	if _campfire_node != null and is_instance_valid(_campfire_node):
+		_campfire_node.position = _nest_pos + Vector3(0.0, 0.05, 0.0)
+
+
 func _update_migrations(delta: float) -> void:
 	if not _migration_active:
 		return
@@ -1349,23 +1559,7 @@ func _update_migrations(delta: float) -> void:
 		_migration_beacon.rotation.y += delta * 1.4
 	if _player != null and is_instance_valid(_player) and _player.position.distance_to(_migration_target) < 4.5:
 		_migration_active = false
-		_nest_pos = _migration_target
-		if _nest_ring != null and is_instance_valid(_nest_ring):
-			_nest_ring.position = _nest_pos + Vector3(0.0, -0.02, 0.0)
-		for hi: int in range(_hatchlings.size()):
-			var hd: Dictionary = _hatchlings[hi]
-			var hnode: Node3D = hd["node"] as Node3D
-			var h_ang: float = float(hi) * (TAU / maxf(1.0, float(_hatchlings.size())))
-			var h_pos: Vector3 = _nest_pos + Vector3(cos(h_ang) * 2.5, 0.0, sin(h_ang) * 2.5)
-			h_pos.y = maxf(IslandBuilder.WATER_LEVEL, island_height(h_pos.x, h_pos.z))
-			hd["home"] = _nest_pos
-			if hnode != null and is_instance_valid(hnode):
-				hnode.position = h_pos
-		if _migration_beacon != null and is_instance_valid(_migration_beacon):
-			_migration_beacon.queue_free()
-			_migration_beacon = null
-		if _campfire_node != null and is_instance_valid(_campfire_node):
-			_campfire_node.position = _nest_pos + Vector3(0.0, 0.05, 0.0)
+		_settle_nest(_migration_target)
 		_player_hp = _player_max_hp
 		_hunger = minf(100.0, _hunger + 35.0)
 		var mig_dna: int = _grant_dna(25, false)
@@ -1828,6 +2022,8 @@ func _update_camera(delta: float) -> void:
 	_cam.position = _cam.position.lerp(_player.position + offset, clampf(delta * 7.0, 0.0, 1.0))
 	if not _cam.position.is_equal_approx(look_target):
 		_cam.look_at(look_target)
+	_shake = GameFeel.shake(_cam, _shake, delta)
+	GameFeel.set_view_line(_cam.global_position, _player.global_position + Vector3(0.0, 0.9, 0.0), 1.0)
 
 
 func _on_pinch(d: float) -> void:
@@ -1866,6 +2062,7 @@ func _trigger_wheel_action(idx: int) -> void:
 			and not bool(_active_social_target.get("allied", false))
 			and _rhythm != null
 		):
+			_active_social_target["calm"] = maxf(float(_active_social_target.get("calm", 0.0)), 3.0)
 			var social_pow: int = maxi(0, int(_stats.get("social_power", 2)))
 			var eval: Dictionary = _rhythm.evaluate_input(act, social_pow, _packmates.size())
 			var gain_raw: float = float(eval.get("ally_gain", 0.0))
@@ -1880,6 +2077,8 @@ func _trigger_wheel_action(idx: int) -> void:
 			# Packmate chorus animation on successful rhythm match!
 			if bool(eval.get("hit", false)):
 				TouchInput.vibrate(16)
+				_active_social_target["calm"] = 9.0
+				_active_social_target["hunt"] = 0.0
 				if not grade.is_empty():
 					var g_col: Color = UITheme.ACCENT_AMBER if is_perf else UITheme.ACCENT_GREEN
 					_spawn_world_float(_player.position + Vector3(0.0, 3.0, 0.0), grade, g_col, 20 if is_perf else 18)
@@ -1906,46 +2105,82 @@ func _trigger_wheel_action(idx: int) -> void:
 			if float(_active_social_target["ally_progress"]) >= 100.0:
 				_on_rival_allied(_active_social_target)
 	else:
-		var acts_c: Array[String] = ["bite", "strike", "spit", "charge"]
-		var act_c: String = acts_c[idx]
-		if act_c == "charge":
+		_perform_attack(idx, anim, dash_cd_mult)
+
+
+## Bite: hard hit on one target. Strike: hits everyone around and pushes them back.
+## Spit: long range with poison. Charge: dash that stuns.
+func _perform_attack(idx: int, anim: ProceduralAnimator, dash_cd_mult: float) -> void:
+	var atk: Dictionary = ATTACKS[idx]
+	var act: String = str(atk["id"])
+	if _attack_cds[idx] > 0.0:
+		return
+	_action_cd = 0.24
+	_attack_cds[idx] = float(atk["cd"]) * (dash_cd_mult if act == "charge" else 1.0)
+
+	var fwd: Vector3 = Vector3(sin(_player.rotation.y), 0.0, cos(_player.rotation.y))
+	match act:
+		"charge":
 			if not _player_vel.is_finite():
 				_player_vel = Vector3.ZERO
-			_player_vel += Vector3(sin(_player.rotation.y), 0.0, cos(_player.rotation.y)) * 9.0
-			_action_cd = 0.42 * dash_cd_mult
+			_player_vel += fwd * 9.0
 			AudioSynth.play_dodge()
-		else:
+		"spit":
+			AudioSynth.play_poison()
+		_:
 			AudioSynth.play_bite()
-		if anim != null:
-			anim.trigger_emote(act_c, 0.75)
-		TouchInput.vibrate(22)
+	if anim != null:
+		anim.trigger_emote(act, 0.75)
+	TouchInput.vibrate(22)
 
-		var bonuses: Dictionary = GameState.get_consequence_passive_bonuses()
-		var ur_bonuses: Dictionary = GameState.get_ur_mutation_bonuses()
-		var w_mult_raw: float = float(bonuses.get("weapon_mult", 1.0)) * float(ur_bonuses.get("weapon_mult", 1.0))
-		var w_mult: float = maxf(0.1, w_mult_raw) if is_finite(w_mult_raw) else 1.0
-		var cp_raw: float = float(_stats.get("combat_power", 4))
-		var cp: float = maxf(0.0, cp_raw) if is_finite(cp_raw) else 4.0
-		var dmg: float = maxf(1.0, (24.0 + cp * 4.2) * w_mult)
-		var reach: float = 8.5 if act_c == "spit" else 5.8
+	var bonuses: Dictionary = GameState.get_consequence_passive_bonuses()
+	var ur_bonuses: Dictionary = GameState.get_ur_mutation_bonuses()
+	var w_mult_raw: float = float(bonuses.get("weapon_mult", 1.0)) * float(ur_bonuses.get("weapon_mult", 1.0))
+	var w_mult: float = maxf(0.1, w_mult_raw) if is_finite(w_mult_raw) else 1.0
+	var stat: float = maxf(0.0, float(int(_stats.get(act, 0))))
+	var dmg: float = maxf(1.0, (float(atk["base"]) + stat * float(atk["per_stat"])) * w_mult)
 
-		var closest_r: Dictionary = {}
-		var best_d: float = reach
-		for r: Dictionary in _rivals:
-			if bool(r.get("extinct", false)):
-				continue
-			var rn: Node3D = r.get("node", null) as Node3D
-			if rn == null or not is_instance_valid(rn):
-				continue
-			var d: float = rn.position.distance_to(_player.position)
-			if d < best_d:
-				best_d = d
-				closest_r = r
+	var hits: Array[Dictionary] = []
+	var best_d: float = float(atk["reach"])
+	for r: Dictionary in _rivals:
+		if bool(r.get("extinct", false)) or bool(r.get("allied", false)):
+			continue
+		var rn: Node3D = r.get("node", null) as Node3D
+		if rn == null or not is_instance_valid(rn):
+			continue
+		var d: float = rn.position.distance_to(_player.position)
+		if act == "strike":
+			if d < float(atk["reach"]):
+				hits.append(r)
+		elif d < best_d:
+			best_d = d
+			hits = [r]
+	if hits.is_empty():
+		return
 
-		if not closest_r.is_empty():
-			_pack_combat_target = closest_r
-			_pack_combat_timer = 5.5
-			_apply_damage_to_rival(closest_r, dmg, false)
+	_pack_combat_target = hits[0]
+	_pack_combat_timer = 5.5
+	_shake = maxf(_shake, 0.10)
+	GameFeel.hit_stop(self, 0.045)
+	for r: Dictionary in hits:
+		var rn: Node3D = r["node"] as Node3D
+		var away: Vector3 = rn.position - _player.position
+		away.y = 0.0
+		away = away.normalized() if away.length_squared() > 0.0001 else fwd
+		var push: float = 0.0 if bool(r["is_epic"]) else 1.0
+		match act:
+			"strike":
+				rn.position += away * 1.7 * push
+				r["stun"] = 0.35 * push
+			"spit":
+				r["poison"] = 4.0
+				r["poison_dmg"] = (3.0 + stat * 1.5) * w_mult
+			"charge":
+				rn.position += away * 0.9 * push
+				r["stun"] = 1.3 if push > 0.0 else 0.4
+			_:
+				rn.position += away * 0.35 * push
+		_apply_damage_to_rival(r, dmg, false)
 
 
 func _handle_alpha_mastered(world_pos: Vector3) -> String:
@@ -1970,20 +2205,7 @@ func _handle_alpha_mastered(world_pos: Vector3) -> String:
 	return " (Stufe %d%s)" % [GameState.creature_stay_tier + 1, mut_msg]
 
 
-func _on_rival_allied(r: Dictionary) -> void:
-	if bool(r.get("allied", false)) or bool(r.get("extinct", false)):
-		return
-	r["allied"] = true
-	_social_score += 1
-	var is_alpha: bool = bool(r["is_alpha"])
-	var is_special: bool = is_alpha or bool(r["is_rogue"])
-	var dna_base: int = 60 if is_special else 35
-	var brain_gain: float = 0.32 if is_special else 0.25
-	var dna_reward: int = _grant_dna(dna_base, is_alpha)
-	_add_brain_progress(brain_gain)
-	AudioSynth.play_evolve()
-	TouchInput.vibrate(25)
-
+func _show_rival_as_friend(r: Dictionary) -> void:
 	var ring_node: Node3D = r.get("ring", null) as Node3D
 	if ring_node != null and is_instance_valid(ring_node):
 		var status_mi: MeshInstance3D = ring_node as MeshInstance3D
@@ -2003,6 +2225,23 @@ func _on_rival_allied(r: Dictionary) -> void:
 	if name_tag != null and is_instance_valid(name_tag):
 		name_tag.modulate = UITheme.ACCENT_GREEN
 
+
+func _on_rival_allied(r: Dictionary) -> void:
+	if bool(r.get("allied", false)) or bool(r.get("extinct", false)):
+		return
+	r["allied"] = true
+	_social_score += 1
+	var is_alpha: bool = bool(r["is_alpha"])
+	var is_special: bool = is_alpha or bool(r["is_rogue"])
+	var dna_base: int = 60 if is_special else 35
+	var brain_gain: float = 0.32 if is_special else 0.25
+	var dna_reward: int = _grant_dna(dna_base, is_alpha)
+	_add_brain_progress(brain_gain)
+	AudioSynth.play_evolve()
+	TouchInput.vibrate(25)
+
+	_show_rival_as_friend(r)
+
 	var alpha_suffix: String = ""
 	var rn: Node3D = r.get("node", null) as Node3D
 	if rn != null and is_instance_valid(rn):
@@ -2017,7 +2256,8 @@ func _on_rival_allied(r: Dictionary) -> void:
 	if _packmates.size() < PACK_MAX_SIZE and rn != null and is_instance_valid(rn):
 		var r_dna_v: Variant = r.get("dna", GameState.active_creature_dna)
 		var r_dna: Dictionary = r_dna_v as Dictionary if r_dna_v is Dictionary else GameState.active_creature_dna
-		_spawn_packmate(r_dna, rn.position + Vector3(1.5, 0.0, 1.5))
+		_spawn_packmate(r_dna, rn.position + Vector3(1.5, 0.0, 1.5), false)
+		r["in_pack"] = true
 		_set_status("Verbündet mit %s! (+%d DNA, Rudel +1)%s" % [str(r["name"]), dna_reward, alpha_suffix])
 	else:
 		_set_status("Verbündet mit %s! (+%d DNA)%s" % [str(r["name"]), dna_reward, alpha_suffix])
@@ -2035,6 +2275,8 @@ func _apply_damage_to_rival(r: Dictionary, dmg: float, from_pack: bool, from_tho
 		_spawn_world_float(rn.position + Vector3(0.0, 1.8, 0.0), lbl, fcol, 15)
 	if float(r["hp"]) <= 0.0:
 		r["extinct"] = true
+		_shake = maxf(_shake, 0.22)
+		GameFeel.hit_stop(self, 0.11)
 		var is_alpha: bool = bool(r["is_alpha"])
 		var is_special: bool = is_alpha or bool(r["is_rogue"]) or bool(r["is_epic"])
 		if rn != null and is_instance_valid(rn):
@@ -2070,16 +2312,34 @@ func _open_creature_editor() -> void:
 	GameState.open_editor("creature", GameState.Stage.CREATURE)
 
 
+## A new pack member hatches at the nest.
 func _trigger_mating_call() -> void:
-	if _player != null and is_instance_valid(_player):
-		var anim: ProceduralAnimator = _player.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
-		if anim != null:
-			anim.trigger_emote("charm", 0.8)
+	if _player == null or not is_instance_valid(_player):
+		return
+	if _packmates.size() >= PACK_MAX_SIZE:
+		_set_status("Dein Rudel ist vollzählig (%d)." % PACK_MAX_SIZE)
+		return
+	if _player.position.distance_to(_nest_pos) > NEST_RANGE:
+		_set_status("Nachwuchs schlüpft nur am Nest – der blaue Punkt auf dem Radar.")
+		return
+	if not GameState.spend_dna(MATE_COST):
+		_set_status("Für Nachwuchs brauchst du %d DNA." % MATE_COST)
+		return
+	var anim: ProceduralAnimator = _player.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+	if anim != null:
+		anim.trigger_emote("charm", 0.8)
 	AudioSynth.play_sing(1.3)
-	_open_creature_editor()
+	var at: Vector3 = _nest_pos + Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0))
+	_spawn_packmate(GameState.active_creature_dna, at)
+	_spawn_social_vfx(at + Vector3(0.0, 1.4, 0.0), "charm", 6, true)
+	_spawn_world_float(at + Vector3(0.0, 2.2, 0.0), "Rudel +1", UITheme.ACCENT_GREEN, 22)
+	_set_status("Nachwuchs geschlüpft! Dein Rudel zählt jetzt %d." % _packmates.size())
 
 
 func _on_evolve_pressed() -> void:
+	if _brain_progress < 1.0 and not GameState.has_milestone("creature_complete"):
+		_set_status("Dein Gehirn ist noch nicht so weit: %d %% von 100 %%." % int(floorf(_brain_progress * 100.0)))
+		return
 	if _campfire_node == null:
 		_spawn_tribal_campfire()
 	_transitioning_to_tribal = true
@@ -2110,7 +2370,10 @@ func _finish_creature_stage() -> void:
 	GameState.add_food(50)
 	GameState.add_timeline_event("Das erste Feuer entzündet! Konsequenz: %s" % GameState.get_trait_label(int(GameState.consequence_history.get("creature", GameState.TraitColor.BLUE))))
 	AudioSynth.play_evolve()
+	GameState.dress_creature_for_tribe()
 	SaveManager.save_game(0)
+	_run_closed = true
+	GameState.clear_stage_run(GameState.Stage.CREATURE)
 	GameState.play_story_cutscene("first_fire", GameState.Stage.TRIBAL)
 
 
@@ -2194,7 +2457,7 @@ func _build_ui() -> void:
 	qc_sb.border_color = Color(0.36, 0.95, 0.88, 0.42)
 	qc_sb.set_border_width_all(1)
 	qc_sb.border_blend = true
-	qc_sb.set_corner_radius_all(12)
+	UITheme._apply_drop_shape(qc_sb, 12)
 	qc_sb.corner_detail = 12
 	qc_sb.anti_aliasing = true
 	qc_sb.anti_aliasing_size = 1.2
@@ -2448,7 +2711,12 @@ func _sync_orb_pulses() -> void:
 	if _editor_btn != null and is_instance_valid(_editor_btn) and editor_ready != _last_editor_pulse:
 		_last_editor_pulse = editor_ready
 		UITheme.set_orb_pulse(_editor_btn, editor_ready)
-	var mate_ready: bool = (GameState.dna_points >= UPGRADE_READY_DNA)
+	var mate_ready: bool = (
+		GameState.dna_points >= MATE_COST
+		and _packmates.size() < PACK_MAX_SIZE
+		and _player != null and is_instance_valid(_player)
+		and _player.position.distance_to(_nest_pos) <= NEST_RANGE
+	)
 	if _mate_btn != null and is_instance_valid(_mate_btn) and mate_ready != _last_mate_pulse:
 		_last_mate_pulse = mate_ready
 		UITheme.set_orb_pulse(_mate_btn, mate_ready)
@@ -2492,28 +2760,7 @@ func _apply_orb_visual(btn: Button, icon_name: String, short_lbl: String, accent
 	var lbl: Label = btn.get_node_or_null("OrbLabel") as Label
 	if lbl != null and lbl.text != short_lbl:
 		lbl.text = short_lbl
-	var base_bg: Color = Color(
-		lerpf(0.06, accent.r, 0.72),
-		lerpf(0.14, accent.g, 0.72),
-		lerpf(0.24, accent.b, 0.72),
-		0.94
-	)
-	var base_bd: Color = Color(
-		lerpf(accent.r, 1.0, 0.78),
-		lerpf(accent.g, 1.0, 0.78),
-		lerpf(accent.b, 1.0, 0.78),
-		0.90
-	)
-	var norm_sb: StyleBoxFlat = btn.get_theme_stylebox("normal") as StyleBoxFlat
-	if norm_sb != null:
-		norm_sb.bg_color = base_bg
-		norm_sb.border_color = base_bd
-	var hov_sb: StyleBoxFlat = btn.get_theme_stylebox("hover") as StyleBoxFlat
-	if hov_sb != null:
-		hov_sb.bg_color = Color(minf(1.0, base_bg.r + 0.12), minf(1.0, base_bg.g + 0.12), minf(1.0, base_bg.b + 0.12), 0.98)
-	var prs_sb: StyleBoxFlat = btn.get_theme_stylebox("pressed") as StyleBoxFlat
-	if prs_sb != null:
-		prs_sb.bg_color = Color(minf(1.0, base_bg.r + 0.22), minf(1.0, base_bg.g + 0.22), minf(1.0, base_bg.b + 0.22), 1.0)
+	UITheme.set_gel(btn, accent, 0.62)
 
 
 func _style_outlined(lbl: Label) -> void:
@@ -2557,9 +2804,35 @@ func _on_world_event(event_text: String) -> void:
 func _set_status(msg: String) -> void:
 	if _status_lbl != null and is_instance_valid(_status_lbl):
 		_status_lbl.text = msg
+	_status_ms = Time.get_ticks_msec()
+
+
+## Once a message has been read, the card names the next concrete step again.
+func _refresh_goal() -> void:
+	if _status_lbl == null or not is_instance_valid(_status_lbl) or Time.get_ticks_msec() - _status_ms < 5500:
+		return
+	var goal: String = _next_goal()
+	if _status_lbl.text != goal:
+		_status_lbl.text = goal
+
+
+func _next_goal() -> String:
+	var brain_pct: int = int(floorf(_brain_progress * 100.0))
+	if _hunger < 25.0:
+		return "Ziel: Friss etwas, bevor der Hunger dich schwächt."
+	if _migration_active:
+		return "Ziel: Führe dein Rudel zum grünen Leuchtfeuer."
+	if _brain_progress >= 1.0 or GameState.has_milestone("creature_complete"):
+		return "Ziel: Entzünde mit „Feuer“ das erste Lagerfeuer."
+	if _social_score + _combat_score == 0:
+		return "Ziel: Freunde dich mit einer Art an oder jage sie (orange Punkte)."
+	if not _bone_piles.is_empty():
+		return "Ziel: Gehirn auf 100 %% (jetzt %d %%). Fossilien und Begegnungen helfen." % brain_pct
+	return "Ziel: Gehirn auf 100 %% (jetzt %d %%). Suche weitere Arten." % brain_pct
 
 
 func _update_hud() -> void:
+	_refresh_goal()
 	GloopHUD.update_stat_chip(_dna_chip, "%d" % GameState.dna_points, UITheme.ACCENT_AMBER)
 	GloopHUD.update_stat_chip(_pack_chip, "%d/%d" % [_packmates.size(), PACK_MAX_SIZE], UITheme.ACCENT_CYAN)
 	GloopHUD.update_stat_chip(_tally_chip, "Freunde %d · Siege %d" % [_social_score, _combat_score], UITheme.ACCENT_PURPLE)
@@ -2661,6 +2934,7 @@ func _update_hud() -> void:
 	for i: int in range(_wheel_buttons.size()):
 		if is_instance_valid(_wheel_buttons[i]):
 			UITheme.set_orb_active(_wheel_buttons[i], i == desired_idx, UITheme.ACCENT_AMBER)
+			UITheme.set_orb_cooldown(_wheel_buttons[i], _attack_cds[i] if _wheel_mode == "combat" and i < _attack_cds.size() else 0.0)
 
 
 func _on_layout_changed(info: Dictionary) -> void:

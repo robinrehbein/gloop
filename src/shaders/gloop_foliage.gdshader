@@ -1,0 +1,122 @@
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx, world_vertex_coords;
+
+// One shader for every Gloop plant, so a whole plant is a single draw call.
+// COLOR.rgb  baked colour (sRGB) with occlusion, COLOR.a glow mask
+// UV         leaf: x across (-1..1), y from stalk to tip. Bark and caps: x around, y along
+// UV2.x      sway weight, UV2.y surface kind (0 leaf, 1 bark, 2 cap, 3 droplet)
+uniform float wind_strength = 0.16;
+uniform float wind_speed = 1.15;
+uniform vec2 wind_dir = vec2(0.86, 0.51);
+uniform float night : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 vein_color : source_color = vec3(0.16, 0.86, 0.76);
+
+// Camera and player position; gloop_focus.w switches the view gap on.
+global uniform vec3 gloop_eye;
+global uniform vec4 gloop_focus;
+
+varying vec3 v_base;
+varying flat float v_kind;
+varying float v_seed;
+
+float hash21(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(
+		mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+		mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+		f.y);
+}
+
+void vertex() {
+	vec3 origin = MODEL_MATRIX[3].xyz;
+	v_seed = hash21(floor(origin.xz * 7.0));
+	v_kind = floor(UV2.y + 0.5);
+
+	// Slow gusts travel over the land, leaves add a small quick tremble.
+	float t = TIME * wind_speed;
+	float gust = 0.6 + 0.4 * sin(t * 0.43 - dot(origin.xz, wind_dir) * 0.16);
+	float lean = sin(t - dot(origin.xz, wind_dir) * 0.31 + v_seed * 2.0) * 0.65 + 0.35;
+	float sway = UV2.x * wind_strength * gust;
+	VERTEX.xz += wind_dir * lean * sway;
+	float is_leaf = 1.0 - step(0.5, v_kind);
+	float tremble = sin(t * 3.7 + dot(VERTEX, vec3(2.3, 1.7, 2.9))) * 0.30 * is_leaf * clamp(UV.y, 0.0, 1.0);
+	VERTEX += NORMAL * tremble * sway;
+
+	// Leaves in the line of sight to the player bend aside, so no crown hides a fight.
+	if (gloop_focus.w > 0.0 && abs(v_kind - 1.0) > 0.5) {
+		vec3 line = gloop_focus.xyz - gloop_eye;
+		float along = clamp(dot(VERTEX - gloop_eye, line) / max(dot(line, line), 0.01), 0.0, 0.94);
+		vec3 off = VERTEX - (gloop_eye + line * along);
+		float d = length(off);
+		float gap = mix(0.7, 2.1, along) * gloop_focus.w;
+		VERTEX += off / max(d, 0.05) * max(gap - d, 0.0) * (1.0 - step(0.935, along));
+	}
+
+	v_base = pow(COLOR.rgb, vec3(2.2));
+	// Neighbouring plants share a mesh, so shift warmth and depth per plant.
+	vec3 shift = mix(vec3(1.16, 1.02, 0.80), vec3(0.82, 0.98, 1.14), v_seed);
+	v_base *= mix(vec3(1.0), shift, is_leaf);
+}
+
+void fragment() {
+	// Normals are baked for the visible side (leaves: the volume of their crown), so undo
+	// the flip the engine applies to back faces.
+	if (!FRONT_FACING) {
+		NORMAL = -NORMAL;
+	}
+	vec3 col = v_base;
+	vec3 emit = vec3(0.0);
+	float glow = mix(0.55, 1.5, night);
+	float fres = pow(1.0 - clamp(abs(dot(normalize(NORMAL), VIEW)), 0.0, 1.0), 3.0);
+
+	if (v_kind < 0.5) {
+		float across = abs(UV.x);
+		float rib = 1.0 - smoothstep(0.03, 0.13, across);
+		float side = smoothstep(0.55, 1.0, abs(fract(UV.y * 4.0 - across * 1.1) * 2.0 - 1.0));
+		col *= mix(0.66, 1.18, smoothstep(0.0, 0.85, UV.y));
+		col *= 1.0 - side * 0.13 * (1.0 - rib);
+		col = mix(col, col * 1.45 + vec3(0.01, 0.025, 0.02), rib * 0.55);
+		emit = vein_color * rib * COLOR.a * glow * 0.45;
+		BACKLIGHT = col * vec3(1.05, 0.95, 0.45) * 0.60;
+		ROUGHNESS = 0.62;
+		SPECULAR = 0.28;
+	} else if (v_kind < 1.5) {
+		float grain = vnoise(vec2(UV.x * 11.0, UV.y * 2.6));
+		float fine = vnoise(vec2(UV.x * 26.0, UV.y * 9.0));
+		col *= mix(0.62, 1.22, grain) * mix(0.86, 1.10, fine);
+		// A few teal veins climb out of the ground and fade with height.
+		float path = UV.x + (vnoise(vec2(UV.y * 1.7, v_seed * 9.0)) - 0.5) * 0.34 + UV.y * 0.05;
+		float vein = 1.0 - smoothstep(0.004, 0.022, abs(fract(path * 2.0) - 0.5) / 2.0);
+		vein *= smoothstep(0.35, 0.65, vnoise(vec2(UV.x * 3.0 + v_seed * 5.0, UV.y * 1.4)));
+		emit = vein_color * vein * COLOR.a * glow * 0.55;
+		ROUGHNESS = 0.88;
+		SPECULAR = 0.16;
+	} else if (v_kind < 2.5) {
+		float ribs = abs(fract(UV.x + (vnoise(vec2(UV.x * 1.0, UV.y * 5.0)) - 0.5) * 0.35) - 0.5);
+		float vein = (1.0 - smoothstep(0.015, 0.075, ribs)) * smoothstep(0.98, 0.55, UV.y);
+		float mottle = vnoise(vec2(UV.x * 2.4, UV.y * 8.0));
+		col *= mix(0.78, 1.18, mottle);
+		emit = v_base * COLOR.a * glow * 1.1;
+		emit += vein_color * vein * glow * 0.16;
+		BACKLIGHT = col * 0.5;
+		col += col * fres * 0.5;
+		ROUGHNESS = 0.52;
+		SPECULAR = 0.22;
+	} else {
+		// Droplet: bright heart, deeper rim, wet highlight.
+		emit = v_base * COLOR.a * mix(0.45, 1.5, night) * mix(1.0, 0.80, fres);
+		col *= 0.62;
+		ROUGHNESS = 0.24;
+		SPECULAR = 0.18;
+	}
+	ALBEDO = col;
+	EMISSION = emit;
+}

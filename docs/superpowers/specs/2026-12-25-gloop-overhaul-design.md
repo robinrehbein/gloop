@@ -42,3 +42,15 @@ Finale sind eigene Entwürfe. Das setzt den „Clean-Room“-Anspruch der README
 2. Kein sichtbarer Text mehr entlehnte Begriffe enthält.
 3. Zwei Spielinstanzen sich über den echten Server gegenseitig sehen.
 4. Godot- und Server-Tests grün sind.
+
+## Nachtrag: zweite Runde
+
+- **Augen:** `gloop_eye.gdshader` zeichnet dunkle Augen mit leuchtender Iris und Tropfenpupille. Die Glanzpunkte entstehen im Shader.
+- **Haut:** `clay_skin.gdshader` setzt eine Leuchtpunktreihe auf die Flanken. `glow_marks` regelt die Stärke.
+- **Galaxie:** `gloop_galaxy.gdshader` ersetzt das Foto. Die Galaxie ist ein ausgelaufener Lichttropfen mit Adern, ohne Spiralarme.
+- **Strömungen:** Die zehn Spielweisen haben eigene Namen und Kräfte. Die internen IDs blieben gleich, alte Spielstände laden weiter.
+- **Galaxiekarte:** Sie zeigt nur Reisewerkzeuge. Beim Zurückzoomen kommt die vorherige Kategorie wieder.
+- **Schrift:** „Gloop Tropfen“ (`assets/fonts/GloopTropfen.ttf`) entsteht aus `tools/ui_art/make_font.py`. Striche werden nach unten schwerer, alle Punkte sind Tropfen. Nunito bleibt für Fließtext.
+- **Icons:** 43 eigene SVGs aus `tools/ui_art/make_icons.py`, gerastert mit `rasterize_icons.gd`. Farben: Creme, Türkis, Bernstein, Koralle.
+- **Knöpfe:** `gloop_gel.gdshader` zeichnet jeden Knopf. Eigene Knöpfe bekommen den Look über `UITheme.set_gel()`.
+- **Steuerung:** Joystick-Knauf und Radar-Marke sind Tropfen, deren Spitze die Richtung zeigt.

@@ -270,7 +270,7 @@ func _clone_styles_with_margins(src: Dictionary, ml: int, mr: int, mt: int, mb: 
 			sb.anti_aliasing = true
 			sb.anti_aliasing_size = 1.2
 			if radius >= 0:
-				sb.set_corner_radius_all(radius)
+				UITheme._apply_drop_shape(sb, radius)
 			out[ks] = sb
 		else:
 			out[ks] = val
@@ -528,7 +528,7 @@ func _build_ui() -> void:
 	var vp_back_sb: StyleBoxFlat = StyleBoxFlat.new()
 	vp_back_sb.bg_color = Color(0.016, 0.077, 0.092, 0.96)
 	vp_back_sb.border_blend = true
-	vp_back_sb.set_corner_radius_all(12)
+	UITheme._apply_drop_shape(vp_back_sb, 12)
 	vp_back_sb.corner_detail = 12
 	vp_back_sb.anti_aliasing = true
 	vp_back_sb.anti_aliasing_size = 1.2
@@ -582,7 +582,7 @@ void fragment() {
 	vp_rim_sb.set_border_width_all(1)
 	vp_rim_sb.border_width_top = 2
 	vp_rim_sb.border_blend = true
-	vp_rim_sb.set_corner_radius_all(12)
+	UITheme._apply_drop_shape(vp_rim_sb, 12)
 	vp_rim_sb.corner_detail = 12
 	vp_rim_sb.anti_aliasing = true
 	vp_rim_sb.anti_aliasing_size = 1.2
