@@ -1,6 +1,7 @@
 extends Node3D
 
 const GameFeel: Script = preload("res://src/visual/game_feel.gd")
+const MeshFuse: Script = preload("res://src/visual/mesh_fuse.gd")
 const TribalTerrain: Script = preload("res://src/stages/tribal/tribal_terrain.gd")
 const TribalNav: Script = preload("res://src/stages/tribal/tribal_nav.gd")
 const TribalProps: Script = preload("res://src/stages/tribal/tribal_props.gd")
@@ -599,6 +600,7 @@ func _spawn_member(pos: Vector3) -> void:
 	if _members.size() >= MAX_MEMBERS:
 		return
 	var actor: Node3D = PartMeshFactory.build_creature_actor(GameState.outfit_dna)
+	MeshFuse.fuse_creature(actor)
 	actor.scale = Vector3.ONE * 0.85
 	var grounded: Vector3 = Vector3(pos.x, TribalTerrain.get_surface_height(pos.x, pos.z), pos.z)
 	actor.position = grounded
@@ -653,6 +655,7 @@ func _spawn_wild_fauna() -> void:
 	for i: int in range(spots.size()):
 		var dna: Dictionary = CreatureDNA.generate_random_species(910 + i * 37, "creature")
 		var actor: Node3D = PartMeshFactory.build_creature_actor(dna)
+		MeshFuse.fuse_creature(actor)
 		actor.scale = Vector3.ONE * 0.78
 		var p: Vector3 = spots[i]
 		p.y = TribalTerrain.get_surface_height(p.x, p.z)
@@ -863,6 +866,7 @@ func _spawn_rivals_and_food() -> void:
 		add_child(marker)
 
 		var chief: Node3D = PartMeshFactory.build_creature_actor(dna)
+		MeshFuse.fuse_creature(chief)
 		var chief_pos: Vector3 = pos + inward * 4.4 - side_vec * 0.7
 		chief_pos.y = TribalTerrain.get_surface_height(chief_pos.x, chief_pos.z)
 		chief.position = chief_pos
@@ -872,6 +876,7 @@ func _spawn_rivals_and_food() -> void:
 		var workers: Array[Dictionary] = []
 		for wi: int in range(2):
 			var wnode: Node3D = PartMeshFactory.build_creature_actor(dna)
+			MeshFuse.fuse_creature(wnode)
 			wnode.scale = Vector3.ONE * 0.78
 			var wp: Vector3 = pos + Vector3(cos(float(wi) * 2.2) * 3.8, 0.0, sin(float(wi) * 2.2) * 3.8)
 			wp.y = TribalTerrain.get_surface_height(wp.x, wp.z)
@@ -1436,6 +1441,7 @@ func _maybe_launch_rival_raid() -> void:
 	var dna: Dictionary = rv_pick["dna"] as Dictionary
 	for k: int in range(2):
 		var rn: Node3D = PartMeshFactory.build_creature_actor(dna)
+		MeshFuse.fuse_creature(rn)
 		rn.scale = Vector3.ONE * 0.85
 		var sp: Vector3 = origin + Vector3(float(k) * 1.8 - 0.9, 0.0, 2.2)
 		sp.y = TribalTerrain.get_surface_height(sp.x, sp.z)

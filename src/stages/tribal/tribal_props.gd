@@ -1,5 +1,7 @@
 extends RefCounted
 
+const MeshFuse: Script = preload("res://src/visual/mesh_fuse.gd")
+
 
 # Numeric / Color / Node sanitization helpers for safe prop construction.
 static func _safe_float(val: float, fallback: float) -> float:
@@ -224,6 +226,7 @@ static func build_hut(roof_col: Color, sc: float = 1.6, kind: String = "main") -
 	var glb: Node3D = AssetLib.spawn_model("tribal_hut", safe_sc * 0.44, tint)
 	if glb != null and is_instance_valid(glb):
 		_apply_clay_rim_to_glb(glb, 0.22, 0.36)
+		MeshFuse.fuse_model(glb, "hut_" + tint.to_html())
 		hut.add_child(glb)
 	else:
 		var wall_mat: StandardMaterial3D = _make_clay_mat(Color(0.84, 0.72, 0.52), 0.78, 0.02, Color.BLACK, 0.0, 0.22, 0.38)
@@ -399,6 +402,7 @@ static func build_totem_base() -> Node3D:
 	var glb: Node3D = AssetLib.spawn_model("totem_base", 0.84)
 	if glb != null and is_instance_valid(glb):
 		_apply_clay_rim_to_glb(glb, 0.25, 0.34)
+		MeshFuse.fuse_model(glb, "totem_base")
 		glb.position.y = -0.02
 		base.add_child(glb)
 	else:
@@ -428,6 +432,7 @@ static func build_totem_segment(outcome: String, tribe_color: Color) -> Node3D:
 		var wood_tint: Color = Color(0.92, 0.96, 0.90).lerp(safe_tribe_color, 0.24) if is_ally else Color(0.96, 0.84, 0.80).lerp(safe_tribe_color, 0.30)
 		AssetLib.tint_material_by_name(carving, "TotemCedar", wood_tint)
 		_apply_clay_rim_to_glb(carving, 0.26, 0.30)
+		MeshFuse.fuse_model(carving, "totem_" + wood_tint.to_html())
 		seg.add_child(carving)
 	else:
 		var wood_col: Color = Color(0.52, 0.36, 0.22).lerp(safe_tribe_color, 0.28)
@@ -510,6 +515,7 @@ static func build_campfire(sc: float = 1.08, light_energy: float = 1.65, light_r
 	if hearth_glb != null and is_instance_valid(hearth_glb):
 		has_cauldron = true
 		_calibrate_hearth_glb(hearth_glb)
+		MeshFuse.fuse_model(hearth_glb, "hearth")
 		root.add_child(hearth_glb)
 	else:
 		var pit_glb: Node3D = AssetLib.spawn_model("campfire_pit", safe_sc * 1.06)
@@ -608,6 +614,7 @@ static func build_tribal_banner(tribe_color: Color, sc: float = 1.0) -> Node3D:
 	if glb != null and is_instance_valid(glb):
 		AssetLib.tint_material_by_name(glb, "BannerCloth", safe_color)
 		_apply_clay_rim_to_glb(glb, 0.28, 0.28)
+		MeshFuse.fuse_model(glb, "banner_" + safe_color.to_html())
 		root.add_child(glb)
 		_safe_add_child(root, _build_pebble_ring(
 			0.32 * safe_sc, 5, 5103, safe_sc * 0.56, 0.0, TAU,
@@ -649,6 +656,7 @@ static func build_drying_rack(sc: float = 1.0) -> Node3D:
 	if glb != null and is_instance_valid(glb):
 		_apply_clay_rim_to_glb(glb, 0.25, 0.34)
 		_apply_clay_rim_to_glb(glb, 0.34, 0.24, 0.40, "fish")
+		MeshFuse.fuse_model(glb, "drying_rack")
 		root.add_child(glb)
 		return root
 
@@ -675,6 +683,7 @@ static func build_wood_boat(sc: float = 1.0) -> Node3D:
 	var glb: Node3D = AssetLib.spawn_model("wood_boat", safe_sc)
 	if glb != null and is_instance_valid(glb):
 		_apply_clay_rim_to_glb(glb, 0.26, 0.34)
+		MeshFuse.fuse_model(glb, "boat")
 		root.add_child(glb)
 		return root
 
@@ -692,6 +701,7 @@ static func build_jumping_fish(sc: float = 1.0) -> Node3D:
 	var glb: Node3D = AssetLib.spawn_model("jumping_fish", safe_sc)
 	if glb != null and is_instance_valid(glb):
 		_apply_clay_rim_to_glb(glb, 0.42, 0.20, 0.24)
+		MeshFuse.fuse_model(glb, "fish")
 		root.add_child(glb)
 		return root
 

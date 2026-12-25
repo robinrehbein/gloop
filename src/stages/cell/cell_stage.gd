@@ -1,6 +1,7 @@
 extends Node3D
 
 const GameFeel: Script = preload("res://src/visual/game_feel.gd")
+const MeshFuse: Script = preload("res://src/visual/mesh_fuse.gd")
 
 const ARENA_RADIUS: float = 44.0
 
@@ -396,6 +397,7 @@ func _build_environment() -> void:
 		if coral == null:
 			continue
 		_polish_coral_fan_materials(coral, c_tip)
+		MeshFuse.fuse_model(coral, "coral_%d" % c_variant)
 		var c_ang: float = float(cf_i) * (TAU / 16.0) + rng.randf_range(-0.22, 0.22)
 		var c_dist: float = rng.randf_range(10.0, 42.0)
 		coral.position = Vector3(cos(c_ang) * c_dist, -13.95, sin(c_ang) * c_dist)
@@ -414,6 +416,7 @@ func _build_environment() -> void:
 		if kelp == null:
 			continue
 		_polish_kelp_materials(kelp)
+		MeshFuse.fuse_model(kelp, "kelp")
 		var k_ang: float = float(kp_i) * (TAU / 18.0) + rng.randf_range(-0.18, 0.18)
 		var k_dist: float = rng.randf_range(13.0, 44.0)
 		kelp.position = Vector3(cos(k_ang) * k_dist, -14.05, sin(k_ang) * k_dist)
@@ -435,6 +438,7 @@ func _build_environment() -> void:
 		if vent == null:
 			continue
 		_soften_thermal_vent_glow(vent)
+		MeshFuse.fuse_model(vent, "vent")
 		var v_ang: float = float(tv_i) * (TAU / 7.0) + rng.randf_range(-0.24, 0.24)
 		var v_dist: float = rng.randf_range(12.5, 36.0)
 		var v_pos: Vector3 = Vector3(cos(v_ang) * v_dist, -14.05, sin(v_ang) * v_dist)
@@ -464,6 +468,7 @@ func _build_environment() -> void:
 			if mp_node == null:
 				continue
 			_polish_micro_plankton_materials(mp_node)
+			MeshFuse.fuse_model(mp_node, "plankton")
 			var orb_r: float = rng.randf_range(2.2, 6.2)
 			var orb_ang: float = float(mp_j) * (TAU / 7.0) + rng.randf_range(-0.3, 0.3)
 			var y_off: float = rng.randf_range(-1.1, 1.1)
@@ -514,6 +519,7 @@ func _build_environment() -> void:
 			continue
 		var j_palette: Dictionary = jelly_palettes[j_i % jelly_palettes.size()]
 		_polish_jellyfish_materials(jelly_root, j_palette)
+		MeshFuse.fuse_model(jelly_root, "jelly_%d" % (j_i % jelly_palettes.size()))
 		var j_pos: Vector3 = Vector3(
 			rng.randf_range(-36.0, 36.0),
 			rng.randf_range(-8.4, -4.6),
@@ -543,6 +549,7 @@ func _build_environment() -> void:
 		if levi_root == null:
 			continue
 		_polish_leviathan_materials(levi_root)
+		MeshFuse.fuse_model(levi_root, "leviathan")
 		var dir_sign: float = float(lane["dir"])
 		var start_pos: Vector3 = lane["pos"] as Vector3
 		levi_root.position = start_pos
@@ -922,6 +929,7 @@ func _spawn_player() -> void:
 		_player_halo = null
 	var cell_dna: Dictionary = GameState.active_cell_dna if not GameState.active_cell_dna.is_empty() else GameState.active_creature_dna
 	_player = PartMeshFactory.build_creature_actor(cell_dna)
+	MeshFuse.fuse_creature(_player)
 	_player.position = Vector3.ZERO
 	_player_halo = _create_hero_halo_disc()
 	_player.add_child(_player_halo)
@@ -1305,6 +1313,7 @@ func _spawn_ai_cell(rng: RandomNumberGenerator, tier: int, custom_pos: Variant =
 		dna = CreatureDNA.generate_random_species(rng.randi(), "cell", diet)
 
 	var actor: Node3D = PartMeshFactory.build_creature_actor(dna)
+	MeshFuse.fuse_creature(actor)
 	var stay_tier: int = maxi(0, GameState.cell_stay_tier)
 	var sc: float = 0.70 if tier == 1 else (1.15 if tier == 2 else 1.75)
 	var hp_val: float = 30.0 * float(tier)

@@ -69,3 +69,4 @@ Finale sind eigene Entwürfe. Das setzt den „Clean-Room“-Anspruch der README
 - **Anmeldung:** Der Server vergibt ID und Token und speichert nur dessen Hash. Alte, öffentlich bekannte IDs übernimmt er nicht.
 - **Spielstandschutz:** Im Menü wird erst gespeichert, wenn ein Spiel geladen ist. Studio und Phasensprung laden vorher den Spielstand. „Fortsetzen“ führt in die zuletzt gespielte Phase.
 - **Fliegen:** Mit Flügeln ist jeder Druck in der Luft ein Flügelschlag, Halten gleitet. Die Flügelkraft reicht je nach Flügeln für rund 6 bis 8 Sekunden und lädt sich am Boden auf. Fünf Aufwinde tragen bis 15 m hoch, oben wartet Lichtpollen (8 DNA, alle 45 s). Werte stehen in `creature_flight.gd`.
+- **Zeichenlast:** `mesh_fuse.gd` verschmilzt starre Teile mit gleichem Material. Zeichenaufrufe pro Bild: Zelle 4171 → 801, Stamm 3823 → 1505, Kreatur 1702 → 1068. Der Editor nutzt weiter einzelne Teile.

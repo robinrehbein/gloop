@@ -1,6 +1,7 @@
 extends Node3D
 
 const GameFeel: Script = preload("res://src/visual/game_feel.gd")
+const MeshFuse: Script = preload("res://src/visual/mesh_fuse.gd")
 
 const IslandBuilder = preload("res://src/stages/creature/island_world_builder.gd")
 const Flight: Script = preload("res://src/stages/creature/creature_flight.gd")
@@ -378,6 +379,7 @@ func _build_island_world() -> void:
 
 func _spawn_player_and_pack() -> void:
 	_player = PartMeshFactory.build_creature_actor(GameState.active_creature_dna)
+	MeshFuse.fuse_creature(_player)
 	_player.position = _nest_pos + Vector3(0.0, 0.0, 2.4)
 	_player.position.y = maxf(IslandBuilder.WATER_LEVEL, island_height(_player.position.x, _player.position.z))
 	add_child(_player)
@@ -406,6 +408,7 @@ func _spawn_packmate(dna: Dictionary, pos: Vector3, own: bool = true) -> void:
 	if _packmates.size() >= PACK_MAX_SIZE:
 		return
 	var mate: Node3D = PartMeshFactory.build_creature_actor(dna)
+	MeshFuse.fuse_creature(mate)
 	if mate == null or not is_instance_valid(mate):
 		return
 	mate.scale = Vector3.ONE * 0.85
@@ -527,6 +530,7 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 		base_name = str(dna.get("name", "Wildling"))
 
 	var actor: Node3D = PartMeshFactory.build_creature_actor(dna)
+	MeshFuse.fuse_creature(actor)
 	var sc: float = 1.0
 	if is_epic:
 		sc = 2.75
@@ -1731,6 +1735,7 @@ func _spawn_hatchlings() -> void:
 	var baby_scales: Array[float] = [0.42, 0.36, 0.45]
 	for hi: int in range(baby_scales.size()):
 		var baby: Node3D = PartMeshFactory.build_creature_actor(GameState.active_creature_dna)
+		MeshFuse.fuse_creature(baby)
 		if baby == null:
 			continue
 		var sc: float = baby_scales[hi]

@@ -66,6 +66,7 @@ func _run_all() -> void:
 	test_async_multiplayer_inbox()
 	test_resume_stage()
 	test_creature_flight()
+	test_mesh_fuse()
 	test_round44_ui_and_retry_ramp()
 
 	# Flush queued frees and clear static resource caches so 0 ObjectDB instances leak at exit
@@ -1391,6 +1392,34 @@ func test_creature_flight() -> void:
 	var first: Variant = f.collect(0.1, 0.0, top)
 	_assert(f.updraft_at(top) and not f.updraft_at(Vector3(500.0, 0.0, 0.0)) and first is Vector3 and f.collect(0.1, 0.0, top) == null, "R171-E: Updrafts carry and their pollen counts once")
 	host.free()
+
+
+func test_mesh_fuse() -> void:
+	var fuse: GDScript = load("res://src/visual/mesh_fuse.gd")
+	var factory: GDScript = load("res://src/creature/part_mesh_factory.gd")
+	var dna_script: GDScript = load("res://src/creature/creature_dna.gd")
+	var dna: Dictionary = dna_script.generate_random_species(41, "creature", "omnivore")
+	dna["parts"].append({"id": "arm_grasper", "pos": [0.4, 0.9, 0.4], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": true})
+	var plain: Node3D = factory.build_creature_actor(dna)
+	var fused: Node3D = factory.build_creature_actor(dna)
+	fuse.fuse_creature(fused)
+	var size: Array = []
+	var pieces: Array = []
+	var materials: bool = true
+	for actor: Node3D in [plain, fused]:
+		var faces: int = 0
+		var found: Array[Node] = actor.find_children("*", "MeshInstance3D", true, false)
+		for mi: MeshInstance3D in found:
+			for surface: int in range(mi.mesh.get_surface_count() if mi.mesh != null else 0):
+				faces += (mi.mesh.surface_get_arrays(surface)[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
+				materials = materials and (mi.material_override != null or mi.get_active_material(surface) != null)
+		size.append(faces)
+		pieces.append(found.size())
+	_assert(pieces[1] * 2 < pieces[0] and size[0] == size[1] and materials, "R172-A: Fusing a creature keeps every face and material but needs far fewer meshes")
+	var joints: Array = [plain, fused].map(func(a: Node3D) -> int: return a.find_children("*Joint", "Node3D", true, false).size())
+	_assert(joints[0] > 0 and joints[0] == joints[1] and fused.find_child("HandPivot", true, false) != null, "R172-B: Knees, elbows and hands stay movable")
+	plain.free()
+	fused.free()
 
 
 func test_resume_stage() -> void:
