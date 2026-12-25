@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled;
 
+// Repeats the pattern on a larger floor without stretching it.
+uniform float uv_scale = 1.0;
 uniform vec4 deep_color : source_color = vec4(0.04, 0.21, 0.39, 1.0);
 uniform vec4 shallow_color : source_color = vec4(0.09, 0.48, 0.62, 1.0);
 uniform vec4 caustic_color : source_color = vec4(0.44, 0.92, 0.88, 1.0);
@@ -69,7 +71,7 @@ float bokeh_layer(vec2 uv, float scale, vec2 drift, float t) {
 }
 
 void vertex() {
-	v_uv = UV;
+	v_uv = (UV - 0.5) * uv_scale + 0.5;
 }
 
 void fragment() {

@@ -4,6 +4,8 @@ const GameFeel: Script = preload("res://src/visual/game_feel.gd")
 const MeshFuse: Script = preload("res://src/visual/mesh_fuse.gd")
 
 const ARENA_RADIUS: float = 44.0
+## Wide enough that no corner shows at the largest zoom from the arena's edge.
+const FLOOR_SIZE: float = 480.0
 
 var _cam: Camera3D
 var _player: Node3D
@@ -259,11 +261,12 @@ func _build_environment() -> void:
 	# Ocean floor with animated deep bioluminescent teal-sapphire caustics shader
 	var floor_mi: MeshInstance3D = MeshInstance3D.new()
 	var q: PlaneMesh = PlaneMesh.new()
-	q.size = Vector2(160.0, 160.0)
+	q.size = Vector2.ONE * FLOOR_SIZE
 	floor_mi.mesh = q
 	floor_mi.position = Vector3(0.0, -14.0, 0.0)
 	var cmat: ShaderMaterial = ShaderMaterial.new()
 	cmat.shader = load("res://src/shaders/underwater_caustics.gdshader")
+	cmat.set_shader_parameter("uv_scale", FLOOR_SIZE / 160.0)
 	cmat.set_shader_parameter("deep_color", Color(0.02, 0.13, 0.26, 1.0))
 	cmat.set_shader_parameter("shallow_color", Color(0.05, 0.32, 0.44, 1.0))
 	cmat.set_shader_parameter("caustic_color", Color(0.20, 0.60, 0.70, 1.0))
