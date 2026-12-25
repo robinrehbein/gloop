@@ -175,6 +175,18 @@ func _build_transition_overlay() -> void:
 	_transition_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_transition_rect.add_child(_transition_vignette)
 
+	var loading: Label = Label.new()
+	loading.name = "LoadingLabel"
+	loading.text = "Die nächste Welt formt sich …"
+	loading.set_anchors_preset(Control.PRESET_FULL_RECT)
+	loading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	loading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	loading.add_theme_font_override("font", UITheme.get_display_font())
+	loading.add_theme_font_size_override("font_size", 30)
+	loading.add_theme_color_override("font_color", Color(0.80, 1.0, 0.95))
+	loading.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_transition_rect.add_child(loading)
+
 
 func _play_stage_transition() -> void:
 	if _transition_rect == null or not is_instance_valid(_transition_rect) or not is_inside_tree():
@@ -199,6 +211,20 @@ func _play_stage_transition() -> void:
 	)
 
 
+## Building a stage blocks the game for seconds on a phone, so the loading screen has to be
+## on the display before that starts.
+func _show_loading_screen() -> void:
+	if _transition_rect == null or not is_instance_valid(_transition_rect):
+		return
+	if _transition_tween != null and is_instance_valid(_transition_tween):
+		_transition_tween.kill()
+	_transition_tween = null
+	_transition_rect.visible = true
+	_transition_rect.modulate = Color.WHITE
+	for i: int in range(2):
+		await get_tree().process_frame
+
+
 func _run_transition_queue(initial_request: Dictionary) -> void:
 	_is_transitioning = true
 	var req: Dictionary = initial_request
@@ -206,6 +232,14 @@ func _run_transition_queue(initial_request: Dictionary) -> void:
 		_pending_transition.clear()
 		if not is_inside_tree():
 			break
+		if _has_loaded_first_stage and DisplayServer.get_name() != "headless":
+			await _show_loading_screen()
+			if not is_inside_tree():
+				break
+			# A newer request that came in meanwhile wins.
+			if not _pending_transition.is_empty():
+				req = _pending_transition.duplicate()
+				continue
 		var kind: String = str(req.get("kind", "stage"))
 		if kind == "cutscene":
 			_execute_story_cutscene(
