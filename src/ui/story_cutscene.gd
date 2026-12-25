@@ -1181,12 +1181,12 @@ func _build_ui() -> void:
 
 	_card = PanelContainer.new()
 	_card.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_card_style = UITheme.make_panel_style(Color(0.04, 0.09, 0.18, 0.90), Color(0.56, 0.84, 0.94, 0.34), 22, 1)
+	_card_style = UITheme.make_panel_style(Color(0.032, 0.099, 0.119, 0.90), Color(0.56, 0.84, 0.94, 0.34), 22, 1)
 	_card_style.border_blend = true
 	_card_style.corner_detail = 12
 	_card_style.anti_aliasing = true
 	_card_style.anti_aliasing_size = 1.2
-	_card_style.shadow_color = Color(0.01, 0.06, 0.14, 0.56)
+	_card_style.shadow_color = Color(0.008, 0.066, 0.079, 0.56)
 	_card_style.shadow_size = 16
 	_card_style.shadow_offset = Vector2(0.0, 6.0)
 	_card_style.content_margin_left = 18
@@ -1314,7 +1314,7 @@ func _build_ui() -> void:
 	_progress_bar.max_value = 100.0
 	_progress_bar.show_percentage = false
 	var pb_bg: StyleBoxFlat = StyleBoxFlat.new()
-	pb_bg.bg_color = Color(0.03, 0.08, 0.16, 0.92)
+	pb_bg.bg_color = Color(0.024, 0.088, 0.106, 0.92)
 	pb_bg.border_color = Color(0.46, 0.80, 0.96, 0.24)
 	pb_bg.set_border_width_all(1)
 	pb_bg.border_blend = true
@@ -1445,7 +1445,7 @@ func _get_story_copy() -> Dictionary:
 				"icon": "campfire",
 				"badge_icon": _trait_icon_name(crt),
 				"title": "KAPITEL 3: DAS ERSTE FEUER",
-				"body": "Unter funkelnden Sternen entzündet '%s' das erste wärmende Lagerfeuer am alten Monolithen. Werkzeuge, Rhythmus und Zusammenhalt formen aus deiner Herde einen stolzen Stamm!" % GameState.species_name,
+				"body": "Unter funkelnden Sternen entzündet '%s' das erste wärmende Lagerfeuer am alten Weckstein. Werkzeuge, Rhythmus und Zusammenhalt formen aus deiner Herde einen stolzen Stamm!" % GameState.species_name,
 				"badge": "Konsequenz (Kreatur): " + GameState.get_trait_label(crt),
 				"badge_color": _trait_accent(crt),
 			}

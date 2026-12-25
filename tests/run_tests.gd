@@ -471,12 +471,12 @@ func _test_spore_menus_and_story(gs: Node) -> void:
 		_assert(cs != null and cs.is_inside_tree(), "StoryCutscene chapter loads cleanly: " + cid)
 		cs.queue_free()
 
-	var spore_hud_script: Script = load("res://src/ui/spore_hud.gd")
+	var spore_hud_script: Script = load("res://src/ui/gloop_hud.gd")
 	var radar: Control = spore_hud_script.RadarMinimap.new()
 	root.add_child(radar)
 	var test_blips: Array[Dictionary] = [{"pos": Vector2(5, 5), "color": Color.GREEN, "radius": 3.0}]
 	radar.call("set_radar_data", Vector2.ZERO, 0.5, test_blips, 30.0)
-	_assert(radar != null and radar.is_inside_tree(), "SporeHUD.RadarMinimap instantiates & updates cleanly")
+	_assert(radar != null and radar.is_inside_tree(), "GloopHUD.RadarMinimap instantiates & updates cleanly")
 	radar.queue_free()
 
 
@@ -565,21 +565,21 @@ func _test_mobile_ui_kit_and_layout(lm: Node, ti: Node, gs: Node) -> void:
 		svp.queue_free()
 		await process_frame
 
-	# 4. SporeHUD compact chips
-	var chip: Dictionary = SporeHUD.make_compact_stat_chip("dna", "120", UITheme.ACCENT_CYAN)
+	# 4. GloopHUD compact chips
+	var chip: Dictionary = GloopHUD.make_compact_stat_chip("dna", "120", UITheme.ACCENT_CYAN)
 	var chip_panel: PanelContainer = chip.get("panel", null) as PanelContainer
 	var chip_lbl: Label = chip.get("label", null) as Label
-	_assert(chip_panel != null and chip_lbl != null and chip_lbl.text == "120", "M6 SporeHUD: make_compact_stat_chip initializes panel & label")
-	SporeHUD.update_stat_chip(chip, "245", UITheme.ACCENT_GREEN)
-	_assert(chip_lbl.text == "245" and (chip_panel.get_meta("_chip_accent") as Color).is_equal_approx(UITheme.ACCENT_GREEN), "M6 SporeHUD: update_stat_chip updates text & accent")
-	SporeHUD.update_stat_chip(chip, "245", UITheme.ACCENT_GREEN)
-	_assert(chip_lbl.text == "245", "M6 SporeHUD: update_stat_chip dirty-check preserves state")
+	_assert(chip_panel != null and chip_lbl != null and chip_lbl.text == "120", "M6 GloopHUD: make_compact_stat_chip initializes panel & label")
+	GloopHUD.update_stat_chip(chip, "245", UITheme.ACCENT_GREEN)
+	_assert(chip_lbl.text == "245" and (chip_panel.get_meta("_chip_accent") as Color).is_equal_approx(UITheme.ACCENT_GREEN), "M6 GloopHUD: update_stat_chip updates text & accent")
+	GloopHUD.update_stat_chip(chip, "245", UITheme.ACCENT_GREEN)
+	_assert(chip_lbl.text == "245", "M6 GloopHUD: update_stat_chip dirty-check preserves state")
 	chip_panel.free()
 
-	var pchip: Dictionary = SporeHUD.make_compact_progress_chip("heart", "100/100", UITheme.ACCENT_RED, 76.0)
+	var pchip: Dictionary = GloopHUD.make_compact_progress_chip("heart", "100/100", UITheme.ACCENT_RED, 76.0)
 	var pp: PanelContainer = pchip.get("panel", null) as PanelContainer
 	var pbar: ProgressBar = pchip.get("bar", null) as ProgressBar
-	_assert(pp != null and pbar != null and pchip.get("label", null) != null, "M6 SporeHUD: make_compact_progress_chip builds panel, label & bar")
+	_assert(pp != null and pbar != null and pchip.get("label", null) != null, "M6 GloopHUD: make_compact_progress_chip builds panel, label & bar")
 	pp.free()
 
 	# 5. TouchInput clearance, exclusion rects & world_tap suppression on stick touch
@@ -1063,11 +1063,11 @@ func _test_helium_wave_2_3() -> void:
 	var bm: StandardMaterial3D = AssetLib.make_bark_material(2.0)
 	_assert(planets_ok and bm != null and bm.albedo_texture != null, "Helium Assets: all 5 planet PBR materials & bark material load cleanly")
 
-	# 6. SporeHUD.spawn_floating_text creates & frees cleanly with zero leaks
+	# 6. GloopHUD.spawn_floating_text creates & frees cleanly with zero leaks
 	var host: Control = Control.new()
 	root.add_child(host)
-	SporeHUD.spawn_floating_text(host, Vector2(200.0, 200.0), "+25 DNA", Color.YELLOW, 18)
-	SporeHUD.spawn_floating_text(host, Vector2(-9999.0, -9999.0), "Offscreen", Color.WHITE, 16)
+	GloopHUD.spawn_floating_text(host, Vector2(200.0, 200.0), "+25 DNA", Color.YELLOW, 18)
+	GloopHUD.spawn_floating_text(host, Vector2(-9999.0, -9999.0), "Offscreen", Color.WHITE, 16)
 	var child_count_spawned: int = host.get_child_count()
 	_assert(child_count_spawned == 1, "Helium HUD: spawn_floating_text spawns visible popup & skips offscreen")
 	host.queue_free()
@@ -1642,7 +1642,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 		_assert(str(swm_r52.call("_sanitize_server_url", "https://world.example.com:8787/")) == "https://world.example.com:8787", "R52: _sanitize_server_url trims trailing slash on valid HTTPS URL")
 
 	var cell_r53: String = FileAccess.get_file_as_string("res://src/stages/cell/cell_stage.gd")
-	_assert(cell_r53.contains("OmniMeatIcon") and cell_r53.contains("Color(0.03, 0.08, 0.16, 0.90)"), "R53: CellStage uses leaf+meat omnivore diet icon and crisp 0.90 chip alpha")
+	_assert(cell_r53.contains("OmniMeatIcon") and cell_r53.contains("Color(0.024, 0.088, 0.106, 0.90)"), "R53: CellStage uses leaf+meat omnivore diet icon and crisp 0.90 chip alpha")
 	var tribal_r53: String = FileAccess.get_file_as_string("res://src/stages/tribal/tribal_stage.gd")
 	_assert(tribal_r53.contains('"Zähme, baue & vereine 5 Stämme!"') and tribal_r53.contains('margin_right", 18 + safe_r'), "R53: TribalStage uses compact 1-line status text and 18px right dock margin")
 
@@ -2592,7 +2592,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 
 	var sp_src_r88: String = FileAccess.get_file_as_string("res://src/stages/space/space_stage.gd")
 	_assert(
-		sp_src_r88.contains("title.text = \"GALAXIEKERN ERREICHT!\"") and (not sp_src_r88.contains("★ GALAXIEKERN ERREICHT! ★")),
+		sp_src_r88.contains("title.text = \"DAS ERSTE LEUCHTEN\"") and (not sp_src_r88.contains("★ DAS ERSTE LEUCHTEN ★")),
 		"R88: SpaceStage finale modal uses custom star icons without unicode stars"
 	)
 
@@ -2796,7 +2796,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 	# R95: TribalStage lagoon & sun polish, GloopediaModal cell camera framing & SpaceDiplomacyDialog star-icon badge pills
 	var ts_src_r95: String = FileAccess.get_file_as_string("res://src/stages/tribal/tribal_stage.gd")
 	_assert(
-		ts_src_r95.contains("sun.light_energy = 0.88")
+		ts_src_r95.contains("LookKit.apply_sun(sun, \"valley\")")
 		and ts_src_r95.contains('wmat.set_shader_parameter("shallow_color", Color(0.08, 0.48, 0.64, 0.88))')
 		and ts_src_r95.contains('wmat.set_shader_parameter("deep_color", Color(0.03, 0.24, 0.48, 0.95))')
 		and ts_src_r95.contains('wmat.set_shader_parameter("foam_color", Color(0.64, 0.84, 0.92, 0.80))'),
@@ -2898,8 +2898,8 @@ func test_round44_ui_and_retry_ramp() -> void:
 		cell_r97.free()
 	_assert(
 		levi_ok_r97
-		and cell_src_r97.contains("env.glow_intensity = 0.20")
-		and cell_src_r97.contains("sun.light_energy = 0.86")
+		and cell_src_r97.contains("LookKit.apply_environment(env, \"cell\")")
+		and cell_src_r97.contains("LookKit.apply_sun(sun, \"cell\")")
 		and cell_src_r97.contains('cmat.set_shader_parameter("caustic_color", Color(0.20, 0.60, 0.70, 1.0))')
 		and cell_src_r97.contains("_polish_leviathan_materials(levi_root)"),
 		"R97: CellStage softens sun/glow/caustics & shades deep_leviathan as abyssal silhouette without mutating source material"
@@ -3451,7 +3451,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 	_assert(
 		sp_src_r108.contains('reward_card.name = "FinaleRewardCard"')
 		and sp_src_r108.contains('AssetLib.icon("galaxy", 22)')
-		and sp_src_r108.contains("42× Stab des Lebens")
+		and sp_src_r108.contains("%d Urfunken!\" % CORE_SPARK_CHARGES")
 		and sp_src_r108.contains("finale_div"),
 		"R108: SpaceStage Galaxy Core finale uses structured gold-rimmed FinaleRewardCard with galaxy.png icon"
 	)
@@ -3746,7 +3746,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 
 	var cv_src_r117: String = FileAccess.get_file_as_string("res://src/stages/civ/civ_stage.gd")
 	_assert(
-		cv_src_r117.contains('_income_chip = SporeHUD.make_compact_stat_chip("gear", "+0/s"'),
+		cv_src_r117.contains('_income_chip = GloopHUD.make_compact_stat_chip("gear", "+0/s"'),
 		"R117: CivStage income chip uses gear.png semantic icon"
 	)
 
@@ -3932,7 +3932,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 		"R122: Zero raw Unicode checkmarks remain across all 5 stages and UI modals"
 	)
 
-	# R123: Dynamic SpaceDiploHeaderIcon & SporeHUD QuestCardIcon
+	# R123: Dynamic SpaceDiploHeaderIcon & GloopHUD QuestCardIcon
 	var spd_ok_r123: bool = false
 	if spd_scr_r107 != null:
 		var dlg_r123: Control = spd_scr_r107.new() as Control
@@ -3949,24 +3949,24 @@ func test_round44_ui_and_retry_ramp() -> void:
 		"R123: SpaceDiplomacyDialog renders dynamic SpaceDiploHeaderIcon across own and hostile empires"
 	)
 
-	var qc_r123: PanelContainer = SporeHUD.make_quest_card("Kreaturen", "Test", UITheme.ACCENT_CYAN, "leaf")
+	var qc_r123: PanelContainer = GloopHUD.make_quest_card("Kreaturen", "Test", UITheme.ACCENT_CYAN, "leaf")
 	var qc_ic_r123: TextureRect = qc_r123.find_child("QuestCardIcon", true, false) as TextureRect
 	var qc_ok_r123: bool = (qc_ic_r123 != null and qc_ic_r123.texture != null)
 	qc_r123.free()
 	var cr_src_r123: String = FileAccess.get_file_as_string("res://src/stages/creature/creature_stage.gd")
 	_assert(
-		qc_ok_r123 and cr_src_r123.contains('SporeHUD.make_quest_card("Kreaturen", "Rhythmus · Jagen · Knochen", UITheme.ACCENT_CYAN, "leaf")'),
-		"R123: SporeHUD.make_quest_card supports QuestCardIcon & CreatureStage passes leaf.png"
+		qc_ok_r123 and cr_src_r123.contains('GloopHUD.make_quest_card("Kreaturen", "Rhythmus · Jagen · Knochen", UITheme.ACCENT_CYAN, "leaf")'),
+		"R123: GloopHUD.make_quest_card supports QuestCardIcon & CreatureStage passes leaf.png"
 	)
 
 	# R124: Semantic icons on SpaceDiplomacyDialog action & mission accept buttons
 	var spd_src_r124: String = FileAccess.get_file_as_string("res://src/stages/space/space_diplomacy_dialog.gd")
 	_assert(
-		spd_src_r124.contains('"Geschenk (-500 SB, +15)", UITheme.ACCENT_GREEN, Vector2(btn_w_gift, 42.0), "charm"')
-		and spd_src_r124.contains('"Gewürz handeln (%d)" % safe_spice, UITheme.ACCENT_AMBER, Vector2(156.0, 42.0), "gold"')
-		and spd_src_r124.contains('"Botschaft (-1200 SB, +25)", UITheme.ACCENT_CYAN, Vector2(btn_w_gift + 6.0, 42.0), "city"')
+		spd_src_r124.contains('"Geschenk (-500 LM, +15)", UITheme.ACCENT_GREEN, Vector2(btn_w_gift, 42.0), "charm"')
+		and spd_src_r124.contains('"Glimmersalz handeln (%d)" % safe_spice, UITheme.ACCENT_AMBER, Vector2(156.0, 42.0), "gold"')
+		and spd_src_r124.contains('"Botschaft (-1200 LM, +25)", UITheme.ACCENT_CYAN, Vector2(btn_w_gift + 6.0, 42.0), "city"')
 		and spd_src_r124.contains('"Bündnis schließen!", UITheme.ACCENT_GREEN, Vector2(160.0, 42.0), "diplomacy"')
-		and spd_src_r124.contains('"Frieden (-1000 SB)", UITheme.ACCENT_BLUE, Vector2(156.0, 42.0), "shield"')
+		and spd_src_r124.contains('"Frieden (-1000 LM)", UITheme.ACCENT_BLUE, Vector2(156.0, 42.0), "shield"')
 		and spd_src_r124.contains('"Krieg erklären", UITheme.ACCENT_RED, Vector2(142.0, 42.0), "combat"'),
 		"R124: SpaceDiplomacyDialog wires semantic icons across all 6 alien diplomacy action buttons"
 	)
@@ -5852,7 +5852,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 		root.add_child(sp_r162)
 		var systems_r162: Array = sp_r162.get("_systems") as Array
 		var home_p: Dictionary = ((systems_r162[0] as Dictionary)["planets"] as Array)[0] as Dictionary
-		home_p["spice"] = "Pink-Gewürz"
+		home_p["spice"] = "Pink-Glimmersalz"
 		home_p["kind"] = "gaia"
 		sp_r162.call("_set_zoom_tier", 0)
 		sp_r162.call("_refresh_planet_visuals")

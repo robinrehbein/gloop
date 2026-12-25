@@ -173,7 +173,7 @@ func configure_new_planet_game(p_species: String, p_planet: String, p_diet: Stri
 		planet_name = p_planet.strip_edges()
 	starter_diet = p_diet
 	difficulty = p_diff
-	# Apply Spore 2008 Herbivore (Green Filter Mouth) vs Carnivore (Red Jaw Mouth) starter cell
+	# Apply herbivore (Green Filter Mouth) vs Carnivore (Red Jaw Mouth) starter cell
 	active_cell_dna["name"] = species_name
 	active_creature_dna["name"] = species_name
 	var parts: Array = active_cell_dna["parts"]
@@ -467,7 +467,7 @@ func claim_idle_reward() -> Dictionary:
 	dna_points = _safe_add_resource(dna_points, dna_amt)
 	food_points = _safe_add_resource(food_points, food_amt)
 	sporebucks = _safe_add_resource(sporebucks, sb_amt)
-	add_timeline_event("Rückkehr-Bonus abgeholt: +%d DNA, +%d Nahrung, +%d Sporebucks" % [
+	add_timeline_event("Rückkehr-Bonus abgeholt: +%d DNA, +%d Nahrung, +%d Lumen" % [
 		dna_amt,
 		food_amt,
 		sb_amt,

@@ -459,6 +459,10 @@ def _make_demo_peers(now: float) -> list[dict[str, Any]]:
     ]
 
 
+LIVE_TTL_SEC = 6.0
+MAX_LIVE_RESPONSE = 12
+
+
 class WorldStore:
     """Thread-safe in-memory store for online peers and world events."""
 
@@ -467,6 +471,7 @@ class WorldStore:
         self._peers: dict[str, dict[str, Any]] = {}
         self._events: list[dict[str, Any]] = []
         self._next_event_id: int = 1
+        self._live: dict[str, dict[str, Any]] = {}
         if seed_demo:
             self._seed_demo_data()
 
@@ -612,6 +617,38 @@ class WorldStore:
             "world_events": events,
         }
 
+    def sync_live(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Store one player's live pose and return the other poses of that stage."""
+        player_id = sanitize_player_id(payload.get("player_id"))
+        if not player_id:
+            raise ValueError("Missing or invalid 'player_id'")
+        now = time.time()
+        stage = sanitize_allowlist(payload.get("stage"), VALID_STAGES, "cell")
+        pose = {
+            "player_id": player_id,
+            "stage": stage,
+            "room": _strip_control(payload.get("room"), 48),
+            "pos": _safe_vec3(payload.get("pos"), (0.0, 0.0, 0.0), -500.0, 500.0),
+            "yaw": _safe_float(payload.get("yaw"), 0.0, -7.0, 7.0),
+            "emote": _strip_control(payload.get("emote"), 16),
+            "emote_seq": _safe_int(payload.get("emote_seq"), 0, 0, 1_000_000),
+            "seen": now,
+        }
+        with self._lock:
+            # Only players known through presence sync may appear live.
+            if player_id not in self._peers:
+                raise ValueError("Unknown player, sync presence first")
+            self._peers[player_id]["last_seen_unix"] = now
+            self._live[player_id] = pose
+            for pid in [p for p, v in self._live.items() if now - v["seen"] > LIVE_TTL_SEC or p not in self._peers]:
+                self._live.pop(pid)
+            players = [
+                {**{k: v for k, v in other.items() if k != "seen"}, "handle": self._peers[pid]["handle"]}
+                for pid, other in self._live.items()
+                if pid != player_id and other["stage"] == stage and other["room"] == pose["room"]
+            ]
+        return {"ok": True, "players": players[:MAX_LIVE_RESPONSE]}
+
     def snapshot(self, stage_filter: str = "", exclude_id: str = "") -> dict[str, Any]:
         clean_stage = _strip_control(stage_filter, 32).lower()
         if clean_stage not in STAGE_ORDER:
@@ -749,7 +786,7 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
-        if route not in ("/v1/presence/sync", "/v1/events/announce"):
+        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live"):
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
             return
 
@@ -761,6 +798,8 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
         try:
             if route == "/v1/presence/sync":
                 result = self.server.store.sync_presence(payload)
+            elif route == "/v1/live":
+                result = self.server.store.sync_live(payload)
             else:
                 result = self.server.store.announce_event(payload)
         except ValueError as exc:

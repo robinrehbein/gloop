@@ -137,6 +137,7 @@ static func build_world(parent: Node3D) -> Dictionary:
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.54, 0.76, 0.84)
 	env.fog_density = 0.0032
+	LookKit.apply_environment(env, "island")
 	env_node.environment = env
 	parent.add_child(env_node)
 	result["env"] = env
@@ -146,7 +147,7 @@ static func build_world(parent: Node3D) -> Dictionary:
 	sun.rotation_degrees = Vector3(-48.0, 35.0, 0.0)
 	sun.light_color = Color(1.0, 0.94, 0.84)
 	sun.light_energy = 1.06
-	sun.shadow_enabled = true
+	LookKit.apply_sun(sun, "island")
 	parent.add_child(sun)
 	result["sun"] = sun
 
@@ -159,48 +160,31 @@ static func build_world(parent: Node3D) -> Dictionary:
 	parent.add_child(moon)
 	result["moon"] = moon
 
-	# Terrain mesh via SurfaceTool (split inland grass/rock and sandy shores for true PBR Sand vs Grass)
-	var grid_n: int = 58
+	# One continuous indexed mesh; the shader blends grass, sand and rock.
+	var grid_n: int = 112
 	var span: float = ISLAND_RADIUS * 2.25
 	var step: float = span / float(grid_n)
-	var st_land: SurfaceTool = SurfaceTool.new()
-	st_land.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_sand: SurfaceTool = SurfaceTool.new()
-	st_sand.begin(Mesh.PRIMITIVE_TRIANGLES)
-
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for gz: int in range(grid_n + 1):
+		for gx: int in range(grid_n + 1):
+			var px: float = -span * 0.5 + float(gx) * step
+			var pz: float = -span * 0.5 + float(gz) * step
+			var ph: float = sample_height(px, pz)
+			st.set_color(_terrain_tint(px, pz, ph))
+			st.add_vertex(Vector3(px, ph, pz))
 	for gz: int in range(grid_n):
 		for gx: int in range(grid_n):
-			var x0: float = -span * 0.5 + float(gx) * step
-			var z0: float = -span * 0.5 + float(gz) * step
-			var x1: float = x0 + step
-			var z1: float = z0 + step
-
-			var p00: Vector3 = Vector3(x0, sample_height(x0, z0), z0)
-			var p10: Vector3 = Vector3(x1, sample_height(x1, z0), z0)
-			var p01: Vector3 = Vector3(x0, sample_height(x0, z1), z1)
-			var p11: Vector3 = Vector3(x1, sample_height(x1, z1), z1)
-
-			_route_terrain_tri(st_land, st_sand, p00, p10, p11)
-			_route_terrain_tri(st_land, st_sand, p00, p11, p01)
-
-	st_land.generate_normals()
+			var i00: int = gz * (grid_n + 1) + gx
+			var i01: int = i00 + grid_n + 1
+			for idx: int in [i00, i00 + 1, i01 + 1, i00, i01 + 1, i01]:
+				st.add_index(idx)
+	st.generate_normals()
 	var terrain: MeshInstance3D = MeshInstance3D.new()
 	terrain.name = "IslandTerrain"
-	terrain.mesh = st_land.commit()
-	var tmat: StandardMaterial3D = AssetLib.make_grass_material(0.14, Color(1.0, 1.0, 1.0))
-	tmat.vertex_color_use_as_albedo = true
-	tmat.roughness = 0.86
-	terrain.material_override = tmat
+	terrain.mesh = st.commit()
+	terrain.material_override = LookKit.make_terrain_material(WATER_LEVEL, 0.88)
 	parent.add_child(terrain)
-
-	st_sand.generate_normals()
-	var sand_terrain: MeshInstance3D = MeshInstance3D.new()
-	sand_terrain.name = "IslandSandShores"
-	sand_terrain.mesh = st_sand.commit()
-	var smat: StandardMaterial3D = AssetLib.make_sand_material(0.18)
-	smat.vertex_color_use_as_albedo = true
-	sand_terrain.material_override = smat
-	parent.add_child(sand_terrain)
 
 	# High-fidelity animated stylized ocean + lagoon water shader
 	var water: MeshInstance3D = MeshInstance3D.new()
@@ -606,36 +590,13 @@ static func _build_coastal_pebbles(parent: Node3D) -> void:
 	parent.add_child(pm_inst)
 
 
-static func _route_terrain_tri(st_land: SurfaceTool, st_sand: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
-	var cen: Vector3 = (a + b + c) / 3.0
-	var cen_biome: int = sample_biome(cen.x, cen.z, cen.y)
-	var is_shore: bool = (cen_biome == Biome.BEACH or cen_biome == Biome.LAGOON or cen.y < 0.88)
-	var st: SurfaceTool = st_sand if is_shore else st_land
-	for v: Vector3 in [a, b, c]:
-		var biome: int = sample_biome(v.x, v.z, v.y)
-		var col: Color
-		if is_shore:
-			if biome == Biome.LAGOON and v.y <= WATER_LEVEL:
-				col = Color(0.44, 0.72, 0.76)
-			elif biome == Biome.LAGOON:
-				col = Color(0.76, 0.86, 0.78)
-			else:
-				col = Color(0.92, 0.85, 0.72)
-		else:
-			match biome:
-				Biome.LAGOON:
-					col = Color(0.68, 0.86, 0.78) if v.y > WATER_LEVEL else Color(0.24, 0.56, 0.62)
-				Biome.BEACH:
-					col = Color(0.94, 0.85, 0.58)
-				Biome.MUSHROOM_GROVE:
-					col = Color(0.20, 0.44, 0.50)
-				Biome.ROCKY_RIDGE:
-					col = Color(0.54, 0.55, 0.58) if v.y < 5.2 else Color(0.74, 0.76, 0.80)
-				_:
-					var tint: float = clampf((v.y - 0.8) / 3.2, 0.0, 1.0)
-					col = Color(0.28, 0.74, 0.36).lerp(Color(0.20, 0.56, 0.32), tint)
-		st.set_color(col)
-		st.add_vertex(v)
+static func _terrain_tint(x: float, z: float, h: float) -> Color:
+	var col: Color = Color(0.62, 1.0, 0.66).lerp(Color(0.46, 0.80, 0.56), clampf((h - 0.8) / 3.2, 0.0, 1.0))
+	var p: Vector2 = Vector2(x, z)
+	var grove: float = 1.0 - smoothstep(GROVE_RADIUS * 0.55, GROVE_RADIUS * 1.05, p.distance_to(GROVE_CENTER))
+	col = col.lerp(Color(0.42, 0.66, 0.92), grove)
+	var ridge: float = 1.0 - smoothstep(RIDGE_RADIUS * 0.45, RIDGE_RADIUS * 0.95, p.distance_to(RIDGE_CENTER))
+	return col.lerp(Color(0.84, 0.86, 0.88), ridge * 0.8)
 
 
 static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D], berries: Array[Dictionary]) -> void:
@@ -1190,7 +1151,7 @@ static func update_day_night(
 		var day_col: Color = Color(1.0, 0.94, 0.84)
 		var dusk_col: Color = Color(1.0, 0.54, 0.26)
 		sun.light_color = day_col.lerp(dusk_col, sunset_factor * 0.85)
-		sun.light_energy = lerpf(0.06, 1.10, day_factor)
+		sun.light_energy = lerpf(0.06, 1.35, day_factor)
 
 	if is_instance_valid(moon):
 		moon.light_energy = lerpf(0.42, 0.0, day_factor)
@@ -1563,6 +1524,6 @@ static func make_world_name_tag(text: String, accent: Color = Color(0.82, 0.94, 
 	lbl.outline_size = 6
 	lbl.pixel_size = 0.008
 	lbl.modulate = accent
-	lbl.outline_modulate = Color(0.04, 0.08, 0.14, 0.92)
+	lbl.outline_modulate = Color(0.032, 0.088, 0.106, 0.92)
 	lbl.no_depth_test = false
 	return lbl

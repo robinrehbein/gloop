@@ -225,7 +225,7 @@ func _build_dialog() -> void:
 	add_child(_center)
 
 	_panel = PanelContainer.new()
-	_panel.add_theme_stylebox_override("panel", _make_jewel_glass_style(Color(0.04, 0.11, 0.21, 0.89), AQUA_MINT_BORDER, 20, 2, 16, 12))
+	_panel.add_theme_stylebox_override("panel", _make_jewel_glass_style(Color(0.032, 0.121, 0.145, 0.89), AQUA_MINT_BORDER, 20, 2, 16, 12))
 	_attach_glass_sheen(_panel, 20.0, 0.055, 0.28)
 	UITheme.clamp_modal_card(_panel, Vector2(720.0, 490.0), 16.0)
 	_center.add_child(_panel)
@@ -263,7 +263,7 @@ func _build_dialog() -> void:
 	_title_lbl.add_theme_font_override("font", UITheme.get_display_font(650))
 	_title_lbl.add_theme_font_size_override("font_size", 19)
 	_title_lbl.add_theme_color_override("font_color", UITheme.ACCENT_CYAN)
-	_title_lbl.add_theme_color_override("font_outline_color", Color(0.01, 0.06, 0.14, 0.8))
+	_title_lbl.add_theme_color_override("font_outline_color", Color(0.008, 0.066, 0.079, 0.8))
 	_title_lbl.add_theme_constant_override("outline_size", 2)
 	title_col.add_child(_title_lbl)
 
@@ -317,7 +317,7 @@ func _build_dialog() -> void:
 	# Hologram Frame
 	_holo_panel = PanelContainer.new()
 	_holo_panel.custom_minimum_size = Vector2(204.0, 260.0)
-	_holo_panel.add_theme_stylebox_override("panel", _make_jewel_glass_style(Color(0.03, 0.10, 0.20, 0.86), Color(0.36, 0.95, 0.88, 0.38), 16, 1, 10, 10))
+	_holo_panel.add_theme_stylebox_override("panel", _make_jewel_glass_style(Color(0.024, 0.110, 0.132, 0.86), Color(0.36, 0.95, 0.88, 0.38), 16, 1, 10, 10))
 	_body_box.add_child(_holo_panel)
 
 	_holo_inner_box = BoxContainer.new()
@@ -328,7 +328,7 @@ func _build_dialog() -> void:
 	_vp_frame = PanelContainer.new()
 	_vp_frame.custom_minimum_size = Vector2(176.0, 172.0)
 	var vp_back_sb: StyleBoxFlat = StyleBoxFlat.new()
-	vp_back_sb.bg_color = Color(0.02, 0.07, 0.14, 0.96)
+	vp_back_sb.bg_color = Color(0.016, 0.077, 0.092, 0.96)
 	vp_back_sb.set_corner_radius_all(12)
 	vp_back_sb.corner_detail = 12
 	vp_back_sb.anti_aliasing = true
@@ -853,9 +853,9 @@ func refresh_state(state: Dictionary) -> void:
 			_rel_lbl.text = "Status: Frei"
 			_rel_lbl.add_theme_color_override("font_color", UITheme.ACCENT_CYAN)
 		if _breakdown_lbl != null and is_instance_valid(_breakdown_lbl):
-			_breakdown_lbl.text = "Nutze Kolonie-Paket oder Monolith zur Besiedlung."
+			_breakdown_lbl.text = "Nutze Kolonie-Paket oder Weckstein zur Besiedlung."
 		_set_breakdown_rows([
-			["planet", "Nutze Kolonie-Paket oder Monolith zur Besiedlung."],
+			["planet", "Nutze Kolonie-Paket oder Weckstein zur Besiedlung."],
 		])
 		_rebuild_hologram(777, false)
 	else:
@@ -994,7 +994,7 @@ func _rebuild_diplomacy_tab(empire_name: String, rel: int, is_own: bool, is_unco
 			var pc: PanelContainer = PanelContainer.new()
 			pc.name = card_name
 			pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			var sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.05, 0.12, 0.22, 0.78), Color(0.36, 0.90, 0.96, 0.28), 14, 1)
+			var sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.040, 0.132, 0.158, 0.78), Color(0.36, 0.90, 0.96, 0.28), 14, 1)
 			sb.content_margin_left = 12
 			sb.content_margin_right = 12
 			sb.content_margin_top = 10
@@ -1071,9 +1071,9 @@ func _rebuild_diplomacy_tab(empire_name: String, rel: int, is_own: bool, is_unco
 		var cargo_card: PanelContainer = make_home_card.call(
 			"HomeCargoCard",
 			"gold",
-			"GEWÜRZFRACHT · %d" % safe_spice,
+			"GLIMMERSALZFRACHT · %d" % safe_spice,
 			Color(0.54, 0.92, 1.0),
-			"Verkaufe seltenes Gewürz (Rosa/Lila) auf fremden Welten für hohe Sporebucks-Erträge.",
+			"Verkaufe seltenes Glimmersalz (Rosa/Lila) auf fremden Welten für hohe Lumen-Erträge.",
 			UITheme.TEXT_MUTED,
 			12
 		) as PanelContainer
@@ -1083,7 +1083,7 @@ func _rebuild_diplomacy_tab(empire_name: String, rel: int, is_own: bool, is_unco
 	var greet: Label = Label.new()
 	greet.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if safe_empire == "Eisenschwarm":
-		greet.text = "\"Widerstand ist zwecklos, Organischer. Der Galaxiekern gehört dem Eisenschwarm!\""
+		greet.text = "\"Euer Leuchten verglimmt. Am Kern der Galaxie duldet der Eisenschwarm kein Licht!\""
 	elif safe_rel >= 80:
 		greet.text = "\"Willkommen, treuer Verbündeter! Unsere Flotten und Handelswege stehen Euch offen.\""
 	elif safe_rel >= 45:
@@ -1101,14 +1101,14 @@ func _rebuild_diplomacy_tab(empire_name: String, rel: int, is_own: bool, is_unco
 	_dip_box.add_child(actions)
 
 	var btn_w_gift: float = 160.0 if (LayoutManager.is_narrow_phone() or LayoutManager.is_portrait) else 182.0
-	var b_gift: Button = UITheme.make_button("Geschenk (-500 SB, +15)", UITheme.ACCENT_GREEN, Vector2(btn_w_gift, 42.0), "charm")
+	var b_gift: Button = UITheme.make_button("Geschenk (-500 LM, +15)", UITheme.ACCENT_GREEN, Vector2(btn_w_gift, 42.0), "charm")
 	b_gift.pressed.connect(func() -> void:
 		if is_instance_valid(self) and not safe_empire.is_empty():
 			action_requested.emit("gift", {"empire": safe_empire})
 	)
 	actions.add_child(b_gift)
 
-	var b_trade: Button = UITheme.make_button("Gewürz handeln (%d)" % safe_spice, UITheme.ACCENT_AMBER, Vector2(156.0, 42.0), "gold")
+	var b_trade: Button = UITheme.make_button("Glimmersalz handeln (%d)" % safe_spice, UITheme.ACCENT_AMBER, Vector2(156.0, 42.0), "gold")
 	b_trade.pressed.connect(func() -> void:
 		if is_instance_valid(self) and not safe_empire.is_empty():
 			action_requested.emit("trade", {"empire": safe_empire})
@@ -1116,7 +1116,7 @@ func _rebuild_diplomacy_tab(empire_name: String, rel: int, is_own: bool, is_unco
 	actions.add_child(b_trade)
 
 	if not has_embassy:
-		var b_emb: Button = UITheme.make_button("Botschaft (-1200 SB, +25)", UITheme.ACCENT_CYAN, Vector2(btn_w_gift + 6.0, 42.0), "city")
+		var b_emb: Button = UITheme.make_button("Botschaft (-1200 LM, +25)", UITheme.ACCENT_CYAN, Vector2(btn_w_gift + 6.0, 42.0), "city")
 		b_emb.pressed.connect(func() -> void:
 			if is_instance_valid(self) and not safe_empire.is_empty():
 				action_requested.emit("embassy", {"empire": safe_empire})
@@ -1132,7 +1132,7 @@ func _rebuild_diplomacy_tab(empire_name: String, rel: int, is_own: bool, is_unco
 		actions.add_child(b_ally)
 
 	if safe_rel < 25:
-		var b_peace: Button = UITheme.make_button("Frieden (-1000 SB)", UITheme.ACCENT_BLUE, Vector2(156.0, 42.0), "shield")
+		var b_peace: Button = UITheme.make_button("Frieden (-1000 LM)", UITheme.ACCENT_BLUE, Vector2(156.0, 42.0), "shield")
 		b_peace.pressed.connect(func() -> void:
 			if is_instance_valid(self) and not safe_empire.is_empty():
 				action_requested.emit("peace", {"empire": safe_empire})
@@ -1174,7 +1174,7 @@ func _rebuild_missions_tab(state: Dictionary) -> void:
 		var card: PanelContainer = PanelContainer.new()
 		card.name = "ActiveMissionCard"
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("panel", _make_jewel_glass_style(Color(0.06, 0.14, 0.25, 0.84), Color(UITheme.ACCENT_AMBER.r, UITheme.ACCENT_AMBER.g, UITheme.ACCENT_AMBER.b, 0.48), 14, 2, 12, 10))
+		card.add_theme_stylebox_override("panel", _make_jewel_glass_style(Color(0.048, 0.154, 0.185, 0.84), Color(UITheme.ACCENT_AMBER.r, UITheme.ACCENT_AMBER.g, UITheme.ACCENT_AMBER.b, 0.48), 14, 2, 12, 10))
 		_mis_box.add_child(card)
 		var cv: VBoxContainer = VBoxContainer.new()
 		cv.add_theme_constant_override("separation", 6)
@@ -1235,7 +1235,7 @@ func _rebuild_missions_tab(state: Dictionary) -> void:
 		m_bar.max_value = 100.0
 		m_bar.value = clampf(float(display_prog) / float(m_target) * 100.0, 0.0, 100.0)
 		var mb_bg: StyleBoxFlat = StyleBoxFlat.new()
-		mb_bg.bg_color = Color(0.03, 0.08, 0.16, 0.90)
+		mb_bg.bg_color = Color(0.024, 0.088, 0.106, 0.90)
 		mb_bg.set_corner_radius_all(5)
 		var mb_fill: StyleBoxFlat = StyleBoxFlat.new()
 		mb_fill.bg_color = UITheme.ACCENT_GREEN if done_ready else Color(0.24, 0.88, 0.80, 0.95)
@@ -1246,7 +1246,7 @@ func _rebuild_missions_tab(state: Dictionary) -> void:
 
 		var md: Label = Label.new()
 		md.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		md.text = "%s\nBelohnung: +%d SB & +%d XP" % [
+		md.text = "%s\nBelohnung: +%d LM & +%d XP" % [
 			m_desc,
 			m_reward_sb,
 			m_reward_xp,
@@ -1286,8 +1286,8 @@ func _rebuild_missions_tab(state: Dictionary) -> void:
 		{
 			"type": "spice_delivery",
 			"icon": "gold",
-			"title": "Gewürz-Lieferung",
-			"desc": "Ernte & liefere 4 Einheiten Gewürz an ein Imperium.",
+			"title": "Glimmersalz-Lieferung",
+			"desc": "Ernte & liefere 4 Einheiten Glimmersalz an ein Imperium.",
 			"target": 4,
 			"reward_sb": 1400,
 			"reward_xp": 140,
@@ -1323,7 +1323,7 @@ func _rebuild_missions_tab(state: Dictionary) -> void:
 	for off: Dictionary in offers:
 		var oc: PanelContainer = PanelContainer.new()
 		oc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		oc.add_theme_stylebox_override("panel", _make_jewel_glass_style(Color(0.05, 0.13, 0.24, 0.80), AQUA_MINT_CARD_RIM, 14, 1, 12, 10))
+		oc.add_theme_stylebox_override("panel", _make_jewel_glass_style(Color(0.040, 0.143, 0.172, 0.80), AQUA_MINT_CARD_RIM, 14, 1, 12, 10))
 		_mis_box.add_child(oc)
 		var oh: BoxContainer = BoxContainer.new()
 		oh.vertical = LayoutManager.is_narrow_phone()
@@ -1353,7 +1353,7 @@ func _rebuild_missions_tab(state: Dictionary) -> void:
 			title_row.add_child(m_ic)
 
 		var ot: Label = Label.new()
-		ot.text = "%s (+%d SB, +%d XP)" % [
+		ot.text = "%s (+%d LM, +%d XP)" % [
 			_safe_str(off.get("title", ""), "Mission"),
 			maxi(0, _safe_int(off.get("reward_sb", 0), 0)),
 			maxi(0, _safe_int(off.get("reward_xp", 0), 0)),
@@ -1388,7 +1388,7 @@ static func _badge_icon_name(badge_name: String) -> String:
 		return "city"
 	if b.contains("öko") or b.contains("oeko") or b.contains("terra") or b.contains("bio"):
 		return "leaf"
-	if b.contains("händl") or b.contains("haendl") or b.contains("handel") or b.contains("gewürz") or b.contains("reich"):
+	if b.contains("händl") or b.contains("haendl") or b.contains("handel") or b.contains("glimmersalz") or b.contains("reich"):
 		return "gold"
 	if b.contains("kampf") or b.contains("erober") or b.contains("pirat") or b.contains("verteid") or b.contains("krieger"):
 		return "combat"
@@ -1421,7 +1421,7 @@ func _rebuild_rank_tab(state: Dictionary) -> void:
 	var rank_card: PanelContainer = PanelContainer.new()
 	rank_card.name = "CaptainRankCard"
 	rank_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rank_card.add_theme_stylebox_override("panel", _make_jewel_glass_style(Color(0.05, 0.14, 0.25, 0.86), Color(0.95, 0.80, 0.36, 0.56), 14, 1, 12, 10))
+	rank_card.add_theme_stylebox_override("panel", _make_jewel_glass_style(Color(0.040, 0.154, 0.185, 0.86), Color(0.95, 0.80, 0.36, 0.56), 14, 1, 12, 10))
 	_rank_box.add_child(rank_card)
 
 	var rank_vb: VBoxContainer = VBoxContainer.new()
@@ -1474,7 +1474,7 @@ func _rebuild_rank_tab(state: Dictionary) -> void:
 	else:
 		xp_bar.value = clampf(float(xp - cur_rank_xp) / float(next_rank_xp - cur_rank_xp) * 100.0, 0.0, 100.0)
 	var bar_bg: StyleBoxFlat = StyleBoxFlat.new()
-	bar_bg.bg_color = Color(0.03, 0.08, 0.16, 0.90)
+	bar_bg.bg_color = Color(0.024, 0.088, 0.106, 0.90)
 	bar_bg.set_corner_radius_all(5)
 	var bar_fill: StyleBoxFlat = StyleBoxFlat.new()
 	bar_fill.bg_color = Color(0.24, 0.88, 0.80, 0.95)
@@ -1524,7 +1524,7 @@ func _rebuild_rank_tab(state: Dictionary) -> void:
 		_rank_box.add_child(badges_flow)
 		for entry: Dictionary in badge_entries:
 			var chip: PanelContainer = PanelContainer.new()
-			var chip_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.07, 0.16, 0.27, 0.84), Color(0.95, 0.80, 0.36, 0.46), 12, 1)
+			var chip_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.056, 0.176, 0.211, 0.84), Color(0.95, 0.80, 0.36, 0.46), 12, 1)
 			chip_sb.content_margin_left = 10
 			chip_sb.content_margin_right = 10
 			chip_sb.content_margin_top = 4
@@ -1642,8 +1642,8 @@ func _rebuild_rank_tab(state: Dictionary) -> void:
 func _apply_tab_style(btn: Button, is_active: bool) -> void:
 	if btn == null or not is_instance_valid(btn):
 		return
-	var bg: Color = Color(0.06, 0.38, 0.44, 0.96) if is_active else Color(0.06, 0.14, 0.25, 0.88)
-	var bg_h: Color = Color(0.08, 0.44, 0.50, 0.98) if is_active else Color(0.09, 0.20, 0.34, 0.94)
+	var bg: Color = Color(0.06, 0.38, 0.44, 0.96) if is_active else Color(0.048, 0.154, 0.185, 0.88)
+	var bg_h: Color = Color(0.08, 0.44, 0.50, 0.98) if is_active else Color(0.072, 0.220, 0.264, 0.94)
 	var rim: Color = Color(0.42, 0.96, 0.90, 0.92) if is_active else Color(0.36, 0.86, 0.94, 0.28)
 	var bw: int = 2 if is_active else 1
 	for state_name: String in ["normal", "hover", "pressed", "focus"]:

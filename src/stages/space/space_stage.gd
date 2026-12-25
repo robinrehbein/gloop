@@ -14,6 +14,7 @@ const SPACE_TOOLS: Array[Dictionary] = SpaceCatalogScript.SPACE_TOOLS
 var _zoom_tier: int = ZoomTier.SYSTEM
 var _cam: Camera3D
 var _ship: Node3D
+var _live: LivePresence = null
 var _ship_drive_halo: MeshInstance3D = null
 var _ship_pos: Vector3 = Vector3(0.0, 2.2, 8.0)
 var _ship_hp: float = 180.0
@@ -25,6 +26,8 @@ var _weapon_level: int = 1
 var _spice_cargo: int = 2
 var _spice_cargo_cap: int = 12
 var _bio_samples: int = 3
+## Sparks the player carries away after rekindling the First Glow at the core.
+const CORE_SPARK_CHARGES: int = 12
 var _staff_charges: int = 0
 var _wormhole_unlocked: bool = false
 var _auto_turret_timer: float = 0.0
@@ -68,7 +71,7 @@ var _home_star_inner_ring: MeshInstance3D = null
 var _home_star_outer_ring: MeshInstance3D = null
 var _tractor_beam_mesh: MeshInstance3D
 var _tractor_beam_timer: float = 0.0
-var _radar: SporeHUD.RadarMinimap = null
+var _radar: GloopHUD.RadarMinimap = null
 var _radar_wrap: MarginContainer = null
 var _core_patrols: Array[Dictionary] = []
 var _enemies: Array[Dictionary] = []
@@ -110,14 +113,14 @@ const CONCISE_TOOL_LABELS: Dictionary = {
 	"ice_asteroid": "Eis-Ast",
 	"volcano": "Vulkan",
 	"eco_seed": "Öko",
-	"staff_of_life": "Stab.d.L.",
+	"staff_of_life": "Urfunke",
 	"antimatter_bomb": "Antimat.",
 	"auto_turret": "Geschütz",
 	"planet_buster": "Sprenger",
 	"eco_stabilizer": "Öko-Stab",
 	"bio_protector": "Bio-Sch.",
 	"wormhole_key": "Wurmloch",
-	"monolith": "Monolith",
+	"monolith": "Weckstein",
 }
 
 # UI references
@@ -168,17 +171,17 @@ var _last_rank_chip_txt: String = ""
 
 static func _spice_tint(spice_name: String) -> Color:
 	match spice_name:
-		"Rot-Gewürz":
+		"Rot-Glimmersalz":
 			return Color(0.96, 0.28, 0.24)
-		"Gelb-Gewürz":
+		"Gelb-Glimmersalz":
 			return Color(0.98, 0.84, 0.26)
-		"Blau-Gewürz":
+		"Blau-Glimmersalz":
 			return Color(0.28, 0.72, 1.0)
-		"Grün-Gewürz":
+		"Grün-Glimmersalz":
 			return Color(0.28, 0.94, 0.56)
-		"Pink-Gewürz":
+		"Pink-Glimmersalz":
 			return Color(1.0, 0.42, 0.84)
-		"Violett-Gewürz":
+		"Violett-Glimmersalz":
 			return Color(0.68, 0.36, 1.0)
 		_:
 			return Color(1.0, 0.48, 0.78)
@@ -234,6 +237,10 @@ func _ready() -> void:
 		var ev_cb: Callable = Callable(self, "_on_shared_world_event")
 		if not swm.is_connected("world_event_received", ev_cb):
 			swm.connect("world_event_received", ev_cb)
+	_live = LivePresence.new()
+	_live.use_marker = true
+	_live.setup("space", _ship)
+	add_child(_live)
 
 
 func _exit_tree() -> void:
@@ -285,7 +292,7 @@ func _apply_consequence_bonuses() -> void:
 func _generate_galaxy() -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 20080907
-	var spice_types: Array[String] = ["Rot-Gewürz", "Gelb-Gewürz", "Blau-Gewürz", "Grün-Gewürz", "Pink-Gewürz", "Violett-Gewürz"]
+	var spice_types: Array[String] = ["Rot-Glimmersalz", "Gelb-Glimmersalz", "Blau-Glimmersalz", "Grün-Glimmersalz", "Pink-Glimmersalz", "Violett-Glimmersalz"]
 	var friendly_empires: Array[String] = ["Kristall-Bund", "Blatt-Republik", "Sternen-Gilde", "Vortex-Orden", "Plasmoiden", "Solar-Pakt"]
 	var star_palette: Array[Color] = [
 		Color(1.0, 0.88, 0.48),
@@ -506,6 +513,7 @@ func _build_3d_universe() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_contrast = 1.08
 	env.adjustment_saturation = 1.12
+	LookKit.apply_environment(env, "space")
 	env_node.environment = env
 	add_child(env_node)
 
@@ -515,7 +523,7 @@ func _build_3d_universe() -> void:
 	var sun: DirectionalLight3D = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-42.0, 28.0, 0.0)
 	sun.light_color = Color(1.0, 0.96, 0.90)
-	sun.light_energy = 1.04
+	LookKit.apply_sun(sun, "space", false)
 	add_child(sun)
 
 	# Atmospheric cosmic galaxy nebula sky dome (visible in all zoom tiers, no raycast blocking)
@@ -526,15 +534,7 @@ func _build_3d_universe() -> void:
 	sky_sphere.radial_segments = 48
 	sky_sphere.rings = 24
 	_sky_dome.mesh = sky_sphere
-	var sky_mat: StandardMaterial3D = StandardMaterial3D.new()
-	sky_mat.cull_mode = BaseMaterial3D.CULL_FRONT
-	sky_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sky_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	sky_mat.albedo_color = Color(0.24, 0.30, 0.46)
-	var nebula_tex: Texture2D = AssetLib.texture("res://assets/textures/galaxy_bg.jpg")
-	if nebula_tex != null:
-		sky_mat.albedo_texture = nebula_tex
-	_sky_dome.material_override = sky_mat
+	_sky_dome.material_override = LookKit.make_starfield_material(1.15)
 	_sky_dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_sky_dome.rotation_degrees = Vector3(24.0, -28.0, 10.0)
 	add_child(_sky_dome)
@@ -671,7 +671,7 @@ func _build_3d_universe() -> void:
 			_galaxy_group.add_child(outer_hring)
 			_home_star_outer_ring = outer_hring
 		elif str(sys["owner"]) != "Unbesiedelt":
-			# Spore 2008 signature: translucent color-coded Empire Territory hairline ring
+			# Translucent territory ring in the empire colour
 			var terr_col: Color = Color(0.95, 0.32, 0.38, 0.45) if bool(sys["hostile"]) else Color(0.42, 0.78, 1.0, 0.36)
 			var terr_tube: float = 0.065 if bool(sys["hostile"]) else 0.055
 			var tring: MeshInstance3D = _make_halo_ring(2.55, terr_tube, terr_col, 64)
@@ -785,7 +785,7 @@ func _build_3d_universe() -> void:
 	_combat_group = Node3D.new()
 	add_child(_combat_group)
 
-	# Spore 2008 signature: golden-yellow Tractor / Abduction Beam descending from UFO
+	# Glow thread: a petrol light strand the ship lowers to gather life
 	_tractor_beam_mesh = MeshInstance3D.new()
 	var tb_cyl: CylinderMesh = CylinderMesh.new()
 	tb_cyl.top_radius = 0.25
@@ -793,9 +793,9 @@ func _build_3d_universe() -> void:
 	tb_cyl.height = 4.2
 	_tractor_beam_mesh.mesh = tb_cyl
 	var tb_mat: StandardMaterial3D = StandardMaterial3D.new()
-	tb_mat.albedo_color = Color(1.0, 0.88, 0.28, 0.42)
+	tb_mat.albedo_color = Color(0.22, 0.94, 0.80, 0.42)
 	tb_mat.emission_enabled = true
-	tb_mat.emission = Color(1.0, 0.84, 0.25)
+	tb_mat.emission = Color(0.20, 0.90, 0.76)
 	tb_mat.emission_energy_multiplier = 1.4
 	tb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	tb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -1475,17 +1475,8 @@ func _rebuild_system_view() -> void:
 	star_light.omni_range = 44.0
 	_system_group.add_child(star_light)
 
-	# Deep-space starfield around the star system
-	var star_m: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.95, 0.98, 1.0), 0.1, 0.0, Color(0.95, 0.98, 1.0))
 	var srng: RandomNumberGenerator = RandomNumberGenerator.new()
 	srng.seed = 7700 + _current_sys_idx
-	for si: int in range(95):
-		var st_pt: MeshInstance3D = PartMeshFactory._sphere(srng.randf_range(0.07, 0.18), star_m)
-		var sa: float = srng.randf_range(0.0, TAU)
-		var sr: float = srng.randf_range(34.0, 62.0)
-		st_pt.position = Vector3(cos(sa) * sr, srng.randf_range(-18.0, 18.0), sin(sa) * sr)
-		_system_group.add_child(st_pt)
-
 	var planets: Array = sys["planets"]
 	var max_orbit_r: float = 10.0
 	var station_found: bool = false
@@ -1647,7 +1638,7 @@ func _refresh_planet_visuals() -> void:
 			_active_planet_ring = p_ring
 
 	if p_kind != "gas":
-		var sp_col: Color = _spice_tint(str(p.get("spice", "Pink-Gewürz")))
+		var sp_col: Color = _spice_tint(str(p.get("spice", "Pink-Glimmersalz")))
 		var vent_mesh: CylinderMesh = CylinderMesh.new()
 		vent_mesh.top_radius = 0.14
 		vent_mesh.bottom_radius = 0.30
@@ -2070,6 +2061,8 @@ func _set_zoom_tier(tier: int) -> void:
 
 func _process(delta: float) -> void:
 	_anim_time += delta
+	if _live != null:
+		_live.room = "%d:%d:%d" % [_zoom_tier, _current_sys_idx, _current_planet_idx if _zoom_tier == ZoomTier.PLANET else 0]
 	_superpower_cd = maxf(0.0, _superpower_cd - delta)
 	_auto_turret_timer = maxf(0.0, _auto_turret_timer - delta)
 	_speed_boost_timer = maxf(0.0, _speed_boost_timer - delta)
@@ -2169,7 +2162,7 @@ func _process(delta: float) -> void:
 		_cam.look_at_from_position(_ship_pos + Vector3(0.0, 8.5, 11.5), Vector3(0.0, 3.0, 0.0))
 		_tick_combat(delta)
 
-	# Spore 2008 Jump Range Ring & Golden Tractor Beam updates
+	# Jump range ring and glow thread updates
 	if _jump_range_ring != null and _current_sys_idx >= 0 and _current_sys_idx < _systems.size():
 		var jump_r: float = 18.0 + float(_drive_level) * 14.0
 		if absf(jump_r - _jump_range_ring_r) > 0.01:
@@ -2556,8 +2549,8 @@ func _tick_warp_trail(delta: float) -> void:
 func _spawn_world_float(world_pos: Vector3, text: String, col: Color = Color(1.0, 0.94, 0.45), font_size: int = 18) -> void:
 	if _hud_canvas == null or _cam == null or not is_inside_tree():
 		return
-	var spos: Vector2 = SporeHUD.project_to_screen(_cam, world_pos)
-	SporeHUD.spawn_floating_text(_hud_canvas, spos, text, col, font_size)
+	var spos: Vector2 = GloopHUD.project_to_screen(_cam, world_pos)
+	GloopHUD.spawn_floating_text(_hud_canvas, spos, text, col, font_size)
 
 
 func _tick_vfx(delta: float) -> void:
@@ -2736,8 +2729,8 @@ func _on_enemy_destroyed(is_swarm: bool) -> void:
 	_award_badge("Raumjäger", _enemies_defeated)
 	_advance_mission("defend_colony", 1)
 	AudioSynth.play_dna()
-	_spawn_world_float(_ship_pos + Vector3(0.0, 1.8, 0.0), "+%d Sporebucks" % reward_sb, UITheme.ACCENT_AMBER, 18)
-	_set_status("Feind zerstört! +%d SB & +%d XP" % [reward_sb, reward_xp])
+	_spawn_world_float(_ship_pos + Vector3(0.0, 1.8, 0.0), "+%d Lumen" % reward_sb, UITheme.ACCENT_AMBER, 18)
+	_set_status("Feind zerstört! +%d LM & +%d XP" % [reward_sb, reward_xp])
 
 
 func _on_world_tap(screen_pos: Vector2) -> void:
@@ -2849,7 +2842,7 @@ func _use_tool(tool_id: String) -> void:
 	var cur_rank: int = int(SpaceCatalogScript.get_rank_for_xp(_captain_xp).get("rank", 1))
 	var min_rank: int = int(info.get("min_rank", 1))
 	if tool_id == "staff_of_life" and _staff_charges <= 0 and cur_rank < min_rank:
-		_set_status("Stab des Lebens: Erreiche den Galaxiekern oder Rang %d!" % min_rank)
+		_set_status("Urfunke: Erreiche den Galaxiekern oder Rang %d!" % min_rank)
 		return
 	if cur_rank < min_rank and tool_id != "staff_of_life":
 		_set_status("%s benötigt Kapitäns-Rang %d (aktuell Rang %d)." % [str(info["name"]), min_rank, cur_rank])
@@ -2857,7 +2850,7 @@ func _use_tool(tool_id: String) -> void:
 
 	var cost: int = maxi(0, int(info.get("cost", 0)))
 	if cost > 0 and GameState.sporebucks < cost:
-		_set_status("Nicht genug Sporebucks (%d benötigt)." % cost)
+		_set_status("Nicht genug Lumen (%d benötigt)." % cost)
 		return
 
 	var sys: Dictionary = _systems[_current_sys_idx]
@@ -3031,7 +3024,7 @@ func _use_tool(tool_id: String) -> void:
 			p["spice_cap"] = maxi(0, int(p.get("spice_cap", 10))) + 10
 			_spice_cargo_cap = maxi(0, _spice_cargo_cap) + 6
 			AudioSynth.play_build()
-			_set_status("Gewürz-Silo gebaut! Planetenspeicher: %d, Schiffsfracht: %d." % [int(p["spice_cap"]), _spice_cargo_cap])
+			_set_status("Glimmersalz-Silo gebaut! Planetenspeicher: %d, Schiffsfracht: %d." % [int(p["spice_cap"]), _spice_cargo_cap])
 			spent = true
 		"uber_turret":
 			p["uber_turret"] = true
@@ -3059,13 +3052,13 @@ func _use_tool(tool_id: String) -> void:
 			_spice_cargo_cap = maxi(0, _spice_cargo_cap)
 			var space_left: int = maxi(0, _spice_cargo_cap - _spice_cargo)
 			if space_left <= 0:
-				_set_status("Frachtraum voll (%d/%d)! Verkaufe Gewürz zuerst." % [_spice_cargo, _spice_cargo_cap])
+				_set_status("Frachtraum voll (%d/%d)! Verkaufe Glimmersalz zuerst." % [_spice_cargo, _spice_cargo_cap])
 			else:
 				var gained: int = mini(take, space_left)
 				_spice_cargo += gained
 				p["spice_stored"] = maxi(0, stored - gained)
 				AudioSynth.play_dna()
-				_spawn_world_float(float_anchor, "+%d Gewürz" % gained, UITheme.ACCENT_PURPLE, 18)
+				_spawn_world_float(float_anchor, "+%d Glimmersalz" % gained, UITheme.ACCENT_PURPLE, 18)
 				_set_status("%d %s geerntet! Fracht: %d/%d." % [gained, str(p["spice"]), _spice_cargo, _spice_cargo_cap])
 				spent = true
 
@@ -3098,8 +3091,8 @@ func _use_tool(tool_id: String) -> void:
 				GameState.add_sporebucks(bonus_sb)
 				_award_xp(45)
 				AudioSynth.play_dna()
-				_spawn_world_float(float_anchor, "+%d Sporebucks" % bonus_sb, UITheme.ACCENT_AMBER, 18)
-				_set_status("Scan erfolgreich! Seltene Daten auf %s: +%d SB & +45 XP!" % [str(p["name"]), bonus_sb])
+				_spawn_world_float(float_anchor, "+%d Lumen" % bonus_sb, UITheme.ACCENT_AMBER, 18)
+				_set_status("Scan erfolgreich! Seltene Daten auf %s: +%d LM & +45 XP!" % [str(p["name"]), bonus_sb])
 			else:
 				_set_status("Planet %s bereits gescannt (%s, T%d)." % [str(p["name"]), str(p["spice"]), compute_stabilized_t_score(p)])
 			spent = true
@@ -3132,10 +3125,10 @@ func _use_tool(tool_id: String) -> void:
 				AudioSynth.play_superpower()
 				_spawn_world_float(float_anchor, "Allianz!", UITheme.ACCENT_GREEN, 20)
 				_record_space_empire_ally(new_emp, float_anchor)
-				_set_status("Monolith errichtet! %s ist erwacht und dir verbündet (85/100)!" % new_emp)
+				_set_status("Weckstein errichtet! %s ist erwacht und dir verbündet (85/100)!" % new_emp)
 				spent = true
 			else:
-				_set_status("Monolith benötigt einen unbesiedelten Planeten mit mindestens T1!")
+				_set_status("Weckstein benötigt einen unbesiedelten Planeten mit mindestens T1!")
 		"embassy":
 			var ename: String = str(sys["owner"])
 			if ename != GameState.species_name and ename != "Unbesiedelt":
@@ -3177,7 +3170,7 @@ func _use_tool(tool_id: String) -> void:
 		"cash_converter":
 			_spice_cargo = maxi(0, _spice_cargo)
 			if _spice_cargo <= 0:
-				_set_status("Kein Gewürz in der Fracht zum Verkaufen.")
+				_set_status("Kein Glimmersalz in der Fracht zum Verkaufen.")
 			else:
 				var base_p: int = maxi(1, int(SpaceCatalogScript.SPICE_PRICES.get(str(p.get("spice", "")), 500)))
 				var raw_inc_mult: float = float(bon.get("income_mult", 1.0))
@@ -3194,8 +3187,8 @@ func _use_tool(tool_id: String) -> void:
 				_award_badge("Handelsmogul", sold_amt)
 				_advance_mission("spice_delivery", sold_amt)
 				AudioSynth.play_dna()
-				_spawn_world_float(float_anchor, "+%d Sporebucks" % gain, UITheme.ACCENT_AMBER, 19)
-				_set_status("%d Gewürz verkauft für %d Sporebucks (+25%% Handelskonverter-Bonus)!" % [sold_amt, gain])
+				_spawn_world_float(float_anchor, "+%d Lumen" % gain, UITheme.ACCENT_AMBER, 19)
+				_set_status("%d Glimmersalz verkauft für %d Lumen (+25%% Handelskonverter-Bonus)!" % [sold_amt, gain])
 				spent = true
 		"super_drive":
 			if _drive_level >= 5:
@@ -3281,8 +3274,8 @@ func _trigger_superpower() -> void:
 			_spice_cargo = 0
 			var total_gain: int = maxi(0, 3500 + bonus_cargo)
 			GameState.add_sporebucks(total_gain)
-			_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+%d Sporebucks" % total_gain, UITheme.ACCENT_AMBER, 20)
-			_set_status("Kapital-Spritze: +%d Sporebucks sofort erhalten!" % total_gain)
+			_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+%d Lumen" % total_gain, UITheme.ACCENT_AMBER, 20)
+			_set_status("Kapital-Spritze: +%d Lumen sofort erhalten!" % total_gain)
 		"fanatical_frenzy":
 			var sys: Dictionary = _systems[_current_sys_idx]
 			var p: Dictionary = _get_current_planet()
@@ -3337,8 +3330,8 @@ func _trigger_superpower() -> void:
 			_speed_boost_timer = 12.0
 			_spice_cargo = mini(maxi(0, _spice_cargo_cap), maxi(0, _spice_cargo) + 3)
 			_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_CYAN, 4.5, 0.55)
-			_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+3 Gewürz", UITheme.ACCENT_PURPLE, 18)
-			_set_status("Hyper-Impuls: Hülle & Schild 100%, Turbo 12s & +3 Gewürz!")
+			_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+3 Glimmersalz", UITheme.ACCENT_PURPLE, 18)
+			_set_status("Hyper-Impuls: Hülle & Schild 100%, Turbo 12s & +3 Glimmersalz!")
 
 
 func _apply_relation_delta(sys: Dictionary, delta_rel: int) -> int:
@@ -3444,7 +3437,7 @@ func _on_diplomacy_action(action_id: String, payload: Dictionary) -> void:
 				AudioSynth.play_sing(1.1)
 				_set_status("Geschenk an %s gesendet (+15 Beziehung)!" % ename)
 			else:
-				_set_status("500 Sporebucks für Geschenk benötigt.")
+				_set_status("500 Lumen für Geschenk benötigt.")
 		"trade":
 			_spice_cargo = maxi(0, _spice_cargo)
 			if _spice_cargo > 0:
@@ -3456,10 +3449,10 @@ func _on_diplomacy_action(action_id: String, payload: Dictionary) -> void:
 				_award_xp(sold * 15)
 				_advance_mission("spice_delivery", sold)
 				AudioSynth.play_dna()
-				_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+%d Sporebucks" % gain, UITheme.ACCENT_AMBER, 19)
-				_set_status("%d Gewürz an %s verkauft (+%d SB, +8 Bez.)!" % [sold, ename, gain])
+				_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+%d Lumen" % gain, UITheme.ACCENT_AMBER, 19)
+				_set_status("%d Glimmersalz an %s verkauft (+%d LM, +8 Bez.)!" % [sold, ename, gain])
 			else:
-				_set_status("Kein Gewürz an Bord zum Handeln.")
+				_set_status("Kein Glimmersalz an Bord zum Handeln.")
 		"embassy":
 			if GameState.sporebucks >= 1200 and not bool(est.get("embassy", false)):
 				GameState.add_sporebucks(-1200)
@@ -3530,8 +3523,8 @@ func _on_diplomacy_action(action_id: String, payload: Dictionary) -> void:
 						_apply_relation_delta(sys, 18)
 					_active_mission = {}
 					AudioSynth.play_superpower()
-					_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+%d Sporebucks" % r_sb, UITheme.ACCENT_AMBER, 20)
-					_set_status("Mission abgeschlossen! +%d SB & +%d XP!" % [r_sb, r_xp])
+					_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+%d Lumen" % r_sb, UITheme.ACCENT_AMBER, 20)
+					_set_status("Mission abgeschlossen! +%d LM & +%d XP!" % [r_sb, r_xp])
 
 	if _dip_dialog != null and _dip_dialog.visible:
 		_dip_dialog.refresh_state(_build_diplomacy_state())
@@ -3539,7 +3532,7 @@ func _on_diplomacy_action(action_id: String, payload: Dictionary) -> void:
 
 func _trigger_galactic_core_finale() -> void:
 	_core_reached = true
-	_staff_charges = 42
+	_staff_charges = CORE_SPARK_CHARGES
 	GameState.add_sporebucks(10000)
 	_award_xp(650)
 	_award_badge("Kern-Entdecker", 10)
@@ -3547,7 +3540,7 @@ func _trigger_galactic_core_finale() -> void:
 		AudioSynth.play_milestone()
 	AudioSynth.play_superpower()
 	_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_AMBER, 16.0, 1.4)
-	_set_status("GALAXIEKERN ERREICHT! +10.000 SB & 42x Stab des Lebens freigeschaltet!")
+	_set_status("DAS ERSTE LEUCHTEN IST ENTFACHT! +10.000 LM & %d Urfunken geborgen!" % CORE_SPARK_CHARGES)
 	_show_finale_celebration()
 
 
@@ -3588,7 +3581,7 @@ func _show_finale_celebration() -> void:
 		lerpf(UITheme.ACCENT_AMBER.b, 0.88, 0.34),
 		0.62
 	)
-	var finale_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.09, 0.20, 0.92), finale_rim, 20, 2)
+	var finale_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.099, 0.119, 0.92), finale_rim, 20, 2)
 	finale_sb.border_color = finale_rim
 	finale_sb.set_border_width_all(2)
 	finale_sb.border_blend = true
@@ -3630,7 +3623,7 @@ func _show_finale_celebration() -> void:
 		sl.custom_minimum_size = Vector2(22.0, 22.0)
 		title_row.add_child(sl)
 	var title: Label = Label.new()
-	title.text = "GALAXIEKERN ERREICHT!"
+	title.text = "DAS ERSTE LEUCHTEN"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.autowrap_mode = TextServer.AUTOWRAP_OFF
 	title.add_theme_font_override("font", UITheme.get_display_font(700))
@@ -3662,7 +3655,7 @@ func _show_finale_celebration() -> void:
 	var lead_lbl: Label = Label.new()
 	lead_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lead_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	lead_lbl.text = "Das Geheimnis des Kosmos offenbart sich %s!" % GameState.species_name
+	lead_lbl.text = "%s entfacht das Licht, aus dem einst alles Leben tropfte." % GameState.species_name
 	lead_lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
 	lead_lbl.add_theme_font_size_override("font_size", 14)
 	lead_lbl.add_theme_color_override("font_color", UITheme.TEXT_PRIMARY)
@@ -3677,7 +3670,7 @@ func _show_finale_celebration() -> void:
 		lerpf(UITheme.ACCENT_AMBER.b, 0.88, 0.28),
 		0.58
 	)
-	var reward_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.05, 0.12, 0.24, 0.82), reward_rim, 14, 1)
+	var reward_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.040, 0.132, 0.158, 0.82), reward_rim, 14, 1)
 	reward_sb.content_margin_left = 14
 	reward_sb.content_margin_right = 14
 	reward_sb.content_margin_top = 12
@@ -3723,7 +3716,7 @@ func _show_finale_celebration() -> void:
 		reward_row.add_child(gal_ic)
 
 	var reward_lbl: Label = Label.new()
-	reward_lbl.text = "Belohnung: +10.000 Sporebucks & 42× Stab des Lebens!"
+	reward_lbl.text = "Geborgen: +10.000 Lumen & %d Urfunken!" % CORE_SPARK_CHARGES
 	reward_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	reward_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if is_narrow_fin else TextServer.AUTOWRAP_OFF
 	reward_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL if is_narrow_fin else Control.SIZE_SHRINK_CENTER
@@ -3786,7 +3779,7 @@ func _show_finale_celebration() -> void:
 		var f_txt: String = str(fs[2])
 		var f_chip: PanelContainer = PanelContainer.new()
 		f_chip.name = "FinaleStatChip_" + fk
-		var fc_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.11, 0.20, 0.84), Color(0.38, 0.90, 0.96, 0.34), 10, 1)
+		var fc_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.121, 0.145, 0.84), Color(0.38, 0.90, 0.96, 0.34), 10, 1)
 		fc_sb.border_blend = true
 		fc_sb.corner_detail = 10
 		fc_sb.anti_aliasing = true
@@ -3871,7 +3864,7 @@ func _format_tool_orb_label(t: Dictionary) -> String:
 func _make_dock_panel_style(short_land: bool) -> StyleBoxFlat:
 	var radius: int = 14 if short_land else 18
 	var aqua_rim: Color = Color(0.36, 0.95, 0.88, 0.44)
-	var sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.10, 0.18, 0.90), aqua_rim, radius, 1)
+	var sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.110, 0.132, 0.90), aqua_rim, radius, 1)
 	sb.border_color = aqua_rim
 	sb.set_border_width_all(1)
 	sb.border_width_top = 2
@@ -3887,7 +3880,7 @@ func _make_dock_panel_style(short_land: bool) -> StyleBoxFlat:
 func _make_eco_bar_style(short_land: bool) -> StyleBoxFlat:
 	var radius: int = 12 if short_land else 14
 	var aqua_rim: Color = Color(0.36, 0.95, 0.88, 0.45)
-	var sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.10, 0.18, 0.86), aqua_rim, radius, 1)
+	var sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.110, 0.132, 0.86), aqua_rim, radius, 1)
 	sb.border_color = aqua_rim
 	sb.set_border_width_all(1)
 	sb.border_width_top = 2
@@ -4030,19 +4023,19 @@ func _build_ui() -> void:
 	_top_bar.add_theme_constant_override("v_separation", 5)
 	_top_stack.add_child(_top_bar)
 
-	_chip_sb = SporeHUD.make_compact_stat_chip("gold", "3500 SB", UITheme.ACCENT_AMBER)
+	_chip_sb = GloopHUD.make_compact_stat_chip("gold", "3500 LM", UITheme.ACCENT_AMBER)
 	_top_bar.add_child(_chip_sb["panel"] as Control)
 
-	_chip_hull = SporeHUD.make_compact_stat_chip("heart", "180/180", UITheme.ACCENT_GREEN)
+	_chip_hull = GloopHUD.make_compact_stat_chip("heart", "180/180", UITheme.ACCENT_GREEN)
 	_top_bar.add_child(_chip_hull["panel"] as Control)
 
-	_chip_shield = SporeHUD.make_compact_stat_chip("shield", "100", UITheme.ACCENT_CYAN)
+	_chip_shield = GloopHUD.make_compact_stat_chip("shield", "100", UITheme.ACCENT_CYAN)
 	_top_bar.add_child(_chip_shield["panel"] as Control)
 
-	_chip_spice = SporeHUD.make_compact_stat_chip("planet", "2/12", UITheme.ACCENT_PURPLE)
+	_chip_spice = GloopHUD.make_compact_stat_chip("planet", "2/12", UITheme.ACCENT_PURPLE)
 	_top_bar.add_child(_chip_spice["panel"] as Control)
 
-	_chip_rank = SporeHUD.make_compact_stat_chip("star", "R1 Neuling", UITheme.ACCENT_GREEN)
+	_chip_rank = GloopHUD.make_compact_stat_chip("star", "R1 Neuling", UITheme.ACCENT_GREEN)
 	_top_bar.add_child(_chip_rank["panel"] as Control)
 
 	_quick_orb_bar = HFlowContainer.new()
@@ -4051,7 +4044,7 @@ func _build_ui() -> void:
 	_quick_orb_bar.add_theme_constant_override("v_separation", 6)
 	_top_stack.add_child(_quick_orb_bar)
 
-	# Spore 2008 signature: green radar minimap on bottom-right above dock (clear of left joystick)
+	# Radar minimap on bottom-right above dock (clear of left joystick)
 	_radar_wrap = MarginContainer.new()
 	_radar_wrap.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	_radar_wrap.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -4060,7 +4053,7 @@ func _build_ui() -> void:
 	_radar_wrap.add_theme_constant_override("margin_bottom", 178)
 	_radar_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	canvas.add_child(_radar_wrap)
-	_radar = SporeHUD.RadarMinimap.new(_get_space_radar_size(), UITheme.ACCENT_GREEN)
+	_radar = GloopHUD.RadarMinimap.new(_get_space_radar_size(), UITheme.ACCENT_GREEN)
 	_radar_wrap.add_child(_radar)
 
 	_info_margin = MarginContainer.new()
@@ -4103,7 +4096,7 @@ func _build_ui() -> void:
 	_planet_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_planet_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_planet_lbl.add_theme_color_override("font_color", UITheme.ACCENT_CYAN)
-	_planet_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.14, 0.90))
+	_planet_lbl.add_theme_color_override("font_outline_color", Color(0.016, 0.066, 0.079, 0.90))
 	_planet_lbl.add_theme_constant_override("outline_size", 3)
 	_planet_lbl.add_theme_font_size_override("font_size", 13)
 	info_vb.add_child(_planet_lbl)
@@ -4113,7 +4106,7 @@ func _build_ui() -> void:
 	_status_lbl.text = "Erkunde 64 Sternensysteme, 4 Wurmlöcher & bezwinge den Eisenschwarm!"
 	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status_lbl.add_theme_color_override("font_color", UITheme.TEXT_PRIMARY)
-	_status_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.14, 0.90))
+	_status_lbl.add_theme_color_override("font_outline_color", Color(0.016, 0.066, 0.079, 0.90))
 	_status_lbl.add_theme_constant_override("outline_size", 3)
 	_status_lbl.add_theme_font_size_override("font_size", 13)
 	info_vb.add_child(_status_lbl)
@@ -4124,7 +4117,7 @@ func _build_ui() -> void:
 	_mission_lbl.visible = false
 	_mission_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_mission_lbl.add_theme_color_override("font_color", UITheme.ACCENT_AMBER)
-	_mission_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.14, 0.90))
+	_mission_lbl.add_theme_color_override("font_outline_color", Color(0.016, 0.066, 0.079, 0.90))
 	_mission_lbl.add_theme_constant_override("outline_size", 3)
 	_mission_lbl.add_theme_font_size_override("font_size", 12)
 	info_vb.add_child(_mission_lbl)
@@ -4339,7 +4332,7 @@ func _update_info_pill_layout() -> void:
 	var gear_clear: float = float(LayoutManager.get_top_right_gear_clearance())
 	var h_pad: int = 8 if is_narrow else 10
 	var info_sb: StyleBoxFlat = StyleBoxFlat.new()
-	info_sb.bg_color = Color(0.03, 0.11, 0.19, 0.72)
+	info_sb.bg_color = Color(0.024, 0.121, 0.145, 0.72)
 	info_sb.border_color = Color(0.36, 0.95, 0.88, 0.34)
 	info_sb.set_border_width_all(1)
 	info_sb.border_blend = true
@@ -4458,7 +4451,7 @@ func _select_tool_category(cat: String) -> void:
 		var short_lbl: String = _format_tool_orb_label(t)
 
 		var btn: Button = UITheme.make_action_orb(icon_n, short_lbl, accent, orb_d)
-		var cost_txt: String = ("%d SB" % cost) if cost > 0 else "Gratis"
+		var cost_txt: String = ("%d LM" % cost) if cost > 0 else "Gratis"
 		btn.tooltip_text = "%s (%s, ab Rang %d) — %s" % [str(t["name"]), cost_txt, min_r, str(t.get("desc", ""))]
 		btn.pressed.connect(func() -> void:
 			_set_selected_tool(tid)
@@ -4509,7 +4502,7 @@ func _set_selected_tool(tid: String) -> void:
 					_tool_info_icon.texture = ti_tex
 			var cost: int = int(info.get("cost", 0))
 			var min_r: int = int(info.get("min_rank", 1))
-			var cost_s: String = ("%d SB" % cost) if cost > 0 else "Gratis"
+			var cost_s: String = ("%d LM" % cost) if cost > 0 else "Gratis"
 			var rank_s: String = (" · Ab Rang %d" % min_r) if min_r > 1 else ""
 			_tool_info_lbl.text = "%s (%s%s): %s" % [str(info["name"]), cost_s, rank_s, str(info.get("desc", ""))]
 
@@ -4566,22 +4559,22 @@ func _get_space_challenge_chip_info() -> Dictionary:
 
 
 func _update_hud() -> void:
-	SporeHUD.update_stat_chip(_chip_sb, "%d SB" % GameState.sporebucks, UITheme.ACCENT_AMBER)
+	GloopHUD.update_stat_chip(_chip_sb, "%d LM" % GameState.sporebucks, UITheme.ACCENT_AMBER)
 
 	var hp_ratio: float = _ship_hp / maxf(1.0, _ship_max_hp)
 	var hull_col: Color = UITheme.ACCENT_GREEN if hp_ratio > 0.60 else (UITheme.ACCENT_AMBER if hp_ratio > 0.30 else UITheme.ACCENT_RED)
-	SporeHUD.update_stat_chip(_chip_hull, "%d/%d" % [int(_ship_hp), int(_ship_max_hp)], hull_col)
+	GloopHUD.update_stat_chip(_chip_hull, "%d/%d" % [int(_ship_hp), int(_ship_max_hp)], hull_col)
 
 	var sh_col: Color = UITheme.ACCENT_CYAN if _ship_shield >= 25.0 else UITheme.ACCENT_AMBER
-	SporeHUD.update_stat_chip(_chip_shield, "%d" % int(_ship_shield), sh_col)
-	SporeHUD.update_stat_chip(_chip_spice, "%d/%d" % [_spice_cargo, _spice_cargo_cap], UITheme.ACCENT_PURPLE)
+	GloopHUD.update_stat_chip(_chip_shield, "%d" % int(_ship_shield), sh_col)
+	GloopHUD.update_stat_chip(_chip_spice, "%d/%d" % [_spice_cargo, _spice_cargo_cap], UITheme.ACCENT_PURPLE)
 
 	var rinfo: Dictionary = SpaceCatalogScript.get_rank_for_xp(_captain_xp)
 	var ch_info: Dictionary = _get_space_challenge_chip_info()
 	var rank_txt: String = "R%d %s · OK" % [int(rinfo["rank"]), str(rinfo["name"])] if bool(ch_info["done"]) else "R%d %s" % [int(rinfo["rank"]), str(rinfo["name"])]
 	if rank_txt != _last_rank_chip_txt:
 		_last_rank_chip_txt = rank_txt
-		SporeHUD.update_stat_chip(_chip_rank, rank_txt, UITheme.ACCENT_GREEN)
+		GloopHUD.update_stat_chip(_chip_rank, rank_txt, UITheme.ACCENT_GREEN)
 	var ch_tip: String = str(ch_info["tooltip"])
 	if ch_tip != _last_space_ch_tip:
 		_last_space_ch_tip = ch_tip

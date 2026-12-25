@@ -35,9 +35,9 @@ const ICE_CYAN_TEXT: Color = Color(0.88, 0.99, 1.0, 1.0)
 const MUTED_SLATE_TEXT: Color = Color(0.72, 0.85, 0.94, 1.0)
 
 const SLOT_GLASS_BG: Dictionary = {
-	"empty": Color(0.05, 0.11, 0.19, 0.76),
-	"house": Color(0.07, 0.18, 0.30, 0.90),
-	"factory": Color(0.11, 0.16, 0.25, 0.90),
+	"empty": Color(0.040, 0.121, 0.145, 0.76),
+	"house": Color(0.056, 0.198, 0.238, 0.90),
+	"factory": Color(0.088, 0.176, 0.211, 0.90),
 	"entertainment": Color(0.06, 0.20, 0.26, 0.90),
 	"turret": Color(0.19, 0.11, 0.17, 0.90),
 	"demolish": Color(0.16, 0.10, 0.15, 0.86),
@@ -63,7 +63,7 @@ static func make_modal_panel_style() -> StyleBoxFlat:
 	sb.corner_detail = 12
 	sb.anti_aliasing = true
 	sb.anti_aliasing_size = 1.2
-	sb.shadow_color = Color(0.01, 0.06, 0.14, 0.56)
+	sb.shadow_color = Color(0.008, 0.066, 0.079, 0.56)
 	sb.shadow_size = 16
 	sb.shadow_offset = Vector2(0.0, 6.0)
 	return sb
@@ -120,7 +120,7 @@ static func get_synergy_color(stats: Dictionary) -> Color:
 
 
 static func make_slot_style(kind: String, is_selected: bool, pad_h: int = 8, pad_v: int = 6) -> StyleBoxFlat:
-	var base_bg: Color = SLOT_GLASS_BG.get(kind, Color(0.06, 0.14, 0.24, 0.86)) as Color
+	var base_bg: Color = SLOT_GLASS_BG.get(kind, Color(0.048, 0.154, 0.185, 0.86)) as Color
 	var base_rim: Color = SLOT_GLASS_RIM.get(kind, Color(0.46, 0.80, 0.96, 0.38)) as Color
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
 	if is_selected:
@@ -306,9 +306,9 @@ static func compute_city_stats(slots: Array, geysers_owned: int, trait_mult: flo
 	if fh_pairs > 0:
 		var fh_inc_i: int = int(round(synergy_income))
 		var fh_pen_i: int = fh_pairs * 8
-		var fh_txt: String = "Fabrik+Haus x%d (+%d SB/s, -%d%% Glück)" % [fh_pairs, fh_inc_i, fh_pen_i]
+		var fh_txt: String = "Fabrik+Haus x%d (+%d LM/s, -%d%% Glück)" % [fh_pairs, fh_inc_i, fh_pen_i]
 		notes.append(fh_txt)
-		var fh_bb: String = "[color=%s]Fabrik+Haus x%d (+%d SB/s[/color], [color=%s]-%d%% Glück[/color][color=%s])[/color]" % [
+		var fh_bb: String = "[color=%s]Fabrik+Haus x%d (+%d LM/s[/color], [color=%s]-%d%% Glück[/color][color=%s])[/color]" % [
 			aqua_hex, fh_pairs, fh_inc_i, coral_hex, fh_pen_i, aqua_hex,
 		]
 		bb_parts.append(fh_bb)
@@ -332,7 +332,7 @@ static func compute_city_stats(slots: Array, geysers_owned: int, trait_mult: flo
 			"bbcode": tur_bb,
 		})
 	if notes.is_empty():
-		var tip_txt: String = "Tipp: Haus+Park (+Glück) · Fabrik+Haus (+SB/s)"
+		var tip_txt: String = "Tipp: Haus+Park (+Glück) · Fabrik+Haus (+LM/s)"
 		notes.append(tip_txt)
 		bb_parts.append("[color=%s]%s[/color]" % [muted_hex, tip_txt])
 

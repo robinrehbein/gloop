@@ -34,14 +34,14 @@ const GREAT_MIN: float = 0.12
 const GREAT_MAX: float = 0.56
 
 # Bioluminescent Deep-Ocean Glass & Aqua-Mint Palette (matches Tribal Concert Panel)
-const GLASS_BG: Color = Color(0.04, 0.09, 0.17, 0.86)
+const GLASS_BG: Color = Color(0.032, 0.099, 0.119, 0.86)
 const GLASS_BORDER: Color = Color(0.36, 0.95, 0.88, 0.55)
 const GLASS_DIVIDER: Color = Color(0.36, 0.95, 0.88, 0.28)
 const AQUA_MINT: Color = Color(0.36, 0.95, 0.88, 1.0)
 const WARM_AMBER: Color = Color(0.95, 0.78, 0.42, 1.0)
 const PEARL_TITLE: Color = Color(0.84, 0.99, 0.97, 1.0)
 const MIST_SUBTEXT: Color = Color(0.76, 0.93, 0.99, 0.95)
-const TRACK_BG_COL: Color = Color(0.03, 0.08, 0.16, 0.90)
+const TRACK_BG_COL: Color = Color(0.024, 0.088, 0.106, 0.90)
 const TRACK_BORDER_COL: Color = Color(0.42, 0.86, 0.96, 0.28)
 
 var active_target: Dictionary = {}
@@ -100,7 +100,7 @@ func build_panel(parent: Control) -> PanelContainer:
 	panel_sb.corner_detail = 12
 	panel_sb.anti_aliasing = true
 	panel_sb.anti_aliasing_size = 1.2
-	panel_sb.shadow_color = Color(0.01, 0.06, 0.14, 0.52)
+	panel_sb.shadow_color = Color(0.008, 0.066, 0.079, 0.52)
 	panel_sb.shadow_size = 16
 	panel_sb.shadow_offset = Vector2(0.0, 6.0)
 	panel_sb.content_margin_left = 14
@@ -153,7 +153,7 @@ func build_panel(parent: Control) -> PanelContainer:
 	cue_pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	cue_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	cue_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_cue_pill_sb = _make_pill_style(Color(0.07, 0.16, 0.25, 0.88), Color(WARM_AMBER.r, WARM_AMBER.g, WARM_AMBER.b, 0.65), 11, 1, 10)
+	_cue_pill_sb = _make_pill_style(Color(0.056, 0.176, 0.211, 0.88), Color(WARM_AMBER.r, WARM_AMBER.g, WARM_AMBER.b, 0.65), 11, 1, 10)
 	_cue_pill_sb.content_margin_left = 9
 	_cue_pill_sb.content_margin_right = 9
 	_cue_pill_sb.content_margin_top = 2
@@ -481,7 +481,7 @@ func _refresh_ui() -> void:
 			cue_lbl.add_theme_color_override("font_color", MIST_SUBTEXT)
 			if _cue_pill_sb != null:
 				_cue_pill_sb.border_color = Color(0.46, 0.80, 0.94, 0.36)
-				_cue_pill_sb.bg_color = Color(0.05, 0.12, 0.20, 0.80)
+				_cue_pill_sb.bg_color = Color(0.040, 0.132, 0.158, 0.80)
 	if cue_pill != null and is_instance_valid(cue_pill):
 		cue_pill.queue_redraw()
 

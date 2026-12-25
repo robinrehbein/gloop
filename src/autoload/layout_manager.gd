@@ -166,6 +166,9 @@ func _finish_recompute() -> void:
 func _compute_safe_area_insets(win_sz: Vector2i, vp: Vector2) -> Dictionary:
 	if win_sz.x <= 0 or win_sz.y <= 0:
 		return ZERO_INSETS.duplicate()
+	# Desktop reports the screen's usable area (menu bar, dock), not a window inset.
+	if not OS.has_feature("mobile"):
+		return ZERO_INSETS.duplicate()
 	var safe_rect: Rect2i = DisplayServer.get_display_safe_area()
 	if safe_rect.size.x <= 0 or safe_rect.size.y <= 0:
 		return ZERO_INSETS.duplicate()

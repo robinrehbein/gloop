@@ -13,6 +13,8 @@ const DOMAIN_SPEEDS: Dictionary = {"land": 0.24, "sea": 0.22, "air": 0.36}
 var _nav: CivGlobeNav = CivGlobeNav.new()
 var _vfx: CivVfx = CivVfx.new()
 
+var _live: LivePresence = null
+var _live_anchor: Node3D = null
 var _cam: Camera3D
 var _orbit_yaw: float = 0.22
 var _orbit_pitch: float = 0.24
@@ -69,7 +71,7 @@ var _bld_ed_orb: Button = null
 var _space_orb: Button = null
 var _top_orbs: Array[Button] = []
 var _radar_wrap: MarginContainer = null
-var _radar: SporeHUD.RadarMinimap = null
+var _radar: GloopHUD.RadarMinimap = null
 var _dock_wrap: MarginContainer = null
 var _thumb_dock: Control = null
 var _dock_orbs: Array[Button] = []
@@ -198,6 +200,14 @@ func _ready() -> void:
 		var ev_cb: Callable = Callable(self, "_on_world_event_received")
 		if not swm.is_connected("world_event_received", ev_cb):
 			swm.connect("world_event_received", ev_cb)
+	_live_anchor = Node3D.new()
+	_globe_root.add_child(_live_anchor)
+	_live = LivePresence.new()
+	_live.use_marker = true
+	_live.on_globe = true
+	_live.setup("civ", _live_anchor)
+	_globe_root.add_child(_live)
+	_update_camera()
 
 
 func _exit_tree() -> void:
@@ -231,6 +241,7 @@ func _build_planet() -> void:
 	env.adjustment_contrast = 1.08
 	env.adjustment_saturation = 1.14
 	env.adjustment_brightness = 0.97
+	LookKit.apply_environment(env, "globe")
 	env_node.environment = env
 	add_child(env_node)
 
@@ -244,25 +255,8 @@ func _build_planet() -> void:
 	sky_sph.rings = 24
 	sky_dome.mesh = sky_sph
 	sky_dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var sky_mat: StandardMaterial3D = StandardMaterial3D.new()
-	sky_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	sky_mat.cull_mode = BaseMaterial3D.CULL_FRONT
-	sky_mat.albedo_color = Color(0.26, 0.34, 0.50)
-	var nebula_tex: Texture2D = AssetLib.texture("res://assets/textures/galaxy_bg.jpg")
-	if nebula_tex != null:
-		sky_mat.albedo_texture = nebula_tex
-	sky_dome.material_override = sky_mat
+	sky_dome.material_override = LookKit.make_starfield_material(1.0)
 	add_child(sky_dome)
-
-	# Deep-space starfield around the rotating planet
-	var smat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.95, 0.98, 1.0), 0.1, 0.0, Color(0.95, 0.98, 1.0))
-	var rng_s: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng_s.seed = 4401
-	for si: int in range(110):
-		var st: MeshInstance3D = PartMeshFactory._sphere(rng_s.randf_range(0.08, 0.20), smat)
-		var dir_s: Vector3 = _safe_normalized(Vector3(rng_s.randf_range(-1.0, 1.0), rng_s.randf_range(-1.0, 1.0), rng_s.randf_range(-1.0, 1.0)), Vector3.UP)
-		st.position = dir_s * rng_s.randf_range(42.0, 68.0)
-		add_child(st)
 
 	_cam = Camera3D.new()
 	add_child(_cam)
@@ -271,7 +265,7 @@ func _build_planet() -> void:
 	var sun: DirectionalLight3D = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-24.0, 48.0, 0.0)
 	sun.light_color = Color(1.0, 0.96, 0.90)
-	sun.light_energy = 0.98
+	LookKit.apply_sun(sun, "globe")
 	add_child(sun)
 
 	var fill: DirectionalLight3D = DirectionalLight3D.new()
@@ -661,7 +655,7 @@ func _spawn_cities_and_geysers() -> void:
 
 		_geysers.append({
 			"index": gi,
-			"name": "Gewürz-Geysir %d" % (gi + 1),
+			"name": "Glimmersalz-Schlot %d" % (gi + 1),
 			"normal": gn,
 			"node": g_node,
 			"geyser_model": g_model,
@@ -1145,10 +1139,10 @@ func _spawn_world_floating_text(world_pos: Vector3, text: String, col: Color = C
 		if vp == null:
 			return
 		var vp_sz: Vector2 = vp.get_visible_rect().size
-		SporeHUD.spawn_floating_text(_hud_canvas, Vector2(vp_sz.x * 0.5, vp_sz.y * 0.28), text, col, font_size)
+		GloopHUD.spawn_floating_text(_hud_canvas, Vector2(vp_sz.x * 0.5, vp_sz.y * 0.28), text, col, font_size)
 		return
-	var screen_pos: Vector2 = SporeHUD.project_to_screen(_cam, world_pos)
-	SporeHUD.spawn_floating_text(_hud_canvas, screen_pos, text, col, font_size)
+	var screen_pos: Vector2 = GloopHUD.project_to_screen(_cam, world_pos)
+	GloopHUD.spawn_floating_text(_hud_canvas, screen_pos, text, col, font_size)
 
 
 func _recompute_all_city_stats() -> void:
@@ -1267,12 +1261,12 @@ func _process(delta: float) -> void:
 		if not _cities.is_empty() and str(_cities[0].get("owner", "")) == "player":
 			var cap_n: Vector3 = _cities[0]["normal"] as Vector3
 			var cap_pos: Vector3 = cap_n * (CivGlobeNav.surface_radius_at(cap_n) + 1.45)
-			_spawn_world_floating_text(cap_pos, "+Sporebucks", Color(1.0, 0.92, 0.36), 15)
+			_spawn_world_floating_text(cap_pos, "+Lumen", Color(1.0, 0.92, 0.36), 15)
 		for g_pop: Dictionary in _geysers:
 			if str(g_pop.get("owner", "")) == "player":
 				var gp_n: Vector3 = g_pop["normal"] as Vector3
 				var gp_pos: Vector3 = gp_n * (CivGlobeNav.surface_radius_at(gp_n) + 1.65)
-				_spawn_world_floating_text(gp_pos, "+Gewürz", Color(1.0, 0.78, 0.22), 15)
+				_spawn_world_floating_text(gp_pos, "+Glimmersalz", Color(1.0, 0.78, 0.22), 15)
 				break
 
 	# Diplomacy & Rival AI tick (every 3s)
@@ -1484,12 +1478,12 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 		GameState.add_sporebucks(350)
 		if is_instance_valid(_globe_root):
 			_vfx.spawn_spark_burst(_globe_root, c_n, Color(1.0, 0.86, 0.24), 10)
-		_spawn_world_floating_text(c_top, "+Sporebucks", Color(1.0, 0.94, 0.42), 20, true)
+		_spawn_world_floating_text(c_top, "+Lumen", Color(1.0, 0.94, 0.42), 20, true)
 		AudioSynth.play_dna()
 		if new_trade >= 100.0:
 			_capture_city(idx, "economic")
 		else:
-			_set_status("Handelskonvoi in %s (+350 SB, Handel %d%%)" % [str(c.get("name", "Stadt")), int(round(new_trade))])
+			_set_status("Handelskonvoi in %s (+350 LM, Handel %d%%)" % [str(c.get("name", "Stadt")), int(round(new_trade))])
 	elif kind == "religious":
 		var conv: float = 46.0 * s_mult
 		var new_conv: float = clampf(_sanitize_finite(c.get("convert", 0.0), 0.0) + conv, 0.0, 100.0)
@@ -1546,12 +1540,12 @@ func _resolve_geyser_battle(gi: int, kind: String) -> void:
 		var gn: Vector3 = g["normal"] as Vector3
 		if is_instance_valid(_globe_root):
 			_vfx.spawn_capture_burst(_globe_root, gn, pc)
-		_spawn_world_floating_text(gn * (CivGlobeNav.surface_radius_at(gn) + 1.65), "+Gewürz", Color(1.0, 0.82, 0.24), 21, true)
+		_spawn_world_floating_text(gn * (CivGlobeNav.surface_radius_at(gn) + 1.65), "+Glimmersalz", Color(1.0, 0.82, 0.24), 21, true)
 		_recompute_all_city_stats()
 		AudioSynth.play_dna()
-		_set_status("%s erobert! +35 SB/s pro Stadt-Basis!" % str(g.get("name", "Gewürz-Geysir")))
+		_set_status("%s erobert! +35 LM/s pro Stadt-Basis!" % str(g.get("name", "Glimmersalz-Schlot")))
 	else:
-		_set_status("Gefecht um %s! Verteidigung: %d HP" % [str(g.get("name", "Gewürz-Geysir")), int(round(new_hp))])
+		_set_status("Gefecht um %s! Verteidigung: %d HP" % [str(g.get("name", "Glimmersalz-Schlot")), int(round(new_hp))])
 
 
 func _capture_city(ci: int, path_used: String) -> void:
@@ -1604,7 +1598,7 @@ func _launch_vehicle(kind: String) -> void:
 		return
 	var cost: int = maxi(0, int(DOMAIN_COSTS.get(_selected_domain, 450)))
 	if GameState.sporebucks < cost:
-		_set_status("%d Sporebucks für %s-Einheit benötigt!" % [cost, _domain_label(_selected_domain)])
+		_set_status("%d Lumen für %s-Einheit benötigt!" % [cost, _domain_label(_selected_domain)])
 		return
 
 	# Determine target (either selected non-player geyser, or selected rival city, or next rival city)
@@ -1617,7 +1611,7 @@ func _launch_vehicle(kind: String) -> void:
 		target_type = "geyser"
 		target_idx = _selected_geyser_idx
 		target_n = _geysers[target_idx]["normal"] as Vector3
-		target_name = str(_geysers[target_idx].get("name", "Gewürz-Geysir"))
+		target_name = str(_geysers[target_idx].get("name", "Glimmersalz-Schlot"))
 	else:
 		if target_idx < 0 or target_idx >= _cities.size() or str(_cities[target_idx].get("owner", "")) == "player":
 			target_idx = _find_next_rival_city()
@@ -1762,9 +1756,9 @@ func _trigger_superweapon(path: String) -> void:
 		var cap_n_bo: Vector3 = _cities[0]["normal"] as Vector3
 		_vfx.spawn_global_buyout(_globe_root, cap_n_bo, rival_norms)
 		GameState.add_sporebucks(650)
-		_spawn_world_floating_text(cap_n_bo * (CivGlobeNav.surface_radius_at(cap_n_bo) + 1.65), "+Sporebucks", Color(1.0, 0.92, 0.34), 21, true)
+		_spawn_world_floating_text(cap_n_bo * (CivGlobeNav.surface_radius_at(cap_n_bo) + 1.65), "+Lumen", Color(1.0, 0.92, 0.34), 21, true)
 		AudioSynth.play_superpower()
-		_set_status("WELT-ÜBERNAHME! +50%% Handel weltweit, +650 SB (%d übernommen)!" % captured_any)
+		_set_status("WELT-ÜBERNAHME! +50%% Handel weltweit, +650 LM (%d übernommen)!" % captured_any)
 
 	elif path == "religious":
 		if _cd_wave > 0.0:
@@ -1850,7 +1844,7 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 		AudioSynth.play_click()
 		var g: Dictionary = _geysers[best_geyser]
 		_set_status("Gewählt: %s (%s, HP %d). Sende eine Einheit zum Erobern!" % [
-			str(g.get("name", "Gewürz-Geysir")),
+			str(g.get("name", "Glimmersalz-Schlot")),
 			_owner_label(str(g.get("owner", "neutral"))),
 			int(round(maxf(0.0, _sanitize_finite(g.get("hp", 0.0), 0.0)))),
 		])
@@ -1883,6 +1877,9 @@ func _update_camera() -> void:
 	var horiz: float = cos(_orbit_pitch) * _orbit_dist
 	var pos: Vector3 = Vector3(sin(_orbit_yaw) * horiz, sin(_orbit_pitch) * _orbit_dist, cos(_orbit_yaw) * horiz)
 	_cam.look_at_from_position(pos, Vector3.ZERO)
+	if _live_anchor != null and is_instance_valid(_live_anchor):
+		var face: Vector3 = _globe_root.to_local(pos).normalized()
+		_live_anchor.position = face * CivGlobeNav.surface_radius_at(face)
 
 
 func _on_pinch(d: float) -> void:
@@ -1963,13 +1960,13 @@ func _build_ui() -> void:
 	top_bar.add_theme_constant_override("v_separation", 10)
 	_top_bar_box.add_child(top_bar)
 
-	_money_chip = SporeHUD.make_compact_stat_chip("gold", "3500", UITheme.ACCENT_AMBER)
+	_money_chip = GloopHUD.make_compact_stat_chip("gold", "3500", UITheme.ACCENT_AMBER)
 	stat_row.add_child(_money_chip["panel"] as Control)
 
-	_income_chip = SporeHUD.make_compact_stat_chip("gear", "+0/s", UITheme.ACCENT_GREEN)
+	_income_chip = GloopHUD.make_compact_stat_chip("gear", "+0/s", UITheme.ACCENT_GREEN)
 	stat_row.add_child(_income_chip["panel"] as Control)
 
-	_cities_chip = SporeHUD.make_compact_stat_chip("city", "1/7", UITheme.ACCENT_CYAN)
+	_cities_chip = GloopHUD.make_compact_stat_chip("city", "1/7", UITheme.ACCENT_CYAN)
 	stat_row.add_child(_cities_chip["panel"] as Control)
 
 	var top_orb_d: float = 46.0 if LayoutManager.is_narrow_phone() else 52.0
@@ -2011,7 +2008,7 @@ func _build_ui() -> void:
 	_info_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_info_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	var info_sb: StyleBoxFlat = StyleBoxFlat.new()
-	info_sb.bg_color = Color(0.03, 0.08, 0.16, 0.80)
+	info_sb.bg_color = Color(0.024, 0.088, 0.106, 0.80)
 	info_sb.border_color = Color(0.36, 0.95, 0.88, 0.44)
 	info_sb.set_border_width_all(1)
 	info_sb.border_blend = true
@@ -2055,7 +2052,7 @@ func _build_ui() -> void:
 
 	_status_lbl = Label.new()
 	_status_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_status_lbl.text = "Tippe auf Stadt oder Geysir."
+	_status_lbl.text = "Tippe auf Stadt oder Schlot."
 	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_style_hud_label(_status_lbl, UITheme.TEXT_PRIMARY, 12 if LayoutManager.is_narrow_phone() else 13)
 	info_vb.add_child(_status_lbl)
@@ -2078,7 +2075,7 @@ func _build_ui() -> void:
 	_radar_wrap.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_radar_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud_canvas.add_child(_radar_wrap)
-	_radar = SporeHUD.RadarMinimap.new(LayoutManager.get_radar_size(), UITheme.ACCENT_BLUE)
+	_radar = GloopHUD.RadarMinimap.new(LayoutManager.get_radar_size(), UITheme.ACCENT_BLUE)
 	_radar_wrap.add_child(_radar)
 
 	# Bottom-right Ergonomic Thumb-Arc Dock
@@ -2481,7 +2478,7 @@ func _build_city_planner_modal() -> void:
 	var metrics_card: PanelContainer = PanelContainer.new()
 	metrics_card.name = "PlannerMetricsCard"
 	metrics_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var mc_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.03, 0.09, 0.17, 0.74), Color(0.36, 0.88, 0.94, 0.26), 11, 1)
+	var mc_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.024, 0.099, 0.119, 0.74), Color(0.36, 0.88, 0.94, 0.26), 11, 1)
 	mc_sb.border_blend = true
 	mc_sb.corner_detail = 10
 	mc_sb.anti_aliasing = true
@@ -2501,10 +2498,10 @@ func _build_city_planner_modal() -> void:
 
 	_planner_metric_lbls.clear()
 	var metric_specs: Array = [
-		["income", "gear", "+0 SB/s"],
+		["income", "gear", "+0 LM/s"],
 		["happy", "charm", "0% Glück"],
 		["def", "shield", "0 HP"],
-		["sb", "gold", "0 SB"],
+		["sb", "gold", "0 LM"],
 	]
 	for ms: Array in metric_specs:
 		var mk: String = str(ms[0])
@@ -2538,7 +2535,7 @@ func _build_city_planner_modal() -> void:
 	var syn_pill: PanelContainer = PanelContainer.new()
 	syn_pill.name = "PlannerSynergyPill"
 	syn_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var sp_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.07, 0.14, 0.21, 0.78), Color(0.95, 0.78, 0.36, 0.34), 10, 1)
+	var sp_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.056, 0.154, 0.185, 0.78), Color(0.95, 0.78, 0.36, 0.34), 10, 1)
 	sp_sb.border_blend = true
 	sp_sb.corner_detail = 10
 	sp_sb.anti_aliasing = true
@@ -2595,7 +2592,7 @@ func _build_city_planner_modal() -> void:
 			_planner_hall_pill = PanelContainer.new()
 			_planner_hall_pill.name = "PlannerHallPill"
 			_planner_hall_pill.custom_minimum_size = cell_sz
-			var hall_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.06, 0.14, 0.25, 0.92), Color(0.42, 0.88, 0.96, 0.50), 14, 1)
+			var hall_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.048, 0.154, 0.185, 0.92), Color(0.42, 0.88, 0.96, 0.50), 14, 1)
 			var hall_pad_h: int = 6 if cell_sz.x < 105.0 else 8
 			hall_sb.content_margin_left = hall_pad_h
 			hall_sb.content_margin_right = hall_pad_h
@@ -2751,15 +2748,15 @@ func _refresh_city_planner() -> void:
 	var hap_i: int = int(round(clampf(_sanitize_finite(c.get("happiness", 0.0), 0.0), 0.0, 1.0) * 100.0))
 	var hp_i: int = int(round(maxf(0.0, _sanitize_finite(c.get("max_hp", 0.0), 0.0))))
 	var t_lbl: String = _turret_label(turrets)
-	_planner_stats_lbl.text = "Einkommen: +%d SB/s · Glück: %d%% · Abwehr: %d HP (%s) · SB: %d" % [
+	_planner_stats_lbl.text = "Einkommen: +%d LM/s · Glück: %d%% · Abwehr: %d HP (%s) · LM: %d" % [
 		inc_i, hap_i, hp_i, t_lbl, GameState.sporebucks
 	]
 	var is_narrow_m: bool = LayoutManager.is_narrow_phone()
 	var m_vals: Dictionary = {
-		"income": "+%d SB/s" % inc_i,
+		"income": "+%d LM/s" % inc_i,
 		"happy": "%d%% Glück" % hap_i,
 		"def": "%d HP (%s)" % [hp_i, t_lbl],
-		"sb": "%d SB" % GameState.sporebucks,
+		"sb": "%d LM" % GameState.sporebucks,
 	}
 	for mk: String in m_vals.keys():
 		var ml: Label = _planner_metric_lbls.get(mk, null) as Label
@@ -2816,7 +2813,7 @@ func _place_slot_building(kind: String) -> void:
 	else:
 		var cost: int = maxi(0, int(CivCityPlanner.BUILDING_COSTS.get(kind, 400)))
 		if GameState.sporebucks < cost:
-			_set_status("Nicht genug Sporebucks (%d benötigt)!" % cost)
+			_set_status("Nicht genug Lumen (%d benötigt)!" % cost)
 			return
 		GameState.add_sporebucks(-cost)
 		slots[_planner_selected_slot] = kind
@@ -2902,7 +2899,7 @@ func _build_diplomacy_modal() -> void:
 
 	_diplo_card = PanelContainer.new()
 	var diplo_sb: StyleBoxFlat = StyleBoxFlat.new()
-	diplo_sb.bg_color = Color(0.04, 0.10, 0.19, 0.90)
+	diplo_sb.bg_color = Color(0.032, 0.110, 0.132, 0.90)
 	diplo_sb.border_color = Color(0.36, 0.95, 0.88, 0.55)
 	diplo_sb.set_border_width_all(2)
 	diplo_sb.border_blend = true
@@ -2910,7 +2907,7 @@ func _build_diplomacy_modal() -> void:
 	diplo_sb.corner_detail = 12
 	diplo_sb.anti_aliasing = true
 	diplo_sb.anti_aliasing_size = 1.2
-	diplo_sb.shadow_color = Color(0.01, 0.06, 0.14, 0.56)
+	diplo_sb.shadow_color = Color(0.008, 0.066, 0.079, 0.56)
 	diplo_sb.shadow_size = 16
 	diplo_sb.shadow_offset = Vector2(0.0, 6.0)
 	diplo_sb.content_margin_left = 14
@@ -3026,7 +3023,7 @@ func _refresh_diplomacy_list() -> void:
 		var st_col: Color = CivDiplomacy.status_color(st_str)
 		var row_border_a: float = 0.38 if st_col == UITheme.TEXT_MUTED else 0.58
 		var row_sb: StyleBoxFlat = StyleBoxFlat.new()
-		row_sb.bg_color = Color(0.04, 0.09, 0.17, 0.86)
+		row_sb.bg_color = Color(0.032, 0.099, 0.119, 0.86)
 		row_sb.border_color = Color(st_col.r, st_col.g, st_col.b, minf(st_col.a, row_border_a))
 		row_sb.set_border_width_all(2)
 		row_sb.border_blend = true
@@ -3118,7 +3115,7 @@ func _refresh_diplomacy_list() -> void:
 		bar.show_percentage = false
 		bar.custom_minimum_size = Vector2(0.0, 10.0)
 		var bar_bg: StyleBoxFlat = StyleBoxFlat.new()
-		bar_bg.bg_color = Color(0.05, 0.11, 0.20, 0.90)
+		bar_bg.bg_color = Color(0.040, 0.121, 0.145, 0.90)
 		bar_bg.border_color = Color(0.46, 0.80, 0.96, 0.24)
 		bar_bg.set_border_width_all(1)
 		bar_bg.border_blend = true
@@ -3206,7 +3203,7 @@ func _on_diplo_action(ci: int, action: String) -> void:
 	var res: Dictionary = {}
 	if action == "gift":
 		if GameState.sporebucks < CivDiplomacy.GIFT_COST:
-			_set_status("%d Sporebucks für ein Geschenk benötigt!" % CivDiplomacy.GIFT_COST)
+			_set_status("%d Lumen für ein Geschenk benötigt!" % CivDiplomacy.GIFT_COST)
 			return
 		var trait_b: Dictionary = GameState.get_consequence_passive_bonuses()
 		res = CivDiplomacy.apply_gift(c, _sanitize_finite(trait_b.get("diplomacy_bonus", 0.0), 0.0))
@@ -3263,7 +3260,7 @@ func _build_transition_banner() -> void:
 
 	_transition_banner = PanelContainer.new()
 	var banner_sb: StyleBoxFlat = StyleBoxFlat.new()
-	banner_sb.bg_color = Color(0.04, 0.10, 0.19, 0.92)
+	banner_sb.bg_color = Color(0.032, 0.110, 0.132, 0.92)
 	banner_sb.border_color = Color(0.36, 0.95, 0.88, 0.62)
 	banner_sb.set_border_width_all(2)
 	banner_sb.border_blend = true
@@ -3271,7 +3268,7 @@ func _build_transition_banner() -> void:
 	banner_sb.corner_detail = 12
 	banner_sb.anti_aliasing = true
 	banner_sb.anti_aliasing_size = 1.2
-	banner_sb.shadow_color = Color(0.01, 0.06, 0.14, 0.56)
+	banner_sb.shadow_color = Color(0.008, 0.066, 0.079, 0.56)
 	banner_sb.shadow_size = 14
 	banner_sb.shadow_offset = Vector2(0.0, 5.0)
 	banner_sb.content_margin_left = 16
@@ -3414,8 +3411,8 @@ func _update_hud() -> void:
 	var owned: int = _count_player_cities()
 	var safe_inc: float = maxf(0.0, _sanitize_finite(_last_income_per_sec, 0.0))
 	var safe_ur_mult: float = maxf(1.0, _sanitize_finite(_last_ur_income_mult, 1.0))
-	SporeHUD.update_stat_chip(_money_chip, "%d" % GameState.sporebucks)
-	SporeHUD.update_stat_chip(_income_chip, "+%d/s" % int(round(safe_inc)))
+	GloopHUD.update_stat_chip(_money_chip, "%d" % GameState.sporebucks)
+	GloopHUD.update_stat_chip(_income_chip, "+%d/s" % int(round(safe_inc)))
 	var next_inc_tip: String = "Einkommen (+%d%% Ur-Bonus)" % int(round((safe_ur_mult - 1.0) * 100.0)) if safe_ur_mult > 1.005 else "Einkommen pro Sekunde"
 	if next_inc_tip != _last_income_tip:
 		_last_income_tip = next_inc_tip
@@ -3427,7 +3424,7 @@ func _update_hud() -> void:
 	var cities_txt: String = "%d/%d · OK" % [owned, _cities.size()] if bool(ch_info["done"]) else "%d/%d" % [owned, _cities.size()]
 	if cities_txt != _last_cities_chip_txt:
 		_last_cities_chip_txt = cities_txt
-		SporeHUD.update_stat_chip(_cities_chip, cities_txt)
+		GloopHUD.update_stat_chip(_cities_chip, cities_txt)
 	var cities_tip: String = str(ch_info["tooltip"])
 	if cities_tip != _last_civ_ch_tip:
 		_last_civ_ch_tip = cities_tip
@@ -3487,7 +3484,7 @@ func _update_hud() -> void:
 			var g_max_hp: float = maxf(1.0, _sanitize_finite(g.get("max_hp", 55.0), 55.0))
 			var g_hp: float = clampf(_sanitize_finite(g.get("hp", g_max_hp), g_max_hp), 0.0, g_max_hp)
 			_city_info_lbl.text = "%s (%s) · Verteidigung %d/%d HP · Domäne: %s" % [
-				str(g.get("name", "Gewürz-Geysir")),
+				str(g.get("name", "Glimmersalz-Schlot")),
 				_owner_label(str(g.get("owner", "neutral"))),
 				int(round(g_hp)),
 				int(round(g_max_hp)),

@@ -4,6 +4,7 @@ const ARENA_RADIUS: float = 44.0
 
 var _cam: Camera3D
 var _player: Node3D
+var _live: LivePresence = null
 var _player_halo: MeshInstance3D = null
 var _vfx: CellVFX
 var _player_vel: Vector3 = Vector3.ZERO
@@ -93,7 +94,7 @@ var _run_chip: Dictionary = {}
 var _status_pill: PanelContainer
 var _status_lbl: Label
 var _radar_margin: MarginContainer
-var _radar: SporeHUD.RadarMinimap
+var _radar: GloopHUD.RadarMinimap
 var _thumb_dock_margin: MarginContainer
 var _thumb_dock: Control
 var _boost_orb: Button
@@ -153,6 +154,9 @@ func _ready() -> void:
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
 	if swm != null and swm.has_signal("world_event_received") and not swm.is_connected("world_event_received", _on_world_event):
 		swm.connect("world_event_received", _on_world_event)
+	_live = LivePresence.new()
+	_live.setup("cell", _player)
+	add_child(_live)
 
 
 func _exit_tree() -> void:
@@ -187,6 +191,7 @@ func _build_environment() -> void:
 	env.adjustment_contrast = 1.10
 	env.adjustment_saturation = 1.16
 	env.adjustment_brightness = 0.96
+	LookKit.apply_environment(env, "cell")
 	env_node.environment = env
 	add_child(env_node)
 
@@ -199,7 +204,7 @@ func _build_environment() -> void:
 	var sun: DirectionalLight3D = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-68.0, 24.0, 0.0)
 	sun.light_color = Color(0.95, 0.92, 0.80)
-	sun.light_energy = 0.86
+	LookKit.apply_sun(sun, "cell")
 	add_child(sun)
 
 	var bounce_light: DirectionalLight3D = DirectionalLight3D.new()
@@ -1234,7 +1239,7 @@ func _create_floating_tag_label(text: String, accent: Color) -> Label:
 	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	lbl.add_theme_font_size_override("font_size", 11)
 	lbl.add_theme_color_override("font_color", accent)
-	lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.14, 0.92))
+	lbl.add_theme_color_override("font_outline_color", Color(0.016, 0.066, 0.079, 0.92))
 	lbl.add_theme_constant_override("outline_size", 3)
 	lbl.visible = false
 	_world_labels_layer.add_child(lbl)
@@ -1676,7 +1681,7 @@ func _update_player(delta: float) -> void:
 	var max_spd: float = (5.0 + speed_stat * 0.22) * _swim_speed_mult
 	var mv: Vector2 = TouchInput.move_vector
 	var wish: Vector3 = Vector3(mv.x, 0.0, mv.y) if mv.is_finite() else Vector3.ZERO
-	# Spore 2008 Cell Stage feel: on desktop mouse-hold, swim smoothly toward cursor on Y=0
+	# On desktop mouse-hold, swim smoothly toward cursor on Y=0
 	if wish.length() <= 0.05 and _cam != null and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and GameState.control_mode == "drag":
 		var mp: Vector2 = get_viewport().get_mouse_position()
 		var ray_o: Vector3 = _cam.project_ray_origin(mp)
@@ -2249,7 +2254,7 @@ func _update_ai_labels() -> void:
 			lbl.visible = false
 			continue
 		var world_p: Vector3 = node.position + Vector3(0.0, float(ai.get("base_scale", 1.0)) * 0.95 + 0.55, 0.0)
-		var sp: Vector2 = SporeHUD.project_to_screen(_cam, world_p)
+		var sp: Vector2 = GloopHUD.project_to_screen(_cam, world_p)
 		if not sp.is_finite() or sp.x < 16.0 or sp.x > vp.x - 16.0 or sp.y < top_guard_y or sp.y > bottom_guard_y:
 			lbl.visible = false
 			continue
@@ -2303,8 +2308,8 @@ func _add_camera_shake(amount: float) -> void:
 func _spawn_world_popup(world_pos: Vector3, text: String, col: Color = Color(1.0, 0.94, 0.45), font_size: int = 18) -> void:
 	if _canvas == null or _cam == null:
 		return
-	var screen_pos: Vector2 = SporeHUD.project_to_screen(_cam, world_pos)
-	SporeHUD.spawn_floating_text(_canvas, screen_pos, text, col, font_size)
+	var screen_pos: Vector2 = GloopHUD.project_to_screen(_cam, world_pos)
+	GloopHUD.spawn_floating_text(_canvas, screen_pos, text, col, font_size)
 
 
 func _update_camera(delta: float) -> void:
@@ -2382,11 +2387,11 @@ func _build_ui() -> void:
 	_top_bar.add_theme_constant_override("v_separation", init_narrow_sep)
 	_top_hud_margin.add_child(_top_bar)
 
-	_dna_chip = SporeHUD.make_compact_stat_chip("dna", "%d" % GameState.dna_points, UITheme.ACCENT_AMBER)
+	_dna_chip = GloopHUD.make_compact_stat_chip("dna", "%d" % GameState.dna_points, UITheme.ACCENT_AMBER)
 	_polish_chip_style(_dna_chip)
 	_top_bar.add_child(_dna_chip["panel"] as Control)
 
-	_diet_chip = SporeHUD.make_compact_stat_chip("leaf", "Alles 0/0", UITheme.ACCENT_CYAN)
+	_diet_chip = GloopHUD.make_compact_stat_chip("leaf", "Alles 0/0", UITheme.ACCENT_CYAN)
 	_polish_chip_style(_diet_chip)
 	var d_init_panel: Control = _diet_chip.get("panel", null) as Control
 	if d_init_panel != null:
@@ -2404,18 +2409,18 @@ func _build_ui() -> void:
 			d_row.move_child(meat_rect, 1)
 		_top_bar.add_child(d_init_panel)
 
-	_growth_chip = SporeHUD.make_compact_progress_chip("egg", "S1 0%" if LayoutManager.is_narrow_phone() else "St.1 · 0%", UITheme.ACCENT_CYAN, 80.0)
+	_growth_chip = GloopHUD.make_compact_progress_chip("egg", "S1 0%" if LayoutManager.is_narrow_phone() else "St.1 · 0%", UITheme.ACCENT_CYAN, 80.0)
 	_polish_chip_style(_growth_chip)
 	var growth_panel: Control = _growth_chip.get("panel", null) as Control
 	if growth_panel != null:
 		growth_panel.custom_minimum_size = Vector2(96.0 if LayoutManager.is_narrow_phone() else 120.0, 34.0)
 		_top_bar.add_child(growth_panel)
 
-	_hp_chip = SporeHUD.make_compact_progress_chip("heart", "100%", UITheme.ACCENT_GREEN, 72.0)
+	_hp_chip = GloopHUD.make_compact_progress_chip("heart", "100%", UITheme.ACCENT_GREEN, 72.0)
 	_polish_chip_style(_hp_chip)
 	_top_bar.add_child(_hp_chip["panel"] as Control)
 
-	_run_chip = SporeHUD.make_compact_stat_chip("star", "0:00", UITheme.ACCENT_PURPLE)
+	_run_chip = GloopHUD.make_compact_stat_chip("star", "0:00", UITheme.ACCENT_PURPLE)
 	_polish_chip_style(_run_chip)
 	_top_bar.add_child(_run_chip["panel"] as Control)
 
@@ -2424,7 +2429,7 @@ func _build_ui() -> void:
 	_status_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	var info_sb: StyleBoxFlat = StyleBoxFlat.new()
-	info_sb.bg_color = Color(0.03, 0.08, 0.16, 0.82)
+	info_sb.bg_color = Color(0.024, 0.088, 0.106, 0.82)
 	info_sb.border_color = Color(0.36, 0.95, 0.88, 0.48)
 	info_sb.set_border_width_all(1)
 	info_sb.border_blend = true
@@ -2510,7 +2515,7 @@ func _rebuild_radar() -> void:
 		_radar.queue_free()
 		_radar = null
 	var r_sz: float = 64.0 if _is_narrow else 82.0
-	_radar = SporeHUD.RadarMinimap.new(Vector2(r_sz, r_sz), UITheme.ACCENT_CYAN)
+	_radar = GloopHUD.RadarMinimap.new(Vector2(r_sz, r_sz), UITheme.ACCENT_CYAN)
 	_radar_margin.add_child(_radar)
 
 
@@ -2670,7 +2675,7 @@ func _polish_chip_style(chip: Dictionary) -> void:
 	if panel != null:
 		var sb: StyleBoxFlat = panel.get_theme_stylebox("panel") as StyleBoxFlat
 		if sb != null:
-			sb.bg_color = Color(0.03, 0.08, 0.16, 0.90)
+			sb.bg_color = Color(0.024, 0.088, 0.106, 0.90)
 			sb.border_blend = true
 			sb.corner_detail = 12
 			sb.anti_aliasing = true
@@ -2729,7 +2734,7 @@ func _is_micro_run_ready_for_editor() -> bool:
 
 
 func _update_hud() -> void:
-	SporeHUD.update_stat_chip(_dna_chip, "%d" % GameState.dna_points, UITheme.ACCENT_AMBER)
+	GloopHUD.update_stat_chip(_dna_chip, "%d" % GameState.dna_points, UITheme.ACCENT_AMBER)
 
 	var t: int = compute_diet_trait(_herb_eats, _carn_eats)
 	var diet_short: String = "Alles"
@@ -2744,7 +2749,7 @@ func _update_hud() -> void:
 		diet_acc = UITheme.ACCENT_RED
 		diet_icon_name = "meat"
 	var diet_txt: String = "%d/%d" % [_herb_eats, _carn_eats] if _is_narrow else "%s %d/%d" % [diet_short, _herb_eats, _carn_eats]
-	SporeHUD.update_stat_chip(_diet_chip, diet_txt, diet_acc)
+	GloopHUD.update_stat_chip(_diet_chip, diet_txt, diet_acc)
 	if t != _last_diet_trait and not _diet_chip.is_empty():
 		_last_diet_trait = t
 		var dpanel: Control = _diet_chip.get("panel", null) as Control
@@ -2760,7 +2765,7 @@ func _update_hud() -> void:
 	var g_pct: int = int(round(_growth_progress * 100.0))
 	var narrow_growth: bool = _is_narrow or LayoutManager.is_narrow_phone()
 	var g_txt: String = "S%d %d%%" % [_growth_level, g_pct] if narrow_growth else "St.%d · %d%%" % [_growth_level, g_pct]
-	SporeHUD.update_stat_chip(_growth_chip, g_txt, UITheme.ACCENT_CYAN)
+	GloopHUD.update_stat_chip(_growth_chip, g_txt, UITheme.ACCENT_CYAN)
 	if g_pct != _last_growth_pct and not _growth_chip.is_empty():
 		_last_growth_pct = g_pct
 		var g_bar: ProgressBar = _growth_chip.get("bar", null) as ProgressBar
@@ -2769,7 +2774,7 @@ func _update_hud() -> void:
 
 	var hp_pct: int = int(round((_player_hp / maxf(1.0, _player_max_hp)) * 100.0))
 	var hp_acc: Color = UITheme.ACCENT_RED if hp_pct < 35 else UITheme.ACCENT_GREEN
-	SporeHUD.update_stat_chip(_hp_chip, "%d%%" % hp_pct, hp_acc)
+	GloopHUD.update_stat_chip(_hp_chip, "%d%%" % hp_pct, hp_acc)
 	if hp_pct != _last_hp_pct and not _hp_chip.is_empty():
 		_last_hp_pct = hp_pct
 		var hp_bar: ProgressBar = _hp_chip.get("bar", null) as ProgressBar
@@ -2789,7 +2794,7 @@ func _update_hud() -> void:
 		elif ready_editor:
 			run_txt = "%s · Evo" % run_txt
 		var run_acc: Color = UITheme.ACCENT_AMBER if ready_editor else UITheme.ACCENT_PURPLE
-		SporeHUD.update_stat_chip(_run_chip, run_txt, run_acc)
+		GloopHUD.update_stat_chip(_run_chip, run_txt, run_acc)
 
 	UITheme.set_orb_cooldown(_boost_orb, _boost_cd)
 	UITheme.set_orb_cooldown(_poison_orb, _special_cd)

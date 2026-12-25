@@ -21,6 +21,8 @@ const HUT_CATALOG: Array[Dictionary] = [
 	{"id": "drum", "label": "Trommel", "cost": 20, "is_weapon": false, "bonus": 10},
 ]
 
+var _live: LivePresence = null
+var _live_anchor: Node3D = null
 var _cam: Camera3D
 var _cam_focus: Vector3 = Vector3(0.0, 0.72, 4.0)
 var _cam_yaw: float = 0.0
@@ -105,7 +107,7 @@ var _status_lbl: Label
 var _evolve_orb: Button
 var _evolve_wrap: MarginContainer
 var _radar_wrap: MarginContainer
-var _radar: SporeHUD.RadarMinimap = null
+var _radar: GloopHUD.RadarMinimap = null
 var _dip_toggle_btn: Button
 var _dip_row: HBoxContainer
 var _dip_expand_row: MarginContainer
@@ -192,6 +194,12 @@ func _ready() -> void:
 		var ev_cb: Callable = Callable(self, "_on_world_event_received")
 		if not swm.is_connected("world_event_received", ev_cb):
 			swm.connect("world_event_received", ev_cb)
+	_live_anchor = Node3D.new()
+	self.add_child(_live_anchor)
+	_live = LivePresence.new()
+	_live.use_marker = true
+	_live.setup("tribal", _live_anchor)
+	self.add_child(_live)
 
 
 func _exit_tree() -> void:
@@ -244,6 +252,7 @@ func _build_valley() -> void:
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.32, 0.66, 0.82)
 	env.fog_density = 0.0038
+	LookKit.apply_environment(env, "valley")
 	env_node.environment = env
 	add_child(env_node)
 
@@ -252,10 +261,10 @@ func _build_valley() -> void:
 	_update_camera()
 
 	var sun: DirectionalLight3D = DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-52.0, 32.0, 0.0)
-	sun.light_energy = 0.88
-	sun.shadow_enabled = true
+	sun.rotation_degrees = Vector3(-38.0, 32.0, 0.0)
+	LookKit.apply_sun(sun, "valley")
 	add_child(sun)
+	LookKit.add_rim_light(self, sun, Color(0.46, 0.60, 1.0), 0.30)
 
 	# Sculpted 3D Island Valley Terrain + Water Plane (deep tropical turquoise-sapphire tint)
 	add_child(TribalTerrain.build_terrain_mesh())
@@ -840,6 +849,8 @@ func _spawn_rivals_and_food() -> void:
 func _process(delta: float) -> void:
 	var safe_delta: float = maxf(0.0, delta) if is_finite(delta) else 0.0
 	_time += safe_delta
+	if _live_anchor != null and _cam_focus.is_finite():
+		_live_anchor.position = _cam_focus
 
 	# Animate hearths, smoke wisps, swaying banners, bobbing boats, leaping fish, and VFX
 	_update_living_world(safe_delta)
@@ -1993,7 +2004,7 @@ func _finish_tribal_stage() -> void:
 
 func _style_outlined_label(lbl: Label, col: Color = UITheme.TEXT_PRIMARY, font_sz: int = 15) -> void:
 	lbl.add_theme_color_override("font_color", col)
-	lbl.add_theme_color_override("font_outline_color", Color(0.03, 0.06, 0.10, 0.96))
+	lbl.add_theme_color_override("font_outline_color", Color(0.024, 0.066, 0.079, 0.96))
 	lbl.add_theme_constant_override("outline_size", 4)
 	lbl.add_theme_font_size_override("font_size", font_sz)
 
@@ -2073,19 +2084,19 @@ func _build_ui() -> void:
 	_top_bar.add_theme_constant_override("v_separation", 5)
 	top_vbox.add_child(_top_bar)
 
-	_food_chip = SporeHUD.make_compact_stat_chip("meat", "%d" % GameState.food_points, UITheme.ACCENT_AMBER)
+	_food_chip = GloopHUD.make_compact_stat_chip("meat", "%d" % GameState.food_points, UITheme.ACCENT_AMBER)
 	(_food_chip["panel"] as Control).tooltip_text = "Nahrung"
 	_top_bar.add_child(_food_chip["panel"] as Control)
 
-	_tribe_chip = SporeHUD.make_compact_stat_chip("tribe", "%d/%d" % [_members.size(), MAX_MEMBERS], UITheme.ACCENT_CYAN)
+	_tribe_chip = GloopHUD.make_compact_stat_chip("tribe", "%d/%d" % [_members.size(), MAX_MEMBERS], UITheme.ACCENT_CYAN)
 	(_tribe_chip["panel"] as Control).tooltip_text = "Stammesmitglieder"
 	_top_bar.add_child(_tribe_chip["panel"] as Control)
 
-	_totem_chip = SporeHUD.make_compact_stat_chip("star", "0/5", UITheme.ACCENT_GREEN)
+	_totem_chip = GloopHUD.make_compact_stat_chip("star", "0/5", UITheme.ACCENT_GREEN)
 	(_totem_chip["panel"] as Control).tooltip_text = "Totem-Fortschritt (Stämme)"
 	_top_bar.add_child(_totem_chip["panel"] as Control)
 
-	_pen_chip = SporeHUD.make_compact_stat_chip("egg", "0 · 0", UITheme.ACCENT_BLUE)
+	_pen_chip = GloopHUD.make_compact_stat_chip("egg", "0 · 0", UITheme.ACCENT_BLUE)
 	(_pen_chip["panel"] as Control).tooltip_text = "Gehege (Tiere · Eier)"
 	_top_bar.add_child(_pen_chip["panel"] as Control)
 
@@ -2166,8 +2177,8 @@ func _build_ui() -> void:
 	_status_pill = PanelContainer.new()
 	_status_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_status_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	var pill_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.03, 0.11, 0.19, 0.74), Color(0.36, 0.95, 0.88, 0.34), 12, 1)
-	pill_sb.bg_color = Color(0.03, 0.11, 0.19, 0.74)
+	var pill_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.024, 0.121, 0.145, 0.74), Color(0.36, 0.95, 0.88, 0.34), 12, 1)
+	pill_sb.bg_color = Color(0.024, 0.121, 0.145, 0.74)
 	pill_sb.border_color = Color(0.36, 0.95, 0.88, 0.34)
 	pill_sb.set_border_width_all(1)
 	pill_sb.border_blend = true
@@ -2216,8 +2227,8 @@ func _build_ui() -> void:
 	_transition_banner = PanelContainer.new()
 	_transition_banner.visible = false
 	_transition_banner.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	var trans_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.09, 0.17, 0.88), Color(0.66, 0.87, 0.65, 0.56), 18, 2)
-	trans_sb.bg_color = Color(0.04, 0.09, 0.17, 0.88)
+	var trans_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.099, 0.119, 0.88), Color(0.66, 0.87, 0.65, 0.56), 18, 2)
+	trans_sb.bg_color = Color(0.032, 0.099, 0.119, 0.88)
 	trans_sb.border_color = Color(0.66, 0.87, 0.65, 0.56)
 	trans_sb.set_border_width_all(2)
 	trans_sb.border_blend = true
@@ -2225,7 +2236,7 @@ func _build_ui() -> void:
 	trans_sb.corner_detail = 12
 	trans_sb.anti_aliasing = true
 	trans_sb.anti_aliasing_size = 1.2
-	trans_sb.shadow_color = Color(0.01, 0.06, 0.14, 0.52)
+	trans_sb.shadow_color = Color(0.008, 0.066, 0.079, 0.52)
 	trans_sb.shadow_size = 16
 	trans_sb.shadow_offset = Vector2(0.0, 6.0)
 	trans_sb.content_margin_left = 18
@@ -2267,8 +2278,8 @@ func _build_ui() -> void:
 	_concert_panel = PanelContainer.new()
 	_concert_panel.visible = false
 	_concert_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	var concert_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.09, 0.17, 0.86), Color(0.36, 0.95, 0.88, 0.55), 18, 2)
-	concert_sb.bg_color = Color(0.04, 0.09, 0.17, 0.86)
+	var concert_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.099, 0.119, 0.86), Color(0.36, 0.95, 0.88, 0.55), 18, 2)
+	concert_sb.bg_color = Color(0.032, 0.099, 0.119, 0.86)
 	concert_sb.border_color = Color(0.36, 0.95, 0.88, 0.55)
 	concert_sb.set_border_width_all(2) # StyleBoxFlat uses int px; border_blend softens to ~1.5px visual weight
 	concert_sb.border_blend = true
@@ -2276,7 +2287,7 @@ func _build_ui() -> void:
 	concert_sb.corner_detail = 12
 	concert_sb.anti_aliasing = true
 	concert_sb.anti_aliasing_size = 1.2
-	concert_sb.shadow_color = Color(0.01, 0.06, 0.14, 0.52)
+	concert_sb.shadow_color = Color(0.008, 0.066, 0.079, 0.52)
 	concert_sb.shadow_size = 16
 	concert_sb.shadow_offset = Vector2(0.0, 6.0)
 	concert_sb.content_margin_left = 14
@@ -2319,7 +2330,7 @@ func _build_ui() -> void:
 	_concert_title_lbl = Label.new()
 	_concert_title_lbl.add_theme_font_override("font", UITheme.get_display_font(650))
 	_concert_title_lbl.add_theme_color_override("font_color", Color(0.84, 0.99, 0.97, 1.0))
-	_concert_title_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.12, 0.65))
+	_concert_title_lbl.add_theme_color_override("font_outline_color", Color(0.016, 0.066, 0.079, 0.65))
 	_concert_title_lbl.add_theme_constant_override("outline_size", 2)
 	_concert_title_lbl.add_theme_font_size_override("font_size", 15)
 	c_title_row.add_child(_concert_title_lbl)
@@ -2329,7 +2340,7 @@ func _build_ui() -> void:
 	_concert_cue_pill.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_concert_cue_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_concert_cue_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_concert_cue_pill_sb = UITheme.make_panel_style(Color(0.08, 0.16, 0.24, 0.88), Color(warm_amber.r, warm_amber.g, warm_amber.b, 0.65), 11, 1)
+	_concert_cue_pill_sb = UITheme.make_panel_style(Color(0.064, 0.176, 0.211, 0.88), Color(warm_amber.r, warm_amber.g, warm_amber.b, 0.65), 11, 1)
 	_concert_cue_pill_sb.border_blend = true
 	_concert_cue_pill_sb.corner_detail = 10
 	_concert_cue_pill_sb.anti_aliasing = true
@@ -2363,7 +2374,7 @@ func _build_ui() -> void:
 	_concert_prompt_lbl = Label.new()
 	_concert_prompt_lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
 	_concert_prompt_lbl.add_theme_color_override("font_color", warm_amber)
-	_concert_prompt_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.12, 0.60))
+	_concert_prompt_lbl.add_theme_color_override("font_outline_color", Color(0.016, 0.066, 0.079, 0.60))
 	_concert_prompt_lbl.add_theme_constant_override("outline_size", 2)
 	_concert_prompt_lbl.add_theme_font_size_override("font_size", 13)
 	c_cue_row.add_child(_concert_prompt_lbl)
@@ -2380,7 +2391,7 @@ func _build_ui() -> void:
 	_concert_feedback_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_concert_feedback_lbl.add_theme_font_override("font", UITheme.get_ui_font(600))
 	_concert_feedback_lbl.add_theme_color_override("font_color", Color(0.76, 0.93, 0.99, 0.95))
-	_concert_feedback_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.12, 0.55))
+	_concert_feedback_lbl.add_theme_color_override("font_outline_color", Color(0.016, 0.066, 0.079, 0.55))
 	_concert_feedback_lbl.add_theme_constant_override("outline_size", 1)
 	_concert_feedback_lbl.add_theme_font_size_override("font_size", 12)
 	cvbox.add_child(_concert_feedback_lbl)
@@ -2397,7 +2408,7 @@ func _build_ui() -> void:
 	track_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	track_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var track_sb: StyleBoxFlat = StyleBoxFlat.new()
-	track_sb.bg_color = Color(0.03, 0.08, 0.16, 0.90)
+	track_sb.bg_color = Color(0.024, 0.088, 0.106, 0.90)
 	track_sb.border_color = Color(0.42, 0.86, 0.96, 0.28)
 	track_sb.set_border_width_all(1)
 	track_sb.border_blend = true
@@ -2470,7 +2481,7 @@ func _build_ui() -> void:
 	_concert_progress_bar.value = 0.0
 	_concert_progress_bar.show_percentage = false
 	_concert_progress_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var cp_bg: StyleBoxFlat = UITheme.make_panel_style(Color(0.03, 0.08, 0.16, 0.90), Color(0.42, 0.86, 0.96, 0.28), 8, 1)
+	var cp_bg: StyleBoxFlat = UITheme.make_panel_style(Color(0.024, 0.088, 0.106, 0.90), Color(0.42, 0.86, 0.96, 0.28), 8, 1)
 	cp_bg.border_blend = true
 	cp_bg.corner_detail = 10
 	cp_bg.anti_aliasing = true
@@ -2492,7 +2503,7 @@ func _build_ui() -> void:
 	_concert_progress_lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
 	_concert_progress_lbl.add_theme_font_size_override("font_size", 10)
 	_concert_progress_lbl.add_theme_color_override("font_color", Color(0.88, 0.99, 0.98))
-	_concert_progress_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.12, 0.65))
+	_concert_progress_lbl.add_theme_color_override("font_outline_color", Color(0.016, 0.066, 0.079, 0.65))
 	_concert_progress_lbl.add_theme_constant_override("outline_size", 1)
 	_concert_progress_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_concert_progress_bar.add_child(_concert_progress_lbl)
@@ -2515,7 +2526,7 @@ func _build_ui() -> void:
 	_radar_wrap.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_radar_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_canvas.add_child(_radar_wrap)
-	_radar = SporeHUD.RadarMinimap.new(LayoutManager.get_radar_size(), UITheme.ACCENT_AMBER)
+	_radar = GloopHUD.RadarMinimap.new(LayoutManager.get_radar_size(), UITheme.ACCENT_AMBER)
 	_radar_wrap.add_child(_radar)
 
 	# 7. Bottom-Right Thumb-Arc RTS Orbs + Outfit / Build Toggle
@@ -2551,8 +2562,8 @@ func _build_ui() -> void:
 	_canvas.add_child(_build_drawer_wrap)
 
 	_build_drawer = PanelContainer.new()
-	var drawer_init_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.09, 0.17, 0.88), Color(0.36, 0.95, 0.88, 0.52), 18, 2)
-	drawer_init_sb.bg_color = Color(0.04, 0.09, 0.17, 0.88)
+	var drawer_init_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.099, 0.119, 0.88), Color(0.36, 0.95, 0.88, 0.52), 18, 2)
+	drawer_init_sb.bg_color = Color(0.032, 0.099, 0.119, 0.88)
 	drawer_init_sb.border_color = Color(0.36, 0.95, 0.88, 0.52)
 	drawer_init_sb.set_border_width_all(2)
 	drawer_init_sb.border_blend = true
@@ -2560,7 +2571,7 @@ func _build_ui() -> void:
 	drawer_init_sb.corner_detail = 12
 	drawer_init_sb.anti_aliasing = true
 	drawer_init_sb.anti_aliasing_size = 1.2
-	drawer_init_sb.shadow_color = Color(0.01, 0.06, 0.14, 0.52)
+	drawer_init_sb.shadow_color = Color(0.008, 0.066, 0.079, 0.52)
 	drawer_init_sb.shadow_size = 16
 	drawer_init_sb.shadow_offset = Vector2(0.0, 6.0)
 	_build_drawer.add_theme_stylebox_override("panel", drawer_init_sb)
@@ -2593,7 +2604,7 @@ func _build_ui() -> void:
 	drawer_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	drawer_title.add_theme_font_override("font", UITheme.get_display_font(650))
 	drawer_title.add_theme_color_override("font_color", Color(0.84, 0.99, 0.97, 1.0))
-	drawer_title.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.12, 0.65))
+	drawer_title.add_theme_color_override("font_outline_color", Color(0.016, 0.066, 0.079, 0.65))
 	drawer_title.add_theme_constant_override("outline_size", 2)
 	drawer_title.add_theme_font_size_override("font_size", 14)
 	drawer_hdr.add_child(drawer_title)
@@ -2644,8 +2655,8 @@ func _rebuild_hut_grid() -> void:
 	var pad_b: int = 26
 	var pad_t: int = 4
 
-	var drawer_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.09, 0.17, 0.88), Color(0.36, 0.95, 0.88, 0.52), 18, 2)
-	drawer_sb.bg_color = Color(0.04, 0.09, 0.17, 0.88)
+	var drawer_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.099, 0.119, 0.88), Color(0.36, 0.95, 0.88, 0.52), 18, 2)
+	drawer_sb.bg_color = Color(0.032, 0.099, 0.119, 0.88)
 	drawer_sb.border_color = Color(0.36, 0.95, 0.88, 0.52)
 	drawer_sb.set_border_width_all(2)
 	drawer_sb.border_blend = true
@@ -2653,7 +2664,7 @@ func _rebuild_hut_grid() -> void:
 	drawer_sb.corner_detail = 12
 	drawer_sb.anti_aliasing = true
 	drawer_sb.anti_aliasing_size = 1.2
-	drawer_sb.shadow_color = Color(0.01, 0.06, 0.14, 0.52)
+	drawer_sb.shadow_color = Color(0.008, 0.066, 0.079, 0.52)
 	drawer_sb.shadow_size = 16
 	drawer_sb.shadow_offset = Vector2(0.0, 6.0)
 	drawer_sb.content_margin_left = 12
@@ -2979,14 +2990,14 @@ func _get_challenge_chip_info() -> Dictionary:
 
 
 func _update_hud() -> void:
-	SporeHUD.update_stat_chip(_food_chip, "%d" % GameState.food_points)
-	SporeHUD.update_stat_chip(_tribe_chip, "%d/%d" % [_members.size(), MAX_MEMBERS])
+	GloopHUD.update_stat_chip(_food_chip, "%d" % GameState.food_points)
+	GloopHUD.update_stat_chip(_tribe_chip, "%d/%d" % [_members.size(), MAX_MEMBERS])
 	var total_done: int = _allied_count + _conquered_count
 	var ch_info: Dictionary = _get_challenge_chip_info()
 	var totem_txt: String = "%d/5 · OK" % total_done if bool(ch_info["done"]) else "%d/5" % total_done
 	if totem_txt != _last_totem_chip_txt:
 		_last_totem_chip_txt = totem_txt
-		SporeHUD.update_stat_chip(_totem_chip, totem_txt)
+		GloopHUD.update_stat_chip(_totem_chip, totem_txt)
 	var totem_tip: String = str(ch_info["tooltip"])
 	if totem_tip != _last_totem_tooltip:
 		_last_totem_tooltip = totem_tip
@@ -2997,7 +3008,7 @@ func _update_hud() -> void:
 	for wa: Dictionary in _wild_animals:
 		if bool(wa["tamed"]):
 			tamed_c += 1
-	SporeHUD.update_stat_chip(_pen_chip, "%d · %d" % [tamed_c, _pen_eggs.size()])
+	GloopHUD.update_stat_chip(_pen_chip, "%d · %d" % [tamed_c, _pen_eggs.size()])
 
 	if _evolve_wrap != null:
 		var should_show_evolve: bool = (total_done >= 5) and not _transitioning and not _build_drawer_open
@@ -3589,8 +3600,8 @@ func _spawn_world_text(world_pos: Vector3, text: String, col: Color, font_size: 
 		return
 	if _cam.is_position_behind(world_pos):
 		return
-	var screen_pos: Vector2 = SporeHUD.project_to_screen(_cam, world_pos)
-	SporeHUD.spawn_floating_text(_canvas, screen_pos, text, col, font_size)
+	var screen_pos: Vector2 = GloopHUD.project_to_screen(_cam, world_pos)
+	GloopHUD.spawn_floating_text(_canvas, screen_pos, text, col, font_size)
 
 
 func _set_carry_bundle(entity: Dictionary, kind: String) -> void:

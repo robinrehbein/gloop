@@ -154,7 +154,7 @@ func _build_transition_overlay() -> void:
 	var grad: Gradient = Gradient.new()
 	grad.set_color(0, Color(0.24, 0.86, 0.96, 0.0))
 	grad.add_point(0.62, Color(0.08, 0.34, 0.56, 0.24))
-	grad.set_color(grad.get_point_count() - 1, Color(0.02, 0.06, 0.14, 0.65))
+	grad.set_color(grad.get_point_count() - 1, Color(0.016, 0.066, 0.079, 0.65))
 	var rtex: GradientTexture2D = GradientTexture2D.new()
 	rtex.gradient = grad
 	rtex.fill = GradientTexture2D.FILL_RADIAL

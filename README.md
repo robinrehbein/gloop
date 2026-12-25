@@ -8,9 +8,10 @@ Clean-Room 3D-Mobile-Evolutionsspiel in **Godot 4.8** (GDScript, Forward Mobile 
   1. **Zellphase** — 3D-Tiefen-Ursuppe mit Parallax-Ebenen, Nahrungsökologie, Teilen & Wachstum.
   2. **Kreaturenphase** — 3D-Biom-Inselwelt, Rudel, fremde Spezies, Rhythmus-Sozialsystem & Kampf.
   3. **Stammesphase** — Dorf-RTS mit Hütten, Werkzeugen, Musikinstrumenten, Domestizierung & 5 rivalisierenden Stämmen.
-  4. **Zivilisationsphase** — Drehbare 3D-Planetenkugel mit Stadtplaner, Land-/See-/Luft-Fahrzeugen, Gewürz-Geysiren & Diplomatie.
-  5. **Weltraumphase** — Nahtloser Zoom (Planet ↔ Sonnensystem ↔ Spiralgalaxie), Terraforming, Kolonien, Missionen, Ränge & Galaxiekern-Finale.
+  4. **Zivilisationsphase** — Drehbare 3D-Planetenkugel mit Stadtplaner, Land-/See-/Luft-Fahrzeugen, Glimmersalz-Schloten & Diplomatie.
+  5. **Weltraumphase** — Nahtloser Zoom (Planet ↔ Sonnensystem ↔ Spiralgalaxie), Terraforming, Kolonien, Missionen, Ränge & dem Finale „Das Erste Leuchten“.
 - **Einheitlicher 3D-Editor (6 Modi):** Zell-, Kreaturen-, Stammes-Outfit-, Fahrzeug-, Gebäude- und Raumschiff-Editor mit Drehteller, Spiegel-Symmetrie, Bemalung, Telemetrie & Testlauf.
+- **Live-Mitspieler:** In allen fünf Phasen sind andere Spieler mit Namen und Position in Echtzeit sichtbar, in der Kreaturenphase auch mit Emotes. Im Weltraum trifft man sich im selben Sternsystem (`src/net/live_presence.gd`, Route `/v1/live`).
 - **Optionaler Shared-World-Multiplayer:** Synchronisation mit anderen Spielern über einen leichten Python-Server, mit nahtlosem Fallback auf lokale KI-Bots im Offline-Modus.
 - **Prozedurale 3D-Kreaturen & Audio:** Verformbare Wirbelsäule, modulare Rigblocks, JSON-DNA-Format und prozedurale Audio-Synthese.
 
@@ -36,6 +37,10 @@ godot --headless --path . --script res://tests/run_tests.gd
 ```bash
 python3 -m unittest server/test_world_server.py
 ```
+
+## Design
+
+Gloop ist ein eigenständiges Spiel mit eigener Welt, eigenen Begriffen und eigenem Look. Ziele und Umfang stehen in `docs/superpowers/specs/2026-12-25-gloop-overhaul-design.md`.
 
 ## Projektstruktur
 

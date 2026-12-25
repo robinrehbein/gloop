@@ -2,14 +2,14 @@ class_name UITheme
 extends RefCounted
 
 # Bioluminescent Deep-Ocean Glass Palette (cohesive frosted midnight ocean & pearl-aqua)
-const BG_PANEL: Color = Color(0.04, 0.09, 0.17, 0.86)
-const BG_PANEL_LIGHT: Color = Color(0.09, 0.17, 0.29, 0.88)
-const BG_MODAL: Color = Color(0.04, 0.09, 0.18, 0.92)
+const BG_PANEL: Color = Color(0.035, 0.105, 0.125, 0.88)
+const BG_PANEL_LIGHT: Color = Color(0.07, 0.19, 0.21, 0.90)
+const BG_MODAL: Color = Color(0.03, 0.09, 0.11, 0.95)
 const GLASS_RIM: Color = Color(0.48, 0.84, 0.98, 0.30)
 const ICE_CYAN_RIM: Color = Color(0.46, 0.80, 0.96, 0.38)
 const ACCENT_CYAN: Color = Color(0.22, 0.82, 0.94, 1.0)
 const ACCENT_AMBER: Color = Color(0.95, 0.72, 0.22, 1.0)
-const ACCENT_RED: Color = Color(0.90, 0.36, 0.40, 1.0)
+const ACCENT_RED: Color = Color(0.96, 0.42, 0.36, 1.0)
 const ACCENT_GREEN: Color = Color(0.20, 0.84, 0.74, 1.0)
 const ACCENT_BLUE: Color = Color(0.28, 0.66, 0.96, 1.0)
 const ACCENT_PURPLE: Color = Color(0.58, 0.48, 0.92, 1.0)
@@ -128,7 +128,7 @@ static func build_global_theme() -> Theme:
 
 	# Refined dark ocean-glass LineEdit
 	var le_normal: StyleBoxFlat = StyleBoxFlat.new()
-	le_normal.bg_color = Color(0.05, 0.11, 0.20, 0.88)
+	le_normal.bg_color = Color(0.040, 0.121, 0.145, 0.88)
 	le_normal.border_color = Color(0.46, 0.80, 0.96, 0.34)
 	le_normal.set_border_width_all(1)
 	le_normal.border_blend = true
@@ -142,14 +142,14 @@ static func build_global_theme() -> Theme:
 	le_normal.content_margin_bottom = 8
 
 	var le_focus: StyleBoxFlat = le_normal.duplicate()
-	le_focus.bg_color = Color(0.06, 0.14, 0.25, 0.94)
+	le_focus.bg_color = Color(0.048, 0.154, 0.185, 0.94)
 	le_focus.border_color = Color(0.36, 0.95, 0.88, 0.82)
 	le_focus.set_border_width_all(2)
 	le_focus.shadow_color = Color(0.14, 0.78, 0.80, 0.24)
 	le_focus.shadow_size = 6
 
 	var le_ro: StyleBoxFlat = le_normal.duplicate()
-	le_ro.bg_color = Color(0.04, 0.08, 0.15, 0.65)
+	le_ro.bg_color = Color(0.032, 0.088, 0.106, 0.65)
 	le_ro.border_color = Color(0.46, 0.80, 0.96, 0.18)
 
 	theme.set_stylebox("normal", "LineEdit", le_normal)
@@ -162,7 +162,7 @@ static func build_global_theme() -> Theme:
 
 	# Sleek rounded thin HSlider
 	var sl_track: StyleBoxFlat = StyleBoxFlat.new()
-	sl_track.bg_color = Color(0.06, 0.13, 0.23, 0.88)
+	sl_track.bg_color = Color(0.048, 0.143, 0.172, 0.88)
 	sl_track.border_color = Color(0.46, 0.80, 0.96, 0.22)
 	sl_track.set_border_width_all(1)
 	sl_track.border_blend = true
@@ -230,7 +230,7 @@ static func build_global_theme() -> Theme:
 	theme.set_stylebox("grabber_pressed", "HScrollBar", sb_grab_pr)
 
 	# Matching ocean-glass TooltipPanel
-	var tt_sb: StyleBoxFlat = make_panel_style(Color(0.04, 0.09, 0.17, 0.94), GLASS_RIM, 10, 1)
+	var tt_sb: StyleBoxFlat = make_panel_style(Color(0.032, 0.099, 0.119, 0.94), GLASS_RIM, 10, 1)
 	tt_sb.content_margin_left = 10
 	tt_sb.content_margin_right = 10
 	tt_sb.content_margin_top = 6
@@ -417,7 +417,7 @@ static func _infer_icon_name(text: String) -> String:
 		return "star"
 	if low.contains("gehirn") or low.contains("schlau") or low.contains("werte") or low.contains("intelligenz") or low.contains("brain") or low.contains("wissenschaft"):
 		return "brain"
-	if low.contains("gold") or low.contains("handel") or low.contains("sb:") or low.contains("gewürz") or low.contains("kaufen") or low.contains("preis"):
+	if low.contains("gold") or low.contains("handel") or low.contains("sb:") or low.contains("glimmersalz") or low.contains("kaufen") or low.contains("preis"):
 		return "gold"
 	if low.contains("fossil") or low.contains("teile") or low.contains("gloopedia") or low.contains("knochen"):
 		return "fossil"
@@ -503,7 +503,7 @@ static func _build_styled_button(
 	pressed.shadow_offset = Vector2(0.0, 1.0)
 
 	var disabled_sb: StyleBoxFlat = normal.duplicate()
-	disabled_sb.bg_color = Color(0.08, 0.14, 0.22, 0.50)
+	disabled_sb.bg_color = Color(0.064, 0.154, 0.185, 0.50)
 	disabled_sb.border_color = Color(0.46, 0.68, 0.84, 0.20)
 	disabled_sb.shadow_size = 2
 
@@ -537,11 +537,11 @@ static func make_secondary_button(text: String, min_size: Vector2 = Vector2(116.
 		text,
 		min_size,
 		icon_name,
-		Color(0.09, 0.17, 0.29, 0.88),
+		Color(0.072, 0.187, 0.224, 0.88),
 		Color(0.46, 0.80, 0.96, 0.36),
 		Color(0.13, 0.24, 0.38, 0.94),
 		Color(0.62, 0.89, 1.0, 0.68),
-		Color(0.07, 0.14, 0.24, 0.98),
+		Color(0.056, 0.154, 0.185, 0.98),
 		Color(0.50, 0.84, 0.98, 0.56),
 		Color(0.01, 0.04, 0.09, 0.40),
 		6
@@ -588,11 +588,11 @@ static func make_button(text: String, accent: Color = ACCENT_CYAN, min_size: Vec
 		text,
 		min_size,
 		icon_name,
-		Color(0.09, 0.17, 0.29, 0.88),
+		Color(0.072, 0.187, 0.224, 0.88),
 		subtle_rim,
 		Color(0.13, 0.24, 0.38, 0.94),
 		hover_rim,
-		Color(0.07, 0.14, 0.24, 0.98),
+		Color(0.056, 0.154, 0.185, 0.98),
 		subtle_rim,
 		Color(0.01, 0.04, 0.09, 0.40),
 		6
@@ -660,6 +660,12 @@ class _OrbGlossOverlay extends Control:
 		draw_circle(Vector2(c.x - r * 0.30, c.y - r * 0.44), maxf(1.6, r * 0.075), Color(1.0, 1.0, 1.0, 0.48))
 
 
+## Gloop's signature shape: a droplet with one drawn-in corner.
+static func _apply_drop_shape(sb: StyleBoxFlat, radius: int) -> void:
+	sb.set_corner_radius_all(radius)
+	sb.corner_radius_top_right = maxi(3, int(round(float(radius) * 0.28)))
+
+
 static func make_action_orb(icon_name: String, short_label: String = "", accent: Color = ACCENT_CYAN, diameter: float = 62.0) -> Button:
 	var safe_accent: Color = _sanitize_color(accent, ACCENT_CYAN)
 	var safe_diameter: float = maxf(16.0, _finite_float(diameter, 62.0))
@@ -683,15 +689,15 @@ static func make_action_orb(icon_name: String, short_label: String = "", accent:
 	var normal: StyleBoxFlat = StyleBoxFlat.new()
 	# Deep sapphire-ocean glass dome base softly blended ~18% with accent
 	normal.bg_color = Color(
-		lerpf(0.07, safe_accent.r, 0.18),
-		lerpf(0.14, safe_accent.g, 0.18),
-		lerpf(0.25, safe_accent.b, 0.18),
-		0.90
+		lerpf(0.03, safe_accent.r, 0.26),
+		lerpf(0.10, safe_accent.g, 0.26),
+		lerpf(0.12, safe_accent.b, 0.26),
+		0.94
 	)
 	normal.border_color = bright_rim
 	normal.set_border_width_all(2)
 	normal.border_blend = true
-	normal.set_corner_radius_all(r)
+	_apply_drop_shape(normal, r)
 	normal.corner_detail = 16
 	normal.anti_aliasing = true
 	normal.anti_aliasing_size = 1.5
@@ -735,7 +741,7 @@ static func make_action_orb(icon_name: String, short_label: String = "", accent:
 	pressed.shadow_offset = Vector2(0.0, 1.0)
 
 	var disabled_sb: StyleBoxFlat = normal.duplicate()
-	disabled_sb.bg_color = Color(0.06, 0.11, 0.19, 0.56)
+	disabled_sb.bg_color = Color(0.048, 0.121, 0.145, 0.56)
 	disabled_sb.border_color = Color(0.46, 0.68, 0.84, 0.24)
 	disabled_sb.shadow_size = 3
 
@@ -759,7 +765,7 @@ static func make_action_orb(icon_name: String, short_label: String = "", accent:
 	inner_sb.border_color = Color(1.0, 1.0, 1.0, 0.22)
 	inner_sb.set_border_width_all(1)
 	inner_sb.border_blend = true
-	inner_sb.set_corner_radius_all(maxi(4, r - 3))
+	_apply_drop_shape(inner_sb, maxi(4, r - 3))
 	inner_sb.corner_detail = 14
 	inner_sb.anti_aliasing = true
 	inner_sb.anti_aliasing_size = 1.2
@@ -777,7 +783,7 @@ static func make_action_orb(icon_name: String, short_label: String = "", accent:
 	gloss.offset_top = 4.0
 	gloss.offset_bottom = 4.0 + safe_diameter * 0.30
 	var gloss_sb: StyleBoxFlat = StyleBoxFlat.new()
-	gloss_sb.bg_color = Color(1.0, 1.0, 1.0, 0.12)
+	gloss_sb.bg_color = Color(1.0, 1.0, 1.0, 0.05)
 	gloss_sb.border_blend = true
 	gloss_sb.set_corner_radius_all(maxi(1, int(safe_diameter * 0.22)))
 	gloss_sb.corner_detail = 12
@@ -788,6 +794,7 @@ static func make_action_orb(icon_name: String, short_label: String = "", accent:
 
 	var gloss_arc: _OrbGlossOverlay = _OrbGlossOverlay.new(safe_accent)
 	gloss_arc.name = "GlossArc"
+	gloss_arc.visible = false
 	btn.add_child(gloss_arc)
 
 	# Pure crisp white centered icon (zero muddy dimming)
@@ -814,7 +821,7 @@ static func make_action_orb(icon_name: String, short_label: String = "", accent:
 	# Kept directly named "OrbLabel" on btn so existing callers using get_node_or_null("OrbLabel") work cleanly
 	if not short_label.is_empty():
 		var pill_sb: StyleBoxFlat = StyleBoxFlat.new()
-		pill_sb.bg_color = Color(0.04, 0.09, 0.17, 0.90)
+		pill_sb.bg_color = Color(0.032, 0.099, 0.119, 0.90)
 		pill_sb.border_color = Color(
 			lerpf(0.46, safe_accent.r, 0.28),
 			lerpf(0.80, safe_accent.g, 0.28),
@@ -933,7 +940,7 @@ static func set_orb_cooldown(btn: Button, remaining_sec: float) -> void:
 				panel_ov.mouse_filter = Control.MOUSE_FILTER_IGNORE
 				panel_ov.set_anchors_preset(Control.PRESET_FULL_RECT)
 				var ov_sb: StyleBoxFlat = StyleBoxFlat.new()
-				ov_sb.bg_color = Color(0.03, 0.07, 0.14, 0.60)
+				ov_sb.bg_color = Color(0.024, 0.077, 0.092, 0.60)
 				ov_sb.border_blend = true
 				ov_sb.set_corner_radius_all(int(round(diam * 0.5)))
 				ov_sb.corner_detail = 12
@@ -1002,7 +1009,7 @@ static func set_orb_active(btn: Button, active: bool, active_accent: Color = ACC
 			ring_sb.border_color = Color(safe_accent.r, safe_accent.g, safe_accent.b, 0.96)
 			ring_sb.set_border_width_all(3)
 			ring_sb.border_blend = true
-			ring_sb.set_corner_radius_all(int(round(diam * 0.5)) + 3)
+			_apply_drop_shape(ring_sb, int(round(diam * 0.5)) + 3)
 			ring_sb.corner_detail = 14
 			ring_sb.anti_aliasing = true
 			ring_sb.anti_aliasing_size = 1.2

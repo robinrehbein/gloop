@@ -1,0 +1,121 @@
+class_name LookKit
+extends RefCounted
+
+## Shared cinematic look for every stage: grading, glow, fog, key and rim light.
+## Tuned for the mobile renderer, so it only uses effects that renderer supports.
+
+const PRESETS: Dictionary = {
+	"cell": {
+		"exposure": 0.94, "glow": 0.38, "bloom": 0.03, "threshold": 1.25,
+		"ambient": Color(0.20, 0.52, 0.66), "ambient_energy": 0.50,
+		"contrast": 1.14, "saturation": 1.10,
+		"sun": Color(1.0, 0.92, 0.78), "sun_energy": 0.92,
+	},
+	"island": {
+		"exposure": 1.0, "glow": 0.42, "bloom": 0.04, "threshold": 1.15,
+		"ambient": Color(0.46, 0.58, 0.78), "ambient_energy": 0.46,
+		"contrast": 1.10, "saturation": 1.06,
+		"sun": Color(1.0, 0.88, 0.70), "sun_energy": 1.35,
+		"fog": Color(0.62, 0.76, 0.86), "fog_density": 0.0038, "fog_sun": 0.15,
+	},
+	"valley": {
+		"exposure": 1.0, "glow": 0.44, "bloom": 0.04, "threshold": 1.12,
+		"ambient": Color(0.50, 0.54, 0.74), "ambient_energy": 0.44,
+		"contrast": 1.10, "saturation": 1.06,
+		"sun": Color(1.0, 0.86, 0.68), "sun_energy": 1.20,
+		"fog": Color(0.56, 0.68, 0.80), "fog_density": 0.0026, "fog_sun": 0.12,
+	},
+	"globe": {
+		"exposure": 1.0, "glow": 0.55, "bloom": 0.05, "threshold": 1.08,
+		"ambient": Color(0.26, 0.34, 0.58), "ambient_energy": 0.40,
+		"contrast": 1.14, "saturation": 1.08,
+		"sun": Color(1.0, 0.92, 0.78), "sun_energy": 1.45,
+	},
+	"space": {
+		"exposure": 1.0, "glow": 0.70, "bloom": 0.06, "threshold": 1.05,
+		"ambient": Color(0.24, 0.30, 0.52), "ambient_energy": 0.36,
+		"contrast": 1.16, "saturation": 1.08,
+		"sun": Color(1.0, 0.90, 0.74), "sun_energy": 1.35,
+	},
+}
+
+
+static func apply_environment(env: Environment, preset_name: String) -> void:
+	if env == null or not PRESETS.has(preset_name):
+		return
+	var p: Dictionary = PRESETS[preset_name]
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = float(p["exposure"])
+	env.glow_enabled = true
+	env.glow_intensity = float(p["glow"])
+	env.glow_bloom = float(p["bloom"])
+	env.glow_hdr_threshold = float(p["threshold"])
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = p["ambient"] as Color
+	env.ambient_light_energy = float(p["ambient_energy"])
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.0
+	env.adjustment_contrast = float(p["contrast"])
+	env.adjustment_saturation = float(p["saturation"])
+	if p.has("fog"):
+		env.fog_enabled = true
+		env.fog_light_color = p["fog"] as Color
+		env.fog_density = float(p["fog_density"])
+		env.fog_sun_scatter = float(p["fog_sun"])
+		env.fog_sky_affect = 1.0
+
+
+static func apply_sun(sun: DirectionalLight3D, preset_name: String, shadows: bool = true) -> void:
+	if sun == null or not PRESETS.has(preset_name):
+		return
+	var p: Dictionary = PRESETS[preset_name]
+	sun.light_color = p["sun"] as Color
+	sun.light_energy = float(p["sun_energy"])
+	sun.shadow_enabled = shadows
+	if shadows:
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		sun.directional_shadow_max_distance = 90.0
+		sun.shadow_blur = 1.6
+		sun.shadow_opacity = 0.86
+
+
+## Cool back light that separates creatures and props from the ground.
+static func add_rim_light(parent: Node3D, sun: DirectionalLight3D, color: Color, energy: float) -> DirectionalLight3D:
+	var rim: DirectionalLight3D = DirectionalLight3D.new()
+	rim.name = "LookRimLight"
+	rim.rotation_degrees = Vector3(-18.0, sun.rotation_degrees.y + 165.0, 0.0)
+	rim.light_color = color
+	rim.light_energy = energy
+	rim.shadow_enabled = false
+	parent.add_child(rim)
+	return rim
+
+
+## Blended grass, sand and rock ground. Expects biome tint in vertex colours.
+static func make_terrain_material(water_level: float, sand_top: float) -> ShaderMaterial:
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = load("res://src/shaders/gloop_terrain.gdshader") as Shader
+	mat.set_shader_parameter("grass_tex", AssetLib.texture("res://assets/textures/grass_albedo.png"))
+	mat.set_shader_parameter("sand_tex", AssetLib.texture("res://assets/textures/sand_albedo.png"))
+	mat.set_shader_parameter("water_level", water_level)
+	mat.set_shader_parameter("sand_top", sand_top)
+	return mat
+
+
+static func make_globe_material(radius: float, height_scale: float) -> ShaderMaterial:
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = load("res://src/shaders/gloop_globe.gdshader") as Shader
+	mat.set_shader_parameter("grass_tex", AssetLib.texture("res://assets/textures/grass_albedo.png"))
+	mat.set_shader_parameter("globe_radius", radius)
+	mat.set_shader_parameter("height_scale", height_scale)
+	return mat
+
+
+static func make_starfield_material(nebula: float = 1.0) -> ShaderMaterial:
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = load("res://src/shaders/gloop_starfield.gdshader") as Shader
+	mat.set_shader_parameter("nebula_strength", nebula)
+	# Draw first, otherwise the dome covers transparent halos that share its origin.
+	mat.render_priority = -100
+	return mat

@@ -808,7 +808,7 @@ func _build_seeded_entries() -> Array[Dictionary]:
 	))
 
 	list.append(_make_seed(
-		"@SporeSprout", "Sporen-Gift", "cell",
+		"@TauSprosse", "Sporen-Gift", "cell",
 		[
 			{"pos": [0.0, 0.0, 0.64], "radius": 0.42},
 			{"pos": [0.0, 0.0, 0.10], "radius": 0.52},

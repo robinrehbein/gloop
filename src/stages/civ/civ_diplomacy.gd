@@ -176,7 +176,7 @@ static func apply_trade_pact(city: Dictionary) -> Dictionary:
 	city["diplomacy_status"] = "trade"
 	city["relation"] = _clamp_relation(rel + _TRADE_RELATION_GAIN)
 	city["raid_timer"] = _DEFAULT_RAID_TIMER
-	return {"ok": true, "msg": "Handelspakt mit %s geschlossen (+12 SB/s & Handelsfortschritt)!" % name}
+	return {"ok": true, "msg": "Handelspakt mit %s geschlossen (+12 LM/s & Handelsfortschritt)!" % name}
 
 
 static func apply_alliance(city: Dictionary) -> Dictionary:
@@ -196,7 +196,7 @@ static func apply_alliance(city: Dictionary) -> Dictionary:
 	city["diplomacy_status"] = "allied"
 	city["relation"] = _clamp_relation(rel + _ALLIANCE_RELATION_GAIN)
 	city["raid_timer"] = _DEFAULT_RAID_TIMER
-	return {"ok": true, "msg": "Allianz mit %s geschmiedet (+18 SB/s)!" % name}
+	return {"ok": true, "msg": "Allianz mit %s geschmiedet (+18 LM/s)!" % name}
 
 
 static func apply_demand_surrender(city: Dictionary, player_city_count: int) -> Dictionary:

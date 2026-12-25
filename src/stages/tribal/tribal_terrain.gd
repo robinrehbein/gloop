@@ -2,7 +2,7 @@ extends RefCounted
 
 const ISLAND_RADIUS: float = 46.0
 const TERRAIN_EXTENT: float = 54.0
-const GRID_STEPS: int = 56
+const GRID_STEPS: int = 108
 const WATER_LEVEL_Y: float = 0.04
 const GRASS_TUFT_TARGET: int = 120
 const PEBBLE_TARGET: int = 40
@@ -90,19 +90,11 @@ static func is_water(x: float, z: float) -> bool:
 	return h < 0.08
 
 
-static func _biome_color(x: float, z: float, h: float) -> Color:
-	if not is_finite(h) or h < -0.15:
-		return Color(0.54, 0.49, 0.36) # submerged riverbed / sand
-	if h < 0.28:
-		return Color(0.84, 0.77, 0.54) # warm sandy beach & riverbank
-	if h < 1.35:
-		var t: float = clampf((h - 0.28) / 1.07, 0.0, 1.0)
-		var patch: float = sin(x * 0.22) * cos(z * 0.22) * 0.05 if (is_finite(x) and is_finite(z)) else 0.0
-		return Color(0.30 + patch, 0.70 + t * 0.06, 0.31).lerp(Color(0.24, 0.62, 0.28), t)
-	if h < 2.55:
-		var t2: float = clampf((h - 1.35) / 1.20, 0.0, 1.0)
-		return Color(0.24, 0.62, 0.28).lerp(Color(0.36, 0.56, 0.29), t2)
-	return Color(0.52, 0.51, 0.46) # rocky ridge crest
+static func _biome_color(_x: float, _z: float, h: float) -> Color:
+	# Meadow tint only; the terrain shader adds sand, rock and the wet shoreline.
+	if not is_finite(h):
+		return Color(0.70, 0.96, 0.66)
+	return Color(0.70, 0.96, 0.66).lerp(Color(0.80, 0.84, 0.62), clampf((h - 0.4) / 2.2, 0.0, 1.0))
 
 
 static func build_terrain_mesh() -> MeshInstance3D:
@@ -150,11 +142,7 @@ static func build_terrain_mesh() -> MeshInstance3D:
 	mi.name = "SculptedValleyTerrain"
 	mi.mesh = mesh
 
-	var mat: StandardMaterial3D = AssetLib.make_grass_material(0.14, Color(1.0, 1.0, 1.0))
-	mat.vertex_color_use_as_albedo = true
-	mat.roughness = 0.86
-	mat.metallic = 0.0
-	mi.material_override = mat
+	mi.material_override = LookKit.make_terrain_material(WATER_LEVEL_Y, 0.34)
 	mi.add_child(build_shoreline_foam())
 	mi.add_child(build_grass_tufts_multimesh())
 	mi.add_child(build_coastal_pebbles_multimesh())

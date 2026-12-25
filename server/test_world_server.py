@@ -181,6 +181,33 @@ class TestGloopWorldServer(unittest.TestCase):
         eva_peer = next(p for p in sync_data["peers"] if p["player_id"] == "p_ev")
         self.assertEqual(eva_peer["stage"], "creature")
 
+    def test_live_pose_is_shared_within_a_stage(self) -> None:
+        for pid in ("live_a", "live_b", "live_c"):
+            self._post_json("/v1/presence/sync", {"player_id": pid, "handle": "@" + pid, "stage": "creature"})
+        self._post_json("/v1/live", {"player_id": "live_c", "stage": "cell", "pos": [0, 0, 0]})
+        self._post_json(
+            "/v1/live",
+            {"player_id": "live_a", "stage": "creature", "pos": [3.5, 1, -2], "yaw": 0.5, "emote": "Tanz", "emote_seq": 1},
+        )
+        status, body = self._post_json("/v1/live", {"player_id": "live_b", "stage": "creature", "pos": [0, 0, 0]})
+        self.assertEqual(status, 200)
+        self.assertEqual([p["player_id"] for p in body["players"]], ["live_a"])
+        self.assertEqual(body["players"][0]["pos"], [3.5, 1.0, -2.0])
+        self.assertEqual(body["players"][0]["emote"], "Tanz")
+
+    def test_live_pose_is_separated_by_room(self) -> None:
+        for pid in ("room_a", "room_b"):
+            self._post_json("/v1/presence/sync", {"player_id": pid, "handle": "@" + pid, "stage": "space"})
+        self._post_json("/v1/live", {"player_id": "room_a", "stage": "space", "room": "1:sol", "pos": [0, 0, 0]})
+        _, other = self._post_json("/v1/live", {"player_id": "room_b", "stage": "space", "room": "1:vega", "pos": [0, 0, 0]})
+        self.assertEqual(other["players"], [])
+        _, same = self._post_json("/v1/live", {"player_id": "room_b", "stage": "space", "room": "1:sol", "pos": [0, 0, 0]})
+        self.assertEqual([p["player_id"] for p in same["players"]], ["room_a"])
+
+    def test_live_pose_requires_known_player(self) -> None:
+        status, _ = self._post_json("/v1/live", {"player_id": "stranger", "stage": "cell", "pos": [0, 0, 0]})
+        self.assertEqual(status, 400)
+
     def test_malformed_json_returns_400(self) -> None:
         status, data = self._post_raw("/v1/presence/sync", b"{bad json")
         self.assertEqual(status, 400)

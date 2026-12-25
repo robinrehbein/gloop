@@ -32,6 +32,7 @@ var _day_phase_name: String = "Morgen"
 
 # Player physics & survival
 var _player: Node3D
+var _live: LivePresence = null
 var _player_vel: Vector3 = Vector3.ZERO
 var _player_vy: float = 0.0
 var _is_grounded: bool = true
@@ -112,7 +113,7 @@ var _pack_combat_target: Dictionary = {}
 var _pack_combat_timer: float = 0.0
 var _rivals: Array[Dictionary] = []
 var _bone_piles: Array[Dictionary] = []
-var _radar: SporeHUD.RadarMinimap = null
+var _radar: GloopHUD.RadarMinimap = null
 var _berries: Array[Dictionary] = []
 var _meat_chunks: Array[Dictionary] = []
 
@@ -199,6 +200,9 @@ func _ready() -> void:
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
 	if swm != null and swm.has_signal("world_event_received") and not swm.is_connected("world_event_received", _on_world_event):
 		swm.connect("world_event_received", _on_world_event)
+	_live = LivePresence.new()
+	_live.setup("creature", _player, island_height)
+	add_child(_live)
 
 
 func _exit_tree() -> void:
@@ -273,7 +277,7 @@ func _spawn_player_and_pack() -> void:
 	# 3 playful hopping baby hatchlings near the home nest
 	_spawn_hatchlings()
 
-	# Lightweight Ghibli/Spore ambient pollen & sunbeam mote field around player
+	# Lightweight ambient pollen & sunbeam mote field around player
 	_build_ambient_pollen_field()
 
 
@@ -1072,7 +1076,7 @@ func _update_rivals(delta: float) -> void:
 		if name_tag != null and is_instance_valid(name_tag):
 			var tag_vis: bool = d_player < (26.0 if not is_alpha else maxf(26.0, sense_rad * 0.65))
 			if tag_vis and vp_ok and _cam != null and is_instance_valid(_cam) and name_tag.is_inside_tree():
-				var tag_sp: Vector2 = SporeHUD.project_to_screen(_cam, name_tag.global_position)
+				var tag_sp: Vector2 = GloopHUD.project_to_screen(_cam, name_tag.global_position)
 				var tag_half: Vector2 = Vector2(56.0, 14.0) if is_alpha else Vector2(46.0, 12.0)
 				if (
 					not tag_sp.is_finite()
@@ -1116,7 +1120,7 @@ func _update_rivals(delta: float) -> void:
 				move_spd = 2.6
 				if d_player < 4.6 and float(r["attack_cd"]) <= 0.0:
 					r["attack_cd"] = 1.6
-					_damage_player(float(r.get("attack_dmg", 28.0)), "Gigant-Epik! (-%d LP)" % int(r.get("attack_dmg", 28.0)), r)
+					_damage_player(float(r.get("attack_dmg", 28.0)), "Urgigant! (-%d LP)" % int(r.get("attack_dmg", 28.0)), r)
 					var e_anim: ProceduralAnimator = rn.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
 					if e_anim != null:
 						e_anim.trigger_emote("charge", 0.8)
@@ -1177,7 +1181,7 @@ func _update_rivals(delta: float) -> void:
 		_epic_warn_lbl.visible = epic_near or alpha_near
 		if epic_near:
 			_epic_warn_lbl.add_theme_color_override("font_color", UITheme.ACCENT_RED)
-			_epic_warn_lbl.text = "ACHTUNG: Gigant-Epik!"
+			_epic_warn_lbl.text = "ACHTUNG: Urgigant!"
 		elif alpha_near:
 			_epic_warn_lbl.add_theme_color_override("font_color", UITheme.ACCENT_AMBER)
 			_epic_warn_lbl.text = "ALPHA-RÄUBER (Stufe %d)!" % alpha_near_tier
@@ -1794,7 +1798,7 @@ func _spawn_world_float(world_pos: Vector3, text: String, col: Color = Color(1.0
 		return
 	if not world_pos.is_finite() or _cam.is_position_behind(world_pos):
 		return
-	var screen_pos: Vector2 = SporeHUD.project_to_screen(_cam, world_pos)
+	var screen_pos: Vector2 = GloopHUD.project_to_screen(_cam, world_pos)
 	if not screen_pos.is_finite():
 		return
 	var guard_state: Dictionary = _get_floating_label_guard_state()
@@ -1806,7 +1810,7 @@ func _spawn_world_float(world_pos: Vector3, text: String, col: Color = Color(1.0
 		var max_y: float = maxf(min_y, float(guard_state["bottom_y"]) - 12.0)
 		screen_pos.x = clampf(screen_pos.x, min_x, max_x)
 		screen_pos.y = clampf(screen_pos.y, min_y, max_y)
-	SporeHUD.spawn_floating_text(_canvas, screen_pos, text, col, font_size)
+	GloopHUD.spawn_floating_text(_canvas, screen_pos, text, col, font_size)
 
 
 func _update_camera(delta: float) -> void:
@@ -1851,6 +1855,8 @@ func _trigger_wheel_action(idx: int) -> void:
 		var act: String = acts[idx]
 		if anim != null:
 			anim.trigger_emote(act, 0.85)
+		if _live != null:
+			_live.send_emote(["Sing!", "Tanz!", "Charm!", "Pose!"][idx])
 		AudioSynth.play_sing(1.0 + float(idx) * 0.15)
 		_spawn_social_vfx(_player.position + Vector3(0.0, 1.9, 0.0), act, 3, false)
 
@@ -2135,36 +2141,36 @@ func _build_ui() -> void:
 	_top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_top_hud_margin.add_child(_top_bar)
 
-	_dna_chip = SporeHUD.make_compact_stat_chip("dna", "%d" % GameState.dna_points, UITheme.ACCENT_AMBER)
+	_dna_chip = GloopHUD.make_compact_stat_chip("dna", "%d" % GameState.dna_points, UITheme.ACCENT_AMBER)
 	_polish_chip_style(_dna_chip)
 	_top_bar.add_child(_dna_chip["panel"] as Control)
 
-	_pack_chip = SporeHUD.make_compact_stat_chip("tribe", "%d/%d" % [_packmates.size(), PACK_MAX_SIZE], UITheme.ACCENT_CYAN)
+	_pack_chip = GloopHUD.make_compact_stat_chip("tribe", "%d/%d" % [_packmates.size(), PACK_MAX_SIZE], UITheme.ACCENT_CYAN)
 	_polish_chip_style(_pack_chip)
 	_top_bar.add_child(_pack_chip["panel"] as Control)
 
-	_biome_chip = SporeHUD.make_compact_stat_chip("leaf", "Urwald · %s" % _day_phase_name, UITheme.ACCENT_GREEN)
+	_biome_chip = GloopHUD.make_compact_stat_chip("leaf", "Urwald · %s" % _day_phase_name, UITheme.ACCENT_GREEN)
 	_polish_chip_style(_biome_chip)
 	_top_bar.add_child(_biome_chip["panel"] as Control)
 
-	_tally_chip = SporeHUD.make_compact_stat_chip("star", "S:0 K:0", UITheme.ACCENT_PURPLE)
+	_tally_chip = GloopHUD.make_compact_stat_chip("star", "Freunde 0 · Siege 0", UITheme.ACCENT_PURPLE)
 	_polish_chip_style(_tally_chip)
 	_top_bar.add_child(_tally_chip["panel"] as Control)
 
-	_run_chip = SporeHUD.make_compact_stat_chip("campfire", "0:00 · T%d" % (maxi(0, GameState.creature_stay_tier) + 1), UITheme.ACCENT_AMBER)
+	_run_chip = GloopHUD.make_compact_stat_chip("campfire", "0:00 · Stufe %d" % (maxi(0, GameState.creature_stay_tier) + 1), UITheme.ACCENT_AMBER)
 	_polish_chip_style(_run_chip)
 	_top_bar.add_child(_run_chip["panel"] as Control)
 
-	_hp_chip = SporeHUD.make_compact_progress_chip("heart", "100%", UITheme.ACCENT_GREEN, 68.0)
+	_hp_chip = GloopHUD.make_compact_progress_chip("heart", "100%", UITheme.ACCENT_GREEN, 68.0)
 	_polish_chip_style(_hp_chip)
 	_top_bar.add_child(_hp_chip["panel"] as Control)
 
-	_brain_chip = SporeHUD.make_compact_progress_chip("brain", "0%", UITheme.ACCENT_CYAN, 68.0)
+	_brain_chip = GloopHUD.make_compact_progress_chip("brain", "0%", UITheme.ACCENT_CYAN, 68.0)
 	_polish_chip_style(_brain_chip)
 	_top_bar.add_child(_brain_chip["panel"] as Control)
 
 	var hunger_icon: String = "meat" if _diet == "carnivore" else "leaf"
-	_hunger_chip = SporeHUD.make_compact_progress_chip(hunger_icon, "100%", UITheme.ACCENT_AMBER, 68.0)
+	_hunger_chip = GloopHUD.make_compact_progress_chip(hunger_icon, "100%", UITheme.ACCENT_AMBER, 68.0)
 	_polish_chip_style(_hunger_chip)
 	_top_bar.add_child(_hunger_chip["panel"] as Control)
 
@@ -2175,16 +2181,16 @@ func _build_ui() -> void:
 	_radar_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_canvas.add_child(_radar_anchor)
 	var radar_sz: Vector2 = LayoutManager.get_radar_size()
-	_radar = SporeHUD.RadarMinimap.new(radar_sz, UITheme.ACCENT_GREEN)
+	_radar = GloopHUD.RadarMinimap.new(radar_sz, UITheme.ACCENT_GREEN)
 	_radar_anchor.add_child(_radar)
 	TouchInput.set_joystick_bottom_clearance(radar_sz.y + 24.0)
 
 	# 2. Ultra-compact Ocean-Glass InfoPill (collapsible quest/status strip)
-	_quest_card = SporeHUD.make_quest_card("Kreaturen", "Rhythmus · Jagen · Knochen", UITheme.ACCENT_CYAN, "leaf")
+	_quest_card = GloopHUD.make_quest_card("Kreaturen", "Rhythmus · Jagen · Knochen", UITheme.ACCENT_CYAN, "leaf")
 	_quest_card.name = "InfoPill"
 	_quest_card.custom_minimum_size = Vector2(0.0, 0.0)
 	var qc_sb: StyleBoxFlat = StyleBoxFlat.new()
-	qc_sb.bg_color = Color(0.03, 0.08, 0.16, 0.80)
+	qc_sb.bg_color = Color(0.024, 0.088, 0.106, 0.80)
 	qc_sb.border_color = Color(0.36, 0.95, 0.88, 0.42)
 	qc_sb.set_border_width_all(1)
 	qc_sb.border_blend = true
@@ -2513,7 +2519,7 @@ func _apply_orb_visual(btn: Button, icon_name: String, short_lbl: String, accent
 func _style_outlined(lbl: Label) -> void:
 	if lbl == null:
 		return
-	lbl.add_theme_color_override("font_outline_color", Color(0.03, 0.06, 0.10, 0.95))
+	lbl.add_theme_color_override("font_outline_color", Color(0.024, 0.066, 0.079, 0.95))
 	lbl.add_theme_constant_override("outline_size", 4)
 
 
@@ -2554,9 +2560,9 @@ func _set_status(msg: String) -> void:
 
 
 func _update_hud() -> void:
-	SporeHUD.update_stat_chip(_dna_chip, "%d" % GameState.dna_points, UITheme.ACCENT_AMBER)
-	SporeHUD.update_stat_chip(_pack_chip, "%d/%d" % [_packmates.size(), PACK_MAX_SIZE], UITheme.ACCENT_CYAN)
-	SporeHUD.update_stat_chip(_tally_chip, "S:%d K:%d" % [_social_score, _combat_score], UITheme.ACCENT_PURPLE)
+	GloopHUD.update_stat_chip(_dna_chip, "%d" % GameState.dna_points, UITheme.ACCENT_AMBER)
+	GloopHUD.update_stat_chip(_pack_chip, "%d/%d" % [_packmates.size(), PACK_MAX_SIZE], UITheme.ACCENT_CYAN)
+	GloopHUD.update_stat_chip(_tally_chip, "Freunde %d · Siege %d" % [_social_score, _combat_score], UITheme.ACCENT_PURPLE)
 
 	var cur_sec: int = int(_micro_run_elapsed) if is_finite(_micro_run_elapsed) else 0
 	var stay_tier_disp: int = maxi(0, GameState.creature_stay_tier) + 1
@@ -2565,17 +2571,17 @@ func _update_hud() -> void:
 		_last_stay_tier = stay_tier_disp
 		var mins: int = cur_sec / 60
 		var secs: int = cur_sec % 60
-		SporeHUD.update_stat_chip(_run_chip, "%d:%02d · T%d" % [mins, secs, stay_tier_disp], UITheme.ACCENT_AMBER)
+		GloopHUD.update_stat_chip(_run_chip, "%d:%02d · Stufe %d" % [mins, secs, stay_tier_disp], UITheme.ACCENT_AMBER)
 
 	var player_ok: bool = _player != null and is_instance_valid(_player)
 	if player_ok:
 		var b_id: int = IslandBuilder.sample_biome(_player.position.x, _player.position.z, _player.position.y)
-		SporeHUD.update_stat_chip(_biome_chip, "%s · %s" % [IslandBuilder.get_biome_name(b_id), _day_phase_name], UITheme.ACCENT_GREEN)
+		GloopHUD.update_stat_chip(_biome_chip, "%s · %s" % [IslandBuilder.get_biome_name(b_id), _day_phase_name], UITheme.ACCENT_GREEN)
 
 	var hp_ratio: float = (_player_hp / maxf(1.0, _player_max_hp)) if (is_finite(_player_hp) and is_finite(_player_max_hp)) else 1.0
 	var hp_pct: int = clampi(int(round(hp_ratio * 100.0)), 0, 100)
 	var hp_col: Color = UITheme.ACCENT_RED if hp_pct < 35 else UITheme.ACCENT_GREEN
-	SporeHUD.update_stat_chip(_hp_chip, "%d%%" % hp_pct, hp_col)
+	GloopHUD.update_stat_chip(_hp_chip, "%d%%" % hp_pct, hp_col)
 	if hp_pct != _last_hp_pct and not _hp_chip.is_empty():
 		_last_hp_pct = hp_pct
 		var hp_b: ProgressBar = _hp_chip.get("bar", null) as ProgressBar
@@ -2583,7 +2589,7 @@ func _update_hud() -> void:
 			hp_b.value = float(hp_pct)
 
 	var brain_pct: int = clampi(int(round(_brain_progress * 100.0)), 0, 100) if is_finite(_brain_progress) else 0
-	SporeHUD.update_stat_chip(_brain_chip, "%d%%" % brain_pct, UITheme.ACCENT_CYAN)
+	GloopHUD.update_stat_chip(_brain_chip, "%d%%" % brain_pct, UITheme.ACCENT_CYAN)
 	if brain_pct != _last_brain_pct and not _brain_chip.is_empty():
 		_last_brain_pct = brain_pct
 		var br_b: ProgressBar = _brain_chip.get("bar", null) as ProgressBar
@@ -2592,7 +2598,7 @@ func _update_hud() -> void:
 
 	var hunger_pct: int = clampi(int(round(_hunger)), 0, 100) if is_finite(_hunger) else 100
 	var hunger_col: Color = UITheme.ACCENT_RED if hunger_pct < 25 else UITheme.ACCENT_AMBER
-	SporeHUD.update_stat_chip(_hunger_chip, "%d%%" % hunger_pct, hunger_col)
+	GloopHUD.update_stat_chip(_hunger_chip, "%d%%" % hunger_pct, hunger_col)
 	if hunger_pct != _last_hunger_pct and not _hunger_chip.is_empty():
 		_last_hunger_pct = hunger_pct
 		var hu_b: ProgressBar = _hunger_chip.get("bar", null) as ProgressBar

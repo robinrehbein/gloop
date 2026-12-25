@@ -1064,7 +1064,7 @@ func _build_ui() -> void:
 
 	_menu_card = PanelContainer.new()
 	_menu_card.name = "MainMenuCard"
-	_menu_card_style = UITheme.make_panel_style(Color(0.04, 0.09, 0.18, 0.82), Color(0.36, 0.88, 0.98, 0.38), 24, 1)
+	_menu_card_style = UITheme.make_panel_style(Color(0.032, 0.099, 0.119, 0.82), Color(0.36, 0.88, 0.98, 0.38), 24, 1)
 	_menu_card_style.content_margin_left = 20
 	_menu_card_style.content_margin_right = 20
 	_menu_card_style.content_margin_top = 18
@@ -1243,12 +1243,12 @@ func _build_idle_banner(parent: Node) -> void:
 	_idle_banner = PanelContainer.new()
 	_idle_banner.name = "IdleRewardBanner"
 	_idle_banner.visible = false
-	var idle_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.05, 0.14, 0.24, 0.88), Color(0.36, 0.95, 0.88, 0.48), 20, 1)
+	var idle_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.040, 0.154, 0.185, 0.88), Color(0.36, 0.95, 0.88, 0.48), 20, 1)
 	idle_sb.content_margin_left = 16
 	idle_sb.content_margin_right = 16
 	idle_sb.content_margin_top = 12
 	idle_sb.content_margin_bottom = 12
-	idle_sb.shadow_color = Color(0.01, 0.06, 0.12, 0.50)
+	idle_sb.shadow_color = Color(0.008, 0.066, 0.079, 0.50)
 	idle_sb.shadow_size = 14
 	idle_sb.shadow_offset = Vector2(0.0, 4.0)
 	_idle_banner.add_theme_stylebox_override("panel", idle_sb)
@@ -1315,12 +1315,12 @@ func _build_idle_toast(canvas: CanvasLayer) -> void:
 	_idle_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_idle_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_idle_toast.offset_top = 18.0
-	var toast_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.14, 0.23, 0.94), Color(0.36, 0.95, 0.88, 0.56), 18, 1)
+	var toast_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.154, 0.185, 0.94), Color(0.36, 0.95, 0.88, 0.56), 18, 1)
 	toast_sb.content_margin_left = 18
 	toast_sb.content_margin_right = 18
 	toast_sb.content_margin_top = 9
 	toast_sb.content_margin_bottom = 9
-	toast_sb.shadow_color = Color(0.01, 0.08, 0.14, 0.52)
+	toast_sb.shadow_color = Color(0.008, 0.088, 0.106, 0.52)
 	toast_sb.shadow_size = 12
 	toast_sb.shadow_offset = Vector2(0.0, 4.0)
 	_idle_toast.add_theme_stylebox_override("panel", toast_sb)
@@ -1363,7 +1363,7 @@ func _build_weekly_challenge_pill(parent: Node) -> void:
 	_weekly_pill.name = "WeeklyChallengePill"
 	_weekly_pill.visible = false
 	_weekly_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_weekly_style = UITheme.make_panel_style(Color(0.06, 0.14, 0.24, 0.74), Color(0.46, 0.86, 0.98, 0.30), 14, 1)
+	_weekly_style = UITheme.make_panel_style(Color(0.048, 0.154, 0.185, 0.74), Color(0.46, 0.86, 0.98, 0.30), 14, 1)
 	_weekly_style.content_margin_left = 12
 	_weekly_style.content_margin_right = 12
 	_weekly_style.content_margin_top = 8
@@ -1433,7 +1433,7 @@ func _build_shared_world_chip(parent: Node) -> void:
 	_sw_status_chip.tooltip_text = "Shared-World-Einstellungen öffnen"
 
 	_sw_chip_style = StyleBoxFlat.new()
-	_sw_chip_style.bg_color = Color(0.05, 0.13, 0.22, 0.72)
+	_sw_chip_style.bg_color = Color(0.040, 0.143, 0.172, 0.72)
 	_sw_chip_style.border_color = Color(0.46, 0.80, 0.96, 0.28)
 	_sw_chip_style.set_border_width_all(1)
 	_sw_chip_style.border_blend = true
@@ -1450,10 +1450,10 @@ func _build_shared_world_chip(parent: Node) -> void:
 	_sw_chip_style.shadow_offset = Vector2(0.0, 2.0)
 
 	var hover_sb: StyleBoxFlat = _sw_chip_style.duplicate()
-	hover_sb.bg_color = Color(0.08, 0.19, 0.30, 0.88)
+	hover_sb.bg_color = Color(0.064, 0.209, 0.251, 0.88)
 	hover_sb.border_color = Color(0.46, 0.92, 0.98, 0.56)
 	var press_sb: StyleBoxFlat = _sw_chip_style.duplicate()
-	press_sb.bg_color = Color(0.04, 0.10, 0.18, 0.94)
+	press_sb.bg_color = Color(0.032, 0.110, 0.132, 0.94)
 	press_sb.shadow_size = 2
 
 	_sw_status_chip.add_theme_stylebox_override("normal", _sw_chip_style)
@@ -1548,7 +1548,7 @@ func _refresh_shared_world_status() -> void:
 	var status_txt: String = "Nur Bots"
 	var dot_col: Color = Color(0.56, 0.70, 0.80, 0.82)
 	var border_col: Color = Color(0.46, 0.72, 0.88, 0.24)
-	var bg_col: Color = Color(0.05, 0.12, 0.21, 0.70)
+	var bg_col: Color = Color(0.040, 0.132, 0.158, 0.70)
 	var lbl_col: Color = Color(0.76, 0.88, 0.95, 0.88)
 
 	if enabled:
@@ -1562,7 +1562,7 @@ func _refresh_shared_world_status() -> void:
 			status_txt = "Verbinde…"
 			dot_col = Color(0.36, 0.90, 0.98, 0.95)
 			border_col = Color(0.36, 0.88, 0.98, 0.36)
-			bg_col = Color(0.05, 0.15, 0.24, 0.76)
+			bg_col = Color(0.040, 0.165, 0.198, 0.76)
 			lbl_col = Color(0.82, 0.95, 1.0, 0.94)
 		else:
 			status_txt = "Offline · Bots"
@@ -1600,7 +1600,7 @@ func refresh_idle_and_challenges() -> void:
 			if food_r > 0:
 				parts.append("+%d Nahrung" % food_r)
 			if sb_r > 0:
-				parts.append("+%d SB" % sb_r)
+				parts.append("+%d LM" % sb_r)
 			if parts.is_empty():
 				parts.append("Evolutions-Bonus bereit")
 			if _idle_amounts_lbl != null and is_instance_valid(_idle_amounts_lbl):
@@ -1645,7 +1645,7 @@ func refresh_idle_and_challenges() -> void:
 					_weekly_icon.texture = ch_tex if ch_tex != null else AssetLib.icon("star", 16)
 					_weekly_icon.modulate = Color.WHITE
 				if _weekly_style != null:
-					_weekly_style.bg_color = Color(0.06, 0.14, 0.24, 0.74)
+					_weekly_style.bg_color = Color(0.048, 0.154, 0.185, 0.74)
 					_weekly_style.border_color = Color(0.46, 0.86, 0.98, 0.30)
 			if _weekly_bar_fill != null and is_instance_valid(_weekly_bar_fill):
 				_weekly_bar_fill.anchor_right = ratio
@@ -1673,7 +1673,7 @@ func _on_claim_idle_pressed() -> void:
 	if food_r > 0:
 		parts.append("+%d Nahrung" % food_r)
 	if sb_r > 0:
-		parts.append("+%d SB" % sb_r)
+		parts.append("+%d LM" % sb_r)
 	var toast_txt: String = (" · ".join(parts)) if not parts.is_empty() else "Eingesammelt!"
 
 	if _idle_tween != null and is_instance_valid(_idle_tween):
@@ -1826,7 +1826,7 @@ func _build_new_planet_modal(canvas: CanvasLayer) -> void:
 	_new_planet_modal.add_child(center)
 
 	_new_planet_card = PanelContainer.new()
-	var np_style: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.10, 0.18, 0.92), Color(0.34, 0.88, 0.94, 0.42), 22, 1)
+	var np_style: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.110, 0.132, 0.92), Color(0.34, 0.88, 0.94, 0.42), 22, 1)
 	np_style.content_margin_left = 18
 	np_style.content_margin_right = 18
 	np_style.content_margin_top = 14
@@ -1998,11 +1998,11 @@ func _build_new_planet_modal(canvas: CanvasLayer) -> void:
 func _apply_diet_pill_style(btn: Button, selected: bool, is_carn: bool) -> void:
 	if btn == null or not is_instance_valid(btn):
 		return
-	var bg: Color = Color(0.09, 0.17, 0.29, 0.88)
+	var bg: Color = Color(0.072, 0.187, 0.224, 0.88)
 	var border: Color = Color(0.46, 0.80, 0.96, 0.34)
 	var hover_bg: Color = Color(0.13, 0.24, 0.38, 0.94)
 	var hover_border: Color = Color(0.62, 0.89, 1.0, 0.68)
-	var press_bg: Color = Color(0.07, 0.14, 0.24, 0.98)
+	var press_bg: Color = Color(0.056, 0.154, 0.185, 0.98)
 	var shadow_col: Color = Color(0.01, 0.04, 0.09, 0.40)
 	var shadow_sz: int = 6
 	if selected:
@@ -2083,7 +2083,7 @@ func _build_phases_modal(canvas: CanvasLayer) -> void:
 	_phases_modal.add_child(center)
 
 	_phases_card = PanelContainer.new()
-	var ph_style: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.10, 0.18, 0.92), Color(0.34, 0.88, 0.94, 0.42), 22, 1)
+	var ph_style: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.110, 0.132, 0.92), Color(0.34, 0.88, 0.94, 0.42), 22, 1)
 	ph_style.content_margin_left = 18
 	ph_style.content_margin_right = 18
 	ph_style.content_margin_top = 14
@@ -2187,7 +2187,7 @@ func _build_settings_modal(canvas: CanvasLayer) -> void:
 	_settings_modal.add_child(center)
 
 	_settings_card = PanelContainer.new()
-	var st_style: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.10, 0.18, 0.92), Color(0.34, 0.88, 0.94, 0.42), 22, 1)
+	var st_style: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.110, 0.132, 0.92), Color(0.34, 0.88, 0.94, 0.42), 22, 1)
 	st_style.content_margin_left = 18
 	st_style.content_margin_right = 18
 	st_style.content_margin_top = 14

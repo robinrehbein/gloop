@@ -93,8 +93,8 @@ const SPACE_TOOLS: Array[Dictionary] = [
 	},
 	{
 		"id": "staff_of_life",
-		"name": "Stab des Lebens",
-		"short": "Stab d.L.",
+		"name": "Urfunke",
+		"short": "Urfunke",
 		"icon": "star",
 		"category": "terra",
 		"cost": 0,
@@ -205,14 +205,14 @@ const SPACE_TOOLS: Array[Dictionary] = [
 	},
 	{
 		"id": "spice_storage",
-		"name": "Gewürz-Silo",
+		"name": "Glimmersalz-Silo",
 		"short": "Silo",
 		"icon": "gold",
 		"category": "colony",
 		"cost": 700,
 		"min_rank": 2,
 		"cooldown": 1.0,
-		"desc": "Erhöht Fracht- & Kolonie-Gewürzspeicher.",
+		"desc": "Erhöht Fracht- & Kolonie-Glimmersalzspeicher.",
 	},
 	{
 		"id": "uber_turret",
@@ -249,14 +249,14 @@ const SPACE_TOOLS: Array[Dictionary] = [
 	},
 	{
 		"id": "spice_harvester",
-		"name": "Gewürz-Ernter",
+		"name": "Glimmersalz-Ernter",
 		"short": "Ernter",
 		"icon": "gear",
 		"category": "colony",
 		"cost": 0,
 		"min_rank": 1,
 		"cooldown": 1.0,
-		"desc": "Erntet gelagertes Gewürz vom Planeten.",
+		"desc": "Erntet gelagertes Glimmersalz vom Planeten.",
 	},
 	# --- ERKUNDUNG & DIPLOMATIE / EXPLORE (9) ---
 	{
@@ -279,7 +279,7 @@ const SPACE_TOOLS: Array[Dictionary] = [
 		"cost": 0,
 		"min_rank": 1,
 		"cooldown": 2.0,
-		"desc": "Scannt den Planeten auf Artefakte & Bonus-SB.",
+		"desc": "Scannt den Planeten auf Artefakte & Bonus-LM.",
 	},
 	{
 		"id": "happy_ray",
@@ -294,8 +294,8 @@ const SPACE_TOOLS: Array[Dictionary] = [
 	},
 	{
 		"id": "monolith",
-		"name": "Monolith",
-		"short": "Monolith",
+		"name": "Weckstein",
+		"short": "Weckstein",
 		"icon": "brain",
 		"category": "explore",
 		"cost": 1600,
@@ -345,7 +345,7 @@ const SPACE_TOOLS: Array[Dictionary] = [
 		"cost": 0,
 		"min_rank": 1,
 		"cooldown": 1.0,
-		"desc": "Verkauft gesamtes Gewürz mit +25 % Marktbonus.",
+		"desc": "Verkauft gesamtes Glimmersalz mit +25 % Marktbonus.",
 	},
 	{
 		"id": "super_drive",
@@ -365,21 +365,21 @@ const CAPTAIN_RANKS: Array[Dictionary] = [
 	{"rank": 2, "name": "Kundschafter", "xp": 150, "drive_bonus": 5.0, "desc": "Wurmloch-Schlüssel, Schild & Auto-Geschütz."},
 	{"rank": 3, "name": "Kommandant", "xp": 380, "drive_bonus": 10.0, "desc": "Mega-Laser, Botschaft & Öko-Stabilisator."},
 	{"rank": 4, "name": "Kapitän", "xp": 700, "drive_bonus": 16.0, "desc": "Protonenrakete, Über-Geschütz & Bio-Protektor."},
-	{"rank": 5, "name": "Admiral", "xp": 1100, "drive_bonus": 22.0, "desc": "Monolith & erweiterte Reichweite."},
+	{"rank": 5, "name": "Admiral", "xp": 1100, "drive_bonus": 22.0, "desc": "Weckstein & erweiterte Reichweite."},
 	{"rank": 6, "name": "Sternenlord", "xp": 1600, "drive_bonus": 29.0, "desc": "Antimaterie-Bombe freigeschaltet."},
 	{"rank": 7, "name": "Galaxiewächter", "xp": 2200, "drive_bonus": 36.0, "desc": "Hohe Schild- & Antriebseffizienz."},
-	{"rank": 8, "name": "Kosmischer Meister", "xp": 2900, "drive_bonus": 44.0, "desc": "Stab des Lebens nutzbar."},
+	{"rank": 8, "name": "Kosmischer Meister", "xp": 2900, "drive_bonus": 44.0, "desc": "Urfunke nutzbar."},
 	{"rank": 9, "name": "Sternen-Legende", "xp": 3700, "drive_bonus": 54.0, "desc": "Planeten-Sprenger & maximale Sensorik."},
 	{"rank": 10, "name": "Allmächtiger", "xp": 4600, "drive_bonus": 68.0, "desc": "Meister der gesamten Galaxie!"},
 ]
 
 const SPICE_PRICES: Dictionary = {
-	"Rot-Gewürz": 380,
-	"Gelb-Gewürz": 480,
-	"Blau-Gewürz": 620,
-	"Grün-Gewürz": 780,
-	"Pink-Gewürz": 980,
-	"Violett-Gewürz": 1350,
+	"Rot-Glimmersalz": 380,
+	"Gelb-Glimmersalz": 480,
+	"Blau-Glimmersalz": 620,
+	"Grün-Glimmersalz": 780,
+	"Pink-Glimmersalz": 980,
+	"Violett-Glimmersalz": 1350,
 }
 
 const EMPIRE_PROFILES: Array[Dictionary] = [

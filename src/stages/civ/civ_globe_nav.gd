@@ -411,9 +411,9 @@ static func build_planet_visuals(globe_root: Node3D) -> void:
 	if water_shader != null:
 		var sm: ShaderMaterial = ShaderMaterial.new()
 		sm.shader = water_shader
-		sm.set_shader_parameter("shallow_color", Color(0.12, 0.70, 0.88, 0.95))
-		sm.set_shader_parameter("deep_color", Color(0.03, 0.28, 0.64, 0.99))
-		sm.set_shader_parameter("foam_color", Color(0.90, 0.98, 1.0, 0.94))
+		sm.set_shader_parameter("shallow_color", Color(0.02, 0.50, 0.66, 1.0))
+		sm.set_shader_parameter("deep_color", Color(0.0, 0.20, 0.46, 1.0))
+		sm.set_shader_parameter("foam_color", Color(0.30, 0.78, 0.86, 0.94))
 		sm.set_shader_parameter("wave_speed", 0.78)
 		sm.set_shader_parameter("ripple_scale", 12.0)
 		ocean_mat = sm
@@ -422,8 +422,8 @@ static func build_planet_visuals(globe_root: Node3D) -> void:
 	var osph: SphereMesh = SphereMesh.new()
 	osph.radius = GLOBE_RADIUS
 	osph.height = GLOBE_RADIUS * 2.0
-	osph.radial_segments = 64
-	osph.rings = 36
+	osph.radial_segments = 144
+	osph.rings = 72
 	var ocean: MeshInstance3D = MeshInstance3D.new()
 	ocean.mesh = osph
 	ocean.material_override = ocean_mat
@@ -431,18 +431,11 @@ static func build_planet_visuals(globe_root: Node3D) -> void:
 	globe_root.add_child(ocean)
 
 	# 2. Displaced procedural terrain sphere matching sample_height() 1:1 with hand-painted PBR grass detail
-	var terrain_mesh: ArrayMesh = _build_displaced_terrain_mesh(56, 36)
+	var terrain_mesh: ArrayMesh = _build_displaced_terrain_mesh(168, 96)
 	var terrain_mi: MeshInstance3D = MeshInstance3D.new()
 	terrain_mi.name = "ContinentTerrain"
 	terrain_mi.mesh = terrain_mesh
-	var base_t_mat: StandardMaterial3D = AssetLib.make_grass_material(0.28, Color(1.0, 1.0, 1.0))
-	if base_t_mat != null:
-		var t_mat: StandardMaterial3D = base_t_mat.duplicate() as StandardMaterial3D
-		if t_mat != null:
-			t_mat.vertex_color_use_as_albedo = true
-			t_mat.roughness = 0.80
-			t_mat.metallic = 0.04
-			terrain_mi.material_override = t_mat
+	terrain_mi.material_override = LookKit.make_globe_material(GLOBE_RADIUS, LAND_HEIGHT_SCALE)
 	globe_root.add_child(terrain_mi)
 
 	# 2b. Soft Translucent Planet Cloud Layer
@@ -492,21 +485,9 @@ static func _build_displaced_terrain_mesh(lon_segs: int, lat_segs: int) -> Array
 			var theta: float = u * TAU
 			var dir: Vector3 = _safe_unit_dir(Vector3(sin_p * cos(theta), cos_p, sin_p * sin(theta)), Vector3.UP)
 			var h: float = sample_height(dir)
-			var r: float = GLOBE_RADIUS - 0.14
-			var col: Color = Color(0.06, 0.30, 0.62)
-			if h > 0.0:
-				r = GLOBE_RADIUS + clampf(h, 0.0, 0.95) * LAND_HEIGHT_SCALE
-				if h < 0.08:
-					col = Color(0.84, 0.78, 0.54) # sandy beach
-				elif h < 0.38:
-					col = Color(0.28, 0.72, 0.38) # lush green plains
-				elif h < 0.58:
-					col = Color(0.22, 0.58, 0.32) # forested hills
-				else:
-					col = Color(0.68, 0.72, 0.74) # highland peaks
-			elif h > -0.08:
-				r = GLOBE_RADIUS - 0.05
-				col = Color(0.14, 0.56, 0.78) # coastal shallows
+			# Land slopes continuously below the sea, so the waterline is a clean cut.
+			var r: float = GLOBE_RADIUS + clampf(h, -0.25, 0.95) * LAND_HEIGHT_SCALE
+			var col: Color = Color.WHITE
 			row_p.append(dir * r)
 			row_c.append(col)
 		grid_pos.append(row_p)

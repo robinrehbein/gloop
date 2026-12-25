@@ -9,13 +9,13 @@ const MIN_SPINE_RADIUS: float = 0.16
 const MAX_SPINE_RADIUS: float = 1.25
 
 # Bioluminescent Deep-Ocean Glass & Aqua-Mint Editor Palette
-const GLASS_CAPSULE_BG: Color = Color(0.04, 0.09, 0.16, 0.88)
-const GLASS_PANEL_BG: Color = Color(0.05, 0.12, 0.21, 0.86)
-const GLASS_TILE_BG: Color = Color(0.08, 0.16, 0.27, 0.88)
+const GLASS_CAPSULE_BG: Color = Color(0.032, 0.099, 0.119, 0.88)
+const GLASS_PANEL_BG: Color = Color(0.040, 0.132, 0.158, 0.86)
+const GLASS_TILE_BG: Color = Color(0.064, 0.176, 0.211, 0.88)
 const GLASS_TILE_HOVER: Color = Color(0.11, 0.26, 0.36, 0.94)
 const GLASS_TILE_PRESSED: Color = Color(0.09, 0.38, 0.44, 0.96)
-const GLASS_TILE_DISABLED: Color = Color(0.06, 0.11, 0.18, 0.54)
-const GLASS_INACTIVE_BG: Color = Color(0.07, 0.15, 0.25, 0.78)
+const GLASS_TILE_DISABLED: Color = Color(0.048, 0.121, 0.145, 0.54)
+const GLASS_INACTIVE_BG: Color = Color(0.056, 0.165, 0.198, 0.78)
 const GLASS_INACTIVE_HOVER: Color = Color(0.11, 0.23, 0.36, 0.88)
 const GLASS_ACTIVE_TEAL: Color = Color(0.07, 0.44, 0.48, 0.94)
 const GLASS_ACTIVE_TEAL_HOVER: Color = Color(0.10, 0.54, 0.58, 0.98)
@@ -30,7 +30,7 @@ const AQUA_CYAN: Color = Color(0.32, 0.84, 0.96, 1.0)
 const PEARL_WHITE: Color = Color(0.95, 0.99, 1.0, 1.0)
 const SLATE_TEXT: Color = Color(0.74, 0.85, 0.94, 0.92)
 const CHAMPAGNE_GOLD: Color = Color(0.97, 0.87, 0.56, 1.0)
-const ORB_SAPPHIRE: Color = Color(0.08, 0.18, 0.30, 0.92)
+const ORB_SAPPHIRE: Color = Color(0.064, 0.198, 0.238, 0.92)
 const ORB_SAPPHIRE_ALT: Color = Color(0.10, 0.21, 0.35, 0.92)
 const ORB_RIM_ICE: Color = Color(0.58, 0.86, 0.98, 0.68)
 const ORB_RIM_AQUA: Color = Color(0.34, 0.96, 0.88, 0.88)
@@ -2025,7 +2025,7 @@ func _delete_part_with_refund(part_idx: int, screen_pos: Vector2) -> void:
 	if _return_stage != GameState.Stage.MAIN_MENU and refund > 0:
 		GameState.add_dna(refund)
 	if _ui_canvas != null and is_instance_valid(_ui_canvas) and _is_finite_vec2(screen_pos):
-		SporeHUD.spawn_floating_text(_ui_canvas, screen_pos, "+%d DNA" % refund, Color(1.0, 0.90, 0.35), 18)
+		GloopHUD.spawn_floating_text(_ui_canvas, screen_pos, "+%d DNA" % refund, Color(1.0, 0.90, 0.35), 18)
 	_play_delete_juice()
 	_rebuild_actor()
 
@@ -2263,7 +2263,7 @@ func _apply_glass_button_state(btn: Button, normal_bg: Color, normal_border: Col
 	btn.add_theme_color_override("font_pressed_color", PEARL_WHITE)
 	btn.add_theme_color_override("font_focus_color", PEARL_WHITE)
 	btn.add_theme_color_override("font_disabled_color", Color(0.62, 0.74, 0.84, 0.52))
-	btn.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.12, 0.55))
+	btn.add_theme_color_override("font_outline_color", Color(0.016, 0.066, 0.079, 0.55))
 	btn.add_theme_constant_override("outline_size", 1)
 
 
@@ -2304,7 +2304,7 @@ func _style_ocean_orb(btn: Button, fill_col: Color, rim_col: Color, icon_tint: C
 	p_sb.shadow_offset = Vector2(0.0, 1.0)
 
 	var d_sb: StyleBoxFlat = n_sb.duplicate()
-	d_sb.bg_color = Color(0.06, 0.12, 0.20, 0.52)
+	d_sb.bg_color = Color(0.048, 0.132, 0.158, 0.52)
 	d_sb.border_color = Color(0.45, 0.72, 0.88, 0.22)
 	d_sb.shadow_size = 2
 
@@ -2331,7 +2331,7 @@ func _style_ocean_orb(btn: Button, fill_col: Color, rim_col: Color, icon_tint: C
 		var pill_sb: StyleBoxFlat = lbl.get_theme_stylebox("normal") as StyleBoxFlat
 		if pill_sb != null:
 			var lsb: StyleBoxFlat = pill_sb.duplicate()
-			lsb.bg_color = Color(0.03, 0.08, 0.15, 0.90)
+			lsb.bg_color = Color(0.024, 0.088, 0.106, 0.90)
 			lsb.border_color = Color(rim_col.r, rim_col.g, rim_col.b, 0.45)
 			lbl.add_theme_stylebox_override("normal", lsb)
 
@@ -2361,7 +2361,7 @@ func _get_slider_grabber_texture() -> ImageTexture:
 
 func _style_aqua_slider(sl: HSlider) -> void:
 	var track_bg: StyleBoxFlat = StyleBoxFlat.new()
-	track_bg.bg_color = Color(0.03, 0.08, 0.15, 0.92)
+	track_bg.bg_color = Color(0.024, 0.088, 0.106, 0.92)
 	track_bg.border_color = Color(0.45, 0.80, 0.96, 0.22)
 	track_bg.set_border_width_all(1)
 	track_bg.set_corner_radius_all(4)
@@ -2535,7 +2535,7 @@ func _build_ui() -> void:
 	_pill_test_btn.pressed.connect(_toggle_test_drive)
 	pill_hbox.add_child(_pill_test_btn)
 
-	_dna_chip = SporeHUD.make_compact_stat_chip("dna", "120", CHAMPAGNE_GOLD)
+	_dna_chip = GloopHUD.make_compact_stat_chip("dna", "120", CHAMPAGNE_GOLD)
 	_dna_label = _dna_chip["label"] as Label
 	var dna_panel: PanelContainer = _dna_chip["panel"] as PanelContainer
 	if dna_panel != null:
@@ -3600,7 +3600,7 @@ func _refresh_stats_and_inspector() -> void:
 
 	var budget_txt: String = "∞" if _return_stage == GameState.Stage.MAIN_MENU else str(maxi(0, GameState.dna_points))
 	if not _dna_chip.is_empty():
-		SporeHUD.update_stat_chip(_dna_chip, "%s" % budget_txt, CHAMPAGNE_GOLD)
+		GloopHUD.update_stat_chip(_dna_chip, "%s" % budget_txt, CHAMPAGNE_GOLD)
 		if _dna_label != null and is_instance_valid(_dna_label):
 			_dna_label.add_theme_color_override("font_color", CHAMPAGNE_GOLD)
 	elif _dna_label != null and is_instance_valid(_dna_label):
@@ -3856,7 +3856,7 @@ func _refresh_stats_and_inspector() -> void:
 		bar.value = clampf(float(sp[2]), 0.0, float(sp[3]))
 		bar.show_percentage = false
 		var b_bg: StyleBoxFlat = StyleBoxFlat.new()
-		b_bg.bg_color = Color(0.03, 0.08, 0.14, 0.90)
+		b_bg.bg_color = Color(0.024, 0.088, 0.106, 0.90)
 		b_bg.border_color = Color(0.45, 0.80, 0.96, 0.18)
 		b_bg.set_border_width_all(1)
 		b_bg.set_corner_radius_all(4)
@@ -3909,7 +3909,7 @@ func _refresh_stats_and_inspector() -> void:
 		var chip: PanelContainer = PanelContainer.new()
 		chip.name = str(chip_spec[0])
 		chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var c_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.11, 0.20, 0.82), chip_spec[3] as Color, 9, 1)
+		var c_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.121, 0.145, 0.82), chip_spec[3] as Color, 9, 1)
 		c_sb.border_blend = true
 		c_sb.corner_detail = 10
 		c_sb.anti_aliasing = true
@@ -3968,7 +3968,7 @@ func _refresh_stats_and_inspector() -> void:
 	comp_bar.value = float(comp_pct)
 	comp_bar.show_percentage = false
 	var cb_bg: StyleBoxFlat = StyleBoxFlat.new()
-	cb_bg.bg_color = Color(0.03, 0.08, 0.14, 0.90)
+	cb_bg.bg_color = Color(0.024, 0.088, 0.106, 0.90)
 	cb_bg.border_color = Color(0.45, 0.80, 0.96, 0.22)
 	cb_bg.set_border_width_all(1)
 	cb_bg.set_corner_radius_all(4)

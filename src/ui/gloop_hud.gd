@@ -1,10 +1,10 @@
-class_name SporeHUD
+class_name GloopHUD
 extends RefCounted
 
 
 class RadarMinimap extends Control:
 	var radar_color: Color = Color(0.22, 0.88, 0.78, 1.0)
-	var bg_color: Color = Color(0.04, 0.11, 0.16, 0.84)
+	var bg_color: Color = Color(0.032, 0.121, 0.145, 0.84)
 	var world_radius: float = 55.0
 	var player_pos: Vector2 = Vector2.ZERO
 	var player_yaw: float = 0.0
@@ -38,7 +38,7 @@ class RadarMinimap extends Control:
 			return
 
 		var safe_radar_col: Color = _safe_color(radar_color, Color(0.22, 0.88, 0.78, 1.0))
-		var safe_bg_col: Color = _safe_color(bg_color, Color(0.04, 0.11, 0.16, 0.84))
+		var safe_bg_col: Color = _safe_color(bg_color, Color(0.032, 0.121, 0.145, 0.84))
 		var safe_player_pos: Vector2 = player_pos if player_pos.is_finite() else Vector2.ZERO
 		var safe_yaw: float = player_yaw if is_finite(player_yaw) else 0.0
 		var safe_world_radius: float = maxf(1.0, world_radius) if is_finite(world_radius) else 55.0
@@ -160,7 +160,7 @@ class RadarMinimap extends Control:
 		var chev_outline: PackedVector2Array = PackedVector2Array([chev_tip, chev_r, chev_notch, chev_l, chev_tip])
 		draw_colored_polygon(chev_shadow, Color(0.01, 0.04, 0.09, 0.55))
 		draw_colored_polygon(chev, Color(0.96, 0.99, 1.0, 0.98))
-		draw_polyline(chev_outline, Color(0.02, 0.07, 0.14, 0.92), 1.4, true)
+		draw_polyline(chev_outline, Color(0.016, 0.077, 0.092, 0.92), 1.4, true)
 
 
 static func _sanitize_color(c: Color, fallback: Color) -> Color:
@@ -310,7 +310,7 @@ static func make_evolution_bar(label_text: String, fill_col: Color = UITheme.ACC
 	bar.max_value = 100.0
 	bar.show_percentage = false
 	var bg_sb: StyleBoxFlat = StyleBoxFlat.new()
-	bg_sb.bg_color = Color(0.10, 0.16, 0.22, 0.9)
+	bg_sb.bg_color = Color(0.080, 0.176, 0.211, 0.9)
 	bg_sb.border_blend = true
 	bg_sb.set_corner_radius_all(8)
 	bg_sb.corner_detail = 12
@@ -338,7 +338,7 @@ static func make_compact_stat_chip(icon_name: String, initial_text: String, acce
 	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = Color(0.04, 0.09, 0.17, 0.84)
+	sb.bg_color = UITheme.BG_PANEL
 	sb.border_color = Color(
 		lerpf(UITheme.ICE_CYAN_RIM.r, safe_accent.r, 0.32),
 		lerpf(UITheme.ICE_CYAN_RIM.g, safe_accent.g, 0.32),
@@ -347,7 +347,7 @@ static func make_compact_stat_chip(icon_name: String, initial_text: String, acce
 	)
 	sb.set_border_width_all(1)
 	sb.border_blend = true
-	sb.set_corner_radius_all(18)
+	UITheme._apply_drop_shape(sb, 17)
 	sb.corner_detail = 12
 	sb.anti_aliasing = true
 	sb.anti_aliasing_size = 1.2
@@ -431,7 +431,7 @@ static func make_compact_progress_chip(icon_name: String, initial_text: String, 
 	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 
 	var sb: StyleBoxFlat = StyleBoxFlat.new()
-	sb.bg_color = Color(0.04, 0.09, 0.17, 0.84)
+	sb.bg_color = UITheme.BG_PANEL
 	sb.border_color = Color(
 		lerpf(UITheme.ICE_CYAN_RIM.r, safe_fill.r, 0.32),
 		lerpf(UITheme.ICE_CYAN_RIM.g, safe_fill.g, 0.32),
@@ -440,7 +440,7 @@ static func make_compact_progress_chip(icon_name: String, initial_text: String, 
 	)
 	sb.set_border_width_all(1)
 	sb.border_blend = true
-	sb.set_corner_radius_all(18)
+	UITheme._apply_drop_shape(sb, 17)
 	sb.corner_detail = 12
 	sb.anti_aliasing = true
 	sb.anti_aliasing_size = 1.2
@@ -494,7 +494,7 @@ static func make_compact_progress_chip(icon_name: String, initial_text: String, 
 	bar.value = 100.0
 	bar.show_percentage = false
 	var bg_sb: StyleBoxFlat = StyleBoxFlat.new()
-	bg_sb.bg_color = Color(0.03, 0.08, 0.16, 0.92)
+	bg_sb.bg_color = Color(0.024, 0.088, 0.106, 0.92)
 	bg_sb.border_color = Color(0.46, 0.80, 0.96, 0.22)
 	bg_sb.set_border_width_all(1)
 	bg_sb.border_blend = true

@@ -134,7 +134,7 @@ func _clear_children(container: Node) -> void:
 
 
 func _make_section_card_style(bg: Color, rim: Color, radius: int = 16, pad_h: int = 12, pad_v: int = 10, shadow_sz: int = 6) -> StyleBoxFlat:
-	var safe_bg: Color = _safe_color(bg, Color(0.06, 0.14, 0.24, 0.80))
+	var safe_bg: Color = _safe_color(bg, Color(0.048, 0.154, 0.185, 0.80))
 	var safe_rim: Color = _safe_color(rim, Color(0.36, 0.95, 0.88, 0.32))
 	var safe_radius: int = maxi(0, radius)
 	var safe_pad_h: int = maxi(0, pad_h)
@@ -210,12 +210,12 @@ func _build_ui() -> void:
 	add_child(_center)
 
 	_card = PanelContainer.new()
-	_card_style = UITheme.make_panel_style(Color(0.04, 0.10, 0.18, 0.92), Color(0.34, 0.88, 0.94, 0.42), 22, 1)
+	_card_style = UITheme.make_panel_style(Color(0.032, 0.110, 0.132, 0.92), Color(0.34, 0.88, 0.94, 0.42), 22, 1)
 	_card_style.border_blend = true
 	_card_style.corner_detail = 12
 	_card_style.anti_aliasing = true
 	_card_style.anti_aliasing_size = 1.2
-	_card_style.shadow_color = Color(0.01, 0.06, 0.16, 0.56)
+	_card_style.shadow_color = Color(0.008, 0.066, 0.079, 0.56)
 	_card_style.shadow_size = 16
 	_card_style.shadow_offset = Vector2(0.0, 6.0)
 	_card.add_theme_stylebox_override("panel", _card_style)
@@ -300,7 +300,7 @@ func _build_ui() -> void:
 	# Archetype Ocean-Glass hero banner
 	_arch_card = PanelContainer.new()
 	_arch_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_arch_card.add_theme_stylebox_override("panel", _make_section_card_style(Color(0.06, 0.14, 0.24, 0.82), Color(0.36, 0.95, 0.88, 0.36), 16, 12, 10, 8))
+	_arch_card.add_theme_stylebox_override("panel", _make_section_card_style(Color(0.048, 0.154, 0.185, 0.82), Color(0.36, 0.95, 0.88, 0.36), 16, 12, 10, 8))
 	scroll_v.add_child(_arch_card)
 
 	var arch_hb: HBoxContainer = HBoxContainer.new()
@@ -342,7 +342,7 @@ func _build_ui() -> void:
 	# Meilensteine jewel badges
 	_ms_card = PanelContainer.new()
 	_ms_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_ms_card.add_theme_stylebox_override("panel", _make_section_card_style(Color(0.06, 0.14, 0.24, 0.78), Color(0.92, 0.80, 0.50, 0.34), 16, 12, 10, 6))
+	_ms_card.add_theme_stylebox_override("panel", _make_section_card_style(Color(0.048, 0.154, 0.185, 0.78), Color(0.92, 0.80, 0.50, 0.34), 16, 12, 10, 6))
 	scroll_v.add_child(_ms_card)
 
 	var ms_v: VBoxContainer = VBoxContainer.new()
@@ -384,7 +384,7 @@ func _build_ui() -> void:
 	# Ur-Mutationen jewel badges
 	_ur_card = PanelContainer.new()
 	_ur_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_ur_card.add_theme_stylebox_override("panel", _make_section_card_style(Color(0.06, 0.14, 0.24, 0.78), Color(0.36, 0.95, 0.88, 0.34), 16, 12, 10, 6))
+	_ur_card.add_theme_stylebox_override("panel", _make_section_card_style(Color(0.048, 0.154, 0.185, 0.78), Color(0.36, 0.95, 0.88, 0.34), 16, 12, 10, 6))
 	scroll_v.add_child(_ur_card)
 
 	var ur_v: VBoxContainer = VBoxContainer.new()
@@ -426,7 +426,7 @@ func _build_ui() -> void:
 	# Chronicle with Ocean-Glass event cards
 	_ev_card = PanelContainer.new()
 	_ev_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_ev_card.add_theme_stylebox_override("panel", _make_section_card_style(Color(0.06, 0.14, 0.24, 0.74), Color(0.46, 0.82, 0.96, 0.28), 16, 12, 10, 6))
+	_ev_card.add_theme_stylebox_override("panel", _make_section_card_style(Color(0.048, 0.154, 0.185, 0.74), Color(0.46, 0.82, 0.96, 0.28), 16, 12, 10, 6))
 	scroll_v.add_child(_ev_card)
 
 	var ev_v: VBoxContainer = VBoxContainer.new()
@@ -698,7 +698,7 @@ func refresh() -> void:
 		sp_name = "Hyper-Impuls"
 	var arch_desc: String = str(info.get("description", "")).strip_edges()
 	if _arch_card != null and is_instance_valid(_arch_card):
-		_arch_card.add_theme_stylebox_override("panel", _make_section_card_style(Color(0.06, 0.14, 0.24, 0.84), arch_accent, 16, 12, 10, 8))
+		_arch_card.add_theme_stylebox_override("panel", _make_section_card_style(Color(0.048, 0.154, 0.185, 0.84), arch_accent, 16, 12, 10, 8))
 	if _arch_icon != null and is_instance_valid(_arch_icon):
 		var arch_ic_name: String = str(info.get("icon", "star")).strip_edges()
 		if arch_ic_name.is_empty():
@@ -749,7 +749,7 @@ func _populate_event_cards(narrow: bool) -> void:
 	for i: int in range(total):
 		var is_latest: bool = (i == total - 1)
 		var dot_col: Color = Color(0.36, 0.95, 0.88, 1.0) if is_latest else Color(0.42, 0.80, 0.96, 0.65)
-		var ev_bg: Color = Color(0.06, 0.16, 0.25, 0.84) if is_latest else Color(0.05, 0.12, 0.21, 0.68)
+		var ev_bg: Color = Color(0.048, 0.176, 0.211, 0.84) if is_latest else Color(0.040, 0.132, 0.158, 0.68)
 		var ev_rim: Color = Color(0.36, 0.95, 0.88, 0.46) if is_latest else Color(0.46, 0.80, 0.96, 0.20)
 
 		var row_card: PanelContainer = PanelContainer.new()

@@ -278,7 +278,7 @@ func _clone_styles_with_margins(src: Dictionary, ml: int, mr: int, mt: int, mb: 
 
 
 func _make_compact_badge_style(rim_col: Color) -> StyleBoxFlat:
-	var sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.07, 0.16, 0.27, 0.78), rim_col, 12, 1)
+	var sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.056, 0.176, 0.211, 0.78), rim_col, 12, 1)
 	_apply_glass_finish(sb, Color(0.01, 0.04, 0.10, 0.36), 3, Vector2(0.0, 1.0))
 	sb.content_margin_left = 8
 	sb.content_margin_right = 8
@@ -304,7 +304,7 @@ func _build_ui() -> void:
 	add_child(center)
 
 	_card = PanelContainer.new()
-	_card_style = UITheme.make_panel_style(Color(0.04, 0.10, 0.18, 0.92), Color(0.34, 0.88, 0.94, 0.42), 22, 1)
+	_card_style = UITheme.make_panel_style(Color(0.032, 0.110, 0.132, 0.92), Color(0.34, 0.88, 0.94, 0.42), 22, 1)
 	_apply_glass_finish(_card_style, Color(0.01, 0.04, 0.10, 0.56), 18, Vector2(0.0, 6.0))
 	_card.add_theme_stylebox_override("panel", _card_style)
 	_attach_glass_sheen(_card, 22.0, 0.055, 0.28)
@@ -390,7 +390,7 @@ func _build_ui() -> void:
 	_pollen_bar.name = "PollenBar"
 	_pollen_bar.visible = false
 	_pollen_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var pb_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.06, 0.14, 0.24, 0.80), Color(0.36, 0.95, 0.88, 0.34), 14, 1)
+	var pb_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.048, 0.154, 0.185, 0.80), Color(0.36, 0.95, 0.88, 0.34), 14, 1)
 	_apply_glass_finish(pb_sb, Color(0.01, 0.04, 0.10, 0.42), 6, Vector2(0.0, 2.0))
 	pb_sb.content_margin_left = 10
 	pb_sb.content_margin_right = 10
@@ -436,7 +436,7 @@ func _build_ui() -> void:
 	_pollen_toast.name = "PollenToast"
 	_pollen_toast.visible = false
 	_pollen_toast.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var pt_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.05, 0.16, 0.25, 0.92), Color(0.38, 0.88, 0.96, 0.50), 12, 1)
+	var pt_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.040, 0.176, 0.211, 0.92), Color(0.38, 0.88, 0.96, 0.50), 12, 1)
 	_apply_glass_finish(pt_sb, Color(0.01, 0.05, 0.12, 0.48), 8, Vector2(0.0, 2.0))
 	_pollen_toast.add_theme_stylebox_override("panel", pt_sb)
 	_main_v.add_child(_pollen_toast)
@@ -507,7 +507,7 @@ func _build_ui() -> void:
 	# 3D Turntable preview card
 	_right_panel = PanelContainer.new()
 	_right_panel.custom_minimum_size = Vector2(280.0, 0.0)
-	var rp_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.06, 0.14, 0.24, 0.82), Color(0.36, 0.88, 0.94, 0.36), 16, 1)
+	var rp_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.048, 0.154, 0.185, 0.82), Color(0.36, 0.88, 0.94, 0.36), 16, 1)
 	_apply_glass_finish(rp_sb, Color(0.01, 0.04, 0.10, 0.46), 10, Vector2(0.0, 3.0))
 	rp_sb.content_margin_left = 12
 	rp_sb.content_margin_right = 12
@@ -526,7 +526,7 @@ func _build_ui() -> void:
 	_vp_frame.custom_minimum_size = Vector2(252.0, 148.0)
 	_vp_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var vp_back_sb: StyleBoxFlat = StyleBoxFlat.new()
-	vp_back_sb.bg_color = Color(0.02, 0.07, 0.14, 0.96)
+	vp_back_sb.bg_color = Color(0.016, 0.077, 0.092, 0.96)
 	vp_back_sb.border_blend = true
 	vp_back_sb.set_corner_radius_all(12)
 	vp_back_sb.corner_detail = 12
@@ -811,7 +811,7 @@ void fragment() {
 	_stats_card = PanelContainer.new()
 	_stats_card.name = "StatsCard"
 	_stats_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var st_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.03, 0.08, 0.16, 0.68), Color(0.36, 0.88, 0.94, 0.24), 12, 1)
+	var st_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.024, 0.088, 0.106, 0.68), Color(0.36, 0.88, 0.94, 0.24), 12, 1)
 	_apply_glass_finish(st_sb, Color(0.01, 0.04, 0.10, 0.40), 4, Vector2(0.0, 2.0))
 	st_sb.content_margin_left = 10
 	st_sb.content_margin_right = 10
