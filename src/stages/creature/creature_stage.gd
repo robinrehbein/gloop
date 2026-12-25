@@ -7,7 +7,8 @@ const IslandBuilder = preload("res://src/stages/creature/island_world_builder.gd
 const Flight: Script = preload("res://src/stages/creature/creature_flight.gd")
 const RhythmSocial = preload("res://src/stages/creature/rhythm_social_ui.gd")
 
-const ISLAND_RADIUS: float = 58.0
+const ISLAND_RADIUS: float = IslandBuilder.ISLAND_RADIUS
+const WORLD_SCALE: float = IslandBuilder.WORLD_SCALE
 const GRAVITY: float = -23.0
 const JUMP_IMPULSE: float = 9.8
 const PACK_MAX_SIZE: int = 3
@@ -24,6 +25,13 @@ var _cam: Camera3D
 var _cam_yaw: float = 0.0
 var _cam_pitch: float = 0.44
 var _cam_dist: float = 11.8
+var _cam_focus: Vector3 = Vector3.INF
+var _cam_yaw_now: float = 0.0
+var _cam_pitch_now: float = 0.44
+var _look_idle: float = 10.0
+var _run_time: float = 0.0
+var _jump_buffer: float = 0.0
+var _obstacles: Array[Vector4] = []
 
 # Environment & Day/Night
 var _env: Environment
@@ -76,8 +84,8 @@ var _migration_target: Vector3 = Vector3.ZERO
 var _migration_beacon: Node3D
 var _nest_sites: Array[Vector2] = [
 	Vector2(0.0, 0.0),
-	Vector2(-15.0, -9.0),
-	Vector2(14.0, 5.0),
+	Vector2(-15.0, -9.0) * WORLD_SCALE,
+	Vector2(14.0, 5.0) * WORLD_SCALE,
 ]
 
 # Living wildlife, atmosphere & tactile VFX
@@ -107,9 +115,9 @@ var _has_new_part_for_editor: bool = false
 var _last_rhythm_cue_rem: float = 0.0
 var _rival_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _alpha_sites: Array[Vector2] = [
-	Vector2(-15.0, 22.0),
-	Vector2(20.0, -18.0),
-	Vector2(-24.0, -16.0),
+	Vector2(-15.0, 22.0) * WORLD_SCALE,
+	Vector2(20.0, -18.0) * WORLD_SCALE,
+	Vector2(-24.0, -16.0) * WORLD_SCALE,
 ]
 var _alpha_spawn_idx: int = 0
 var _rival_spawn_counter: int = 0
@@ -311,8 +319,8 @@ func _restore_run() -> void:
 
 	var pos: Variant = run.get("pos", null)
 	if pos is Array and (pos as Array).size() == 2:
-		var px: float = clampf(float((pos as Array)[0]), -40.0, 40.0)
-		var pz: float = clampf(float((pos as Array)[1]), -40.0, 40.0)
+		var px: float = clampf(float((pos as Array)[0]), -40.0 * WORLD_SCALE, 40.0 * WORLD_SCALE)
+		var pz: float = clampf(float((pos as Array)[1]), -40.0 * WORLD_SCALE, 40.0 * WORLD_SCALE)
 		_player.position = Vector3(px, maxf(IslandBuilder.WATER_LEVEL, island_height(px, pz)), pz)
 		_cam.look_at_from_position(_player.position + Vector3(0.0, 6.0, 10.5), _player.position + Vector3(0.0, 1.0, 0.0))
 		for pd: Dictionary in _packmates:
@@ -340,7 +348,14 @@ func _exit_tree() -> void:
 
 
 func _build_island_world() -> void:
-	var world_data: Dictionary = IslandBuilder.build_world(self)
+	var keep_clear: Array[Vector2] = []
+	keep_clear.append_array(_nest_sites)
+	keep_clear.append_array(_alpha_sites)
+	for e: Dictionary in ENCOUNTERS:
+		keep_clear.append((e["pos"] as Vector2) * WORLD_SCALE)
+	for spot: Vector2 in BONE_SPOTS + Flight.UPDRAFT_SITES:
+		keep_clear.append(spot * WORLD_SCALE)
+	var world_data: Dictionary = IslandBuilder.build_world(self, keep_clear)
 	_env = world_data.get("env", null) as Environment
 	_sun = world_data.get("sun", null) as DirectionalLight3D
 	_moon = world_data.get("moon", null) as DirectionalLight3D
@@ -357,6 +372,8 @@ func _build_island_world() -> void:
 		for b: Variant in raw_berries:
 			if b is Dictionary:
 				_berries.append(b as Dictionary)
+
+	_obstacles.assign(world_data.get("obstacles", []))
 
 	_cam = Camera3D.new()
 	add_child(_cam)
@@ -657,6 +674,10 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 		"attack_cd": 0.0,
 		"aggro_timer": 0.0,
 	}
+	if not is_epic:
+		FloraKit.limit_range(actor, 80.0)
+		if nring != null:
+			FloraKit.limit_range(nring, 100.0)
 	_rivals.append(entry)
 	return entry
 
@@ -676,40 +697,47 @@ var _shake: float = 0.0
 var _status_ms: int = 0
 
 ## Encounters placed at the start; later alphas are appended behind them.
-const START_RIVALS: int = 7
+const START_RIVALS: int = 11
+
+
+# 8 normal nests, 1 alpha, 1 wandering rogue and 1 giant. New ones go to the end: saves count on the order.
+const ENCOUNTERS: Array[Dictionary] = [
+	{"pos": Vector2(18.0, -12.0), "role": "normal", "diet": "herbivore"},
+	{"pos": Vector2(-22.0, -12.0), "role": "normal", "diet": "herbivore"},
+	{"pos": Vector2(22.0, 22.0), "role": "normal", "diet": "carnivore"},
+	{"pos": Vector2(-4.0, -24.0), "role": "normal", "diet": "carnivore"},
+	{"pos": Vector2(-15.0, 22.0), "role": "alpha", "diet": "carnivore"},
+	{"pos": Vector2(-26.0, 5.0), "role": "rogue", "diet": "omnivore"},
+	{"pos": Vector2(34.0, -4.0), "role": "epic", "diet": "carnivore"},
+	{"pos": Vector2(5.0, 36.0), "role": "normal", "diet": "herbivore"},
+	{"pos": Vector2(-36.0, -4.0), "role": "normal", "diet": "omnivore"},
+	{"pos": Vector2(10.0, -30.0), "role": "normal", "diet": "herbivore"},
+	{"pos": Vector2(-30.0, 26.0), "role": "normal", "diet": "carnivore"},
+]
+
+## Bone piles unlocking parts across biomes, in the order of the unlock pool.
+const BONE_SPOTS: Array[Vector2] = [
+	Vector2(12.5, 9.8),
+	Vector2(-19.0, -16.0),
+	Vector2(-12.0, 18.0),
+	Vector2(24.0, -4.0),
+	Vector2(-20.0, 7.5),
+	Vector2(6.0, -20.0),
+]
 
 
 func _spawn_ecosystem() -> void:
-	# 4 Normal Rival Nests + 1 Alpha Nest + 1 Wandering Rogue + 1 Giant Epic = 7 encounters
-	var specs: Array[Dictionary] = [
-		{"pos": Vector2(18.0, -12.0), "role": "normal", "diet": "herbivore"},
-		{"pos": Vector2(-22.0, -12.0), "role": "normal", "diet": "herbivore"},
-		{"pos": Vector2(22.0, 22.0), "role": "normal", "diet": "carnivore"},
-		{"pos": Vector2(-4.0, -24.0), "role": "normal", "diet": "carnivore"},
-		{"pos": Vector2(-15.0, 22.0), "role": "alpha", "diet": "carnivore"},
-		{"pos": Vector2(-26.0, 5.0), "role": "rogue", "diet": "omnivore"},
-		{"pos": Vector2(34.0, -4.0), "role": "epic", "diet": "carnivore"},
-	]
-
-	for i: int in range(specs.size()):
-		var sp: Dictionary = specs[i]
+	for i: int in range(ENCOUNTERS.size()):
+		var sp: Dictionary = ENCOUNTERS[i]
 		var role: String = str(sp["role"])
 		var diet: String = str(sp["diet"])
-		var p2: Vector2 = sp["pos"] as Vector2
+		var p2: Vector2 = (sp["pos"] as Vector2) * WORLD_SCALE
 		_spawn_rival_entry(p2, role, diet, i)
 
 	# Bone piles unlocking parts across biomes
 	var unlock_pool: Array[String] = [
 		"leg_hopper", "arm_claw", "wing_insect",
 		"detail_spitter", "detail_crest", "detail_tailclub",
-	]
-	var bone_spots: Array[Vector2] = [
-		Vector2(10.0, 9.0),
-		Vector2(-19.0, -16.0),
-		Vector2(-12.0, 18.0),
-		Vector2(24.0, -4.0),
-		Vector2(-24.0, 4.0),
-		Vector2(6.0, -20.0),
 	]
 	var ray_shader: Shader = load("res://src/shaders/volumetric_godray.gdshader")
 	var beam_mat: Material
@@ -737,7 +765,7 @@ func _spawn_ecosystem() -> void:
 	halo_torus.rings = 28
 	halo_torus.ring_segments = 10
 	for bi: int in range(unlock_pool.size()):
-		var b2: Vector2 = bone_spots[bi]
+		var b2: Vector2 = BONE_SPOTS[bi] * WORLD_SCALE
 		var by: float = maxf(0.75, island_height(b2.x, b2.y))
 		var bone: Node3D = Node3D.new()
 		bone.position = Vector3(b2.x, by - 0.04, b2.y)
@@ -884,7 +912,7 @@ func _update_player(delta: float) -> void:
 	var spd_mult: float = maxf(0.2, spd_mult_raw) if is_finite(spd_mult_raw) else 1.0
 	var stat_spd_raw: float = float(_stats.get("speed", 4))
 	var stat_spd: float = maxf(0.0, stat_spd_raw) if is_finite(stat_spd_raw) else 4.0
-	var base_spd: float = (5.6 + stat_spd * 0.45) * spd_mult
+	var base_spd: float = (6.6 + stat_spd * 0.45) * spd_mult
 	var cur_raw_h: float = island_height(_player.position.x, _player.position.z)
 	if cur_raw_h < IslandBuilder.WATER_LEVEL + 0.08:
 		var swim_raw: float = float(_stats.get("swim_speed", 1.0))
@@ -915,17 +943,22 @@ func _update_player(delta: float) -> void:
 	var move_spd: float = base_spd * (1.28 if _is_gliding else 1.0)
 	if not is_finite(move_spd) or move_spd < 0.0:
 		move_spd = 5.6
-	var accel: float = 4.0 if (not _is_grounded) else 7.5
 
-	var wish_len: float = wish.length()
+	var wish_len: float = minf(wish.length(), 1.0)
 	if wish_len > 0.05 and wish.is_finite():
-		var target_vel: Vector3 = (wish / wish_len) * move_spd
-		_player_vel = _player_vel.lerp(target_vel, clampf(delta * accel, 0.0, 1.0))
+		# Steady running builds up extra speed for the long ways across the island.
+		var turning: bool = _player_vel.length_squared() > 1.0 and _player_vel.normalized().dot(wish.normalized()) < 0.3
+		_run_time = 0.0 if wish_len < 0.9 or turning else minf(_run_time + delta, 2.0)
+		var run: float = 1.0 + 0.35 * smoothstep(0.6, 2.0, _run_time)
+		# The stick is analog: a light push walks, a full one runs.
+		var target_vel: Vector3 = wish.normalized() * (move_spd * run * wish_len)
+		_player_vel = _player_vel.lerp(target_vel, 1.0 - exp(-delta * (13.0 if _is_grounded else 5.0)))
 		if _player_vel.length_squared() > 0.0001:
-			var target_yaw: float = atan2(_player_vel.x, _player_vel.z)
-			_player.rotation.y = lerp_angle(_player.rotation.y, target_yaw, clampf(delta * 8.5, 0.0, 1.0))
+			var target_yaw: float = atan2(wish.x, wish.z)
+			_player.rotation.y = lerp_angle(_player.rotation.y, target_yaw, 1.0 - exp(-delta * 14.0))
 	else:
-		_player_vel = _player_vel.lerp(Vector3.ZERO, clampf(delta * (2.5 if _is_gliding else 6.5), 0.0, 1.0))
+		_run_time = 0.0
+		_player_vel = _player_vel.lerp(Vector3.ZERO, 1.0 - exp(-delta * (15.0 if _is_grounded else 2.5)))
 
 	# Horizontal move & island boundary clamp
 	_player.position.x += _player_vel.x * delta
@@ -937,6 +970,7 @@ func _update_player(delta: float) -> void:
 		horiz = (horiz / horiz_len) * max_rad
 		_player.position.x = horiz.x
 		_player.position.z = horiz.y
+	_push_out_of_obstacles()
 
 	# Vertical velocity, gravity & wing-glide lift
 	var ground_raw: float = island_height(_player.position.x, _player.position.z)
@@ -965,8 +999,11 @@ func _update_player(delta: float) -> void:
 		_player_vy = 0.0
 		_is_grounded = true
 		_is_gliding = false
+		if _jump_buffer > 0.0:
+			_jump()
 	else:
 		_is_grounded = false
+	_jump_buffer = maxf(0.0, _jump_buffer - delta)
 
 	# Ground-Contact IK & Terrain Slope Alignment
 	_apply_terrain_ik(_player, delta, _is_grounded, _player_vy, _is_gliding)
@@ -999,6 +1036,24 @@ func _update_player(delta: float) -> void:
 		anim.is_gliding = _is_gliding
 		anim.is_jumping = has_wings and not _is_grounded and not _is_gliding
 		anim.is_swimming = _is_grounded and (raw_h < IslandBuilder.WATER_LEVEL + 0.05)
+
+
+## Trunks and boulders are solid. The player slides around them instead of getting stuck.
+func _push_out_of_obstacles() -> void:
+	for o: Vector4 in _obstacles:
+		var dx: float = _player.position.x - o.x
+		var dz: float = _player.position.z - o.y
+		var reach: float = o.z + 0.45
+		var d2: float = dx * dx + dz * dz
+		if d2 >= reach * reach or _player.position.y > o.w:
+			continue
+		var d: float = sqrt(d2)
+		var out: Vector2 = Vector2(dx, dz) / d if d > 0.01 else Vector2.RIGHT
+		_player.position.x = o.x + out.x * reach
+		_player.position.z = o.y + out.y * reach
+		var into: float = _player_vel.x * out.x + _player_vel.z * out.y
+		if into < 0.0:
+			_player_vel -= Vector3(out.x, 0.0, out.y) * into
 
 
 func _apply_terrain_ik(actor: Node3D, delta: float, grounded: bool, vy: float, gliding: bool) -> void:
@@ -1046,24 +1101,7 @@ func _on_jump_pressed() -> void:
 	if _player == null or not is_instance_valid(_player) or _transitioning_to_tribal:
 		return
 	if _is_grounded or _coyote_timer > 0.0:
-		var glide_raw: float = float(_stats.get("glide", 0))
-		var spd_raw: float = float(_stats.get("speed", 2))
-		var leg_bonus: float = minf(2.4, (maxf(0.0, glide_raw) if is_finite(glide_raw) else 0.0) * 0.55 + (maxf(0.0, spd_raw) if is_finite(spd_raw) else 0.0) * 0.12)
-		var jump_pow_raw: float = float(_stats.get("jump_power", 1.0))
-		if not is_finite(jump_pow_raw):
-			jump_pow_raw = 1.0
-		var jump_mult: float = clampf(jump_pow_raw, 0.85, 1.45) if (jump_pow_raw > 0.7 and jump_pow_raw < 1.9) else clampf(1.0 + maxf(0.0, jump_pow_raw) * 0.08, 1.0, 1.50)
-		_player_vy = (JUMP_IMPULSE + leg_bonus) * jump_mult
-		_is_grounded = false
-		_coyote_timer = 0.0
-		if _player_vel.length() > 4.2:
-			AudioSynth.play_dodge()
-		else:
-			AudioSynth.play_click()
-		TouchInput.vibrate(14)
-		if _flight.capacity > 0.0 and not _flight_hint_shown:
-			_flight_hint_shown = true
-			_set_status("Tippe in der Luft für einen Flügelschlag, halte zum Gleiten. Aufwinde tragen dich hoch.")
+		_jump()
 	elif _flight.capacity > 0.0:
 		var before: float = _flight.energy
 		var below: float = maxf(IslandBuilder.WATER_LEVEL, island_height(_player.position.x, _player.position.z))
@@ -1072,6 +1110,31 @@ func _on_jump_pressed() -> void:
 			AudioSynth.play_dodge()
 			TouchInput.vibrate(10)
 			_spawn_dust_puff(_player.position + Vector3(0.0, 0.2, 0.0))
+	else:
+		# Pressed just before landing: jump as soon as the feet touch the ground.
+		_jump_buffer = 0.14
+
+
+func _jump() -> void:
+	_jump_buffer = 0.0
+	var glide_raw: float = float(_stats.get("glide", 0))
+	var spd_raw: float = float(_stats.get("speed", 2))
+	var leg_bonus: float = minf(2.4, (maxf(0.0, glide_raw) if is_finite(glide_raw) else 0.0) * 0.55 + (maxf(0.0, spd_raw) if is_finite(spd_raw) else 0.0) * 0.12)
+	var jump_pow_raw: float = float(_stats.get("jump_power", 1.0))
+	if not is_finite(jump_pow_raw):
+		jump_pow_raw = 1.0
+	var jump_mult: float = clampf(jump_pow_raw, 0.85, 1.45) if (jump_pow_raw > 0.7 and jump_pow_raw < 1.9) else clampf(1.0 + maxf(0.0, jump_pow_raw) * 0.08, 1.0, 1.50)
+	_player_vy = (JUMP_IMPULSE + leg_bonus) * jump_mult
+	_is_grounded = false
+	_coyote_timer = 0.0
+	if _player_vel.length() > 4.2:
+		AudioSynth.play_dodge()
+	else:
+		AudioSynth.play_click()
+	TouchInput.vibrate(14)
+	if _flight.capacity > 0.0 and not _flight_hint_shown:
+		_flight_hint_shown = true
+		_set_status("Tippe in der Luft für einen Flügelschlag, halte zum Gleiten. Aufwinde tragen dich hoch.")
 
 
 func _update_flight(delta: float) -> void:
@@ -1301,7 +1364,7 @@ func _update_rivals(delta: float) -> void:
 			target = rn.position
 		elif is_epic:
 			# Giant Epic patrols wide loop around outer island; lunges if player gets close
-			r["wander_ang"] = float(r["wander_ang"]) + delta * 0.14
+			r["wander_ang"] = float(r["wander_ang"]) + delta * 0.14 / WORLD_SCALE
 			var ang: float = float(r["wander_ang"])
 			if d_player < 11.5:
 				epic_near = true
@@ -1315,7 +1378,7 @@ func _update_rivals(delta: float) -> void:
 					if e_anim != null:
 						e_anim.trigger_emote("charge", 0.8)
 			else:
-				target = Vector3(cos(ang) * 34.0, 0.0, sin(ang) * 34.0)
+				target = Vector3(cos(ang) * 34.0 * WORLD_SCALE, 0.0, sin(ang) * 34.0 * WORLD_SCALE)
 				move_spd = 1.8
 		elif float(r["aggro_timer"]) > 0.0 and not is_allied:
 			# Retaliates when attacked
@@ -2054,10 +2117,29 @@ func _update_camera(delta: float) -> void:
 		_cam_yaw = 0.0
 	if not is_finite(_cam_dist):
 		_cam_dist = 11.8
-	var horiz: float = cos(_cam_pitch) * _cam_dist
-	var offset: Vector3 = Vector3(sin(_cam_yaw) * horiz, sin(_cam_pitch) * _cam_dist + 1.5, cos(_cam_yaw) * horiz)
-	var look_target: Vector3 = _player.position + Vector3(0.0, 1.05, 0.0)
-	_cam.position = _cam.position.lerp(_player.position + offset, clampf(delta * 7.0, 0.0, 1.0))
+	_look_idle += delta
+	var speed: float = Vector2(_player_vel.x, _player_vel.z).length()
+	if _look_idle > 0.9 and speed > 2.0:
+		# Swings slowly behind a running player. Running towards the camera leaves it alone.
+		var behind: float = angle_difference(_cam_yaw, atan2(-_player_vel.x, -_player_vel.z))
+		_cam_yaw += sin(behind) * 0.85 * delta * minf(speed / 8.0, 1.0)
+
+	if not _cam_focus.is_finite() or _cam_focus.distance_to(_player.position) > 12.0:
+		_cam_focus = _player.position
+	# Close behind on the ground plane, softer up and down so hills and jumps do not jolt.
+	var flat: float = 1.0 - exp(-delta * 16.0)
+	_cam_focus.x = lerpf(_cam_focus.x, _player.position.x, flat)
+	_cam_focus.z = lerpf(_cam_focus.z, _player.position.z, flat)
+	_cam_focus.y = lerpf(_cam_focus.y, _player.position.y, 1.0 - exp(-delta * 8.0))
+	_cam_yaw_now = lerp_angle(_cam_yaw_now, _cam_yaw, 1.0 - exp(-delta * 22.0))
+	_cam_pitch_now = lerpf(_cam_pitch_now, _cam_pitch, 1.0 - exp(-delta * 22.0))
+
+	var horiz: float = cos(_cam_pitch_now) * _cam_dist
+	var offset: Vector3 = Vector3(sin(_cam_yaw_now) * horiz, sin(_cam_pitch_now) * _cam_dist + 1.5, cos(_cam_yaw_now) * horiz)
+	var look_target: Vector3 = _cam_focus + Vector3(0.0, 1.05, 0.0)
+	var eye: Vector3 = _cam_focus + offset
+	eye.y = maxf(eye.y, maxf(IslandBuilder.WATER_LEVEL, island_height(eye.x, eye.z)) + 0.9)
+	_cam.position = eye
 	if not _cam.position.is_equal_approx(look_target):
 		_cam.look_at(look_target)
 	_shake = GameFeel.shake(_cam, _shake, delta)
@@ -2073,7 +2155,9 @@ func _on_pinch(d: float) -> void:
 func _on_orbit(delta_v: Vector2) -> void:
 	if not delta_v.is_finite():
 		return
-	_cam_yaw -= delta_v.x * 0.008
+	_look_idle = 0.0
+	_cam_yaw -= delta_v.x * 0.0065
+	_cam_pitch = clampf(_cam_pitch + delta_v.y * 0.0045, 0.10, 1.15)
 
 
 func _trigger_wheel_action(idx: int) -> void:

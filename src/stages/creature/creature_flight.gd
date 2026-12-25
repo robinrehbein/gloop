@@ -14,7 +14,9 @@ const POLLEN_DNA: int = 8
 const POLLEN_RESPAWN: float = 45.0
 const UPDRAFT_SITES: Array[Vector2] = [
 	Vector2(15.0, 17.0), Vector2(-20.0, 13.0), Vector2(-14.0, -25.0), Vector2(24.0, -18.0), Vector2(3.0, 38.0),
+	Vector2(0.0, -40.0), Vector2(-38.0, 6.0), Vector2(39.0, 8.0), Vector2(-27.0, 32.0),
 ]
+const IslandBuilder = preload("res://src/stages/creature/island_world_builder.gd")
 const UPDRAFT_SHADER: Shader = preload("res://src/shaders/gloop_updraft.gdshader")
 
 var energy: float = 0.0
@@ -61,7 +63,8 @@ func updraft_at(pos: Vector3) -> bool:
 
 
 func build(parent: Node3D, ground: Callable) -> void:
-	for site: Vector2 in UPDRAFT_SITES:
+	for spot: Vector2 in UPDRAFT_SITES:
+		var site: Vector2 = spot * IslandBuilder.WORLD_SCALE
 		var root: Node3D = Node3D.new()
 		root.name = "Updraft%d" % updrafts.size()
 		root.position = Vector3(site.x, float(ground.call(site.x, site.y)), site.y)

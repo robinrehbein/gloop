@@ -1697,7 +1697,7 @@ func _update_player(delta: float) -> void:
 	var mv: Vector2 = TouchInput.move_vector
 	var wish: Vector3 = Vector3(mv.x, 0.0, mv.y) if mv.is_finite() else Vector3.ZERO
 	# On desktop mouse-hold, swim smoothly toward cursor on Y=0
-	if wish.length() <= 0.05 and _cam != null and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and GameState.control_mode == "drag":
+	if wish.length() <= 0.05 and not TouchInput.drag_steering_active and _cam != null and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and GameState.control_mode == "drag":
 		var mp: Vector2 = get_viewport().get_mouse_position()
 		var ray_o: Vector3 = _cam.project_ray_origin(mp)
 		var ray_d: Vector3 = _cam.project_ray_normal(mp)
@@ -1716,13 +1716,13 @@ func _update_player(delta: float) -> void:
 		_player_vel = Vector3.ZERO
 
 	if wish.length() > 0.05:
-		var desired_vel: Vector3 = _safe_norm(wish, Vector3.ZERO) * max_spd + current_push * 0.65
+		var desired_vel: Vector3 = wish.limit_length(1.0) * max_spd + current_push * 0.65
 		if not desired_vel.is_finite():
 			desired_vel = Vector3.ZERO
-		_player_vel = _player_vel.lerp(desired_vel, clampf(delta * 6.0, 0.0, 1.0))
+		_player_vel = _player_vel.lerp(desired_vel, 1.0 - exp(-delta * 10.0))
 		if _player_vel.length_squared() > 0.0001:
 			var target_yaw: float = atan2(_player_vel.x, _player_vel.z)
-			_player.rotation.y = lerp_angle(_player.rotation.y, target_yaw, clampf(delta * 8.0, 0.0, 1.0))
+			_player.rotation.y = lerp_angle(_player.rotation.y, target_yaw, 1.0 - exp(-delta * 12.0))
 	else:
 		_player_vel = _player_vel.lerp(current_push * 0.75, clampf(delta * 3.0, 0.0, 1.0))
 

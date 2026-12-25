@@ -1436,6 +1436,39 @@ func test_mesh_fuse() -> void:
 	_assert(kit_ok and twin_a.mesh == twin_b.mesh and FloraKit.pebble_mesh() == FloraKit.pebble_mesh(), "R173-A: Crystals, fossils and pebbles have sound shared meshes")
 	twin_a.free()
 	twin_b.free()
+
+	# R174: steer with one thumb, look around with the other finger, walk slowly and run
+	var pad: Node = root.get_node("TouchInput")
+	var gs174: Node = root.get_node("GameState")
+	var old_mode: String = str(gs174.get("control_mode"))
+	gs174.set("control_mode", "drag")
+	pad.call("set_hud_exclusion_rects", [] as Array[Rect2])
+	pad.call("set_gameplay_capture", true)
+	var looked: Array[Vector2] = []
+	var on_look: Callable = func(d: Vector2) -> void: looked.append(d)
+	pad.connect("orbit_drag", on_look)
+	var vp174: Vector2 = root.get_node("LayoutManager").get("viewport_size")
+	var thumb: Vector2 = Vector2(vp174.x * 0.2, vp174.y * 0.6)
+	var other: Vector2 = Vector2(vp174.x * 0.8, vp174.y * 0.4)
+	_touch(pad, 0, thumb, true)
+	_drag(pad, 0, thumb + Vector2(0.0, -24.0))
+	var walk: float = (pad.get("move_vector") as Vector2).length()
+	_drag(pad, 0, thumb + Vector2(0.0, -60.0))
+	var run174: Vector2 = pad.get("move_vector")
+	_touch(pad, 1, other, true)
+	_drag(pad, 1, other + Vector2(30.0, 0.0))
+	var both: bool = (pad.get("move_vector") as Vector2) == run174 and looked.size() == 1 and looked[0].x > 20.0
+	_touch(pad, 1, other, false)
+	_assert(walk > 0.1 and walk < 0.7 and is_equal_approx(run174.length(), 1.0), "R174-A: Stick is analog and reaches full speed before its edge")
+	_assert(both and (pad.get("move_vector") as Vector2) == run174, "R174-B: Second finger turns the camera while the thumb keeps steering")
+	_drag(pad, 0, thumb + Vector2(0.0, -300.0))
+	_drag(pad, 0, thumb + Vector2(0.0, -150.0))
+	_assert((pad.get("move_vector") as Vector2).y > 0.9, "R174-C: Floating stick trails the thumb, so turning back is quick")
+	_touch(pad, 0, thumb, false)
+	_assert((pad.get("move_vector") as Vector2) == Vector2.ZERO, "R174-D: Letting go stops")
+	pad.disconnect("orbit_drag", on_look)
+	pad.call("set_gameplay_capture", false)
+	gs174.set("control_mode", old_mode)
 	plain.free()
 	fused.free()
 
@@ -6486,3 +6519,18 @@ func _test_goals_and_kept_progress(gs: Node, sm: Node) -> void:
 	gs.set("stage_router", router)
 	gs.set("story_cutscene_router", story)
 	gs.call("deserialize_state", backup)
+
+
+func _touch(pad: Node, index: int, at: Vector2, down: bool) -> void:
+	var e: InputEventScreenTouch = InputEventScreenTouch.new()
+	e.index = index
+	e.position = at
+	e.pressed = down
+	pad.call("_unhandled_input", e)
+
+
+func _drag(pad: Node, index: int, at: Vector2) -> void:
+	var e: InputEventScreenDrag = InputEventScreenDrag.new()
+	e.index = index
+	e.position = at
+	pad.call("_unhandled_input", e)

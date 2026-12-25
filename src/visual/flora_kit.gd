@@ -190,6 +190,14 @@ static func _instance(node_name: String, mesh: ArrayMesh, mat: Material, scale_v
 	return mi
 
 
+## Stops drawing a model with all its parts beyond a distance at which it is only a few pixels.
+static func limit_range(model: Node, distance: float) -> void:
+	if model is GeometryInstance3D:
+		(model as GeometryInstance3D).visibility_range_end = distance
+	for part: Node in model.find_children("*", "GeometryInstance3D", true, false):
+		(part as GeometryInstance3D).visibility_range_end = distance
+
+
 static func _cached(kind: String, variant: int, count: int, builder: Callable) -> ArrayMesh:
 	var v: int = posmod(variant, count)
 	var key: String = "%s_%d" % [kind, v]

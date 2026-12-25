@@ -203,6 +203,10 @@ class JoystickKnobVisual extends Control:
 
 
 const _JOY_DEADZONE_PX: float = 6.0
+## Share of the stick travel that already gives full speed, so the thumb can stay relaxed.
+const _JOY_FULL_AT: float = 0.78
+## Two fingers put down this quickly mean a pinch, not steering plus looking around.
+const _PINCH_GRACE_MS: int = 220
 const _JOY_SPRING_STIFFNESS: float = 420.0
 const _JOY_SPRING_DAMPING: float = 28.0
 
@@ -212,9 +216,10 @@ var _joy_ring: JoystickRingVisual = null
 var _joy_knob: Panel = null
 var _joy_knob_visual: JoystickKnobVisual = null
 var _joy_center: Vector2 = Vector2(130.0, 560.0)
-var _joy_radius: float = 64.0
-var _joy_knob_radius: float = 23.0
+var _joy_radius: float = 76.0
+var _joy_knob_radius: float = 28.0
 var _joy_touch_id: int = -1
+var _joy_pressed_ms: int = 0
 var _joy_target_offset: Vector2 = Vector2.ZERO
 var _joy_visual_offset: Vector2 = Vector2.ZERO
 var _joy_visual_vel: Vector2 = Vector2.ZERO
@@ -383,12 +388,12 @@ func _reposition_joystick() -> void:
 
 
 func _place_floating_joystick(center_pos: Vector2) -> void:
-	if _joy_base == null:
-		return
 	var vp: Vector2 = LayoutManager.viewport_size
 	var cx: float = clampf(center_pos.x, _joy_radius + 10.0, vp.x - _joy_radius - 10.0)
 	var cy: float = clampf(center_pos.y, _joy_radius + 10.0, vp.y - _joy_radius - 10.0)
 	_joy_center = Vector2(cx, cy)
+	if _joy_base == null:
+		return
 	_joy_base.position = _joy_center - Vector2(_joy_radius, _joy_radius)
 	_joy_visual_offset = Vector2.ZERO
 	_joy_visual_vel = Vector2.ZERO
@@ -524,37 +529,35 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _is_in_hud_exclusion(te.position):
 				return
 			_touches[te.index] = te.position
-			if _touches.size() == 1:
+			var on_stick: bool = false
+			if _joy_touch_id == -1 and _free_touch_count() == 1:
+				if GameState.control_mode == "joystick":
+					on_stick = te.position.distance_to(_joy_center) <= _joy_radius * 2.1
+				else:
+					on_stick = te.position.x < vp_w * 0.48
+			if on_stick:
+				_joy_touch_id = te.index
+				_joy_pressed_ms = Time.get_ticks_msec()
+				if GameState.control_mode == "joystick":
+					joystick_active = true
+				else:
+					drag_steering_active = true
+					_drag_origin = te.position
+					_place_floating_joystick(te.position)
+				_update_joystick_knob(te.position)
+				return
+			if _joy_touch_id != -1 and move_vector == Vector2.ZERO and Time.get_ticks_msec() - _joy_pressed_ms < _PINCH_GRACE_MS:
+				_release_stick()
+			if _free_touch_count() == 1:
+				# One free finger looks around or taps, also while the other thumb steers.
+				_orbit_touch_id = te.index
+				_last_orbit_pos = te.position
 				_tap_candidate_pos = te.position
 				_tap_candidate_time = Time.get_ticks_msec()
 				_suppress_tap = false
-				var on_left_half: bool = te.position.x < vp_w * 0.48
-				if GameState.control_mode == "joystick" and te.position.distance_to(_joy_center) <= _joy_radius * 2.1:
-					_joy_touch_id = te.index
-					joystick_active = true
-					_suppress_tap = true
-					_update_joystick_knob(te.position)
-				elif GameState.control_mode == "drag" and on_left_half:
-					_joy_touch_id = te.index
-					drag_steering_active = true
-					_suppress_tap = true
-					_drag_origin = te.position
-					_place_floating_joystick(te.position)
-					_update_joystick_knob(te.position)
-				else:
-					# Right half of screen: 1-finger camera orbit / globe rotation (or tap target)
-					_orbit_touch_id = te.index
-					_last_orbit_pos = te.position
-			elif _touches.size() == 2:
-				# Switch cleanly to 2-finger pinch zoom & orbit
+			else:
 				_suppress_tap = true
-				joystick_active = false
-				drag_steering_active = false
-				_joy_touch_id = -1
 				_orbit_touch_id = -1
-				move_vector = Vector2.ZERO
-				_joy_target_offset = Vector2.ZERO
-				_update_joystick_visibility()
 				if _get_first_two_touches():
 					_prev_pinch_dist = _pinch_p0.distance_to(_pinch_p1)
 					_prev_two_center = (_pinch_p0 + _pinch_p1) * 0.5
@@ -565,26 +568,26 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			if not _touches.has(te.index):
 				return
-			var is_canceled: bool = te.canceled
-			var released_pos: Vector2 = te.position
 			_touches.erase(te.index)
-			var was_joy_touch: bool = (te.index == _joy_touch_id)
-			if was_joy_touch:
-				_joy_touch_id = -1
-				joystick_active = false
-				drag_steering_active = false
-				move_vector = Vector2.ZERO
-				_joy_target_offset = Vector2.ZERO
-				_update_joystick_visibility()
+			if te.index == _joy_touch_id:
+				_release_stick()
+				return
 			if te.index == _orbit_touch_id:
 				_orbit_touch_id = -1
-			if _touches.is_empty():
-				if not is_canceled and not was_joy_touch and not _suppress_tap and not _is_in_hud_exclusion(released_pos):
+			var free: int = _free_touch_count()
+			if free == 0:
+				if not te.canceled and not _suppress_tap and not _is_in_hud_exclusion(te.position):
 					var dt: int = Time.get_ticks_msec() - _tap_candidate_time
-					if dt < 280 and released_pos.distance_to(_tap_candidate_pos) < 26.0:
-						world_tap.emit(released_pos)
+					if dt < 280 and te.position.distance_to(_tap_candidate_pos) < 26.0:
+						world_tap.emit(te.position)
 				_suppress_tap = false
-			if _touches.size() < 2:
+			elif free == 1:
+				# The finger left over from a pinch goes on looking around.
+				for id: int in _touches:
+					if id != _joy_touch_id:
+						_orbit_touch_id = id
+						_last_orbit_pos = _touches[id]
+			if free < 2:
 				_prev_pinch_dist = 0.0
 
 	elif event is InputEventScreenDrag:
@@ -592,7 +595,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if not _touches.has(de.index):
 			return
 		_touches[de.index] = de.position
-		if _touches.size() >= 2:
+		if de.index == _joy_touch_id:
+			_update_joystick_knob(de.position)
+		elif _free_touch_count() >= 2:
 			if _get_first_two_touches():
 				var dist: float = _pinch_p0.distance_to(_pinch_p1)
 				var center: Vector2 = (_pinch_p0 + _pinch_p1) * 0.5
@@ -601,8 +606,6 @@ func _unhandled_input(event: InputEvent) -> void:
 					orbit_drag.emit(center - _prev_two_center)
 				_prev_pinch_dist = dist
 				_prev_two_center = center
-		elif de.index == _joy_touch_id and (joystick_active or drag_steering_active):
-			_update_joystick_knob(de.position)
 		elif de.index == _orbit_touch_id:
 			var delta_orb: Vector2 = de.position - _last_orbit_pos
 			_last_orbit_pos = de.position
@@ -626,9 +629,25 @@ func _unhandled_input(event: InputEvent) -> void:
 			orbit_drag.emit(d)
 
 
+## Fingers on the world, without the one that steers.
+func _free_touch_count() -> int:
+	return _touches.size() - (1 if _joy_touch_id != -1 and _touches.has(_joy_touch_id) else 0)
+
+
+func _release_stick() -> void:
+	_joy_touch_id = -1
+	joystick_active = false
+	drag_steering_active = false
+	move_vector = Vector2.ZERO
+	_joy_target_offset = Vector2.ZERO
+	_update_joystick_visibility()
+
+
 func _get_first_two_touches() -> bool:
 	var count: int = 0
 	for k: Variant in _touches:
+		if int(k) == _joy_touch_id:
+			continue
 		var p: Vector2 = _touches[k]
 		if count == 0:
 			_pinch_p0 = p
@@ -642,11 +661,17 @@ func _get_first_two_touches() -> bool:
 func _update_joystick_knob(touch_pos: Vector2) -> void:
 	var offset: Vector2 = touch_pos - _joy_center
 	var max_r: float = maxf(_JOY_DEADZONE_PX + 1.0, _joy_radius - 14.0)
+	if drag_steering_active and offset.length() > max_r * 1.2:
+		# The floating stick trails the thumb, so turning around never needs a long way back.
+		_joy_center += offset - offset.limit_length(max_r * 1.2)
+		if _joy_base != null:
+			_joy_base.position = _joy_center - Vector2(_joy_radius, _joy_radius)
+		offset = touch_pos - _joy_center
 	var clamped: Vector2 = offset.limit_length(max_r)
 	var mag_px: float = clamped.length()
 	if mag_px < _JOY_DEADZONE_PX:
 		move_vector = Vector2.ZERO
 	else:
-		var norm_mag: float = (mag_px - _JOY_DEADZONE_PX) / maxf(1.0, max_r - _JOY_DEADZONE_PX)
+		var norm_mag: float = (mag_px - _JOY_DEADZONE_PX) / maxf(1.0, max_r * _JOY_FULL_AT - _JOY_DEADZONE_PX)
 		move_vector = (clamped / mag_px) * clampf(norm_mag, 0.0, 1.0)
 	_joy_target_offset = clamped
