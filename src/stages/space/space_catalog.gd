@@ -1,0 +1,471 @@
+class_name SpaceCatalog
+extends RefCounted
+
+const SPACE_TOOLS: Array[Dictionary] = [
+	# --- TERRAFORMING (9) ---
+	{
+		"id": "heater",
+		"name": "Wärmestrahl",
+		"short": "Wärme",
+		"icon": "campfire",
+		"category": "terra",
+		"cost": 0,
+		"min_rank": 1,
+		"cooldown": 0.4,
+		"desc": "Erhöht die Planetentemperatur (+0.22).",
+	},
+	{
+		"id": "cooler",
+		"name": "Kühlstrahl",
+		"short": "Kühl",
+		"icon": "ice",
+		"category": "terra",
+		"cost": 0,
+		"min_rank": 1,
+		"cooldown": 0.4,
+		"desc": "Senkt die Planetentemperatur (-0.22).",
+	},
+	{
+		"id": "atmo_gen",
+		"name": "Atmo-Gen+",
+		"short": "Atmo+",
+		"icon": "planet",
+		"category": "terra",
+		"cost": 0,
+		"min_rank": 1,
+		"cooldown": 0.4,
+		"desc": "Verdichtet die Atmosphäre (+0.22).",
+	},
+	{
+		"id": "atmo_drain",
+		"name": "Atmo-Sog-",
+		"short": "Atmo-",
+		"icon": "poison",
+		"category": "terra",
+		"cost": 0,
+		"min_rank": 1,
+		"cooldown": 0.4,
+		"desc": "Verringert die Atmosphäre (-0.22).",
+	},
+	{
+		"id": "cloud_vacuum",
+		"name": "Wolken-Vakuum",
+		"short": "Wolken",
+		"icon": "wing",
+		"category": "terra",
+		"cost": 250,
+		"min_rank": 2,
+		"cooldown": 1.2,
+		"desc": "Saugt dichte Wolken ab (-Temp & -Atmo).",
+	},
+	{
+		"id": "ice_asteroid",
+		"name": "Eis-Asteroid",
+		"short": "Eis-Ast.",
+		"icon": "shock",
+		"category": "terra",
+		"cost": 350,
+		"min_rank": 2,
+		"cooldown": 1.5,
+		"desc": "Kühlt und befeuchtet (-Temp & +Atmo).",
+	},
+	{
+		"id": "volcano",
+		"name": "Vulkan-Zünder",
+		"short": "Vulkan",
+		"icon": "boost",
+		"category": "terra",
+		"cost": 350,
+		"min_rank": 3,
+		"cooldown": 1.5,
+		"desc": "Heizt und verdichtet (+Temp & +Atmo).",
+	},
+	{
+		"id": "eco_seed",
+		"name": "Öko-Säer",
+		"short": "Öko-Säer",
+		"icon": "leaf",
+		"category": "terra",
+		"cost": 200,
+		"min_rank": 1,
+		"cooldown": 0.6,
+		"desc": "Pflanzt fehlende Flora oder Fauna für T1–T3.",
+	},
+	{
+		"id": "staff_of_life",
+		"name": "Stab des Lebens",
+		"short": "Stab d.L.",
+		"icon": "star",
+		"category": "terra",
+		"cost": 0,
+		"min_rank": 8,
+		"cooldown": 5.0,
+		"desc": "Verwandelt Planeten sofort in ein T3-Paradies!",
+	},
+	# --- WAFFEN / WEAPONS (8) ---
+	{
+		"id": "pulse_laser",
+		"name": "Puls-Laser",
+		"short": "Laser",
+		"icon": "laser",
+		"category": "weapon",
+		"cost": 0,
+		"min_rank": 1,
+		"cooldown": 0.35,
+		"desc": "Schneller Energiepuls gegen Piraten & Schwarm.",
+	},
+	{
+		"id": "mega_laser",
+		"name": "Mega-Laser",
+		"short": "Mega-L.",
+		"icon": "shock",
+		"category": "weapon",
+		"cost": 180,
+		"min_rank": 3,
+		"cooldown": 1.2,
+		"desc": "Hochleistungsstrahl mit dreifachem Schaden.",
+	},
+	{
+		"id": "proton_missile",
+		"name": "Protonenrakete",
+		"short": "Rakete",
+		"icon": "boost",
+		"category": "weapon",
+		"cost": 260,
+		"min_rank": 4,
+		"cooldown": 2.0,
+		"desc": "Zielsuchende Rakete mit hohem Einschlag.",
+	},
+	{
+		"id": "antimatter_bomb",
+		"name": "Antimaterie-Bombe",
+		"short": "Antimat.",
+		"icon": "combat",
+		"category": "weapon",
+		"cost": 650,
+		"min_rank": 6,
+		"cooldown": 4.0,
+		"desc": "Flächenbombe gegen ganze Feindflotten.",
+	},
+	{
+		"id": "auto_turret",
+		"name": "Auto-Geschütz",
+		"short": "Geschütz",
+		"icon": "gear",
+		"category": "weapon",
+		"cost": 400,
+		"min_rank": 2,
+		"cooldown": 8.0,
+		"desc": "Aktiviert 20 s automatische Zielabwehr.",
+	},
+	{
+		"id": "energy_shield",
+		"name": "Energieschild",
+		"short": "Schild",
+		"icon": "shield",
+		"category": "weapon",
+		"cost": 300,
+		"min_rank": 2,
+		"cooldown": 6.0,
+		"desc": "Lädt den Schiffsschild sofort voll auf.",
+	},
+	{
+		"id": "repair_nanites",
+		"name": "Reparatur-Naniten",
+		"short": "Repar.",
+		"icon": "heart",
+		"category": "weapon",
+		"cost": 220,
+		"min_rank": 1,
+		"cooldown": 3.0,
+		"desc": "Repariert sofort +80 Schiffshülle.",
+	},
+	{
+		"id": "planet_buster",
+		"name": "Planeten-Sprenger",
+		"short": "Sprenger",
+		"icon": "strike",
+		"category": "weapon",
+		"cost": 2500,
+		"min_rank": 9,
+		"cooldown": 12.0,
+		"desc": "Zerstört feindliche Welt (Galaxie-Beziehungen -35!).",
+	},
+	# --- KOLONIE / COLONY (6) ---
+	{
+		"id": "colony_pack",
+		"name": "Kolonie-Paket",
+		"short": "Kolonie",
+		"icon": "city",
+		"category": "colony",
+		"cost": 1500,
+		"min_rank": 1,
+		"cooldown": 1.0,
+		"desc": "Gründet oder erweitert eine Kolonie.",
+	},
+	{
+		"id": "spice_storage",
+		"name": "Gewürz-Silo",
+		"short": "Silo",
+		"icon": "gold",
+		"category": "colony",
+		"cost": 700,
+		"min_rank": 2,
+		"cooldown": 1.0,
+		"desc": "Erhöht Fracht- & Kolonie-Gewürzspeicher.",
+	},
+	{
+		"id": "uber_turret",
+		"name": "Über-Geschütz",
+		"short": "Über-G.",
+		"icon": "shield",
+		"category": "colony",
+		"cost": 1100,
+		"min_rank": 4,
+		"cooldown": 1.5,
+		"desc": "Installiert Orbital-Verteidigung auf dem Planeten.",
+	},
+	{
+		"id": "eco_stabilizer",
+		"name": "Öko-Stabilisator",
+		"short": "Öko-Stab",
+		"icon": "leaf",
+		"category": "colony",
+		"cost": 850,
+		"min_rank": 3,
+		"cooldown": 1.5,
+		"desc": "Fixiert T-Score dauerhaft gegen Klimadrift.",
+	},
+	{
+		"id": "bio_protector",
+		"name": "Bio-Protektor",
+		"short": "Bio-Sch.",
+		"icon": "dna",
+		"category": "colony",
+		"cost": 900,
+		"min_rank": 4,
+		"cooldown": 1.5,
+		"desc": "Schützt die Kolonie vor Öko-Katastrophen.",
+	},
+	{
+		"id": "spice_harvester",
+		"name": "Gewürz-Ernter",
+		"short": "Ernter",
+		"icon": "gear",
+		"category": "colony",
+		"cost": 0,
+		"min_rank": 1,
+		"cooldown": 1.0,
+		"desc": "Erntet gelagertes Gewürz vom Planeten.",
+	},
+	# --- ERKUNDUNG & DIPLOMATIE / EXPLORE (9) ---
+	{
+		"id": "abduction_beam",
+		"name": "Entführungsstrahl",
+		"short": "Strahl",
+		"icon": "ufo",
+		"category": "explore",
+		"cost": 0,
+		"min_rank": 1,
+		"cooldown": 0.8,
+		"desc": "Sammelt oder setzt Flora/Fauna-Proben ab.",
+	},
+	{
+		"id": "scanner",
+		"name": "Scanner",
+		"short": "Scanner",
+		"icon": "radar",
+		"category": "explore",
+		"cost": 0,
+		"min_rank": 1,
+		"cooldown": 2.0,
+		"desc": "Scannt den Planeten auf Artefakte & Bonus-SB.",
+	},
+	{
+		"id": "happy_ray",
+		"name": "Glücks-Strahl",
+		"short": "Glück",
+		"icon": "sing",
+		"category": "explore",
+		"cost": 350,
+		"min_rank": 2,
+		"cooldown": 3.0,
+		"desc": "Verbessert die Beziehung zum System-Imperium (+15).",
+	},
+	{
+		"id": "monolith",
+		"name": "Monolith",
+		"short": "Monolith",
+		"icon": "brain",
+		"category": "explore",
+		"cost": 1600,
+		"min_rank": 5,
+		"cooldown": 5.0,
+		"desc": "Erhebt einen unbesiedelten T1+-Planeten zum Imperium.",
+	},
+	{
+		"id": "embassy",
+		"name": "Botschaft",
+		"short": "Botsch.",
+		"icon": "diplomacy",
+		"category": "explore",
+		"cost": 1200,
+		"min_rank": 3,
+		"cooldown": 3.0,
+		"desc": "Errichtet dauerhafte Botschaft (+25 Bez.).",
+	},
+	{
+		"id": "wormhole_key",
+		"name": "Wurmloch-Schlüssel",
+		"short": "Wurmloch",
+		"icon": "galaxy",
+		"category": "explore",
+		"cost": 900,
+		"min_rank": 2,
+		"cooldown": 2.0,
+		"desc": "Aktiviert den Sprung durch nahe Wurmlöcher.",
+	},
+	{
+		"id": "return_beacon",
+		"name": "Heimkehr-Bake",
+		"short": "Heimat",
+		"icon": "planet",
+		"category": "explore",
+		"cost": 200,
+		"min_rank": 1,
+		"cooldown": 4.0,
+		"desc": "Warpt direkt zurück ins Heimatsystem.",
+	},
+	{
+		"id": "cash_converter",
+		"name": "Handelskonverter",
+		"short": "Verkauf",
+		"icon": "gold",
+		"category": "explore",
+		"cost": 0,
+		"min_rank": 1,
+		"cooldown": 1.0,
+		"desc": "Verkauft gesamtes Gewürz mit +25 % Marktbonus.",
+	},
+	{
+		"id": "super_drive",
+		"name": "Super-Antrieb",
+		"short": "Antrieb",
+		"icon": "boost",
+		"category": "explore",
+		"cost": 1200,
+		"min_rank": 1,
+		"cooldown": 1.0,
+		"desc": "Erhöht Interstellar-Reichweite & Tempo.",
+	},
+]
+
+const CAPTAIN_RANKS: Array[Dictionary] = [
+	{"rank": 1, "name": "Neuling", "xp": 0, "drive_bonus": 0.0, "desc": "Basis-Werkzeuge freigeschaltet."},
+	{"rank": 2, "name": "Kundschafter", "xp": 150, "drive_bonus": 5.0, "desc": "Wurmloch-Schlüssel, Schild & Auto-Geschütz."},
+	{"rank": 3, "name": "Kommandant", "xp": 380, "drive_bonus": 10.0, "desc": "Mega-Laser, Botschaft & Öko-Stabilisator."},
+	{"rank": 4, "name": "Kapitän", "xp": 700, "drive_bonus": 16.0, "desc": "Protonenrakete, Über-Geschütz & Bio-Protektor."},
+	{"rank": 5, "name": "Admiral", "xp": 1100, "drive_bonus": 22.0, "desc": "Monolith & erweiterte Reichweite."},
+	{"rank": 6, "name": "Sternenlord", "xp": 1600, "drive_bonus": 29.0, "desc": "Antimaterie-Bombe freigeschaltet."},
+	{"rank": 7, "name": "Galaxiewächter", "xp": 2200, "drive_bonus": 36.0, "desc": "Hohe Schild- & Antriebseffizienz."},
+	{"rank": 8, "name": "Kosmischer Meister", "xp": 2900, "drive_bonus": 44.0, "desc": "Stab des Lebens nutzbar."},
+	{"rank": 9, "name": "Sternen-Legende", "xp": 3700, "drive_bonus": 54.0, "desc": "Planeten-Sprenger & maximale Sensorik."},
+	{"rank": 10, "name": "Allmächtiger", "xp": 4600, "drive_bonus": 68.0, "desc": "Meister der gesamten Galaxie!"},
+]
+
+const SPICE_PRICES: Dictionary = {
+	"Rot-Gewürz": 380,
+	"Gelb-Gewürz": 480,
+	"Blau-Gewürz": 620,
+	"Grün-Gewürz": 780,
+	"Pink-Gewürz": 980,
+	"Violett-Gewürz": 1350,
+}
+
+const EMPIRE_PROFILES: Array[Dictionary] = [
+	{"name": "Kristall-Bund", "trait": "Händler", "seed": 1101, "color": Color(0.32, 0.78, 0.98)},
+	{"name": "Blatt-Republik", "trait": "Ökologe", "seed": 2202, "color": Color(0.34, 0.88, 0.48)},
+	{"name": "Sternen-Gilde", "trait": "Diplomat", "seed": 3303, "color": Color(0.95, 0.78, 0.30)},
+	{"name": "Vortex-Orden", "trait": "Wissenschaftler", "seed": 4404, "color": Color(0.72, 0.46, 0.98)},
+	{"name": "Plasmoiden", "trait": "Barde", "seed": 5505, "color": Color(0.98, 0.46, 0.78)},
+	{"name": "Solar-Pakt", "trait": "Ritter", "seed": 6606, "color": Color(0.98, 0.62, 0.28)},
+	{"name": "Eisenschwarm", "trait": "Krieger", "seed": 9999, "color": Color(0.96, 0.24, 0.28)},
+]
+
+
+static func get_tool(tool_id: String) -> Dictionary:
+	var clean_id: String = tool_id.strip_edges()
+	if clean_id.is_empty():
+		return {}
+	for t: Dictionary in SPACE_TOOLS:
+		if str(t.get("id", "")) == clean_id:
+			return t
+	return {}
+
+
+static func get_tools_by_category(cat: String) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var clean_cat: String = cat.strip_edges()
+	if clean_cat.is_empty():
+		return out
+	for t: Dictionary in SPACE_TOOLS:
+		if str(t.get("category", "")) == clean_cat:
+			out.append(t)
+	return out
+
+
+static func get_rank_for_xp(xp: int) -> Dictionary:
+	if CAPTAIN_RANKS.is_empty():
+		return {}
+	var safe_xp: int = maxi(0, xp)
+	var best: Dictionary = CAPTAIN_RANKS[0]
+	var best_xp: int = int(best.get("xp", 0))
+	for r: Dictionary in CAPTAIN_RANKS:
+		var req_xp: int = int(r.get("xp", 0))
+		if safe_xp >= req_xp and req_xp >= best_xp:
+			best = r
+			best_xp = req_xp
+	return best
+
+
+static func get_next_rank(current_rank: int) -> Dictionary:
+	if CAPTAIN_RANKS.is_empty() or current_rank < 0:
+		return {}
+	for r: Dictionary in CAPTAIN_RANKS:
+		if int(r.get("rank", 1)) == current_rank + 1:
+			return r
+	return {}
+
+
+static func get_empire_profile(empire_name: String) -> Dictionary:
+	var clean_name: String = empire_name.strip_edges()
+	if clean_name.is_empty():
+		return {"name": "Unbekannt", "trait": "Wanderer", "seed": 0, "color": Color(0.45, 0.85, 0.95)}
+	for ep: Dictionary in EMPIRE_PROFILES:
+		if str(ep.get("name", "")) == clean_name:
+			return ep
+	return {"name": clean_name, "trait": "Wanderer", "seed": clean_name.hash() & 0x7fffffff, "color": Color(0.45, 0.85, 0.95)}
+
+
+static func get_relation_label(rel: int) -> String:
+	var safe_rel: int = clampi(rel, 0, 100)
+	if safe_rel >= 80:
+		return "Verbündet"
+	elif safe_rel >= 60:
+		return "Freundlich"
+	elif safe_rel >= 35:
+		return "Neutral"
+	elif safe_rel >= 15:
+		return "Misstrauisch"
+	return "Krieg / Feindlich"
+
+
+static func get_relation_color(rel: int) -> Color:
+	var safe_rel: int = clampi(rel, 0, 100)
+	if safe_rel >= 80:
+		return UITheme.ACCENT_GREEN
+	elif safe_rel >= 60:
+		return UITheme.ACCENT_CYAN
+	elif safe_rel >= 35:
+		return UITheme.ACCENT_AMBER
+	return UITheme.ACCENT_RED

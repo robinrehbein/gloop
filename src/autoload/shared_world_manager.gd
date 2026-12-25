@@ -1,0 +1,1034 @@
+extends Node
+
+signal connection_changed(is_online: bool, peer_count: int)
+signal peers_updated(peers: Array)
+signal world_event_received(event_text: String)
+
+const DEFAULT_DESKTOP_URL: String = "http://127.0.0.1:8787"
+const DEFAULT_ANDROID_URL: String = "http://10.0.2.2:8787"
+const SYNC_INTERVAL_SEC: float = 12.0
+const BACKOFF_INTERVAL_SEC: float = 20.0
+const RETRY_INTERVALS_SEC: Array[float] = [2.5, 5.0, 10.0, 20.0]
+const REQUEST_TIMEOUT_SEC: float = 3.5
+
+const STAGE_ORDER: Dictionary = {
+	"cell": 0,
+	"creature": 1,
+	"tribal": 2,
+	"civ": 3,
+	"space": 4,
+}
+
+const VALID_TRAITS: Array[String] = ["red", "green", "blue"]
+const VALID_DIETS: Array[String] = ["herbivore", "carnivore", "omnivore"]
+const VALID_CITY_STYLES: Array[String] = ["military", "economic", "religious"]
+
+const MAX_HANDLE_LENGTH: int = 24
+const MAX_NAME_LENGTH: int = 40
+const MAX_ID_LENGTH: int = 64
+const MAX_URL_LENGTH: int = 256
+const MAX_EVENT_TEXT_LENGTH: int = 160
+const MAX_RESPONSE_BYTES: int = 524288
+const MAX_PEERS: int = 32
+const MAX_PEER_SCAN: int = 64
+const MAX_WORLD_EVENTS: int = 32
+const MAX_EVENT_SCAN: int = 64
+const MAX_SEEN_EVENT_IDS: int = 256
+const MAX_ANNOUNCE_QUEUE: int = 8
+
+const _FALLBACK_STAGE_NAMES: Dictionary = {
+	0: "Hauptmenü",
+	1: "Orientierungs-Spike",
+	2: "Phase 1: Zellphase",
+	3: "Phase 2: Kreaturenphase",
+	4: "Phase 3: Stammesphase",
+	5: "Phase 4: Zivilisation",
+	6: "Phase 5: Weltraumphase",
+	7: "3D-Editor",
+}
+
+var online_enabled: bool = true
+var is_online: bool = false
+var server_url: String = ""
+var player_id: String = ""
+var player_handle: String = "@Spieler"
+var peers: Array[Dictionary] = []
+var world_events: Array[Dictionary] = []
+var is_headless: bool = false
+
+var _sync_http: HTTPRequest = null
+var _announce_http: HTTPRequest = null
+var _sync_in_flight: bool = false
+var _announce_in_flight: bool = false
+var _announce_queue: Array[Dictionary] = []
+var _sync_timer: float = SYNC_INTERVAL_SEC
+var _next_sync_delay: float = SYNC_INTERVAL_SEC
+var _retry_step: int = 0
+var _ever_synced: bool = false
+var _seen_event_ids: Dictionary = {}
+var _seen_event_order: Array[String] = []
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _exiting: bool = false
+
+
+func _ready() -> void:
+	is_headless = (DisplayServer.get_name() == "headless")
+	_rng.randomize()
+	apply_settings_from_gamestate()
+	if server_url.is_empty():
+		server_url = _default_server_url()
+	if player_id.is_empty():
+		player_id = _generate_player_id()
+		_set_gamestate_prop("player_id", player_id)
+	player_handle = _sanitize_handle(player_handle)
+	_next_sync_delay = SYNC_INTERVAL_SEC
+	_sync_timer = SYNC_INTERVAL_SEC
+	if not is_headless and online_enabled:
+		_ensure_http_clients()
+		call_deferred("sync_now")
+
+
+func _exit_tree() -> void:
+	_exiting = true
+	_announce_queue.clear()
+	_sync_in_flight = false
+	_announce_in_flight = false
+	_free_http_node(_sync_http, Callable(self, "_on_sync_completed"))
+	_sync_http = null
+	_free_http_node(_announce_http, Callable(self, "_on_announce_completed"))
+	_announce_http = null
+
+
+func _process(delta: float) -> void:
+	if _exiting or is_headless or not online_enabled:
+		return
+	if not _announce_in_flight and not _announce_queue.is_empty() and is_online:
+		_flush_announce_queue()
+	if _sync_in_flight:
+		return
+	_sync_timer -= maxf(0.0, delta)
+	if _sync_timer <= 0.0:
+		_sync_timer = _next_sync_delay
+		sync_now()
+
+
+func apply_settings_from_gamestate() -> void:
+	var gs: Node = _get_gamestate()
+	if gs == null:
+		return
+	if _has_prop(gs, "online_enabled"):
+		var en_val: Variant = gs.get("online_enabled")
+		if typeof(en_val) == TYPE_BOOL:
+			online_enabled = en_val as bool
+	if _has_prop(gs, "player_handle"):
+		var h_val: Variant = gs.get("player_handle")
+		if typeof(h_val) == TYPE_STRING:
+			player_handle = _sanitize_handle(h_val as String)
+	if _has_prop(gs, "player_id"):
+		var pid_val: Variant = gs.get("player_id")
+		if typeof(pid_val) == TYPE_STRING:
+			var clean_pid: String = _sanitize_id(pid_val as String)
+			if not clean_pid.is_empty():
+				player_id = clean_pid
+	if _has_prop(gs, "server_url"):
+		var url_val: Variant = gs.get("server_url")
+		if typeof(url_val) == TYPE_STRING:
+			var clean_url: String = _sanitize_server_url(url_val as String)
+			if not clean_url.is_empty():
+				server_url = clean_url
+
+
+func set_online_enabled(enabled: bool) -> void:
+	online_enabled = enabled
+	_set_gamestate_prop("online_enabled", enabled)
+	if not enabled:
+		_announce_queue.clear()
+		_cancel_in_flight()
+		_retry_step = 0
+		_ever_synced = false
+		clear_online_peers()
+		return
+	_retry_step = 0
+	_next_sync_delay = SYNC_INTERVAL_SEC
+	_sync_timer = SYNC_INTERVAL_SEC
+	if not is_headless and not _exiting:
+		_ensure_http_clients()
+		sync_now()
+
+
+func set_server_url(url: String) -> void:
+	var clean_url: String = _sanitize_server_url(url)
+	if clean_url.is_empty():
+		clean_url = _default_server_url()
+	server_url = clean_url
+	_set_gamestate_prop("server_url", server_url)
+
+
+func set_player_handle(handle: String) -> void:
+	player_handle = _sanitize_handle(handle)
+	_set_gamestate_prop("player_handle", player_handle)
+
+
+func sync_now() -> void:
+	if _exiting or is_headless or not online_enabled or _sync_in_flight:
+		return
+	if not is_inside_tree():
+		return
+	if server_url.is_empty():
+		server_url = _default_server_url()
+	var clean_url: String = _sanitize_server_url(server_url)
+	if clean_url.is_empty():
+		_handle_network_failure()
+		return
+	server_url = clean_url
+	_ensure_http_clients()
+	if _sync_http == null or not is_instance_valid(_sync_http):
+		return
+	var payload: Dictionary = _build_presence_payload()
+	var body_str: String = JSON.stringify(payload)
+	var headers: PackedStringArray = PackedStringArray(["Content-Type: application/json"])
+	var err: Error = _sync_http.request(server_url + "/v1/presence/sync", headers, HTTPClient.METHOD_POST, body_str)
+	if err == OK:
+		_sync_in_flight = true
+		if not is_online and not _ever_synced:
+			connection_changed.emit(false, 0)
+	else:
+		_sync_in_flight = false
+		_handle_network_failure()
+
+
+func ingest_world_snapshot(payload: Dictionary) -> bool:
+	if not online_enabled:
+		return false
+	if payload.is_empty():
+		return false
+	if payload.has("ok"):
+		var ok_val: Variant = payload.get("ok", false)
+		if typeof(ok_val) != TYPE_BOOL or not (ok_val as bool):
+			return false
+	if payload.has("peers") and not (payload.get("peers", null) is Array):
+		return false
+
+	var clean_peers: Array[Dictionary] = []
+	var seen_pids: Dictionary = {}
+	var raw_peers_var: Variant = payload.get("peers", [])
+	if raw_peers_var is Array:
+		var raw_peers: Array = raw_peers_var
+		var scan_limit: int = mini(raw_peers.size(), MAX_PEER_SCAN)
+		for i: int in range(scan_limit):
+			if clean_peers.size() >= MAX_PEERS:
+				break
+			var item: Variant = raw_peers[i]
+			if not (item is Dictionary):
+				continue
+			var clean_peer: Dictionary = _sanitize_peer(item as Dictionary)
+			if clean_peer.is_empty():
+				continue
+			var pid: String = str(clean_peer.get("player_id", ""))
+			if pid.is_empty() or pid == player_id or seen_pids.has(pid):
+				continue
+			seen_pids[pid] = true
+			clean_peers.append(clean_peer)
+
+	var new_event_texts: Array[String] = []
+	var raw_events_var: Variant = payload.get("world_events", [])
+	if raw_events_var is Array:
+		var raw_events: Array = raw_events_var
+		var ev_limit: int = mini(raw_events.size(), MAX_EVENT_SCAN)
+		for i: int in range(ev_limit):
+			var ev_item: Variant = raw_events[i]
+			if not (ev_item is Dictionary):
+				continue
+			var clean_ev: Dictionary = _sanitize_world_event(ev_item as Dictionary)
+			if clean_ev.is_empty():
+				continue
+			var ev_id: String = str(clean_ev.get("id", ""))
+			if ev_id.is_empty() or _seen_event_ids.has(ev_id):
+				continue
+			_mark_event_seen(ev_id)
+			world_events.append(clean_ev)
+			while world_events.size() > MAX_WORLD_EVENTS:
+				world_events.pop_front()
+			new_event_texts.append(str(clean_ev.get("text", "")))
+
+	is_online = true
+	peers = clean_peers
+	connection_changed.emit(is_online, peers.size())
+	peers_updated.emit(peers.duplicate(true))
+	for ev_text: String in new_event_texts:
+		world_event_received.emit(ev_text)
+	return true
+
+
+func clear_online_peers() -> void:
+	var changed: bool = is_online or not peers.is_empty()
+	is_online = false
+	peers.clear()
+	if changed:
+		connection_changed.emit(false, 0)
+		peers_updated.emit([])
+
+
+func get_online_count() -> int:
+	return (peers.size() + 1) if (is_online and online_enabled) else 0
+
+
+func announce_graduation(new_stage_or_key: Variant, _trait_val: Variant = null) -> void:
+	if _exiting or is_headless or not online_enabled or not is_online:
+		return
+	var stage_int: int = -1
+	var stage_key: String = "cell"
+	if typeof(new_stage_or_key) == TYPE_INT:
+		stage_int = int(new_stage_or_key)
+		stage_key = _stage_int_to_key(stage_int)
+	elif typeof(new_stage_or_key) == TYPE_STRING:
+		stage_key = _sanitize_stage_key(new_stage_or_key, "cell")
+		match stage_key:
+			"cell":
+				stage_int = 2
+			"creature":
+				stage_int = 3
+			"tribal":
+				stage_int = 4
+			"civ":
+				stage_int = 5
+			"space":
+				stage_int = 6
+	var stage_label: String = _get_stage_name(stage_int) if stage_int >= 0 else stage_key.capitalize()
+	var event_text: String = "%s betritt %s!" % [player_handle, stage_label]
+	var payload: Dictionary = {
+		"player_id": player_id,
+		"handle": player_handle,
+		"species_name": _get_gamestate_label("species_name", "Gloopito", MAX_NAME_LENGTH),
+		"stage": stage_key,
+		"text": event_text,
+	}
+	if _announce_queue.size() >= MAX_ANNOUNCE_QUEUE:
+		_announce_queue.pop_front()
+	_announce_queue.append(payload)
+	_flush_announce_queue()
+
+
+func get_online_peers_for_stage(stage_key: String, max_count: int = 8) -> Array[Dictionary]:
+	if not is_online or not online_enabled or max_count <= 0:
+		return []
+	var target_key: String = _sanitize_stage_key(stage_key, "cell")
+	var target_rank: int = int(STAGE_ORDER.get(target_key, 0))
+	var sorted_peers: Array[Dictionary] = []
+	for p: Dictionary in peers:
+		sorted_peers.append(p.duplicate(true))
+	sorted_peers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var a_rank: int = int(STAGE_ORDER.get(str(a.get("stage", "cell")), 0))
+		var b_rank: int = int(STAGE_ORDER.get(str(b.get("stage", "cell")), 0))
+		var a_ready: bool = a_rank >= target_rank
+		var b_ready: bool = b_rank >= target_rank
+		if a_ready != b_ready:
+			return a_ready
+		if a_ready:
+			var a_exact: bool = (a_rank == target_rank)
+			var b_exact: bool = (b_rank == target_rank)
+			if a_exact != b_exact:
+				return a_exact
+		if a_rank != b_rank:
+			return a_rank > b_rank
+		return str(a.get("player_id", "")) < str(b.get("player_id", ""))
+	)
+	var limit: int = mini(sorted_peers.size(), maxi(0, max_count))
+	var out: Array[Dictionary] = []
+	for i: int in range(limit):
+		out.append(sorted_peers[i])
+	return out
+
+
+func pick_stage_rival(stage_key: String, slot_index: int) -> Dictionary:
+	if not is_online or not online_enabled or slot_index < 0:
+		return {}
+	var ranked: Array[Dictionary] = get_online_peers_for_stage(stage_key, MAX_PEERS)
+	if slot_index >= ranked.size():
+		return {}
+	var peer: Dictionary = ranked[slot_index]
+	var pid: String = str(peer.get("player_id", ""))
+	var diet: String = str(peer.get("diet", "omnivore"))
+	var sp_name: String = str(peer.get("species_name", "Gloopito"))
+	var bundle_var: Variant = peer.get("dna_bundle", {})
+	var bundle: Dictionary = (bundle_var as Dictionary).duplicate(true) if bundle_var is Dictionary else {}
+	var picked_dna: Dictionary = _pick_dna_for_stage(bundle, stage_key, pid, diet, sp_name)
+	var col_var: Variant = peer.get("color", UITheme.ACCENT_GREEN)
+	var display_color: Color = col_var as Color if col_var is Color else UITheme.ACCENT_GREEN
+	return {
+		"is_online_player": true,
+		"player_id": pid,
+		"handle": str(peer.get("handle", "@Spieler")),
+		"species_name": sp_name,
+		"planet_name": str(peer.get("planet_name", "Gloopia")),
+		"stage": str(peer.get("stage", "cell")),
+		"trait": str(peer.get("trait", "green")),
+		"diet": diet,
+		"city_style": str(peer.get("city_style", "religious")),
+		"dna": picked_dna,
+		"dna_bundle": bundle,
+		"color": display_color,
+	}
+
+
+func get_status_badge() -> Dictionary:
+	if is_online and online_enabled:
+		var count: int = peers.size()
+		return {
+			"online": true,
+			"connecting": false,
+			"enabled": true,
+			"count": count,
+			"label": "Online (%d)" % (count + 1),
+			"color": UITheme.ACCENT_GREEN,
+		}
+	if online_enabled and _sync_in_flight and not _ever_synced:
+		return {
+			"online": false,
+			"connecting": true,
+			"enabled": true,
+			"count": 0,
+			"label": "Verbinde…",
+			"color": UITheme.ACCENT_CYAN,
+		}
+	if online_enabled:
+		return {
+			"online": false,
+			"connecting": false,
+			"enabled": true,
+			"count": 0,
+			"label": "Offline · Bots",
+			"color": UITheme.ACCENT_AMBER,
+		}
+	return {
+		"online": false,
+		"connecting": false,
+		"enabled": false,
+		"count": 0,
+		"label": "Nur Bots",
+		"color": UITheme.TEXT_MUTED,
+	}
+
+
+func _ensure_http_clients() -> void:
+	if _exiting or is_headless or not is_inside_tree():
+		return
+	if _sync_http == null or not is_instance_valid(_sync_http):
+		_sync_http = HTTPRequest.new()
+		_sync_http.name = "SharedWorldSyncHTTP"
+		_sync_http.timeout = REQUEST_TIMEOUT_SEC
+		_sync_http.body_size_limit = MAX_RESPONSE_BYTES
+		_sync_http.request_completed.connect(_on_sync_completed)
+		add_child(_sync_http)
+	if _announce_http == null or not is_instance_valid(_announce_http):
+		_announce_http = HTTPRequest.new()
+		_announce_http.name = "SharedWorldAnnounceHTTP"
+		_announce_http.timeout = REQUEST_TIMEOUT_SEC
+		_announce_http.body_size_limit = MAX_RESPONSE_BYTES
+		_announce_http.request_completed.connect(_on_announce_completed)
+		add_child(_announce_http)
+
+
+func _free_http_node(node: HTTPRequest, cb: Callable) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if node.request_completed.is_connected(cb):
+		node.request_completed.disconnect(cb)
+	node.cancel_request()
+	if node.get_parent() == self:
+		remove_child(node)
+	node.free()
+
+
+func _cancel_in_flight() -> void:
+	if _sync_http != null and is_instance_valid(_sync_http):
+		_sync_http.cancel_request()
+	if _announce_http != null and is_instance_valid(_announce_http):
+		_announce_http.cancel_request()
+	_sync_in_flight = false
+	_announce_in_flight = false
+
+
+func _flush_announce_queue() -> void:
+	if _exiting or is_headless or not online_enabled or not is_online:
+		return
+	if _announce_in_flight or _announce_queue.is_empty():
+		return
+	if not is_inside_tree():
+		return
+	var clean_url: String = _sanitize_server_url(server_url)
+	if clean_url.is_empty():
+		return
+	_ensure_http_clients()
+	if _announce_http == null or not is_instance_valid(_announce_http):
+		return
+	var payload: Dictionary = _announce_queue.pop_front()
+	var body_str: String = JSON.stringify(payload)
+	var headers: PackedStringArray = PackedStringArray(["Content-Type: application/json"])
+	var err: Error = _announce_http.request(clean_url + "/v1/events/announce", headers, HTTPClient.METHOD_POST, body_str)
+	if err == OK:
+		_announce_in_flight = true
+	else:
+		_announce_in_flight = false
+
+
+func _on_sync_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	_sync_in_flight = false
+	if _exiting or not online_enabled:
+		return
+	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		_handle_network_failure()
+		return
+	if body.is_empty() or body.size() > MAX_RESPONSE_BYTES:
+		_handle_network_failure()
+		return
+	var text: String = body.get_string_from_utf8()
+	if text.is_empty():
+		_handle_network_failure()
+		return
+	var parser: JSON = JSON.new()
+	if parser.parse(text) != OK or not (parser.data is Dictionary):
+		_handle_network_failure()
+		return
+	var ok: bool = ingest_world_snapshot(parser.data as Dictionary)
+	if ok:
+		_retry_step = 0
+		_ever_synced = true
+		_next_sync_delay = SYNC_INTERVAL_SEC
+		_sync_timer = SYNC_INTERVAL_SEC
+		_flush_announce_queue()
+	else:
+		_handle_network_failure()
+
+
+func _on_announce_completed(_result: int, _response_code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+	_announce_in_flight = false
+	if _exiting or not online_enabled or not is_online:
+		return
+	if not _announce_queue.is_empty():
+		_flush_announce_queue()
+
+
+func _handle_network_failure() -> void:
+	clear_online_peers()
+	var step_idx: int = clampi(_retry_step, 0, RETRY_INTERVALS_SEC.size() - 1)
+	var delay: float = RETRY_INTERVALS_SEC[step_idx]
+	_retry_step = mini(_retry_step + 1, RETRY_INTERVALS_SEC.size() - 1)
+	_next_sync_delay = delay
+	_sync_timer = delay
+
+
+func _build_presence_payload() -> Dictionary:
+	var gs: Node = _get_gamestate()
+	var cur_stage_int: int = _get_gamestate_int("current_stage", 2)
+	var stage_key: String = _stage_int_to_key(cur_stage_int)
+	if cur_stage_int == 0 or cur_stage_int == 1:
+		var prev_int: int = _get_gamestate_int("previous_stage", 2)
+		if prev_int >= 2 and prev_int <= 6:
+			stage_key = _stage_int_to_key(prev_int)
+	elif cur_stage_int == 7:
+		var ret_int: int = _get_gamestate_int("editor_return_stage", 2)
+		if ret_int >= 2 and ret_int <= 6:
+			stage_key = _stage_int_to_key(ret_int)
+
+	var species_name_str: String = _get_gamestate_label("species_name", "Gloopito", MAX_NAME_LENGTH)
+	var planet_name_str: String = _get_gamestate_label("planet_name", "Gloopia", MAX_NAME_LENGTH)
+	var starter_diet_str: String = _sanitize_diet(_get_gamestate_label("starter_diet", "herbivore", 16), "herbivore")
+
+	var dna_bundle: Dictionary = {}
+	if gs != null and gs.has_method("get_dna_for_mode"):
+		for mode_key: String in CreatureDNA.VALID_MODES:
+			var raw_mode_var: Variant = gs.call("get_dna_for_mode", mode_key)
+			if raw_mode_var is Dictionary and not (raw_mode_var as Dictionary).is_empty():
+				var copy_d: Dictionary = (raw_mode_var as Dictionary).duplicate(true)
+				copy_d["mode"] = mode_key
+				dna_bundle[mode_key] = CreatureDNA.sanitize(copy_d)
+
+	var trait_str: String = _resolve_player_trait(gs, stage_key, starter_diet_str)
+	var diet_str: String = starter_diet_str
+	var stats_source_key: String = "cell" if stage_key == "cell" else "creature"
+	if dna_bundle.has(stats_source_key):
+		var st: Dictionary = CreatureDNA.compute_stats(dna_bundle[stats_source_key] as Dictionary)
+		diet_str = _sanitize_diet(st.get("diet", starter_diet_str), starter_diet_str)
+
+	var city_style_str: String = _city_style_from_trait(trait_str)
+	var color_hex: String = _trait_default_hex(trait_str)
+	if dna_bundle.has(stats_source_key):
+		var cols_var: Variant = (dna_bundle[stats_source_key] as Dictionary).get("colors", {})
+		if cols_var is Dictionary:
+			var base_hex: String = _extract_hex_string((cols_var as Dictionary).get("base", ""), "")
+			if not base_hex.is_empty():
+				color_hex = base_hex
+
+	return {
+		"player_id": player_id,
+		"handle": player_handle,
+		"species_name": species_name_str,
+		"planet_name": planet_name_str,
+		"stage": stage_key,
+		"trait": trait_str,
+		"diet": diet_str,
+		"city_style": city_style_str,
+		"color": color_hex,
+		"dna_bundle": dna_bundle,
+	}
+
+
+func _sanitize_peer(raw: Dictionary) -> Dictionary:
+	var pid_raw: Variant = raw.get("player_id", null)
+	if typeof(pid_raw) != TYPE_STRING:
+		return {}
+	var clean_pid: String = _sanitize_id(pid_raw as String)
+	if clean_pid.is_empty():
+		return {}
+
+	var clean_handle: String = _sanitize_handle(raw.get("handle", "@Spieler"))
+	var clean_species: String = _sanitize_label(raw.get("species_name", "Gloopito"), "Gloopito", MAX_NAME_LENGTH)
+	var clean_planet: String = _sanitize_label(raw.get("planet_name", "Gloopia"), "Gloopia", MAX_NAME_LENGTH)
+	var clean_stage: String = _sanitize_stage_key(raw.get("stage", "cell"), "cell")
+	var clean_trait: String = _sanitize_trait(raw.get("trait", "green"), "green")
+	var clean_diet: String = _sanitize_diet(raw.get("diet", "omnivore"), "omnivore")
+	var default_city: String = _city_style_from_trait(clean_trait)
+	var clean_city: String = _sanitize_city_style(raw.get("city_style", default_city), default_city)
+
+	var clean_bundle: Dictionary = {}
+	var bundle_raw: Variant = raw.get("dna_bundle", null)
+	if bundle_raw is Dictionary:
+		var bundle_dict: Dictionary = bundle_raw as Dictionary
+		for mode_key: String in CreatureDNA.VALID_MODES:
+			var entry_var: Variant = bundle_dict.get(mode_key, null)
+			if not (entry_var is Dictionary):
+				continue
+			var entry_copy: Dictionary = (entry_var as Dictionary).duplicate(true)
+			entry_copy["mode"] = mode_key
+			var sanitized_dna: Dictionary = CreatureDNA.sanitize(entry_copy)
+			sanitized_dna["mode"] = mode_key
+			sanitized_dna["name"] = _sanitize_label(sanitized_dna.get("name", clean_species), clean_species, MAX_NAME_LENGTH)
+			clean_bundle[mode_key] = sanitized_dna
+
+	var single_dna_raw: Variant = raw.get("dna", null)
+	if single_dna_raw is Dictionary:
+		var s_copy: Dictionary = (single_dna_raw as Dictionary).duplicate(true)
+		var s_sanitized: Dictionary = CreatureDNA.sanitize(s_copy)
+		var s_mode: String = str(s_sanitized.get("mode", "creature"))
+		if not clean_bundle.has(s_mode):
+			s_sanitized["name"] = _sanitize_label(s_sanitized.get("name", clean_species), clean_species, MAX_NAME_LENGTH)
+			clean_bundle[s_mode] = s_sanitized
+
+	var display_color: Color = _extract_peer_color(raw.get("color", null), clean_bundle, clean_stage, clean_trait)
+	return {
+		"player_id": clean_pid,
+		"handle": clean_handle,
+		"species_name": clean_species,
+		"planet_name": clean_planet,
+		"stage": clean_stage,
+		"trait": clean_trait,
+		"diet": clean_diet,
+		"city_style": clean_city,
+		"dna_bundle": clean_bundle,
+		"color": display_color,
+	}
+
+
+func _sanitize_world_event(raw: Dictionary) -> Dictionary:
+	var text_str: String = _sanitize_label(raw.get("text", ""), "", MAX_EVENT_TEXT_LENGTH)
+	if text_str.is_empty():
+		return {}
+	var ev_id: String = _sanitize_id(str(raw.get("id", "")))
+	var ts_raw: Variant = raw.get("created_at", raw.get("timestamp", 0))
+	var ts_val: int = 0
+	if typeof(ts_raw) == TYPE_INT:
+		ts_val = clampi(ts_raw as int, 0, 4102444800)
+	elif typeof(ts_raw) == TYPE_FLOAT and is_finite(ts_raw as float):
+		ts_val = int(clampf(ts_raw as float, 0.0, 4102444800.0))
+	if ev_id.is_empty():
+		ev_id = "ev_%d_%d" % [text_str.hash(), ts_val]
+	var ev_handle: String = _sanitize_handle(raw.get("handle", "@Spieler")) if raw.has("handle") else ""
+	var ev_stage: String = _sanitize_stage_key(raw.get("stage", ""), "") if raw.has("stage") else ""
+	return {
+		"id": ev_id,
+		"text": text_str,
+		"handle": ev_handle,
+		"stage": ev_stage,
+		"created_at": ts_val,
+	}
+
+
+func _mark_event_seen(ev_id: String) -> void:
+	_seen_event_ids[ev_id] = true
+	_seen_event_order.append(ev_id)
+	while _seen_event_order.size() > MAX_SEEN_EVENT_IDS:
+		var oldest: String = _seen_event_order.pop_front()
+		_seen_event_ids.erase(oldest)
+
+
+func _pick_dna_for_stage(bundle: Dictionary, stage_key: String, pid: String, diet: String, sp_name: String) -> Dictionary:
+	var norm: String = stage_key.strip_edges().to_lower()
+	var candidates: Array[String] = []
+	match norm:
+		"cell":
+			candidates = ["cell", "creature"]
+		"creature":
+			candidates = ["creature", "outfit", "cell"]
+		"tribal":
+			candidates = ["outfit", "creature", "cell"]
+		"civ":
+			candidates = ["vehicle", "building", "creature"]
+		"space":
+			candidates = ["spaceship", "vehicle", "creature"]
+		"outfit":
+			candidates = ["outfit", "creature", "cell"]
+		"vehicle":
+			candidates = ["vehicle", "spaceship", "creature"]
+		"building":
+			candidates = ["building", "vehicle", "creature"]
+		"spaceship":
+			candidates = ["spaceship", "vehicle", "creature"]
+		_:
+			candidates = ["creature", "cell"]
+
+	for mode_key: String in candidates:
+		if bundle.has(mode_key) and bundle[mode_key] is Dictionary:
+			var picked: Dictionary = CreatureDNA.sanitize((bundle[mode_key] as Dictionary).duplicate(true))
+			picked["name"] = sp_name
+			return picked
+
+	var fallback_mode: String = candidates[0] if CreatureDNA.VALID_MODES.has(candidates[0]) else "creature"
+	var seed_val: int = absi((pid + ":" + fallback_mode).hash())
+	var generated: Dictionary = CreatureDNA.generate_random_species(seed_val, fallback_mode, diet)
+	generated["name"] = sp_name
+	return CreatureDNA.sanitize(generated)
+
+
+func _resolve_player_trait(gs: Node, stage_key: String, starter_diet_str: String) -> String:
+	if gs != null and _has_prop(gs, "consequence_history"):
+		var ch_var: Variant = gs.get("consequence_history")
+		if ch_var is Dictionary:
+			var ch: Dictionary = ch_var as Dictionary
+			var lookup_keys: Array[String] = [stage_key, "civ", "tribal", "creature", "cell"]
+			for k: String in lookup_keys:
+				if ch.has(k):
+					var tv: Variant = ch[k]
+					if typeof(tv) == TYPE_INT:
+						var ti: int = tv as int
+						if ti == 0:
+							return "red"
+						if ti == 1:
+							return "green"
+						if ti == 2:
+							return "blue"
+					elif typeof(tv) == TYPE_FLOAT and is_finite(tv as float):
+						var tf: int = int(tv as float)
+						if tf == 0:
+							return "red"
+						if tf == 1:
+							return "green"
+						if tf == 2:
+							return "blue"
+	return "red" if starter_diet_str == "carnivore" else "green"
+
+
+func _city_style_from_trait(trait_str: String) -> String:
+	match trait_str:
+		"red":
+			return "military"
+		"blue":
+			return "economic"
+		_:
+			return "religious"
+
+
+func _trait_default_hex(trait_str: String) -> String:
+	match trait_str:
+		"red":
+			return "#f25c54"
+		"blue":
+			return "#44a6ff"
+		_:
+			return "#2ed9b8"
+
+
+func _extract_peer_color(raw_col: Variant, bundle: Dictionary, stage_key: String, trait_str: String) -> Color:
+	var direct_hex: String = _extract_hex_string(raw_col, "")
+	if not direct_hex.is_empty():
+		return _safe_color_from_hex(direct_hex, _trait_default_hex(trait_str))
+	var mode_order: Array[String] = []
+	match stage_key:
+		"cell":
+			mode_order = ["cell", "creature"]
+		"tribal":
+			mode_order = ["outfit", "creature", "cell"]
+		"civ":
+			mode_order = ["vehicle", "building", "creature"]
+		"space":
+			mode_order = ["spaceship", "vehicle", "creature"]
+		_:
+			mode_order = ["creature", "outfit", "cell"]
+	for m: String in mode_order:
+		if bundle.has(m) and bundle[m] is Dictionary:
+			var cols_var: Variant = (bundle[m] as Dictionary).get("colors", {})
+			if cols_var is Dictionary:
+				var base_hex: String = _extract_hex_string((cols_var as Dictionary).get("base", ""), "")
+				if not base_hex.is_empty():
+					return _safe_color_from_hex(base_hex, _trait_default_hex(trait_str))
+	return _safe_color_from_hex(_trait_default_hex(trait_str), "#2ed9b8")
+
+
+func _extract_hex_string(raw_col: Variant, fallback: String) -> String:
+	if raw_col is Color:
+		var c: Color = raw_col as Color
+		if is_finite(c.r) and is_finite(c.g) and is_finite(c.b):
+			var clamped: Color = Color(clampf(c.r, 0.0, 1.0), clampf(c.g, 0.0, 1.0), clampf(c.b, 0.0, 1.0), 1.0)
+			return "#" + clamped.to_html(false)
+		return fallback
+	if typeof(raw_col) == TYPE_STRING:
+		var s: String = (raw_col as String).strip_edges()
+		if _is_valid_hex_color(s):
+			return s
+		return fallback
+	if raw_col is Array:
+		var arr: Array = raw_col as Array
+		if arr.size() >= 3 and _is_finite_number(arr[0]) and _is_finite_number(arr[1]) and _is_finite_number(arr[2]):
+			var col: Color = Color(
+				clampf(float(arr[0]), 0.0, 1.0),
+				clampf(float(arr[1]), 0.0, 1.0),
+				clampf(float(arr[2]), 0.0, 1.0),
+				1.0
+			)
+			return "#" + col.to_html(false)
+	return fallback
+
+
+func _safe_color_from_hex(hex_str: String, fallback_hex: String) -> Color:
+	var use_hex: String = hex_str if _is_valid_hex_color(hex_str) else fallback_hex
+	var c: Color = Color.html(use_hex)
+	return Color(
+		clampf(c.r, 0.0, 1.0) if is_finite(c.r) else 0.18,
+		clampf(c.g, 0.0, 1.0) if is_finite(c.g) else 0.85,
+		clampf(c.b, 0.0, 1.0) if is_finite(c.b) else 0.72,
+		1.0
+	)
+
+
+func _is_valid_hex_color(s: String) -> bool:
+	var slen: int = s.length()
+	if not s.begins_with("#") or (slen != 4 and slen != 7 and slen != 9):
+		return false
+	for i: int in range(1, slen):
+		var c: int = s.unicode_at(i)
+		var is_digit: bool = c >= 48 and c <= 57
+		var is_upper: bool = c >= 65 and c <= 70
+		var is_lower: bool = c >= 97 and c <= 102
+		if not (is_digit or is_upper or is_lower):
+			return false
+	return true
+
+
+func _is_finite_number(v: Variant) -> bool:
+	var vt: int = typeof(v)
+	if vt == TYPE_INT:
+		return true
+	if vt == TYPE_FLOAT:
+		return is_finite(v as float)
+	return false
+
+
+func _sanitize_handle(raw: Variant) -> String:
+	if typeof(raw) != TYPE_STRING:
+		return "@Spieler"
+	var src: String = raw as String
+	var filtered: String = ""
+	var scan_limit: int = mini(src.length(), MAX_HANDLE_LENGTH * 4)
+	for i: int in range(scan_limit):
+		var code: int = src.unicode_at(i)
+		if code <= 32 or code == 127:
+			continue
+		filtered += src[i]
+	while filtered.begins_with("@"):
+		filtered = filtered.substr(1)
+	if filtered.is_empty():
+		return "@Spieler"
+	var out: String = "@" + filtered
+	if out.length() > MAX_HANDLE_LENGTH:
+		out = out.substr(0, MAX_HANDLE_LENGTH)
+	if out.length() < 2:
+		return "@Spieler"
+	return out
+
+
+func _sanitize_id(raw: String) -> String:
+	var filtered: String = ""
+	var scan_limit: int = mini(raw.length(), MAX_ID_LENGTH * 2)
+	for i: int in range(scan_limit):
+		if filtered.length() >= MAX_ID_LENGTH:
+			break
+		var code: int = raw.unicode_at(i)
+		var is_upper: bool = code >= 65 and code <= 90
+		var is_lower: bool = code >= 97 and code <= 122
+		var is_digit: bool = code >= 48 and code <= 57
+		var is_sep: bool = code == 95 or code == 45 # '_' or '-'
+		if is_upper or is_lower or is_digit or is_sep:
+			filtered += raw[i]
+	return filtered
+
+
+func _sanitize_label(raw: Variant, fallback: String, max_len: int) -> String:
+	if typeof(raw) != TYPE_STRING:
+		return fallback
+	var s: String = raw as String
+	var filtered: String = ""
+	var scan_limit: int = mini(s.length(), max_len * 4)
+	for i: int in range(scan_limit):
+		var code: int = s.unicode_at(i)
+		if code < 32 or code == 127:
+			continue
+		filtered += s[i]
+	var cleaned: String = filtered.strip_edges()
+	if cleaned.length() > max_len:
+		cleaned = cleaned.substr(0, max_len).strip_edges()
+	return cleaned if not cleaned.is_empty() else fallback
+
+
+func _sanitize_stage_key(raw: Variant, fallback: String) -> String:
+	if typeof(raw) == TYPE_STRING:
+		var k: String = (raw as String).strip_edges().to_lower()
+		if STAGE_ORDER.has(k):
+			return k
+	return fallback
+
+
+func _sanitize_trait(raw: Variant, fallback: String) -> String:
+	if typeof(raw) == TYPE_STRING:
+		var t: String = (raw as String).strip_edges().to_lower()
+		if VALID_TRAITS.has(t):
+			return t
+	return fallback
+
+
+func _sanitize_diet(raw: Variant, fallback: String) -> String:
+	if typeof(raw) == TYPE_STRING:
+		var d: String = (raw as String).strip_edges().to_lower()
+		if VALID_DIETS.has(d):
+			return d
+	return fallback
+
+
+func _sanitize_city_style(raw: Variant, fallback: String) -> String:
+	if typeof(raw) == TYPE_STRING:
+		var c: String = (raw as String).strip_edges().to_lower()
+		if VALID_CITY_STYLES.has(c):
+			return c
+	return fallback
+
+
+func _sanitize_server_url(raw_url: String) -> String:
+	var filtered: String = ""
+	var scan_limit: int = mini(raw_url.length(), MAX_URL_LENGTH * 2)
+	for i: int in range(scan_limit):
+		var code: int = raw_url.unicode_at(i)
+		if code < 32 or code == 127:
+			continue
+		filtered += raw_url[i]
+	var cleaned: String = filtered.strip_edges()
+	while cleaned.ends_with("/"):
+		cleaned = cleaned.substr(0, cleaned.length() - 1)
+	if cleaned.is_empty() or cleaned.length() > MAX_URL_LENGTH:
+		return ""
+	var low: String = cleaned.to_lower()
+	var scheme_len: int = 0
+	if low.begins_with("http://"):
+		scheme_len = 7
+		cleaned = "http://" + cleaned.substr(7)
+	elif low.begins_with("https://"):
+		scheme_len = 8
+		cleaned = "https://" + cleaned.substr(8)
+	else:
+		return ""
+	var rest: String = cleaned.substr(scheme_len)
+	if rest.is_empty() or rest.begins_with("/") or rest.contains(" ") or rest.contains("\t") or rest.contains("?") or rest.contains("#") or rest.contains("@"):
+		return ""
+	return cleaned
+
+
+func _default_server_url() -> String:
+	return DEFAULT_ANDROID_URL if OS.get_name() == "Android" else DEFAULT_DESKTOP_URL
+
+
+func _generate_player_id() -> String:
+	var a: int = _rng.randi()
+	var b: int = _rng.randi()
+	return "glp_%08x%08x" % [a, b]
+
+
+func _stage_int_to_key(stage_val: int) -> String:
+	match stage_val:
+		2:
+			return "cell"
+		3:
+			return "creature"
+		4:
+			return "tribal"
+		5:
+			return "civ"
+		6:
+			return "space"
+		_:
+			return "cell"
+
+
+func _get_stage_name(stage_val: int) -> String:
+	var gs: Node = _get_gamestate()
+	if gs != null:
+		var scr: Script = gs.get_script() as Script
+		if scr != null:
+			var const_map: Dictionary = scr.get_script_constant_map()
+			var names_var: Variant = const_map.get("STAGE_NAMES", null)
+			if names_var is Dictionary and (names_var as Dictionary).has(stage_val):
+				return str((names_var as Dictionary)[stage_val])
+	return str(_FALLBACK_STAGE_NAMES.get(stage_val, "Phase 1: Zellphase"))
+
+
+func _get_gamestate() -> Node:
+	var ml: MainLoop = Engine.get_main_loop()
+	if ml is SceneTree:
+		var root: Window = (ml as SceneTree).root
+		if root != null and is_instance_valid(root):
+			var gs: Node = root.get_node_or_null("GameState")
+			if gs != null and is_instance_valid(gs):
+				return gs
+	return null
+
+
+func _has_prop(obj: Object, prop_name: String) -> bool:
+	if obj == null or not is_instance_valid(obj):
+		return false
+	for p: Dictionary in obj.get_property_list():
+		if str(p.get("name", "")) == prop_name:
+			return true
+	return false
+
+
+func _set_gamestate_prop(prop_name: String, val: Variant) -> void:
+	var gs: Node = _get_gamestate()
+	if gs != null and _has_prop(gs, prop_name):
+		gs.set(prop_name, val)
+
+
+func _get_gamestate_int(prop_name: String, fallback: int) -> int:
+	var gs: Node = _get_gamestate()
+	if gs != null and _has_prop(gs, prop_name):
+		var v: Variant = gs.get(prop_name)
+		if typeof(v) == TYPE_INT:
+			return v as int
+		if typeof(v) == TYPE_FLOAT and is_finite(v as float):
+			return int(v as float)
+	return fallback
+
+
+func _get_gamestate_label(prop_name: String, fallback: String, max_len: int) -> String:
+	var gs: Node = _get_gamestate()
+	if gs != null and _has_prop(gs, prop_name):
+		var v: Variant = gs.get(prop_name)
+		if typeof(v) == TYPE_STRING:
+			return _sanitize_label(v as String, fallback, max_len)
+	return fallback

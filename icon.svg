@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#196678"/>
+      <stop offset="100%" stop-color="#071b2b"/>
+    </radialGradient>
+    <radialGradient id="body" cx="42%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#7ef9d4"/>
+      <stop offset="55%" stop-color="#22c1a8"/>
+      <stop offset="100%" stop-color="#0e5f73"/>
+    </radialGradient>
+    <radialGradient id="belly" cx="50%" cy="60%" r="50%">
+      <stop offset="0%" stop-color="#ffe58f"/>
+      <stop offset="100%" stop-color="#ff9955"/>
+    </radialGradient>
+  </defs>
+  <rect width="256" height="256" rx="54" fill="url(#bg)"/>
+  <circle cx="46" cy="56" r="10" fill="#5ce8ff" opacity="0.35"/>
+  <circle cx="212" cy="70" r="14" fill="#9affb8" opacity="0.25"/>
+  <circle cx="195" cy="205" r="8" fill="#ffd966" opacity="0.35"/>
+  <!-- Flagella / Tentacles -->
+  <path d="M58 148 Q26 158 32 184" stroke="#4ff0c9" stroke-width="10" stroke-linecap="round" fill="none"/>
+  <path d="M198 148 Q230 158 224 184" stroke="#4ff0c9" stroke-width="10" stroke-linecap="round" fill="none"/>
+  <!-- Cute horns -->
+  <path d="M84 74 Q74 44 96 42 Q102 58 104 72 Z" fill="#ffb86c"/>
+  <path d="M172 74 Q182 44 160 42 Q154 58 152 72 Z" fill="#ffb86c"/>
+  <!-- Body -->
+  <ellipse cx="128" cy="136" rx="70" ry="62" fill="url(#body)"/>
+  <ellipse cx="128" cy="158" rx="44" ry="30" fill="url(#belly)" opacity="0.9"/>
+  <!-- Eyes -->
+  <circle cx="100" cy="116" r="19" fill="#ffffff"/>
+  <circle cx="156" cy="116" r="19" fill="#ffffff"/>
+  <circle cx="104" cy="116" r="10" fill="#102536"/>
+  <circle cx="152" cy="116" r="10" fill="#102536"/>
+  <circle cx="107" cy="112" r="4" fill="#ffffff"/>
+  <circle cx="155" cy="112" r="4" fill="#ffffff"/>
+  <!-- Smile -->
+  <path d="M108 144 Q128 162 148 144" stroke="#102536" stroke-width="6" stroke-linecap="round" fill="none"/>
+</svg>

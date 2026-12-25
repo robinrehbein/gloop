@@ -1,0 +1,2781 @@
+extends Node3D
+
+const IslandBuilder = preload("res://src/stages/creature/island_world_builder.gd")
+const RhythmSocial = preload("res://src/stages/creature/rhythm_social_ui.gd")
+
+const ISLAND_RADIUS: float = 58.0
+const GRAVITY: float = -23.0
+const JUMP_IMPULSE: float = 9.8
+const PACK_MAX_SIZE: int = 3
+const UR_MUTATION_ORDER: Array[String] = ["ur_keen_eye", "ur_crystal_coat", "ur_apex_roar"]
+const UR_MUTATION_LABELS: Dictionary = {
+	"ur_keen_eye": "Adlerblick",
+	"ur_crystal_coat": "Kristallpanzer",
+	"ur_apex_roar": "Apex-Brüllen",
+}
+const ALL_BIOME_COUNT: int = 5
+const UPGRADE_READY_DNA: int = 25
+
+var _cam: Camera3D
+var _cam_yaw: float = 0.0
+var _cam_pitch: float = 0.44
+var _cam_dist: float = 11.8
+
+# Environment & Day/Night
+var _env: Environment
+var _sun: DirectionalLight3D
+var _moon: DirectionalLight3D
+var _water_mat: Material
+var _glow_mats: Array[StandardMaterial3D] = []
+var _time_of_day: float = 0.30 # Start in bright morning
+var _day_phase_name: String = "Morgen"
+
+# Player physics & survival
+var _player: Node3D
+var _player_vel: Vector3 = Vector3.ZERO
+var _player_vy: float = 0.0
+var _is_grounded: bool = true
+var _coyote_timer: float = 0.0
+var _is_gliding: bool = false
+var _jump_held: bool = false
+var _player_hp: float = 120.0
+var _player_max_hp: float = 120.0
+var _hunger: float = 100.0
+var _diet: String = "omnivore"
+var _stats: Dictionary = {}
+var _food_hint_cd: float = 0.0
+var _damage_cd: float = 0.0
+
+# Progression & modes
+var _brain_progress: float = 0.0
+var _social_score: int = 0
+var _combat_score: int = 0
+var _wheel_mode: String = "social" # "social" or "combat"
+var _action_cd: float = 0.0
+
+# Social Rhythm Mini-Game
+var _rhythm: RefCounted = null
+var _active_social_target: Dictionary = {}
+
+# Nest & Migrations (35% and 70% Brain progress)
+var _nest_pos: Vector3 = Vector3.ZERO
+var _nest_ring: Node3D
+var _nest_aura_ring: MeshInstance3D = null
+var _nest_fireflies: Array[Dictionary] = []
+var _migration_stage: int = 0 # 0 = start, 1 = 35% triggered, 2 = 70% triggered
+var _migration_active: bool = false
+var _migration_target: Vector3 = Vector3.ZERO
+var _migration_beacon: Node3D
+var _nest_sites: Array[Vector2] = [
+	Vector2(0.0, 0.0),
+	Vector2(-15.0, -9.0),
+	Vector2(14.0, 5.0),
+]
+
+# Living wildlife, atmosphere & tactile VFX
+var _bird_flock: Array[Dictionary] = []
+var _hatchlings: Array[Dictionary] = []
+var _ambient_motes: Dictionary = {}
+var _pollen_motes: CPUParticles3D = null
+var _pollen_tex: ImageTexture = null
+var _vfx_items: Array[Dictionary] = []
+var _dust_timer: float = 0.0
+var _splash_timer: float = 0.0
+var _world_time: float = 0.0
+
+# Campfire -> Tribal transition
+var _campfire_node: Node3D
+var _transitioning_to_tribal: bool = false
+var _transition_timer: float = 0.0
+
+# Herzstück endless loop, Alpha scaling, micro-run & mutations
+var _micro_run_elapsed: float = 0.0
+var _alpha_warn_cd: float = 0.0
+var _alpha_was_near: bool = false
+var _alpha_respawn_timer: float = 0.0
+var _alphas_handled: int = 0
+var _discovered_biomes: Dictionary = {}
+var _has_new_part_for_editor: bool = false
+var _last_rhythm_cue_rem: float = 0.0
+var _rival_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+var _alpha_sites: Array[Vector2] = [
+	Vector2(-15.0, 22.0),
+	Vector2(20.0, -18.0),
+	Vector2(-24.0, -16.0),
+]
+var _alpha_spawn_idx: int = 0
+var _rival_spawn_counter: int = 0
+
+# Pack, Rivals, Collectibles
+var _packmates: Array[Dictionary] = []
+var _pack_combat_target: Dictionary = {}
+var _pack_combat_timer: float = 0.0
+var _rivals: Array[Dictionary] = []
+var _bone_piles: Array[Dictionary] = []
+var _radar: SporeHUD.RadarMinimap = null
+var _berries: Array[Dictionary] = []
+var _meat_chunks: Array[Dictionary] = []
+
+# HUD Controls
+var _canvas: CanvasLayer
+var _root_margin: MarginContainer
+var _top_hud_margin: MarginContainer
+var _top_bar: HFlowContainer
+var _radar_anchor: MarginContainer
+var _thumb_dock_margin: MarginContainer
+var _thumb_dock: Control
+var _dna_chip: Dictionary = {}
+var _pack_chip: Dictionary = {}
+var _biome_chip: Dictionary = {}
+var _tally_chip: Dictionary = {}
+var _run_chip: Dictionary = {}
+var _hp_chip: Dictionary = {}
+var _brain_chip: Dictionary = {}
+var _hunger_chip: Dictionary = {}
+var _quest_card: PanelContainer
+var _status_lbl: Label
+var _migration_panel: PanelContainer
+var _migration_lbl: Label
+var _epic_warn_lbl: Label
+var _mate_btn: Button
+var _editor_btn: Button
+var _evolve_btn: Button
+var _wheel_toggle_btn: Button
+var _jump_btn: Button
+var _wheel_buttons: Array[Button] = []
+var _tribal_unlocked_in_dock: bool = false
+var _last_is_narrow: bool = false
+var _last_short_land: bool = false
+var _last_hp_pct: int = -1
+var _last_brain_pct: int = -1
+var _last_hunger_pct: int = -1
+var _last_run_sec: int = -1
+var _last_stay_tier: int = -1
+var _last_editor_pulse: bool = false
+var _last_mate_pulse: bool = false
+
+
+static func island_height(x: float, z: float) -> float:
+	return IslandBuilder.sample_height(x, z)
+
+
+static func compute_creature_trait(social_pts: int, combat_pts: int) -> int:
+	var total: int = social_pts + combat_pts
+	if total <= 0:
+		return GameState.TraitColor.BLUE
+	var ratio: float = float(combat_pts) / float(total)
+	if ratio >= 0.62:
+		return GameState.TraitColor.RED
+	elif ratio <= 0.38:
+		return GameState.TraitColor.GREEN
+	return GameState.TraitColor.BLUE
+
+
+func _ready() -> void:
+	GameState.current_stage = GameState.Stage.CREATURE
+	GameState.start_micro_run("creature")
+	TouchInput.set_gameplay_capture(true)
+	TouchInput.pinch_zoom.connect(_on_pinch)
+	TouchInput.orbit_drag.connect(_on_orbit)
+
+	_rival_rng.seed = 2026 + maxi(0, GameState.creature_stay_tier) * 17
+	_rhythm = RhythmSocial.new()
+	_build_island_world()
+	_spawn_player_and_pack()
+	_spawn_ecosystem()
+	_build_ui()
+
+	if GameState.has_milestone("creature_complete"):
+		_tribal_unlocked_in_dock = true
+		if _campfire_node == null:
+			_spawn_tribal_campfire(true)
+		_rebuild_thumb_dock()
+
+	_check_biome_discovery(true)
+
+	LayoutManager.layout_changed.connect(_on_layout_changed)
+	_on_layout_changed(LayoutManager.get_layout_info())
+
+	var swm: Node = get_node_or_null("/root/SharedWorldManager")
+	if swm != null and swm.has_signal("world_event_received") and not swm.is_connected("world_event_received", _on_world_event):
+		swm.connect("world_event_received", _on_world_event)
+
+
+func _exit_tree() -> void:
+	var swm: Node = get_node_or_null("/root/SharedWorldManager")
+	if swm != null and swm.has_signal("world_event_received") and swm.is_connected("world_event_received", _on_world_event):
+		swm.disconnect("world_event_received", _on_world_event)
+	if _pollen_motes != null and is_instance_valid(_pollen_motes):
+		_pollen_motes.emitting = false
+	_pollen_motes = null
+	_pollen_tex = null
+	_nest_aura_ring = null
+	_nest_fireflies.clear()
+	TouchInput.set_hud_exclusion_rects([])
+	TouchInput.set_joystick_bottom_clearance(0.0)
+	TouchInput.set_gameplay_capture(false)
+
+
+func _build_island_world() -> void:
+	var world_data: Dictionary = IslandBuilder.build_world(self)
+	_env = world_data.get("env", null) as Environment
+	_sun = world_data.get("sun", null) as DirectionalLight3D
+	_moon = world_data.get("moon", null) as DirectionalLight3D
+	_water_mat = world_data.get("water_mat", null) as Material
+
+	var raw_glow: Variant = world_data.get("glow_mats", [])
+	if raw_glow is Array:
+		for gm: Variant in raw_glow:
+			if gm is StandardMaterial3D:
+				_glow_mats.append(gm as StandardMaterial3D)
+
+	var raw_berries: Variant = world_data.get("berries", [])
+	if raw_berries is Array:
+		for b: Variant in raw_berries:
+			if b is Dictionary:
+				_berries.append(b as Dictionary)
+
+	_cam = Camera3D.new()
+	add_child(_cam)
+
+	# Initial home nest at center plateau
+	var start_site: Vector2 = _nest_sites[0]
+	_nest_pos = Vector3(start_site.x, island_height(start_site.x, start_site.y), start_site.y)
+	_nest_ring = IslandBuilder.make_creature_nest(_nest_pos, 1.15, Color(0.55, 0.38, 0.20), false, _glow_mats)
+	add_child(_nest_ring)
+	_attach_home_nest_aura(_nest_ring)
+
+	# Living sky flock & day/night ambient motes
+	_bird_flock = IslandBuilder.spawn_bird_flock(self, 7)
+	_ambient_motes = IslandBuilder.build_ambient_motes(self)
+
+	_day_phase_name = IslandBuilder.update_day_night(_time_of_day, _env, _sun, _moon, _water_mat, _glow_mats)
+
+
+func _spawn_player_and_pack() -> void:
+	_player = PartMeshFactory.build_creature_actor(GameState.active_creature_dna)
+	_player.position = _nest_pos + Vector3(0.0, 0.0, 2.4)
+	_player.position.y = maxf(IslandBuilder.WATER_LEVEL, island_height(_player.position.x, _player.position.z))
+	add_child(_player)
+
+	_stats = CreatureDNA.compute_stats(GameState.active_creature_dna)
+	_diet = str(_stats.get("diet", "omnivore"))
+	_refresh_max_hp(true)
+	_hunger = 100.0
+
+	# Position camera cleanly after adding it to the tree
+	_cam.look_at_from_position(_player.position + Vector3(0.0, 6.0, 10.5), _player.position + Vector3(0.0, 1.0, 0.0))
+
+	# 2 friendly starting packmates
+	for i: int in range(2):
+		_spawn_packmate(GameState.active_creature_dna, _nest_pos + Vector3(-2.0 + float(i) * 4.0, 0.0, -1.4))
+
+	# 3 playful hopping baby hatchlings near the home nest
+	_spawn_hatchlings()
+
+	# Lightweight Ghibli/Spore ambient pollen & sunbeam mote field around player
+	_build_ambient_pollen_field()
+
+
+func _spawn_packmate(dna: Dictionary, pos: Vector3) -> void:
+	if _packmates.size() >= PACK_MAX_SIZE:
+		return
+	var mate: Node3D = PartMeshFactory.build_creature_actor(dna)
+	if mate == null or not is_instance_valid(mate):
+		return
+	mate.scale = Vector3.ONE * 0.85
+	var safe_pos: Vector3 = pos if pos.is_finite() else _nest_pos
+	var my: float = maxf(IslandBuilder.WATER_LEVEL, island_height(safe_pos.x, safe_pos.z))
+	mate.position = Vector3(safe_pos.x, my, safe_pos.z)
+	add_child(mate)
+	_packmates.append({
+		"node": mate,
+		"attack_cd": 0.0,
+		"vy": 0.0,
+	})
+
+
+func _refresh_max_hp(fill_full: bool = false) -> void:
+	var prev_max: float = _player_max_hp if is_finite(_player_max_hp) else 120.0
+	var bonuses: Dictionary = GameState.get_consequence_passive_bonuses()
+	var ur_bonuses: Dictionary = GameState.get_ur_mutation_bonuses()
+	var hp_mult_raw: float = float(bonuses.get("health_mult", 1.0))
+	var hp_mult: float = maxf(0.1, hp_mult_raw) if is_finite(hp_mult_raw) else 1.0
+	var hp_bonus_raw: float = float(ur_bonuses.get("hp_bonus", 0.0))
+	var hp_bonus: float = hp_bonus_raw if is_finite(hp_bonus_raw) else 0.0
+	var base_hp_raw: float = float(_stats.get("health", 80))
+	var base_hp: float = maxf(1.0, base_hp_raw) if is_finite(base_hp_raw) else 80.0
+	_player_max_hp = maxf(1.0, (base_hp + 45.0 + hp_bonus) * hp_mult)
+	if fill_full or not is_finite(_player_hp):
+		_player_hp = _player_max_hp
+	elif _player_max_hp > prev_max:
+		_player_hp = minf(_player_max_hp, _player_hp + (_player_max_hp - prev_max))
+	else:
+		_player_hp = clampf(_player_hp, 0.0, _player_max_hp)
+
+
+func _grant_dna(base_amount: int, is_alpha: bool = false) -> int:
+	if base_amount <= 0:
+		return 0
+	var ur_bonuses: Dictionary = GameState.get_ur_mutation_bonuses()
+	var dna_mult_raw: float = float(ur_bonuses.get("dna_mult", 1.0))
+	var dna_mult: float = maxf(0.1, dna_mult_raw) if is_finite(dna_mult_raw) else 1.0
+	var amount: int = maxi(1, int(round(float(base_amount) * dna_mult)))
+	GameState.add_dna(amount)
+	GameState.advance_micro_run(0.0, amount, is_alpha)
+	return amount
+
+
+func _get_sense_radius() -> float:
+	var bonuses: Dictionary = GameState.get_consequence_passive_bonuses()
+	var ur_bonuses: Dictionary = GameState.get_ur_mutation_bonuses()
+	var sense_mult: float = float(bonuses.get("sense_mult", 1.0)) * float(ur_bonuses.get("sense_mult", 1.0))
+	var base_sense: float = float(_stats.get("sense_radius", 46.0))
+	return clampf(maxf(38.0, base_sense) * sense_mult, 42.0, 96.0)
+
+
+func _get_vision_tier() -> int:
+	return maxi(0, int(_stats.get("vision_tier", 1)))
+
+
+func _format_creator_tag(creator: String) -> String:
+	var c: String = creator.strip_edges()
+	if c.is_empty():
+		return ""
+	return c if c.begins_with("@") else ("@" + c)
+
+
+func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: int) -> Dictionary:
+	var rx: float = p2.x
+	var rz: float = p2.y
+	var ry: float = maxf(0.85, island_height(rx, rz))
+
+	var is_epic: bool = (role == "epic")
+	var is_alpha: bool = (role == "alpha")
+	var is_rogue: bool = (role == "rogue")
+	var stay_tier: int = maxi(0, GameState.creature_stay_tier)
+
+	var diet: String = diet_hint
+	var dna: Dictionary = {}
+	var creator: String = ""
+	var online_handle: String = ""
+	var is_community: bool = false
+	var is_online_player: bool = false
+	var base_name: String = ""
+
+	if not is_epic:
+		var slot_idx: int = _rival_spawn_counter
+		_rival_spawn_counter += 1
+		var swm: Node = get_node_or_null("/root/SharedWorldManager")
+		if swm != null and bool(swm.get("is_online")) and swm.has_method("pick_stage_rival"):
+			var online_pick_v: Variant = swm.call("pick_stage_rival", "creature", slot_idx)
+			if online_pick_v is Dictionary and not (online_pick_v as Dictionary).is_empty():
+				var online_pick: Dictionary = online_pick_v as Dictionary
+				is_online_player = true
+				var o_dna_v: Variant = online_pick.get("dna", {})
+				if o_dna_v is Dictionary and not (o_dna_v as Dictionary).is_empty():
+					dna = (o_dna_v as Dictionary).duplicate(true)
+				var o_diet: String = str(online_pick.get("diet", ""))
+				if not o_diet.is_empty():
+					diet = o_diet
+				online_handle = str(online_pick.get("handle", "")).strip_edges()
+				creator = online_handle
+				base_name = str(online_pick.get("species_name", "")).strip_edges()
+		if not is_online_player:
+			var pick: Dictionary = PollenManager.pick_random_rival("creature", _rival_rng)
+			var pick_dna_v: Variant = pick.get("dna", {})
+			if pick_dna_v is Dictionary and not (pick_dna_v as Dictionary).is_empty():
+				dna = (pick_dna_v as Dictionary).duplicate(true)
+			var pick_diet: String = str(pick.get("diet", ""))
+			if not pick_diet.is_empty():
+				diet = pick_diet
+			creator = str(pick.get("creator", ""))
+			is_community = bool(pick.get("is_community", false))
+			base_name = str(pick.get("species_name", ""))
+
+	if dna.is_empty():
+		dna = CreatureDNA.generate_random_species(500 + seed_idx * 41, "creature", diet)
+	if base_name.is_empty():
+		base_name = str(dna.get("name", "Wildling"))
+
+	var actor: Node3D = PartMeshFactory.build_creature_actor(dna)
+	var sc: float = 1.0
+	if is_epic:
+		sc = 2.75
+	elif is_rogue:
+		sc = 1.52
+	elif is_alpha:
+		sc = 1.38 + minf(0.45, float(stay_tier) * 0.08)
+	actor.scale = Vector3.ONE * sc
+	actor.position = Vector3(rx, ry, rz)
+	add_child(actor)
+
+	# Crown & aura on Alpha-Räuber
+	var crown_node: Node3D = null
+	if is_alpha:
+		crown_node = IslandBuilder.make_alpha_crown()
+		crown_node.position = Vector3(0.0, 1.72, 0.25)
+		actor.add_child(crown_node)
+
+	# Nest / Aura ring
+	var nring: Node3D = null
+	var sp_aura: MeshInstance3D = null
+	var sp_aura_mat: StandardMaterial3D = null
+	if not is_epic and not is_rogue:
+		var ncol: Color = Color(0.95, 0.35, 0.32) if diet == "carnivore" else Color(0.96, 0.82, 0.32)
+		var n_sc: float = 0.85
+		if is_alpha:
+			ncol = Color(1.0, 0.62, 0.16)
+			n_sc = 1.08
+		nring = IslandBuilder.make_creature_nest(Vector3(rx, ry, rz), n_sc, ncol, true, _glow_mats)
+		add_child(nring)
+		var aura_col: Color = Color(1.0, 0.62, 0.18, 0.38) if is_alpha else (Color(0.96, 0.34, 0.34, 0.34) if diet == "carnivore" else Color(0.96, 0.84, 0.34, 0.30))
+		var sp_mesh: TorusMesh = TorusMesh.new()
+		sp_mesh.inner_radius = 2.05 * n_sc
+		sp_mesh.outer_radius = 2.18 * n_sc
+		sp_mesh.rings = 28
+		sp_mesh.ring_segments = 8
+		sp_aura_mat = StandardMaterial3D.new()
+		sp_aura_mat.albedo_color = aura_col
+		sp_aura_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sp_aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sp_aura_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		sp_aura_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		sp_aura_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		sp_aura = MeshInstance3D.new()
+		sp_aura.name = "SpeciesNestAuraRing"
+		sp_aura.mesh = sp_mesh
+		sp_aura.material_override = sp_aura_mat
+		sp_aura.position = Vector3(0.0, 0.36, 0.0)
+		sp_aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		nring.add_child(sp_aura)
+	elif is_rogue:
+		# Floating violet aura ring on the Rogue
+		var r_aura: MeshInstance3D = IslandBuilder.make_nest_ring(Vector3(0.0, 0.15, 0.0), Color(0.75, 0.35, 0.98), 0.9, 1.15)
+		actor.add_child(r_aura)
+
+	var creator_tag: String = ""
+	if is_online_player:
+		creator_tag = ("● %s" % online_handle) if not online_handle.is_empty() else ""
+	elif is_community:
+		creator_tag = _format_creator_tag(creator)
+	var display_name: String = base_name
+	if is_epic:
+		display_name = "Epischer " + base_name
+	elif is_alpha:
+		display_name = "Alpha-" + base_name + " T%d" % (stay_tier + 1)
+	elif is_rogue:
+		display_name = "Einzelgänger " + base_name
+	if not creator_tag.is_empty():
+		display_name += (" · " + creator_tag) if is_online_player else (" " + creator_tag)
+
+	# World nametag for online players, community rivals & crowned Alphas
+	var name_tag: Label3D = null
+	if is_alpha or is_online_player or not creator_tag.is_empty():
+		var tag_col: Color = Color(0.36, 0.98, 0.84) if is_online_player else (UITheme.ACCENT_AMBER if is_alpha else UITheme.ACCENT_CYAN)
+		var tag_txt: String = display_name
+		if is_alpha:
+			tag_txt = "Alpha · " + display_name
+		name_tag = IslandBuilder.make_world_name_tag(tag_txt, tag_col)
+		name_tag.position = Vector3(0.0, 2.35 if is_alpha else 1.88, 0.0)
+		name_tag.visible = false
+		actor.add_child(name_tag)
+
+	var max_hp: float = 80.0
+	var atk_dmg: float = 10.0
+	if is_epic:
+		max_hp = 380.0
+		atk_dmg = 28.0
+	elif is_rogue:
+		max_hp = 165.0
+		atk_dmg = 16.0
+	elif is_alpha:
+		max_hp = 135.0 * (1.0 + float(stay_tier) * 0.35)
+		atk_dmg = 16.0 * (1.0 + float(stay_tier) * 0.22)
+
+	var entry: Dictionary = {
+		"node": actor,
+		"dna": dna,
+		"ring": nring,
+		"nest_aura": sp_aura,
+		"nest_aura_mat": sp_aura_mat,
+		"crown": crown_node,
+		"name_tag": name_tag,
+		"home": Vector3(rx, ry, rz),
+		"name": display_name,
+		"creator": creator_tag,
+		"is_community": is_community,
+		"is_online_player": is_online_player,
+		"role": role,
+		"diet": diet,
+		"is_epic": is_epic,
+		"is_alpha": is_alpha,
+		"is_rogue": is_rogue,
+		"stay_tier_spawned": stay_tier,
+		"hp": max_hp,
+		"max_hp": max_hp,
+		"attack_dmg": atk_dmg,
+		"ally_progress": 0.0,
+		"allied": false,
+		"extinct": false,
+		"wander_ang": _rival_rng.randf_range(0.0, TAU),
+		"attack_cd": 0.0,
+		"aggro_timer": 0.0,
+	}
+	_rivals.append(entry)
+	return entry
+
+
+func _spawn_ecosystem() -> void:
+	# 4 Normal Rival Nests + 1 Alpha Nest + 1 Wandering Rogue + 1 Giant Epic = 7 encounters
+	var specs: Array[Dictionary] = [
+		{"pos": Vector2(18.0, -12.0), "role": "normal", "diet": "herbivore"},
+		{"pos": Vector2(-22.0, -12.0), "role": "normal", "diet": "herbivore"},
+		{"pos": Vector2(22.0, 22.0), "role": "normal", "diet": "carnivore"},
+		{"pos": Vector2(-4.0, -24.0), "role": "normal", "diet": "carnivore"},
+		{"pos": Vector2(-15.0, 22.0), "role": "alpha", "diet": "carnivore"},
+		{"pos": Vector2(-26.0, 5.0), "role": "rogue", "diet": "omnivore"},
+		{"pos": Vector2(34.0, -4.0), "role": "epic", "diet": "carnivore"},
+	]
+
+	for i: int in range(specs.size()):
+		var sp: Dictionary = specs[i]
+		var role: String = str(sp["role"])
+		var diet: String = str(sp["diet"])
+		var p2: Vector2 = sp["pos"] as Vector2
+		_spawn_rival_entry(p2, role, diet, i)
+
+	# Bone piles unlocking parts across biomes
+	var unlock_pool: Array[String] = [
+		"leg_hopper", "arm_claw", "wing_insect",
+		"detail_spitter", "detail_crest", "detail_tailclub",
+	]
+	var bone_spots: Array[Vector2] = [
+		Vector2(10.0, 9.0),
+		Vector2(-19.0, -16.0),
+		Vector2(-12.0, 18.0),
+		Vector2(24.0, -4.0),
+		Vector2(-24.0, 4.0),
+		Vector2(6.0, -20.0),
+	]
+	var ray_shader: Shader = load("res://src/shaders/volumetric_godray.gdshader")
+	var beam_mat: Material
+	if ray_shader != null:
+		var rmat: ShaderMaterial = ShaderMaterial.new()
+		rmat.shader = ray_shader
+		rmat.set_shader_parameter("ray_color", Color(1.0, 0.80, 0.22, 0.16))
+		rmat.set_shader_parameter("intensity", 0.78)
+		rmat.set_shader_parameter("sway_speed", 0.45)
+		beam_mat = rmat
+	else:
+		var sm_beam: StandardMaterial3D = StandardMaterial3D.new()
+		sm_beam.albedo_color = Color(1.0, 0.86, 0.30, 0.34)
+		sm_beam.emission_enabled = true
+		sm_beam.emission = Color(1.0, 0.84, 0.28)
+		sm_beam.emission_energy_multiplier = 1.15
+		sm_beam.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sm_beam.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		beam_mat = sm_beam
+	var halo_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(1.0, 0.82, 0.26), 0.24, 0.08, Color(1.0, 0.80, 0.22))
+	halo_mat.emission_energy_multiplier = 1.05
+	var halo_torus: TorusMesh = TorusMesh.new()
+	halo_torus.inner_radius = 0.70
+	halo_torus.outer_radius = 0.84
+	halo_torus.rings = 28
+	halo_torus.ring_segments = 10
+	for bi: int in range(unlock_pool.size()):
+		var b2: Vector2 = bone_spots[bi]
+		var by: float = maxf(0.75, island_height(b2.x, b2.y))
+		var bone: Node3D = Node3D.new()
+		bone.position = Vector3(b2.x, by - 0.04, b2.y)
+		var rib: Node3D = AssetLib.spawn_model("fossil_ribcage", 0.54, Color(1.0, 1.0, 1.0))
+		if rib != null:
+			_polish_fossil_ribcage_materials(rib)
+			bone.add_child(rib)
+		else:
+			var bone_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(
+				Color(0.94, 0.89, 0.77), 0.62, 0.0, Color(0.96, 0.78, 0.42)
+			)
+			bone_mat.emission_energy_multiplier = 0.22
+			bone_mat.rim_enabled = true
+			bone_mat.rim = 0.46
+			bone_mat.rim_tint = 0.52
+			bone.add_child(PartMeshFactory._box(Vector3(0.95, 0.36, 0.62), bone_mat))
+		var beam: MeshInstance3D = MeshInstance3D.new()
+		beam.name = "BoneAuraBeam"
+		var bm: CylinderMesh = CylinderMesh.new()
+		bm.top_radius = 0.46
+		bm.bottom_radius = 0.66
+		bm.height = 4.4
+		bm.cap_top = false
+		bm.cap_bottom = false
+		beam.mesh = bm
+		beam.position = Vector3(0.0, 2.2, 0.0)
+		beam.material_override = beam_mat
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bone.add_child(beam)
+		var halo_ring: MeshInstance3D = MeshInstance3D.new()
+		halo_ring.name = "BoneHaloRing"
+		halo_ring.mesh = halo_torus
+		halo_ring.material_override = halo_mat
+		halo_ring.position = Vector3(0.0, 0.12, 0.0)
+		halo_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bone.add_child(halo_ring)
+		add_child(bone)
+		_bone_piles.append({"node": bone, "beam": beam, "ring": halo_ring, "part_id": unlock_pool[bi]})
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var ke: InputEventKey = event as InputEventKey
+		if ke.keycode == KEY_SPACE and not ke.echo:
+			if ke.pressed:
+				_on_jump_pressed()
+			else:
+				_on_jump_released()
+
+
+func _process(delta: float) -> void:
+	if not is_finite(delta) or delta < 0.0:
+		return
+	delta = minf(delta, 0.1)
+	if _transitioning_to_tribal:
+		_update_tribal_transition(delta)
+		return
+
+	_world_time += delta
+	_micro_run_elapsed += delta
+	_action_cd = maxf(0.0, _action_cd - delta)
+	_food_hint_cd = maxf(0.0, _food_hint_cd - delta)
+	_damage_cd = maxf(0.0, _damage_cd - delta)
+	_alpha_warn_cd = maxf(0.0, _alpha_warn_cd - delta)
+	GameState.advance_micro_run(delta, 0, false)
+
+	if _alpha_respawn_timer > 0.0:
+		_alpha_respawn_timer = maxf(0.0, _alpha_respawn_timer - delta)
+		if _alpha_respawn_timer <= 0.0:
+			_alpha_spawn_idx = (_alpha_spawn_idx + 1) % _alpha_sites.size()
+			var next_site: Vector2 = _alpha_sites[_alpha_spawn_idx]
+			var new_alpha: Dictionary = _spawn_rival_entry(next_site, "alpha", "carnivore", 100 + _alphas_handled)
+			AudioSynth.play_alpha_warning()
+			_set_status("Neuer Alpha-Räuber gesichtet: %s!" % str(new_alpha.get("name", "Alpha")))
+
+	# Smooth Day/Night cycle (~110s per full cycle)
+	_time_of_day = fmod(_time_of_day + delta / 110.0, 1.0)
+	_day_phase_name = IslandBuilder.update_day_night(_time_of_day, _env, _sun, _moon, _water_mat, _glow_mats)
+
+	_update_player(delta)
+	_check_biome_discovery(false)
+	_update_hunger_and_survival(delta)
+	_update_pack(delta)
+	_update_rivals(delta)
+	_update_collectibles(delta)
+	_update_migrations(delta)
+	_update_campfire(delta)
+	_update_birds(delta)
+	_update_ambient_motes(delta)
+	_update_nest_aura(delta)
+	_update_hatchlings(delta)
+	_update_vfx(delta)
+
+	if _rhythm != null:
+		_rhythm.set_target(_active_social_target)
+		_rhythm.update(delta)
+		_apply_sense_rhythm_assist()
+
+	_update_camera(delta)
+	_update_hud()
+
+
+func _apply_sense_rhythm_assist() -> void:
+	if _rhythm == null:
+		return
+	var cur_rem: float = float(_rhythm.cue_remaining)
+	var cur_dur: float = float(_rhythm.cue_duration)
+	if cur_rem > _last_rhythm_cue_rem + 0.4 and cur_dur > 0.1:
+		var bonuses: Dictionary = GameState.get_consequence_passive_bonuses()
+		var ur_bonuses: Dictionary = GameState.get_ur_mutation_bonuses()
+		var sense_mult: float = float(bonuses.get("sense_mult", 1.0)) * float(ur_bonuses.get("sense_mult", 1.0))
+		var v_tier: int = _get_vision_tier()
+		var stretch: float = 1.0 + clampf(float(maxi(0, v_tier - 1)) * 0.09 + (sense_mult - 1.0) * 0.35, 0.0, 0.35)
+		if stretch > 1.01:
+			_rhythm.cue_duration = cur_dur * stretch
+			_rhythm.cue_remaining = cur_rem * stretch
+	_last_rhythm_cue_rem = float(_rhythm.cue_remaining)
+
+
+func _check_biome_discovery(silent: bool) -> void:
+	if _player == null:
+		return
+	var b_id: int = IslandBuilder.sample_biome(_player.position.x, _player.position.z, _player.position.y)
+	if _discovered_biomes.has(b_id):
+		return
+	_discovered_biomes[b_id] = true
+	var done_chal: bool = GameState.record_challenge_progress("creature_biome_scout", 1)
+	if not silent:
+		var b_name: String = IslandBuilder.get_biome_name(b_id)
+		_spawn_world_float(_player.position + Vector3(0.0, 2.7, 0.0), "Biom: %s" % b_name, UITheme.ACCENT_GREEN, 19)
+		if done_chal:
+			AudioSynth.play_milestone()
+			_set_status("Biom-Entdecker (%d/%d)! Challenge abgeschlossen!" % [_discovered_biomes.size(), ALL_BIOME_COUNT])
+		else:
+			AudioSynth.play_dna()
+			_set_status("Neues Biom entdeckt: %s (%d/%d)" % [b_name, _discovered_biomes.size(), ALL_BIOME_COUNT])
+
+
+func _update_player(delta: float) -> void:
+	if _player == null or not is_instance_valid(_player):
+		return
+	if not _player_vel.is_finite():
+		_player_vel = Vector3.ZERO
+	if not is_finite(_player_vy):
+		_player_vy = 0.0
+	if not is_finite(_cam_yaw):
+		_cam_yaw = 0.0
+	if not _player.position.is_finite():
+		_player.position = _nest_pos + Vector3(0.0, 0.5, 2.2)
+	var bonuses: Dictionary = GameState.get_consequence_passive_bonuses()
+	var ur_bonuses: Dictionary = GameState.get_ur_mutation_bonuses()
+	var spd_mult_raw: float = float(bonuses.get("speed_mult", 1.0)) * float(ur_bonuses.get("speed_mult", 1.0))
+	var spd_mult: float = maxf(0.2, spd_mult_raw) if is_finite(spd_mult_raw) else 1.0
+	var stat_spd_raw: float = float(_stats.get("speed", 4))
+	var stat_spd: float = maxf(0.0, stat_spd_raw) if is_finite(stat_spd_raw) else 4.0
+	var base_spd: float = (5.6 + stat_spd * 0.45) * spd_mult
+	var cur_raw_h: float = island_height(_player.position.x, _player.position.z)
+	if cur_raw_h < IslandBuilder.WATER_LEVEL + 0.08:
+		var swim_raw: float = float(_stats.get("swim_speed", 1.0))
+		if not is_finite(swim_raw):
+			swim_raw = 1.0
+		var swim_mult: float = clampf(swim_raw, 0.85, 1.65) if (swim_raw > 0.7 and swim_raw < 1.9) else clampf(1.0 + maxf(0.0, swim_raw) * 0.08, 1.0, 1.65)
+		base_spd *= swim_mult
+
+	var mv: Vector2 = TouchInput.move_vector
+	if not mv.is_finite():
+		mv = Vector2.ZERO
+	var cam_fwd: Vector3 = Vector3(-sin(_cam_yaw), 0.0, -cos(_cam_yaw))
+	var cam_right: Vector3 = Vector3(cos(_cam_yaw), 0.0, -sin(_cam_yaw))
+	var wish: Vector3 = cam_right * mv.x - cam_fwd * mv.y
+
+	var has_wings: bool = bool(_stats.get("has_wings", false)) or int(_stats.get("glide", 0)) > 0
+	var glide_raw: float = float(_stats.get("glide", 0))
+	var glide_stat: float = maxf(0.0, glide_raw) if is_finite(glide_raw) else 0.0
+	var jump_pow_raw: float = float(_stats.get("jump_power", 1.0))
+	if not is_finite(jump_pow_raw):
+		jump_pow_raw = 1.0
+	var jump_mult: float = clampf(jump_pow_raw, 0.85, 1.45) if (jump_pow_raw > 0.7 and jump_pow_raw < 1.9) else clampf(1.0 + maxf(0.0, jump_pow_raw) * 0.08, 1.0, 1.50)
+
+	# Wing-Glide physics when airborne & holding jump
+	_is_gliding = (not _is_grounded) and _jump_held and has_wings and (_player_vy < 1.0)
+	var move_spd: float = base_spd * (1.28 if _is_gliding else 1.0)
+	if not is_finite(move_spd) or move_spd < 0.0:
+		move_spd = 5.6
+	var accel: float = 4.0 if (not _is_grounded) else 7.5
+
+	var wish_len: float = wish.length()
+	if wish_len > 0.05 and wish.is_finite():
+		var target_vel: Vector3 = (wish / wish_len) * move_spd
+		_player_vel = _player_vel.lerp(target_vel, clampf(delta * accel, 0.0, 1.0))
+		if _player_vel.length_squared() > 0.0001:
+			var target_yaw: float = atan2(_player_vel.x, _player_vel.z)
+			_player.rotation.y = lerp_angle(_player.rotation.y, target_yaw, clampf(delta * 8.5, 0.0, 1.0))
+	else:
+		_player_vel = _player_vel.lerp(Vector3.ZERO, clampf(delta * (2.5 if _is_gliding else 6.5), 0.0, 1.0))
+
+	# Horizontal move & island boundary clamp
+	_player.position.x += _player_vel.x * delta
+	_player.position.z += _player_vel.z * delta
+	var horiz: Vector2 = Vector2(_player.position.x, _player.position.z)
+	var horiz_len: float = horiz.length()
+	var max_rad: float = ISLAND_RADIUS * 0.90
+	if horiz_len > max_rad:
+		horiz = (horiz / horiz_len) * max_rad
+		_player.position.x = horiz.x
+		_player.position.z = horiz.y
+
+	# Vertical velocity, gravity & wing-glide lift
+	var ground_raw: float = island_height(_player.position.x, _player.position.z)
+	var ground_y: float = maxf(IslandBuilder.WATER_LEVEL, ground_raw if is_finite(ground_raw) else IslandBuilder.WATER_LEVEL)
+	if _is_grounded:
+		_coyote_timer = 0.14
+	else:
+		_coyote_timer = maxf(0.0, _coyote_timer - delta)
+
+	if _is_gliding:
+		var glide_lift_bonus: float = (jump_mult - 1.0) * 1.4
+		var max_fall: float = -2.6 + minf(1.5, glide_stat * 0.22 + glide_lift_bonus)
+		_player_vy = maxf(max_fall, _player_vy + GRAVITY * 0.28 * delta)
+	else:
+		_player_vy += GRAVITY * delta
+	if not is_finite(_player_vy):
+		_player_vy = 0.0
+
+	_player.position.y += _player_vy * delta
+	if not is_finite(_player.position.y) or _player.position.y <= ground_y:
+		_player.position.y = ground_y
+		_player_vy = 0.0
+		_is_grounded = true
+		_is_gliding = false
+	else:
+		_is_grounded = false
+
+	# Ground-Contact IK & Terrain Slope Alignment
+	_apply_terrain_ik(_player, delta, _is_grounded, _player_vy, _is_gliding)
+
+	# Heal at home nest
+	if _player.position.distance_to(_nest_pos) < 3.8:
+		_player_hp = minf(_player_max_hp, _player_hp + 18.0 * delta)
+
+	var raw_h: float = island_height(_player.position.x, _player.position.z)
+	var in_shallow_water: bool = _is_grounded and (raw_h < IslandBuilder.WATER_LEVEL + 0.08)
+	var cur_spd: float = _player_vel.length()
+
+	# Tactile Sprint Dust Puffs & Water Wade Splash Rings
+	if _is_grounded and cur_spd > 0.85:
+		if in_shallow_water:
+			_splash_timer -= delta
+			if _splash_timer <= 0.0:
+				_splash_timer = clampf(0.36 - cur_spd * 0.025, 0.14, 0.34)
+				_spawn_splash_ring(Vector3(_player.position.x, IslandBuilder.WATER_LEVEL + 0.04, _player.position.z))
+		elif cur_spd > 3.6:
+			_dust_timer -= delta
+			if _dust_timer <= 0.0:
+				_dust_timer = clampf(0.24 - cur_spd * 0.015, 0.10, 0.22)
+				var behind_dir: Vector3 = -_player_vel.normalized()
+				_spawn_dust_puff(Vector3(_player.position.x + behind_dir.x * 0.55, raw_h + 0.10, _player.position.z + behind_dir.z * 0.55))
+
+	var anim: ProceduralAnimator = _player.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+	if anim != null:
+		anim.move_speed = cur_spd if _is_grounded else (cur_spd * 0.35)
+		anim.is_gliding = _is_gliding
+		anim.is_swimming = _is_grounded and (raw_h < IslandBuilder.WATER_LEVEL + 0.05)
+
+
+func _apply_terrain_ik(actor: Node3D, delta: float, grounded: bool, vy: float, gliding: bool) -> void:
+	if actor == null or not is_instance_valid(actor):
+		return
+	var target_pitch: float = 0.0
+	var target_roll: float = 0.0
+	var normal: Vector3 = IslandBuilder.sample_normal(actor.position.x, actor.position.z)
+	if not normal.is_finite() or normal.length_squared() < 0.0001:
+		normal = Vector3.UP
+	var safe_vy: float = vy if is_finite(vy) else 0.0
+
+	if grounded:
+		# Project surface normal into actor's local yaw basis
+		var local_n: Vector3 = normal.rotated(Vector3.UP, -actor.rotation.y)
+		target_pitch = clampf(atan2(local_n.z, local_n.y), -0.45, 0.45)
+		target_roll = clampf(-atan2(local_n.x, local_n.y), -0.35, 0.35)
+	elif gliding:
+		target_pitch = clampf(-safe_vy * 0.04, -0.22, 0.24)
+		target_roll = 0.0
+	else:
+		target_pitch = clampf(-safe_vy * 0.032, -0.32, 0.32)
+		target_roll = 0.0
+
+	var ik_w: float = clampf(delta * 9.0, 0.0, 1.0)
+	actor.rotation.x = lerpf(actor.rotation.x, target_pitch, ik_w)
+	actor.rotation.z = lerpf(actor.rotation.z, target_roll, ik_w)
+
+	# Subtle per-leg ground contact offset on slopes
+	var legs_raw: Variant = actor.get_meta("legs", [])
+	if grounded and legs_raw is Array and not (legs_raw as Array).is_empty():
+		var local_n2: Vector3 = normal.rotated(Vector3.UP, -actor.rotation.y)
+		var slope_z: float = clampf(local_n2.z / maxf(0.35, local_n2.y), -0.4, 0.4)
+		var leg_w: float = clampf(delta * 10.0, 0.0, 1.0)
+		for leg_v: Variant in (legs_raw as Array):
+			var leg: Node3D = leg_v as Node3D
+			if leg != null and is_instance_valid(leg):
+				var rest_p: Vector3 = leg.get_meta("rest_pos", leg.position)
+				var ik_off: float = clampf(-rest_p.z * slope_z * 0.22, -0.14, 0.14)
+				leg.position.y = lerpf(leg.position.y, rest_p.y + ik_off, leg_w)
+
+
+func _on_jump_pressed() -> void:
+	_jump_held = true
+	if _player == null or not is_instance_valid(_player) or _transitioning_to_tribal:
+		return
+	if _is_grounded or _coyote_timer > 0.0:
+		var glide_raw: float = float(_stats.get("glide", 0))
+		var spd_raw: float = float(_stats.get("speed", 2))
+		var leg_bonus: float = minf(2.4, (maxf(0.0, glide_raw) if is_finite(glide_raw) else 0.0) * 0.55 + (maxf(0.0, spd_raw) if is_finite(spd_raw) else 0.0) * 0.12)
+		var jump_pow_raw: float = float(_stats.get("jump_power", 1.0))
+		if not is_finite(jump_pow_raw):
+			jump_pow_raw = 1.0
+		var jump_mult: float = clampf(jump_pow_raw, 0.85, 1.45) if (jump_pow_raw > 0.7 and jump_pow_raw < 1.9) else clampf(1.0 + maxf(0.0, jump_pow_raw) * 0.08, 1.0, 1.50)
+		_player_vy = (JUMP_IMPULSE + leg_bonus) * jump_mult
+		_is_grounded = false
+		_coyote_timer = 0.0
+		if _player_vel.length() > 4.2:
+			AudioSynth.play_dodge()
+		else:
+			AudioSynth.play_click()
+		TouchInput.vibrate(14)
+
+
+func _on_jump_released() -> void:
+	_jump_held = false
+	_is_gliding = false
+
+
+func _update_hunger_and_survival(delta: float) -> void:
+	if _player == null or not is_instance_valid(_player):
+		return
+	if not is_finite(_hunger):
+		_hunger = 100.0
+	if not is_finite(_player_hp):
+		_player_hp = _player_max_hp
+	var moving: bool = _player_vel.length() > 1.0
+	var drain: float = 0.72 if not moving else (1.28 if _is_gliding else 1.05)
+	_hunger = maxf(0.0, _hunger - drain * delta)
+
+	if _hunger < 20.0:
+		_player_hp = maxf(0.0, _player_hp - 3.4 * delta)
+
+	if _player_hp <= 0.0:
+		_player_hp = _player_max_hp * 0.75
+		_hunger = 65.0
+		_player.position = _nest_pos + Vector3(0.0, 0.5, 2.2)
+		_player_vel = Vector3.ZERO
+		_player_vy = 0.0
+		_set_status("Ohnmächtig! Du bist sicher im Nest wieder erwacht.")
+
+
+func _update_pack(delta: float) -> void:
+	if _player == null or not is_instance_valid(_player):
+		return
+	if _pack_combat_timer > 0.0:
+		_pack_combat_timer = maxf(0.0, _pack_combat_timer - delta)
+		if _pack_combat_timer <= 0.0:
+			_pack_combat_target = {}
+
+	var combat_valid: bool = (
+		not _pack_combat_target.is_empty()
+		and not bool(_pack_combat_target.get("extinct", false))
+		and not bool(_pack_combat_target.get("allied", false))
+	)
+
+	for i: int in range(_packmates.size()):
+		var pd: Dictionary = _packmates[i]
+		var m: Node3D = pd.get("node", null) as Node3D
+		if m == null or not is_instance_valid(m):
+			continue
+		pd["attack_cd"] = maxf(0.0, float(pd.get("attack_cd", 0.0)) - delta)
+
+		var target_pos: Vector3
+		var speed_lerp: float = 3.8
+
+		if combat_valid:
+			var enemy_node: Node3D = _pack_combat_target.get("node", null) as Node3D
+			if enemy_node != null and is_instance_valid(enemy_node):
+				var side_ang: float = float(i) * 2.1 + 0.6
+				target_pos = enemy_node.position + Vector3(cos(side_ang) * 1.9, 0.0, sin(side_ang) * 1.9)
+				speed_lerp = 5.2
+				if m.position.distance_to(enemy_node.position) < 3.0 and float(pd["attack_cd"]) <= 0.0:
+					pd["attack_cd"] = 1.25
+					var m_anim: ProceduralAnimator = m.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+					if m_anim != null:
+						m_anim.trigger_emote("bite", 0.6)
+					_apply_damage_to_rival(_pack_combat_target, 12.0, true)
+			else:
+				target_pos = _player.position
+		elif _migration_active:
+			# Escort formation slightly closer & eager toward beacon
+			var to_b_raw: Vector3 = _migration_target - _player.position
+			var to_b: Vector3 = to_b_raw.normalized() if to_b_raw.length_squared() > 0.0001 else Vector3.FORWARD
+			var side_v: Vector3 = Vector3(-to_b.z, 0.0, to_b.x)
+			var slot: float = -2.0 + float(i) * 2.0
+			target_pos = _player.position + side_v * slot - to_b * 1.8
+			speed_lerp = 4.4
+		else:
+			var slot_x: float = -2.2 + float(i) * 2.2
+			target_pos = _player.position + Vector3(slot_x, 0.0, -2.3).rotated(Vector3.UP, _player.rotation.y)
+
+		target_pos.y = maxf(IslandBuilder.WATER_LEVEL, island_height(target_pos.x, target_pos.z))
+		var diff: Vector3 = target_pos - m.position
+		var anim: ProceduralAnimator = m.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+		if diff.is_finite() and diff.length() > 0.55:
+			m.position = m.position.lerp(target_pos, clampf(delta * speed_lerp, 0.0, 1.0))
+			m.position.y = maxf(IslandBuilder.WATER_LEVEL, island_height(m.position.x, m.position.z))
+			m.rotation.y = lerp_angle(m.rotation.y, atan2(diff.x, diff.z), clampf(delta * 6.5, 0.0, 1.0))
+			if anim != null:
+				anim.move_speed = 4.2
+		elif anim != null:
+			anim.move_speed = 0.0
+
+		_apply_terrain_ik(m, delta, true, 0.0, false)
+
+
+func _get_floating_label_guard_state() -> Dictionary:
+	var vp: Vector2 = get_viewport().get_visible_rect().size if is_inside_tree() else LayoutManager.viewport_size
+	var safe_top: float = float(LayoutManager.safe_area_insets.get("top", 0.0))
+	var safe_bottom: float = float(LayoutManager.safe_area_insets.get("bottom", 0.0))
+	var top_guard_y: float = maxf(64.0, safe_top + 64.0)
+	if _top_bar != null and is_instance_valid(_top_bar):
+		var top_rect: Rect2 = _top_bar.get_global_rect()
+		if top_rect.size.y > 1.0:
+			top_guard_y = maxf(top_guard_y, top_rect.end.y + 8.0)
+	var bottom_guard_y: float = maxf(top_guard_y + 24.0, vp.y - 24.0 - safe_bottom)
+	var block_rects: Array[Rect2] = []
+	var candidates: Array[Control] = [_quest_card, _epic_warn_lbl, _migration_panel]
+	if _rhythm != null:
+		var rp: Control = _rhythm.get("panel") as Control
+		if rp != null:
+			candidates.append(rp)
+	for ctrl: Control in candidates:
+		if ctrl != null and is_instance_valid(ctrl) and ctrl.visible and ctrl.modulate.a > 0.1:
+			var r: Rect2 = ctrl.get_global_rect()
+			if r.size.x > 1.0 and r.size.y > 1.0:
+				block_rects.append(r.grow(4.0))
+	return {
+		"vp": vp,
+		"top_y": top_guard_y,
+		"bottom_y": bottom_guard_y,
+		"blocks": block_rects,
+	}
+
+
+func _update_rivals(delta: float) -> void:
+	if _player == null or not is_instance_valid(_player):
+		return
+	_active_social_target = {}
+	var best_dist: float = 8.2
+	var epic_near: bool = false
+	var alpha_near: bool = false
+	var alpha_near_tier: int = 1
+	var sense_rad: float = _get_sense_radius()
+
+	var guard_state: Dictionary = _get_floating_label_guard_state()
+	var guard_vp: Vector2 = guard_state["vp"] as Vector2
+	var top_guard_y: float = float(guard_state["top_y"])
+	var bottom_guard_y: float = float(guard_state["bottom_y"])
+	var block_rects: Array = guard_state["blocks"] as Array
+	var vp_ok: bool = guard_vp.x > 1.0 and guard_vp.y > 1.0
+
+	for r: Dictionary in _rivals:
+		if bool(r.get("extinct", false)):
+			continue
+		var rn: Node3D = r.get("node", null) as Node3D
+		if rn == null or not is_instance_valid(rn):
+			continue
+
+		r["attack_cd"] = maxf(0.0, float(r.get("attack_cd", 0.0)) - delta)
+		r["aggro_timer"] = maxf(0.0, float(r.get("aggro_timer", 0.0)) - delta)
+
+		var is_epic: bool = bool(r["is_epic"])
+		var is_alpha: bool = bool(r["is_alpha"])
+		var is_rogue: bool = bool(r["is_rogue"])
+		var is_allied: bool = bool(r["allied"])
+		var d_player: float = rn.position.distance_to(_player.position)
+
+		# Toggle floating name tag cleanly by proximity & HUD exclusion rects (360×780 portrait safe)
+		var name_tag: Label3D = r.get("name_tag", null) as Label3D
+		if name_tag != null and is_instance_valid(name_tag):
+			var tag_vis: bool = d_player < (26.0 if not is_alpha else maxf(26.0, sense_rad * 0.65))
+			if tag_vis and vp_ok and _cam != null and is_instance_valid(_cam) and name_tag.is_inside_tree():
+				var tag_sp: Vector2 = SporeHUD.project_to_screen(_cam, name_tag.global_position)
+				var tag_half: Vector2 = Vector2(56.0, 14.0) if is_alpha else Vector2(46.0, 12.0)
+				if (
+					not tag_sp.is_finite()
+					or tag_sp.x < 16.0
+					or tag_sp.x > guard_vp.x - 16.0
+					or tag_sp.y - tag_half.y < top_guard_y
+					or tag_sp.y + tag_half.y > bottom_guard_y
+				):
+					tag_vis = false
+				else:
+					var tag_rect: Rect2 = Rect2(tag_sp - tag_half, tag_half * 2.0)
+					tag_rect.position.x = clampf(tag_rect.position.x, 8.0, maxf(8.0, guard_vp.x - tag_rect.size.x - 8.0))
+					for br_v: Variant in block_rects:
+						if tag_rect.intersects(br_v as Rect2):
+							tag_vis = false
+							break
+			name_tag.visible = tag_vis
+
+		# Pulse Alpha Crown & aura highlight
+		if is_alpha and not is_allied:
+			var crown: Node3D = r.get("crown", null) as Node3D
+			if crown != null and is_instance_valid(crown):
+				crown.rotation.y += delta * 1.4
+				var c_pulse: float = 1.0 + sin(_world_time * 4.5) * (0.10 if d_player < sense_rad else 0.04)
+				crown.scale = Vector3.ONE * c_pulse
+			if d_player < 13.5:
+				alpha_near = true
+				alpha_near_tier = maxi(1, int(r.get("stay_tier_spawned", 0)) + 1)
+
+		var target: Vector3
+		var move_spd: float = 1.35
+
+		if is_epic:
+			# Giant Epic patrols wide loop around outer island; lunges if player gets close
+			r["wander_ang"] = float(r["wander_ang"]) + delta * 0.14
+			var ang: float = float(r["wander_ang"])
+			if d_player < 11.5:
+				epic_near = true
+			if d_player < 9.5:
+				target = _player.position
+				move_spd = 2.6
+				if d_player < 4.6 and float(r["attack_cd"]) <= 0.0:
+					r["attack_cd"] = 1.6
+					_damage_player(float(r.get("attack_dmg", 28.0)), "Gigant-Epik! (-%d LP)" % int(r.get("attack_dmg", 28.0)), r)
+					var e_anim: ProceduralAnimator = rn.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+					if e_anim != null:
+						e_anim.trigger_emote("charge", 0.8)
+			else:
+				target = Vector3(cos(ang) * 34.0, 0.0, sin(ang) * 34.0)
+				move_spd = 1.8
+		elif float(r["aggro_timer"]) > 0.0 and not is_allied:
+			# Retaliates when attacked
+			target = _player.position
+			move_spd = 2.8 if is_alpha or is_rogue else 2.2
+			if d_player < 3.0 and float(r["attack_cd"]) <= 0.0:
+				r["attack_cd"] = 1.45
+				var dmg: float = float(r.get("attack_dmg", 16.0 if (is_alpha or is_rogue) else 10.0))
+				_damage_player(dmg, "%s! (-%d LP)" % [str(r["name"]), int(round(dmg))], r)
+				var ra: ProceduralAnimator = rn.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+				if ra != null:
+					ra.trigger_emote("bite", 0.65)
+		elif is_rogue:
+			# Rogue roams widely between Mushroom Grove and Forest
+			r["wander_ang"] = float(r["wander_ang"]) + delta * 0.25
+			var rang: float = float(r["wander_ang"])
+			var home_r: Vector3 = r["home"] as Vector3
+			target = home_r + Vector3(cos(rang) * 11.0, 0.0, sin(rang * 1.3) * 10.0)
+			move_spd = 1.65
+		else:
+			r["wander_ang"] = float(r["wander_ang"]) + delta * 0.42
+			var home: Vector3 = r["home"] as Vector3
+			target = home + Vector3(cos(float(r["wander_ang"])) * 3.8, 0.0, sin(float(r["wander_ang"])) * 3.8)
+
+		target.y = maxf(IslandBuilder.WATER_LEVEL, island_height(target.x, target.z))
+		var diff: Vector3 = target - rn.position
+		if not diff.is_finite():
+			diff = Vector3.ZERO
+		var diff_len: float = diff.length()
+		var max_step: float = move_spd * delta * 2.2
+		var step_v: Vector3 = (diff / diff_len) * minf(diff_len, max_step) if (diff_len > 0.001 and is_finite(max_step) and max_step > 0.0) else Vector3.ZERO
+		rn.position += step_v
+		rn.position.y = maxf(IslandBuilder.WATER_LEVEL, island_height(rn.position.x, rn.position.z))
+		if diff_len > 0.15:
+			rn.rotation.y = lerp_angle(rn.rotation.y, atan2(diff.x, diff.z), clampf(delta * 4.5, 0.0, 1.0))
+		_apply_terrain_ik(rn, delta, true, 0.0, false)
+
+		var anim: ProceduralAnimator = rn.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+		if anim != null:
+			anim.move_speed = 1.8 if step_v.length() > 0.01 else 0.0
+
+		if d_player < best_dist and not is_epic and not is_allied:
+			best_dist = d_player
+			_active_social_target = r
+
+	if alpha_near and not _alpha_was_near and _alpha_warn_cd <= 0.0:
+		AudioSynth.play_alpha_warning()
+		TouchInput.vibrate(24)
+		_alpha_warn_cd = 10.0
+	_alpha_was_near = alpha_near
+
+	if _epic_warn_lbl != null and is_instance_valid(_epic_warn_lbl):
+		_epic_warn_lbl.visible = epic_near or alpha_near
+		if epic_near:
+			_epic_warn_lbl.add_theme_color_override("font_color", UITheme.ACCENT_RED)
+			_epic_warn_lbl.text = "ACHTUNG: Gigant-Epik!"
+		elif alpha_near:
+			_epic_warn_lbl.add_theme_color_override("font_color", UITheme.ACCENT_AMBER)
+			_epic_warn_lbl.text = "ALPHA-RÄUBER (Stufe %d)!" % alpha_near_tier
+
+
+func _damage_player(amount: float, msg: String, attacker: Dictionary = {}) -> void:
+	if _damage_cd > 0.0 or not is_finite(amount) or amount <= 0.0:
+		return
+	_damage_cd = 0.55
+	_player_hp = maxf(0.0, _player_hp - amount)
+	AudioSynth.play_bite()
+	TouchInput.vibrate(28)
+	_set_status(msg)
+
+	# Thorns mutation reflects real contact damage onto attacking predator
+	var bonuses: Dictionary = GameState.get_consequence_passive_bonuses()
+	var ur_bonuses: Dictionary = GameState.get_ur_mutation_bonuses()
+	var thorns_dmg: float = float(_stats.get("thorns_damage", 0.0)) + float(bonuses.get("thorns_bonus", 0.0)) + float(ur_bonuses.get("thorns_bonus", 0.0))
+	if is_finite(thorns_dmg) and thorns_dmg > 0.0 and not attacker.is_empty() and not bool(attacker.get("extinct", false)):
+		_apply_damage_to_rival(attacker, thorns_dmg, false, true)
+
+
+func _update_collectibles(delta: float) -> void:
+	if _player == null or not is_instance_valid(_player):
+		return
+	# 1. Berry bushes (herbivore / omnivore)
+	var can_eat_plants: bool = (_diet == "herbivore" or _diet == "omnivore")
+	for b: Dictionary in _berries:
+		var bn: Node3D = b.get("node", null) as Node3D
+		if bn == null or not is_instance_valid(bn):
+			continue
+		if float(b["cooldown"]) > 0.0:
+			b["cooldown"] = float(b["cooldown"]) - delta
+			bn.visible = false
+			continue
+		bn.visible = true
+		if bn.position.distance_to(_player.position) < 2.0:
+			if can_eat_plants:
+				b["cooldown"] = 18.0
+				_hunger = minf(100.0, _hunger + 34.0)
+				_player_hp = minf(_player_max_hp, _player_hp + 20.0)
+				var berry_dna: int = _grant_dna(5, false)
+				AudioSynth.play_eat(false)
+				TouchInput.vibrate(14)
+				_spawn_world_float(bn.position + Vector3(0.0, 1.5, 0.0), "+%d DNA" % berry_dna, Color(1.0, 0.94, 0.45), 18)
+				_set_status("Beeren gefressen! (+34 Hunger, +%d DNA)" % berry_dna)
+			elif _food_hint_cd <= 0.0:
+				_food_hint_cd = 4.0
+				_set_status("Fleischfresser können keine Beeren essen – jage Beute für Fleisch!")
+
+	# 2. Dropped meat chunks (carnivore / omnivore)
+	var can_eat_meat: bool = (_diet == "carnivore" or _diet == "omnivore")
+	var keep_meat: Array[Dictionary] = []
+	for mc: Dictionary in _meat_chunks:
+		var mn: Node3D = mc["node"] as Node3D
+		if mn == null or not is_instance_valid(mn):
+			continue
+		mc["ttl"] = float(mc["ttl"]) - delta
+		mn.rotation.y += delta * 1.8
+		if float(mc["ttl"]) <= 0.0:
+			mn.queue_free()
+			continue
+		if mn.position.distance_to(_player.position) < 2.2:
+			if can_eat_meat:
+				_hunger = minf(100.0, _hunger + 48.0)
+				_player_hp = minf(_player_max_hp, _player_hp + 28.0)
+				var meat_dna: int = _grant_dna(8, false)
+				AudioSynth.play_eat(true)
+				TouchInput.vibrate(18)
+				_spawn_world_float(mn.position + Vector3(0.0, 1.4, 0.0), "+%d DNA" % meat_dna, Color(1.0, 0.86, 0.42), 18)
+				_set_status("Fleisch gefressen! (+48 Hunger, +%d DNA)" % meat_dna)
+				mn.queue_free()
+				continue
+			elif _food_hint_cd <= 0.0:
+				_food_hint_cd = 4.0
+				_set_status("Pflanzenfresser essen nur Beeren & Früchte!")
+		keep_meat.append(mc)
+	_meat_chunks = keep_meat
+
+	# 3. Bone piles unlocking parts (highlighted by sense_radius / vision_tier)
+	var sense_rad: float = _get_sense_radius()
+	var v_tier: int = _get_vision_tier()
+	var keep_bones: Array[Dictionary] = []
+	for bp: Dictionary in _bone_piles:
+		var n: Node3D = bp["node"] as Node3D
+		if n == null or not is_instance_valid(n):
+			continue
+		n.rotation.y += delta * 1.6
+		var d_bone: float = n.position.distance_to(_player.position)
+		var beam: MeshInstance3D = bp.get("beam", null) as MeshInstance3D
+		if beam != null and is_instance_valid(beam):
+			var highlight: float = 1.0
+			if d_bone < sense_rad:
+				highlight = 1.0 + clampf(0.18 + float(v_tier) * 0.12, 0.18, 0.55) * (0.85 + 0.15 * sin(_world_time * 5.0))
+			beam.scale = Vector3(highlight, 1.0, highlight)
+		if d_bone < 2.4:
+			var pid: String = str(bp.get("part_id", ""))
+			if not pid.is_empty():
+				GameState.unlock_part(pid)
+				_has_new_part_for_editor = true
+			var bone_dna: int = _grant_dna(15, false)
+			_add_brain_progress(0.11)
+			AudioSynth.play_dna()
+			TouchInput.vibrate(20)
+			_spawn_world_float(n.position + Vector3(0.0, 1.9, 0.0), "Knochen gefunden!", Color(0.55, 0.96, 1.0), 20)
+			_spawn_world_float(n.position + Vector3(0.0, 2.55, 0.0), "+%d DNA" % bone_dna, Color(1.0, 0.94, 0.45), 18)
+			_set_status("Fossil entdeckt! Teil: " + str(PartCatalog.get_part(pid).get("name", pid)))
+			n.queue_free()
+		else:
+			keep_bones.append(bp)
+	_bone_piles = keep_bones
+
+
+func _add_brain_progress(amount: float) -> void:
+	if not is_finite(amount) or amount <= 0.0:
+		return
+	var prev: float = _brain_progress
+	_brain_progress = minf(1.0, _brain_progress + amount)
+	var upgraded: bool = false
+	if _brain_progress >= 0.35 and _migration_stage == 0:
+		_start_migration(1)
+		upgraded = true
+	elif _brain_progress >= 0.70 and _migration_stage == 1:
+		_start_migration(2)
+		upgraded = true
+	if _brain_progress >= 1.0:
+		if _campfire_node == null:
+			_spawn_tribal_campfire(false)
+			upgraded = true
+		var newly_complete: bool = GameState.unlock_milestone("creature_complete")
+		if newly_complete:
+			AudioSynth.play_milestone()
+			TouchInput.vibrate(32)
+			if _player != null and is_instance_valid(_player):
+				_spawn_world_float(_player.position + Vector3(0.0, 3.35, 0.0), "Lagerfeuer frei!", UITheme.ACCENT_AMBER, 22)
+			_set_status("Lagerfeuer bereit! Bleib frei, jage Alphas oder starte den Stamm.")
+		if not _tribal_unlocked_in_dock:
+			_tribal_unlocked_in_dock = true
+			_rebuild_thumb_dock()
+	elif not upgraded and prev < 0.50 and _brain_progress >= 0.50:
+		upgraded = true
+	if upgraded and _player != null and is_instance_valid(_player):
+		_spawn_world_float(_player.position + Vector3(0.0, 2.85, 0.0), "Gehirn-Upgrade!", Color(0.42, 0.94, 1.0), 22)
+
+
+func _start_migration(stage_idx: int) -> void:
+	_migration_stage = stage_idx
+	var site2: Vector2 = _nest_sites[mini(stage_idx, _nest_sites.size() - 1)]
+	var sy: float = maxf(0.8, island_height(site2.x, site2.y))
+	_migration_target = Vector3(site2.x, sy, site2.y)
+	_migration_active = true
+
+	if _migration_beacon != null and is_instance_valid(_migration_beacon):
+		_migration_beacon.queue_free()
+	_migration_beacon = IslandBuilder.make_migration_beacon(_migration_target)
+	add_child(_migration_beacon)
+	AudioSynth.play_evolve()
+	_set_status("NEST-WANDERUNG! Führe dein Rudel zum grünen Leuchtfeuer!")
+
+
+func _update_migrations(delta: float) -> void:
+	if not _migration_active:
+		return
+	if _migration_beacon != null and is_instance_valid(_migration_beacon):
+		_migration_beacon.rotation.y += delta * 1.4
+	if _player != null and is_instance_valid(_player) and _player.position.distance_to(_migration_target) < 4.5:
+		_migration_active = false
+		_nest_pos = _migration_target
+		if _nest_ring != null and is_instance_valid(_nest_ring):
+			_nest_ring.position = _nest_pos + Vector3(0.0, -0.02, 0.0)
+		for hi: int in range(_hatchlings.size()):
+			var hd: Dictionary = _hatchlings[hi]
+			var hnode: Node3D = hd["node"] as Node3D
+			var h_ang: float = float(hi) * (TAU / maxf(1.0, float(_hatchlings.size())))
+			var h_pos: Vector3 = _nest_pos + Vector3(cos(h_ang) * 2.5, 0.0, sin(h_ang) * 2.5)
+			h_pos.y = maxf(IslandBuilder.WATER_LEVEL, island_height(h_pos.x, h_pos.z))
+			hd["home"] = _nest_pos
+			if hnode != null and is_instance_valid(hnode):
+				hnode.position = h_pos
+		if _migration_beacon != null and is_instance_valid(_migration_beacon):
+			_migration_beacon.queue_free()
+			_migration_beacon = null
+		if _campfire_node != null and is_instance_valid(_campfire_node):
+			_campfire_node.position = _nest_pos + Vector3(0.0, 0.05, 0.0)
+		_player_hp = _player_max_hp
+		_hunger = minf(100.0, _hunger + 35.0)
+		var mig_dna: int = _grant_dna(25, false)
+		AudioSynth.play_evolve()
+		TouchInput.vibrate(24)
+		_spawn_world_float(_player.position + Vector3(0.0, 2.2, 0.0), "+%d DNA" % mig_dna, Color(1.0, 0.94, 0.45), 20)
+		_set_status("Neues Nest bezogen! Rudel geheilt & +%d DNA!" % mig_dna)
+
+
+func _attach_home_nest_aura(nest_root: Node3D) -> void:
+	_nest_fireflies.clear()
+	_nest_aura_ring = null
+	if nest_root == null or not is_instance_valid(nest_root):
+		return
+	var aura_mesh: TorusMesh = TorusMesh.new()
+	aura_mesh.inner_radius = 2.75
+	aura_mesh.outer_radius = 2.91
+	aura_mesh.rings = 36
+	aura_mesh.ring_segments = 10
+	var aura_mat: StandardMaterial3D = StandardMaterial3D.new()
+	aura_mat.albedo_color = Color(0.32, 0.94, 0.80, 0.30)
+	aura_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	aura_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	aura_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	aura_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var aura: MeshInstance3D = MeshInstance3D.new()
+	aura.name = "HomeNestAuraRing"
+	aura.mesh = aura_mesh
+	aura.material_override = aura_mat
+	aura.position = Vector3(0.0, 0.42, 0.0)
+	aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	nest_root.add_child(aura)
+	_nest_aura_ring = aura
+
+	var ff_root: Node3D = Node3D.new()
+	ff_root.name = "NestFireflies"
+	nest_root.add_child(ff_root)
+	var ff_mesh: SphereMesh = SphereMesh.new()
+	ff_mesh.radius = 0.09
+	ff_mesh.height = 0.18
+	ff_mesh.radial_segments = 10
+	ff_mesh.rings = 6
+	var ff_mat: StandardMaterial3D = StandardMaterial3D.new()
+	ff_mat.albedo_color = Color(0.72, 1.0, 0.68, 0.78)
+	ff_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ff_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ff_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	ff_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	for fi: int in range(4):
+		var ang: float = float(fi) * TAU / 4.0
+		var mote: MeshInstance3D = MeshInstance3D.new()
+		mote.name = "Firefly_%d" % fi
+		mote.mesh = ff_mesh
+		mote.material_override = ff_mat
+		mote.position = Vector3(cos(ang) * 2.55, 0.62, sin(ang) * 2.55)
+		mote.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ff_root.add_child(mote)
+		_nest_fireflies.append({
+			"node": mote,
+			"phase": ang,
+			"radius": 2.45 + 0.25 * float(fi % 2),
+			"speed": 0.48 + 0.10 * float(fi % 2),
+		})
+
+
+func _update_nest_aura(delta: float) -> void:
+	if _nest_aura_ring != null and is_instance_valid(_nest_aura_ring):
+		var np: float = 0.98 + 0.04 * sin(_world_time * 2.2)
+		_nest_aura_ring.scale = Vector3(np, 1.0, np)
+		_nest_aura_ring.rotation.y += delta * 0.25
+	for ff: Dictionary in _nest_fireflies:
+		var fn: MeshInstance3D = ff.get("node", null) as MeshInstance3D
+		if fn == null or not is_instance_valid(fn):
+			continue
+		var ph: float = float(ff.get("phase", 0.0))
+		var rad: float = float(ff.get("radius", 2.5))
+		var spd: float = float(ff.get("speed", 0.5))
+		var ang: float = ph + _world_time * spd
+		fn.position = Vector3(
+			cos(ang) * rad,
+			0.58 + 0.26 * sin(_world_time * 2.4 + ph),
+			sin(ang) * rad
+		)
+		var sc: float = 0.85 + 0.25 * sin(_world_time * 4.2 + ph)
+		fn.scale = Vector3.ONE * sc
+	for ri: int in range(_rivals.size()):
+		var r: Dictionary = _rivals[ri]
+		var ra: MeshInstance3D = r.get("nest_aura", null) as MeshInstance3D
+		if ra == null or not is_instance_valid(ra):
+			continue
+		if bool(r.get("extinct", false)):
+			ra.visible = false
+			continue
+		ra.visible = true
+		var rp: float = 0.98 + 0.035 * sin(_world_time * 1.9 + float(ri) * 1.1)
+		ra.scale = Vector3(rp, 1.0, rp)
+		ra.rotation.y -= delta * 0.18
+		if bool(r.get("allied", false)):
+			var rm: StandardMaterial3D = r.get("nest_aura_mat", null) as StandardMaterial3D
+			if rm != null:
+				rm.albedo_color = Color(0.32, 0.96, 0.72, 0.38)
+
+
+func _spawn_tribal_campfire(silent: bool = false) -> void:
+	_campfire_node = IslandBuilder.make_campfire(_nest_pos + Vector3(0.0, 0.05, 0.0))
+	add_child(_campfire_node)
+	if not silent:
+		AudioSynth.play_evolve()
+		_set_status("Lagerfeuer bereit! Optionaler Aufbruch in die Stammesphase.")
+
+
+func _update_campfire(delta: float) -> void:
+	if _campfire_node == null or not is_instance_valid(_campfire_node):
+		return
+	var flame: Node3D = _campfire_node.get_node_or_null("Flame") as Node3D
+	if flame != null:
+		var flicker: float = 1.0 + sin(float(Time.get_ticks_msec()) * 0.015) * 0.16
+		flame.scale = Vector3(1.0, flicker, 1.0)
+	var _u: float = delta
+
+
+func _spawn_hatchlings() -> void:
+	var baby_scales: Array[float] = [0.42, 0.36, 0.45]
+	for hi: int in range(baby_scales.size()):
+		var baby: Node3D = PartMeshFactory.build_creature_actor(GameState.active_creature_dna)
+		if baby == null:
+			continue
+		var sc: float = baby_scales[hi]
+		baby.scale = Vector3.ONE * sc
+		var ang: float = float(hi) * (TAU / float(baby_scales.size())) + 0.5
+		var rad: float = 2.65
+		var bx: float = _nest_pos.x + cos(ang) * rad
+		var bz: float = _nest_pos.z + sin(ang) * rad
+		var by: float = maxf(IslandBuilder.WATER_LEVEL, island_height(bx, bz))
+		baby.position = Vector3(bx, by, bz)
+		add_child(baby)
+		_hatchlings.append({
+			"node": baby,
+			"home": _nest_pos,
+			"angle": ang,
+			"radius": rad + float(hi) * 0.25,
+			"orbit_spd": 0.45 + float(hi) * 0.14,
+			"hop_phase": float(hi) * 2.1,
+			"hop_freq": 3.4 + float(hi) * 0.55,
+			"hop_amp": 0.42 + float(hi % 2) * 0.18,
+			"base_scale": sc,
+		})
+
+
+func _update_hatchlings(delta: float) -> void:
+	for hd: Dictionary in _hatchlings:
+		var hnode: Node3D = hd["node"] as Node3D
+		if hnode == null or not is_instance_valid(hnode):
+			continue
+		var home: Vector3 = hd["home"] as Vector3
+		var ang: float = float(hd["angle"]) + float(hd["orbit_spd"]) * delta
+		hd["angle"] = ang
+		var rad: float = float(hd["radius"]) + sin(_world_time * 1.1 + float(hd["hop_phase"])) * 0.45
+		var tx: float = home.x + cos(ang) * rad
+		var tz: float = home.z + sin(ang) * rad
+		var gy: float = maxf(IslandBuilder.WATER_LEVEL, island_height(tx, tz))
+
+		var hp: float = float(hd["hop_phase"]) + float(hd["hop_freq"]) * delta
+		hd["hop_phase"] = hp
+		var s_hop: float = sin(hp)
+		var hop_y: float = maxf(0.0, s_hop) * float(hd["hop_amp"])
+		var b_sc: float = float(hd["base_scale"])
+		var squash: float = 1.0 + (0.10 if hop_y > 0.12 else -0.06)
+		hnode.scale = Vector3(b_sc / sqrt(squash), b_sc * squash, b_sc / sqrt(squash))
+
+		var diff_x: float = tx - hnode.position.x
+		var diff_z: float = tz - hnode.position.z
+		hnode.position = Vector3(tx, gy + hop_y, tz)
+		if absf(diff_x) + absf(diff_z) > 0.002:
+			hnode.rotation.y = lerp_angle(hnode.rotation.y, atan2(diff_x, diff_z), clampf(delta * 6.0, 0.0, 1.0))
+		var anim: ProceduralAnimator = hnode.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+		if anim != null:
+			anim.move_speed = 2.6
+
+
+func _update_birds(delta: float) -> void:
+	for bd: Dictionary in _bird_flock:
+		var bnode: Node3D = bd["node"] as Node3D
+		if bnode == null or not is_instance_valid(bnode):
+			continue
+		var c: Vector2 = bd["center"] as Vector2
+		var rx: float = float(bd["radius"])
+		var rz: float = float(bd["radius_z"])
+		var spd: float = float(bd["speed"])
+		var dir_v: float = float(bd["dir"])
+		var phase: float = float(bd["phase"]) + spd * dir_v * delta
+		bd["phase"] = phase
+
+		var base_alt: float = float(bd["base_alt"])
+		var bob_amp: float = float(bd["bob_amp"])
+		var bob_freq: float = float(bd["bob_freq"])
+		var tilt_seed: float = float(bd["tilt_seed"])
+
+		var nx: float = c.x + cos(phase) * rx
+		var nz: float = c.y + sin(phase) * rz
+		var ny: float = base_alt + sin(_world_time * bob_freq + tilt_seed) * bob_amp
+
+		# Analytic velocity tangent along ellipse (+Z forward in Godot)
+		var vx: float = -sin(phase) * rx * spd * dir_v
+		var vz: float = cos(phase) * rz * spd * dir_v
+		var vy: float = cos(_world_time * bob_freq + tilt_seed) * bob_amp * bob_freq
+
+		bnode.position = Vector3(nx, ny, nz)
+		var horiz_spd: float = maxf(0.01, sqrt(vx * vx + vz * vz))
+		bnode.rotation.y = atan2(vx, vz)
+		bnode.rotation.x = clampf(-atan2(vy, horiz_spd), -0.35, 0.35)
+		var target_bank: float = -0.36 * dir_v + sin(_world_time * 2.2 + tilt_seed) * 0.14
+		bnode.rotation.z = lerpf(bnode.rotation.z, target_bank, clampf(delta * 3.5, 0.0, 1.0))
+
+
+func _make_pollen_dot_texture(size_px: int = 16) -> ImageTexture:
+	var img: Image = Image.create(size_px, size_px, false, Image.FORMAT_RGBA8)
+	var center: float = (float(size_px) - 1.0) * 0.5
+	var inv_r: float = 1.0 / maxf(1.0, center)
+	for y: int in range(size_px):
+		for x: int in range(size_px):
+			var dx: float = (float(x) - center) * inv_r
+			var dy: float = (float(y) - center) * inv_r
+			var dist: float = sqrt(dx * dx + dy * dy)
+			var core: float = pow(clampf(1.0 - dist, 0.0, 1.0), 2.0)
+			var halo: float = pow(clampf(1.0 - dist * 0.95, 0.0, 1.0), 3.6)
+			var a: float = clampf(core * 0.72 + halo * 0.35, 0.0, 1.0)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
+	return ImageTexture.create_from_image(img)
+
+
+func _build_ambient_pollen_field() -> void:
+	_pollen_tex = _make_pollen_dot_texture(16)
+	_pollen_motes = CPUParticles3D.new()
+	_pollen_motes.name = "SunbeamPollenMotes"
+	_pollen_motes.amount = 28
+	_pollen_motes.lifetime = 5.5
+	_pollen_motes.preprocess = 3.0
+	_pollen_motes.randomness = 0.55
+	_pollen_motes.local_coords = false
+	_pollen_motes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_pollen_motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_pollen_motes.emission_box_extents = Vector3(13.5, 4.2, 13.5)
+	_pollen_motes.direction = Vector3(0.45, 0.85, 0.25)
+	_pollen_motes.spread = 110.0
+	_pollen_motes.initial_velocity_min = 0.22
+	_pollen_motes.initial_velocity_max = 0.56
+	_pollen_motes.gravity = Vector3(0.0, 0.08, 0.0)
+	_pollen_motes.damping_min = 0.18
+	_pollen_motes.damping_max = 0.36
+	_pollen_motes.tangential_accel_min = -0.18
+	_pollen_motes.tangential_accel_max = 0.18
+	_pollen_motes.scale_amount_min = 0.65
+	_pollen_motes.scale_amount_max = 1.35
+
+	var scale_curve: Curve = Curve.new()
+	scale_curve.add_point(Vector2(0.0, 0.0))
+	scale_curve.add_point(Vector2(0.22, 1.0))
+	scale_curve.add_point(Vector2(0.78, 0.92))
+	scale_curve.add_point(Vector2(1.0, 0.0))
+	_pollen_motes.scale_amount_curve = scale_curve
+
+	var mote_quad: QuadMesh = QuadMesh.new()
+	mote_quad.size = Vector2(0.24, 0.24)
+	var mote_mat: StandardMaterial3D = StandardMaterial3D.new()
+	mote_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mote_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mote_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mote_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mote_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mote_mat.billboard_keep_scale = true
+	mote_mat.vertex_color_use_as_albedo = true
+	mote_mat.albedo_texture = _pollen_tex
+	mote_mat.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
+	mote_quad.material = mote_mat
+	_pollen_motes.mesh = mote_quad
+
+	var color_ramp: Gradient = Gradient.new()
+	color_ramp.set_color(0, Color(1.0, 0.90, 0.56, 0.0))
+	color_ramp.add_point(0.25, Color(1.0, 0.92, 0.62, 0.48))
+	color_ramp.add_point(0.62, Color(0.66, 0.96, 0.88, 0.40))
+	color_ramp.set_color(color_ramp.get_point_count() - 1, Color(0.58, 0.92, 0.90, 0.0))
+	_pollen_motes.color_ramp = color_ramp
+
+	if _player != null:
+		_pollen_motes.position = _player.position + Vector3(0.0, 2.4, 0.0)
+	add_child(_pollen_motes)
+
+
+func _update_ambient_motes(delta: float) -> void:
+	if _pollen_motes != null and is_instance_valid(_pollen_motes) and _player != null:
+		var mote_target: Vector3 = _player.position + Vector3(0.0, 2.4, 0.0)
+		_pollen_motes.position = _pollen_motes.position.lerp(mote_target, clampf(delta * 3.5, 0.0, 1.0))
+	if _ambient_motes.is_empty():
+		return
+	var root: Node3D = _ambient_motes.get("root", null) as Node3D
+	if root != null and is_instance_valid(root) and _player != null:
+		var target_p: Vector3 = _player.position + Vector3(0.0, 2.2, 0.0)
+		root.position = root.position.lerp(target_p, clampf(delta * 4.0, 0.0, 1.0))
+	var sun_ang: float = (_time_of_day - 0.25) * TAU
+	var sun_elev: float = sin(sun_ang)
+	var day_factor: float = clampf((sun_elev + 0.18) / 0.72, 0.0, 1.0)
+	var pollen: CPUParticles3D = _ambient_motes.get("pollen", null) as CPUParticles3D
+	var fireflies: CPUParticles3D = _ambient_motes.get("fireflies", null) as CPUParticles3D
+	if pollen != null and is_instance_valid(pollen):
+		pollen.emitting = day_factor > 0.35
+	if fireflies != null and is_instance_valid(fireflies):
+		fireflies.emitting = day_factor < 0.62
+
+
+func _spawn_dust_puff(pos: Vector3) -> void:
+	var sm: SphereMesh = SphereMesh.new()
+	sm.radius = randf_range(0.16, 0.26)
+	sm.height = sm.radius * 1.6
+	sm.radial_segments = 6
+	sm.rings = 4
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	var base_col: Color = Color(0.92, 0.86, 0.72, 0.52)
+	mat.albedo_color = base_col
+	mat.roughness = 0.95
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.material = mat
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = sm
+	mi.position = pos + Vector3(randf_range(-0.22, 0.22), 0.0, randf_range(-0.22, 0.22))
+	add_child(mi)
+	_vfx_items.append({
+		"kind": "dust",
+		"node": mi,
+		"mat": mat,
+		"base_color": base_col,
+		"vel": Vector3(randf_range(-0.45, 0.45), randf_range(0.45, 0.95), randf_range(-0.45, 0.45)),
+		"age": 0.0,
+		"ttl": randf_range(0.42, 0.62),
+	})
+
+
+func _spawn_splash_ring(pos: Vector3) -> void:
+	var tm: TorusMesh = TorusMesh.new()
+	tm.inner_radius = 0.26
+	tm.outer_radius = 0.34
+	tm.rings = 20
+	tm.ring_segments = 8
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	var base_col: Color = Color(0.84, 0.96, 1.0, 0.78)
+	mat.albedo_color = base_col
+	mat.emission_enabled = true
+	mat.emission = Color(0.55, 0.88, 1.0)
+	mat.emission_energy_multiplier = 0.8
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tm.material = mat
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = tm
+	mi.position = pos
+	mi.scale = Vector3(0.55, 0.35, 0.55)
+	add_child(mi)
+	_vfx_items.append({
+		"kind": "splash",
+		"node": mi,
+		"mat": mat,
+		"base_color": base_col,
+		"vel": Vector3.ZERO,
+		"age": 0.0,
+		"ttl": 0.65,
+	})
+
+
+func _spawn_social_vfx(world_pos: Vector3, emote: String, count: int, is_perfect: bool) -> void:
+	var items: Array[Dictionary] = RhythmSocial.spawn_social_symbol_3d(self, world_pos, emote, count, is_perfect)
+	for it: Dictionary in items:
+		_vfx_items.append(it)
+
+
+func _update_vfx(delta: float) -> void:
+	if _vfx_items.is_empty():
+		return
+	var keep: Array[Dictionary] = []
+	for item: Dictionary in _vfx_items:
+		var node: Node3D = item.get("node", null) as Node3D
+		if node == null or not is_instance_valid(node):
+			continue
+		var age: float = float(item.get("age", 0.0)) + delta
+		var ttl: float = float(item.get("ttl", 0.0))
+		if not is_finite(age) or not is_finite(ttl) or ttl <= 0.0 or age >= ttl:
+			node.queue_free()
+			continue
+		item["age"] = age
+		var t: float = age / maxf(0.01, ttl)
+		var kind: String = str(item.get("kind", ""))
+		var mat: StandardMaterial3D = item.get("mat", null) as StandardMaterial3D
+		var bcol: Color = item.get("base_color", Color.WHITE) as Color
+
+		if kind == "dust":
+			var vel: Vector3 = item.get("vel", Vector3.ZERO) as Vector3
+			if not vel.is_finite():
+				vel = Vector3.ZERO
+			node.position += vel * delta
+			item["vel"] = vel * maxf(0.0, 1.0 - delta * 2.8)
+			var sc: float = lerpf(0.65, 1.85, t)
+			node.scale = Vector3.ONE * sc
+			if mat != null:
+				mat.albedo_color = Color(bcol.r, bcol.g, bcol.b, bcol.a * (1.0 - t))
+		elif kind == "splash":
+			var r_sc: float = lerpf(0.55, 2.75, t)
+			node.scale = Vector3(r_sc, 0.35, r_sc)
+			if mat != null:
+				mat.albedo_color = Color(bcol.r, bcol.g, bcol.b, bcol.a * (1.0 - t))
+		elif kind == "social":
+			var svel: Vector3 = item.get("vel", Vector3.ZERO) as Vector3
+			if not svel.is_finite():
+				svel = Vector3.ZERO
+			var sway: float = sin(age * 4.5 + float(item.get("sway_phase", 0.0))) * 0.65
+			node.position += Vector3(svel.x + sway, svel.y, svel.z) * delta
+			node.rotation.y += float(item.get("spin", 1.8)) * delta
+			var bs: float = float(item.get("base_scale", 1.0))
+			var pop: float = minf(1.0, age / 0.16)
+			var fade_sc: float = 1.0 - maxf(0.0, (t - 0.65) / 0.35) * 0.45
+			node.scale = Vector3.ONE * (bs * lerpf(0.25, 1.0, pop) * fade_sc)
+			if mat != null:
+				var alpha: float = clampf(1.0 - maxf(0.0, (t - 0.45) / 0.55), 0.0, 1.0)
+				mat.albedo_color = Color(bcol.r, bcol.g, bcol.b, alpha)
+		keep.append(item)
+	_vfx_items = keep
+
+
+func _spawn_world_float(world_pos: Vector3, text: String, col: Color = Color(1.0, 0.94, 0.45), font_size: int = 18) -> void:
+	if _canvas == null or not is_instance_valid(_canvas) or _cam == null or not is_instance_valid(_cam) or not is_inside_tree():
+		return
+	if not world_pos.is_finite() or _cam.is_position_behind(world_pos):
+		return
+	var screen_pos: Vector2 = SporeHUD.project_to_screen(_cam, world_pos)
+	if not screen_pos.is_finite():
+		return
+	var guard_state: Dictionary = _get_floating_label_guard_state()
+	var guard_vp: Vector2 = guard_state["vp"] as Vector2
+	if guard_vp.x > 1.0 and guard_vp.y > 1.0:
+		var min_x: float = 36.0
+		var max_x: float = maxf(min_x, guard_vp.x - 36.0)
+		var min_y: float = float(guard_state["top_y"]) + 12.0
+		var max_y: float = maxf(min_y, float(guard_state["bottom_y"]) - 12.0)
+		screen_pos.x = clampf(screen_pos.x, min_x, max_x)
+		screen_pos.y = clampf(screen_pos.y, min_y, max_y)
+	SporeHUD.spawn_floating_text(_canvas, screen_pos, text, col, font_size)
+
+
+func _update_camera(delta: float) -> void:
+	if _cam == null or not is_instance_valid(_cam) or _player == null or not is_instance_valid(_player):
+		return
+	if not is_finite(_cam_pitch):
+		_cam_pitch = 0.44
+	if not is_finite(_cam_yaw):
+		_cam_yaw = 0.0
+	if not is_finite(_cam_dist):
+		_cam_dist = 11.8
+	var horiz: float = cos(_cam_pitch) * _cam_dist
+	var offset: Vector3 = Vector3(sin(_cam_yaw) * horiz, sin(_cam_pitch) * _cam_dist + 1.5, cos(_cam_yaw) * horiz)
+	var look_target: Vector3 = _player.position + Vector3(0.0, 1.05, 0.0)
+	_cam.position = _cam.position.lerp(_player.position + offset, clampf(delta * 7.0, 0.0, 1.0))
+	if not _cam.position.is_equal_approx(look_target):
+		_cam.look_at(look_target)
+
+
+func _on_pinch(d: float) -> void:
+	if not is_finite(d):
+		return
+	_cam_dist = clampf(_cam_dist - d * 3.0, 5.5, 22.0)
+
+
+func _on_orbit(delta_v: Vector2) -> void:
+	if not delta_v.is_finite():
+		return
+	_cam_yaw -= delta_v.x * 0.008
+
+
+func _trigger_wheel_action(idx: int) -> void:
+	if _action_cd > 0.0 or _player == null or not is_instance_valid(_player) or idx < 0 or idx >= 4:
+		return
+	var dash_cd_raw: float = float(_stats.get("dash_cooldown_mult", 1.0))
+	var dash_cd_mult: float = clampf(dash_cd_raw if is_finite(dash_cd_raw) else 1.0, 0.45, 1.5)
+	_action_cd = 0.42
+	var anim: ProceduralAnimator = _player.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+
+	if _wheel_mode == "social":
+		var acts: Array[String] = ["sing", "dance", "charm", "pose"]
+		var act: String = acts[idx]
+		if anim != null:
+			anim.trigger_emote(act, 0.85)
+		AudioSynth.play_sing(1.0 + float(idx) * 0.15)
+		_spawn_social_vfx(_player.position + Vector3(0.0, 1.9, 0.0), act, 3, false)
+
+		if (
+			not _active_social_target.is_empty()
+			and not bool(_active_social_target.get("extinct", false))
+			and not bool(_active_social_target.get("allied", false))
+			and _rhythm != null
+		):
+			var social_pow: int = maxi(0, int(_stats.get("social_power", 2)))
+			var eval: Dictionary = _rhythm.evaluate_input(act, social_pow, _packmates.size())
+			var gain_raw: float = float(eval.get("ally_gain", 0.0))
+			var gain: float = maxf(0.0, gain_raw) if is_finite(gain_raw) else 0.0
+			var dna_bonus_base: int = int(eval.get("dna", 0))
+			var grade: String = str(eval.get("grade", ""))
+			var is_perf: bool = (grade == "PERFEKT!")
+			if dna_bonus_base > 0:
+				var dna_bonus: int = _grant_dna(dna_bonus_base, false)
+				_spawn_world_float(_player.position + Vector3(0.0, 2.5, 0.0), "+%d DNA" % dna_bonus, Color(1.0, 0.94, 0.45), 18)
+
+			# Packmate chorus animation on successful rhythm match!
+			if bool(eval.get("hit", false)):
+				TouchInput.vibrate(16)
+				if not grade.is_empty():
+					var g_col: Color = UITheme.ACCENT_AMBER if is_perf else UITheme.ACCENT_GREEN
+					_spawn_world_float(_player.position + Vector3(0.0, 3.0, 0.0), grade, g_col, 20 if is_perf else 18)
+				if is_perf:
+					_spawn_social_vfx(_player.position + Vector3(0.0, 2.15, 0.0), act, 4, true)
+				for pd: Dictionary in _packmates:
+					var mn: Node3D = pd.get("node", null) as Node3D
+					if mn != null and is_instance_valid(mn):
+						var ma: ProceduralAnimator = mn.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+						if ma != null:
+							ma.trigger_emote(act, 0.85)
+						_spawn_social_vfx(mn.position + Vector3(0.0, 1.5, 0.0), act, 2, is_perf)
+				var r_node: Node3D = _active_social_target.get("node", null) as Node3D
+				if r_node != null and is_instance_valid(r_node):
+					var r_anim: ProceduralAnimator = r_node.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+					if r_anim != null:
+						r_anim.trigger_emote(act, 0.75)
+					_spawn_social_vfx(r_node.position + Vector3(0.0, 1.85, 0.0), act, 3, is_perf)
+
+			var prev_prog: float = float(_active_social_target.get("ally_progress", 0.0))
+			if not is_finite(prev_prog):
+				prev_prog = 0.0
+			_active_social_target["ally_progress"] = clampf(prev_prog + gain, 0.0, 100.0)
+			if float(_active_social_target["ally_progress"]) >= 100.0:
+				_on_rival_allied(_active_social_target)
+	else:
+		var acts_c: Array[String] = ["bite", "strike", "spit", "charge"]
+		var act_c: String = acts_c[idx]
+		if act_c == "charge":
+			if not _player_vel.is_finite():
+				_player_vel = Vector3.ZERO
+			_player_vel += Vector3(sin(_player.rotation.y), 0.0, cos(_player.rotation.y)) * 9.0
+			_action_cd = 0.42 * dash_cd_mult
+			AudioSynth.play_dodge()
+		else:
+			AudioSynth.play_bite()
+		if anim != null:
+			anim.trigger_emote(act_c, 0.75)
+		TouchInput.vibrate(22)
+
+		var bonuses: Dictionary = GameState.get_consequence_passive_bonuses()
+		var ur_bonuses: Dictionary = GameState.get_ur_mutation_bonuses()
+		var w_mult_raw: float = float(bonuses.get("weapon_mult", 1.0)) * float(ur_bonuses.get("weapon_mult", 1.0))
+		var w_mult: float = maxf(0.1, w_mult_raw) if is_finite(w_mult_raw) else 1.0
+		var cp_raw: float = float(_stats.get("combat_power", 4))
+		var cp: float = maxf(0.0, cp_raw) if is_finite(cp_raw) else 4.0
+		var dmg: float = maxf(1.0, (24.0 + cp * 4.2) * w_mult)
+		var reach: float = 8.5 if act_c == "spit" else 5.8
+
+		var closest_r: Dictionary = {}
+		var best_d: float = reach
+		for r: Dictionary in _rivals:
+			if bool(r.get("extinct", false)):
+				continue
+			var rn: Node3D = r.get("node", null) as Node3D
+			if rn == null or not is_instance_valid(rn):
+				continue
+			var d: float = rn.position.distance_to(_player.position)
+			if d < best_d:
+				best_d = d
+				closest_r = r
+
+		if not closest_r.is_empty():
+			_pack_combat_target = closest_r
+			_pack_combat_timer = 5.5
+			_apply_damage_to_rival(closest_r, dmg, false)
+
+
+func _handle_alpha_mastered(world_pos: Vector3) -> String:
+	var prev_tier: int = maxi(0, GameState.creature_stay_tier)
+	GameState.creature_stay_tier = prev_tier + 1
+	_alphas_handled += 1
+	GameState.record_challenge_progress("creature_alpha_pack", 1)
+	var bonus_dna: int = _grant_dna(25 + prev_tier * 15, true)
+	_alpha_respawn_timer = 14.0
+
+	var mut_msg: String = ""
+	for mut_id: String in UR_MUTATION_ORDER:
+		if GameState.unlock_ur_mutation(mut_id):
+			var mut_lbl: String = str(UR_MUTATION_LABELS.get(mut_id, mut_id))
+			AudioSynth.play_milestone()
+			_refresh_max_hp(false)
+			_spawn_world_float(world_pos + Vector3(0.0, 3.6, 0.0), "Ur-Mutation: %s!" % mut_lbl, UITheme.ACCENT_PURPLE, 21)
+			mut_msg = " · Ur-Mutation: %s!" % mut_lbl
+			break
+
+	_spawn_world_float(world_pos + Vector3(0.0, 2.95, 0.0), "Alpha-Bonus +%d DNA" % bonus_dna, UITheme.ACCENT_AMBER, 19)
+	return " (Stufe %d%s)" % [GameState.creature_stay_tier + 1, mut_msg]
+
+
+func _on_rival_allied(r: Dictionary) -> void:
+	if bool(r.get("allied", false)) or bool(r.get("extinct", false)):
+		return
+	r["allied"] = true
+	_social_score += 1
+	var is_alpha: bool = bool(r["is_alpha"])
+	var is_special: bool = is_alpha or bool(r["is_rogue"])
+	var dna_base: int = 60 if is_special else 35
+	var brain_gain: float = 0.32 if is_special else 0.25
+	var dna_reward: int = _grant_dna(dna_base, is_alpha)
+	_add_brain_progress(brain_gain)
+	AudioSynth.play_evolve()
+	TouchInput.vibrate(25)
+
+	var ring_node: Node3D = r.get("ring", null) as Node3D
+	if ring_node != null and is_instance_valid(ring_node):
+		var status_mi: MeshInstance3D = ring_node as MeshInstance3D
+		if status_mi == null:
+			status_mi = ring_node.get_node_or_null("StatusRing") as MeshInstance3D
+		if status_mi != null:
+			var gmat: StandardMaterial3D = PartMeshFactory.make_solid_material(UITheme.ACCENT_GREEN, 0.35, 0.0, Color(0.18, 0.85, 0.36))
+			gmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			gmat.albedo_color = Color(UITheme.ACCENT_GREEN.r, UITheme.ACCENT_GREEN.g, UITheme.ACCENT_GREEN.b, 0.84)
+			status_mi.material_override = gmat
+
+	var crown_node: Node3D = r.get("crown", null) as Node3D
+	if crown_node != null and is_instance_valid(crown_node):
+		crown_node.visible = false
+
+	var name_tag: Label3D = r.get("name_tag", null) as Label3D
+	if name_tag != null and is_instance_valid(name_tag):
+		name_tag.modulate = UITheme.ACCENT_GREEN
+
+	var alpha_suffix: String = ""
+	var rn: Node3D = r.get("node", null) as Node3D
+	if rn != null and is_instance_valid(rn):
+		_spawn_social_vfx(rn.position + Vector3(0.0, 2.1, 0.0), "charm", 6, true)
+		_spawn_world_float(rn.position + Vector3(0.0, 2.4, 0.0), "Verbündet!", Color(0.42, 1.0, 0.62), 22)
+		_spawn_world_float(rn.position + Vector3(0.0, 3.05, 0.0), "+%d DNA" % dna_reward, Color(1.0, 0.94, 0.45), 19)
+		if is_alpha:
+			alpha_suffix = _handle_alpha_mastered(rn.position)
+	elif is_alpha and _player != null and is_instance_valid(_player):
+		alpha_suffix = _handle_alpha_mastered(_player.position)
+
+	if _packmates.size() < PACK_MAX_SIZE and rn != null and is_instance_valid(rn):
+		var r_dna_v: Variant = r.get("dna", GameState.active_creature_dna)
+		var r_dna: Dictionary = r_dna_v as Dictionary if r_dna_v is Dictionary else GameState.active_creature_dna
+		_spawn_packmate(r_dna, rn.position + Vector3(1.5, 0.0, 1.5))
+		_set_status("Verbündet mit %s! (+%d DNA, Rudel +1)%s" % [str(r["name"]), dna_reward, alpha_suffix])
+	else:
+		_set_status("Verbündet mit %s! (+%d DNA)%s" % [str(r["name"]), dna_reward, alpha_suffix])
+
+
+func _apply_damage_to_rival(r: Dictionary, dmg: float, from_pack: bool, from_thorns: bool = false) -> void:
+	if bool(r.get("extinct", false)) or not is_finite(dmg) or dmg <= 0.0:
+		return
+	r["hp"] = float(r.get("hp", 0.0)) - dmg
+	r["aggro_timer"] = 6.0
+	var rn: Node3D = r.get("node", null) as Node3D
+	if rn != null and is_instance_valid(rn) and float(r["hp"]) > 0.0:
+		var lbl: String = ("-%d Dornen" % int(round(dmg))) if from_thorns else ("-%d" % int(round(dmg)))
+		var fcol: Color = UITheme.ACCENT_PURPLE if from_thorns else Color(1.0, 0.48, 0.36)
+		_spawn_world_float(rn.position + Vector3(0.0, 1.8, 0.0), lbl, fcol, 15)
+	if float(r["hp"]) <= 0.0:
+		r["extinct"] = true
+		var is_alpha: bool = bool(r["is_alpha"])
+		var is_special: bool = is_alpha or bool(r["is_rogue"]) or bool(r["is_epic"])
+		if rn != null and is_instance_valid(rn):
+			rn.visible = false
+			# Drop edible meat chunks!
+			var drops: int = 2 if is_special else 1
+			for di: int in range(drops):
+				var off: Vector3 = Vector3(float(di) * 1.4 - 0.5, 0.35, 0.4)
+				var chunk: Node3D = IslandBuilder.make_meat_chunk(rn.position + off)
+				add_child(chunk)
+				_meat_chunks.append({"node": chunk, "ttl": 55.0})
+
+		_combat_score += 1
+		var dna_base: int = 75 if bool(r["is_epic"]) else (55 if is_special else 40)
+		var brain_gain: float = 0.34 if is_special else 0.25
+		var dna_reward: int = _grant_dna(dna_base, is_alpha)
+		_add_brain_progress(brain_gain)
+		AudioSynth.play_evolve()
+		var alpha_suffix: String = ""
+		if rn != null and is_instance_valid(rn):
+			_spawn_world_float(rn.position + Vector3(0.0, 2.25, 0.0), "Besiegt!", Color(1.0, 0.52, 0.36), 22)
+			_spawn_world_float(rn.position + Vector3(0.0, 2.9, 0.0), "+%d DNA" % dna_reward, Color(1.0, 0.94, 0.45), 19)
+			if is_alpha:
+				alpha_suffix = _handle_alpha_mastered(rn.position)
+		elif is_alpha and _player != null and is_instance_valid(_player):
+			alpha_suffix = _handle_alpha_mastered(_player.position)
+		var by_txt: String = " (Dornen)" if from_thorns else (" (Rudel)" if from_pack else "")
+		_set_status("%s gejagt%s! (+%d DNA)%s" % [str(r["name"]), by_txt, dna_reward, alpha_suffix])
+
+
+func _open_creature_editor() -> void:
+	_has_new_part_for_editor = false
+	GameState.open_editor("creature", GameState.Stage.CREATURE)
+
+
+func _trigger_mating_call() -> void:
+	if _player != null and is_instance_valid(_player):
+		var anim: ProceduralAnimator = _player.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+		if anim != null:
+			anim.trigger_emote("charm", 0.8)
+	AudioSynth.play_sing(1.3)
+	_open_creature_editor()
+
+
+func _on_evolve_pressed() -> void:
+	if _campfire_node == null:
+		_spawn_tribal_campfire()
+	_transitioning_to_tribal = true
+	_transition_timer = 0.85
+	AudioSynth.play_evolve()
+	_set_status("Dein Rudel versammelt sich am Lagerfeuer… Aufbruch in die Stammesphase!")
+
+
+func _update_tribal_transition(delta: float) -> void:
+	if not is_finite(delta) or delta < 0.0:
+		return
+	delta = minf(delta, 0.1)
+	_transition_timer -= delta
+	if _cam != null and is_instance_valid(_cam) and _campfire_node != null and is_instance_valid(_campfire_node):
+		var target_cam: Vector3 = _campfire_node.position + Vector3(0.0, 4.2, 6.2)
+		var look_t: Vector3 = _campfire_node.position + Vector3(0.0, 0.8, 0.0)
+		_cam.position = _cam.position.lerp(target_cam, clampf(delta * 3.8, 0.0, 1.0))
+		if not _cam.position.is_equal_approx(look_t):
+			_cam.look_at(look_t)
+	if _transition_timer <= 0.0:
+		_transitioning_to_tribal = false
+		_finish_creature_stage()
+
+
+func _finish_creature_stage() -> void:
+	var t_col: int = compute_creature_trait(_social_score, _combat_score)
+	GameState.record_trait("creature", t_col)
+	GameState.add_food(50)
+	GameState.add_timeline_event("Das erste Feuer entzündet! Konsequenz: %s" % GameState.get_trait_label(int(GameState.consequence_history.get("creature", GameState.TraitColor.BLUE))))
+	AudioSynth.play_evolve()
+	SaveManager.save_game(0)
+	GameState.play_story_cutscene("first_fire", GameState.Stage.TRIBAL)
+
+
+func _build_ui() -> void:
+	_canvas = CanvasLayer.new()
+	_canvas.layer = 12
+	add_child(_canvas)
+
+	_root_margin = MarginContainer.new()
+	_root_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_canvas.add_child(_root_margin)
+
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root_margin.add_child(vbox)
+
+	# 1. Top HUD Bar (right-padded by gear clearance so it never overlaps top-right gear orb!)
+	_top_hud_margin = MarginContainer.new()
+	_top_hud_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_hud_margin.add_theme_constant_override("margin_right", LayoutManager.get_top_right_gear_clearance())
+	vbox.add_child(_top_hud_margin)
+
+	_top_bar = HFlowContainer.new()
+	_top_bar.add_theme_constant_override("h_separation", 6)
+	_top_bar.add_theme_constant_override("v_separation", 6)
+	_top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_hud_margin.add_child(_top_bar)
+
+	_dna_chip = SporeHUD.make_compact_stat_chip("dna", "%d" % GameState.dna_points, UITheme.ACCENT_AMBER)
+	_polish_chip_style(_dna_chip)
+	_top_bar.add_child(_dna_chip["panel"] as Control)
+
+	_pack_chip = SporeHUD.make_compact_stat_chip("tribe", "%d/%d" % [_packmates.size(), PACK_MAX_SIZE], UITheme.ACCENT_CYAN)
+	_polish_chip_style(_pack_chip)
+	_top_bar.add_child(_pack_chip["panel"] as Control)
+
+	_biome_chip = SporeHUD.make_compact_stat_chip("leaf", "Urwald · %s" % _day_phase_name, UITheme.ACCENT_GREEN)
+	_polish_chip_style(_biome_chip)
+	_top_bar.add_child(_biome_chip["panel"] as Control)
+
+	_tally_chip = SporeHUD.make_compact_stat_chip("star", "S:0 K:0", UITheme.ACCENT_PURPLE)
+	_polish_chip_style(_tally_chip)
+	_top_bar.add_child(_tally_chip["panel"] as Control)
+
+	_run_chip = SporeHUD.make_compact_stat_chip("campfire", "0:00 · T%d" % (maxi(0, GameState.creature_stay_tier) + 1), UITheme.ACCENT_AMBER)
+	_polish_chip_style(_run_chip)
+	_top_bar.add_child(_run_chip["panel"] as Control)
+
+	_hp_chip = SporeHUD.make_compact_progress_chip("heart", "100%", UITheme.ACCENT_GREEN, 68.0)
+	_polish_chip_style(_hp_chip)
+	_top_bar.add_child(_hp_chip["panel"] as Control)
+
+	_brain_chip = SporeHUD.make_compact_progress_chip("brain", "0%", UITheme.ACCENT_CYAN, 68.0)
+	_polish_chip_style(_brain_chip)
+	_top_bar.add_child(_brain_chip["panel"] as Control)
+
+	var hunger_icon: String = "meat" if _diet == "carnivore" else "leaf"
+	_hunger_chip = SporeHUD.make_compact_progress_chip(hunger_icon, "100%", UITheme.ACCENT_AMBER, 68.0)
+	_polish_chip_style(_hunger_chip)
+	_top_bar.add_child(_hunger_chip["panel"] as Control)
+
+	# Bottom-Left Radar Minimap sized dynamically via LayoutManager
+	_radar_anchor = MarginContainer.new()
+	_radar_anchor.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_radar_anchor.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_radar_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_canvas.add_child(_radar_anchor)
+	var radar_sz: Vector2 = LayoutManager.get_radar_size()
+	_radar = SporeHUD.RadarMinimap.new(radar_sz, UITheme.ACCENT_GREEN)
+	_radar_anchor.add_child(_radar)
+	TouchInput.set_joystick_bottom_clearance(radar_sz.y + 24.0)
+
+	# 2. Ultra-compact Ocean-Glass InfoPill (collapsible quest/status strip)
+	_quest_card = SporeHUD.make_quest_card("Kreaturen", "Rhythmus · Jagen · Knochen", UITheme.ACCENT_CYAN, "leaf")
+	_quest_card.name = "InfoPill"
+	_quest_card.custom_minimum_size = Vector2(0.0, 0.0)
+	var qc_sb: StyleBoxFlat = StyleBoxFlat.new()
+	qc_sb.bg_color = Color(0.03, 0.08, 0.16, 0.80)
+	qc_sb.border_color = Color(0.36, 0.95, 0.88, 0.42)
+	qc_sb.set_border_width_all(1)
+	qc_sb.border_blend = true
+	qc_sb.set_corner_radius_all(12)
+	qc_sb.corner_detail = 12
+	qc_sb.anti_aliasing = true
+	qc_sb.anti_aliasing_size = 1.2
+	qc_sb.content_margin_left = 10
+	qc_sb.content_margin_right = 8
+	qc_sb.content_margin_top = 4
+	qc_sb.content_margin_bottom = 4
+	qc_sb.shadow_color = Color(0.01, 0.04, 0.09, 0.46)
+	qc_sb.shadow_size = 6
+	qc_sb.shadow_offset = Vector2(0.0, 2.0)
+	_quest_card.add_theme_stylebox_override("panel", qc_sb)
+	var qc_v: VBoxContainer = _quest_card.get_child(0) as VBoxContainer
+	if qc_v != null:
+		qc_v.add_theme_constant_override("separation", 1)
+	var qc_title: Label = _quest_card.find_child("TitleLabel", true, false) as Label
+	if qc_title != null:
+		qc_title.add_theme_font_size_override("font_size", 11)
+		qc_title.add_theme_color_override("font_color", Color(0.84, 0.99, 0.97, 1.0))
+		qc_title.add_theme_color_override("font_outline_color", Color(0.01, 0.05, 0.12, 0.92))
+		qc_title.add_theme_constant_override("outline_size", 2)
+		qc_title.add_theme_color_override("font_shadow_color", Color(0.01, 0.04, 0.09, 0.65))
+		qc_title.add_theme_constant_override("shadow_offset_y", 1)
+	if qc_v != null and qc_v.get_child_count() > 0:
+		for qch: Node in qc_v.get_child(0).get_children():
+			if qch is Button:
+				var qc_toggle: Button = qch as Button
+				qc_toggle.custom_minimum_size = Vector2(20.0, 18.0)
+				qc_toggle.add_theme_font_size_override("font_size", 11)
+				qc_toggle.add_theme_color_override("font_color", Color(0.84, 0.99, 0.97, 0.95))
+	_status_lbl = _quest_card.find_child("BodyLabel", true, false) as Label
+	if _status_lbl != null:
+		_status_lbl.add_theme_font_size_override("font_size", 11)
+		_status_lbl.add_theme_color_override("font_color", Color(0.90, 0.99, 0.98, 1.0))
+		_status_lbl.add_theme_color_override("font_outline_color", Color(0.01, 0.05, 0.12, 0.92))
+		_status_lbl.add_theme_constant_override("outline_size", 2)
+		_status_lbl.add_theme_color_override("font_shadow_color", Color(0.01, 0.04, 0.09, 0.65))
+		_status_lbl.add_theme_constant_override("shadow_offset_y", 1)
+		_status_lbl.custom_minimum_size = Vector2(150.0, 0.0)
+	vbox.add_child(_quest_card)
+
+	_epic_warn_lbl = Label.new()
+	_epic_warn_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_epic_warn_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_epic_warn_lbl.add_theme_color_override("font_color", UITheme.ACCENT_RED)
+	_epic_warn_lbl.add_theme_font_size_override("font_size", 14)
+	_style_outlined(_epic_warn_lbl)
+	_epic_warn_lbl.visible = false
+	vbox.add_child(_epic_warn_lbl)
+
+	# Migration banner
+	_migration_panel = PanelContainer.new()
+	_migration_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color(0.06, 0.20, 0.16, 0.90), UITheme.ACCENT_GREEN, 14, 2))
+	_migration_panel.visible = false
+	_migration_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_migration_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_migration_lbl = Label.new()
+	_migration_lbl.add_theme_color_override("font_color", UITheme.TEXT_PRIMARY)
+	_migration_lbl.add_theme_font_size_override("font_size", 14)
+	_style_outlined(_migration_lbl)
+	_migration_panel.add_child(_migration_lbl)
+	vbox.add_child(_migration_panel)
+
+	# Rhythm Call-and-Response Social Panel
+	if _rhythm != null:
+		_rhythm.build_panel(vbox)
+
+	# Bottom-Right Ergonomic Thumb-Arc Action Orbs
+	_thumb_dock_margin = MarginContainer.new()
+	_thumb_dock_margin.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_thumb_dock_margin.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_thumb_dock_margin.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_thumb_dock_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_canvas.add_child(_thumb_dock_margin)
+	_rebuild_thumb_dock()
+
+
+func _rebuild_thumb_dock() -> void:
+	if _thumb_dock_margin == null:
+		return
+	if _thumb_dock != null and is_instance_valid(_thumb_dock):
+		_thumb_dock.queue_free()
+		_thumb_dock = null
+	_wheel_buttons.clear()
+
+	var vp: Vector2 = LayoutManager.viewport_size
+	var is_narrow: bool = LayoutManager.is_narrow_phone() or LayoutManager.is_portrait
+	var is_short_land: bool = (not LayoutManager.is_portrait) and vp.y < 520.0
+	_last_is_narrow = is_narrow
+	_last_short_land = is_short_land
+
+	# Explicit, non-clamped radii & orb diameters per viewport class (1 hub + 3 inner + 4/5 outer)
+	# Mirrors tribal_stage.gd R6-A layout to guarantee >= 6px orb/OrbLabel gaps across all viewports.
+	var d_in: float = 48.0
+	var d_out: float = 54.0
+	var rx_in: float = 128.0
+	var ry_in: float = 128.0
+	var rx_out: float = 232.0
+	var ry_out: float = 232.0
+	var in_degs: Array[float] = [-175.0, -132.0, -90.0]
+	var out_degs: Array[float] = [-176.0, -148.0, -119.0, -90.0]
+	if _tribal_unlocked_in_dock:
+		out_degs = [-178.0, -153.0, -127.0, -107.0, -90.0]
+	if is_narrow:
+		d_in = 44.0
+		d_out = 46.0
+		rx_in = 106.0
+		ry_in = 114.0
+		rx_out = 192.0
+		ry_out = 228.0
+		in_degs = [-175.0, -131.0, -90.0]
+		if _tribal_unlocked_in_dock:
+			out_degs = [-178.0, -153.0, -128.0, -107.0, -90.0]
+		else:
+			out_degs = [-176.0, -149.0, -120.0, -90.0]
+	elif is_short_land:
+		d_in = 44.0
+		d_out = 50.0
+		rx_in = 114.0
+		ry_in = 114.0
+		rx_out = 208.0
+		ry_out = 208.0
+		in_degs = [-175.0, -132.0, -90.0]
+		if _tribal_unlocked_in_dock:
+			out_degs = [-178.0, -153.0, -127.0, -107.0, -90.0]
+		else:
+			out_degs = [-176.0, -148.0, -119.0, -90.0]
+
+	var is_soc: bool = (_wheel_mode == "social")
+	var has_wings: bool = bool(_stats.get("has_wings", false)) or int(_stats.get("glide", 0)) > 0
+
+	# Bottom-right hub orb: Editor
+	_editor_btn = UITheme.make_action_orb("paint", "Edit", UITheme.ACCENT_CYAN, d_out)
+	_editor_btn.pressed.connect(_open_creature_editor)
+
+	# Inner arc (3 orbs): Mode Toggle, Jump/Glide, Mate
+	_wheel_toggle_btn = UITheme.make_action_orb(
+		"diplomacy" if is_soc else "combat",
+		"Sozial" if is_soc else "Kampf",
+		UITheme.ACCENT_GREEN if is_soc else UITheme.ACCENT_RED,
+		d_in
+	)
+	_wheel_toggle_btn.pressed.connect(func() -> void:
+		_wheel_mode = "combat" if _wheel_mode == "social" else "social"
+		_refresh_wheel_buttons()
+	)
+
+	_jump_btn = UITheme.make_action_orb("wing", "Gleit" if has_wings else "Sprung", UITheme.ACCENT_BLUE, d_in)
+	_jump_btn.button_down.connect(_on_jump_pressed)
+	_jump_btn.button_up.connect(_on_jump_released)
+
+	_mate_btn = UITheme.make_action_orb("egg", "Paar", UITheme.ACCENT_AMBER, d_in)
+	_mate_btn.pressed.connect(_trigger_mating_call)
+
+	var arc_orbs: Array[Button] = [_editor_btn, _wheel_toggle_btn, _jump_btn, _mate_btn]
+	# Track worst-case label strings per orb so toggling Social/Combat or Sprung/Gleit never overflows
+	var label_variants: Array = [
+		["Edit"],
+		["Sozial", "Kampf"],
+		["Sprung", "Gleit"],
+		["Paar"],
+		["Sing", "Biss"],
+		["Tanz", "Hieb"],
+		["Charm", "Spuck"],
+		["Pose", "Sturm"],
+	]
+
+	# Outer arc: 4 context-aware emote/combat orbs (+ optional Lagerfeuer orb when Brain hits 100%)
+	for wi: int in range(4):
+		var idx: int = wi
+		var wb: Button = UITheme.make_action_orb("sing", "Sing", UITheme.ACCENT_CYAN, d_out)
+		wb.pressed.connect(func() -> void: _trigger_wheel_action(idx))
+		_wheel_buttons.append(wb)
+		arc_orbs.append(wb)
+
+	if _tribal_unlocked_in_dock:
+		_evolve_btn = UITheme.make_action_orb("campfire", "Feuer", UITheme.ACCENT_AMBER, d_out)
+		_evolve_btn.pressed.connect(_on_evolve_pressed)
+		UITheme.set_orb_active(_evolve_btn, true, UITheme.ACCENT_AMBER)
+		arc_orbs.append(_evolve_btn)
+		label_variants.append(["Feuer"])
+	else:
+		_evolve_btn = null
+
+	_thumb_dock = Control.new()
+	_thumb_dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_thumb_dock.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	_thumb_dock.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_thumb_dock.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_thumb_dock.clip_contents = false
+
+	var lbl_font: Font = UITheme.get_ui_font(700)
+	var placed: Array[Dictionary] = []
+	var min_x: float = 1e9
+	var max_x: float = -1e9
+	var min_y: float = 1e9
+	var max_y: float = -1e9
+
+	for oi: int in range(arc_orbs.size()):
+		var orb_c: Button = arc_orbs[oi]
+		var diam: float = d_out if (oi == 0 or oi >= 4) else d_in
+		var center: Vector2 = Vector2.ZERO
+		if oi >= 1 and oi <= 3:
+			var a_in: float = deg_to_rad(in_degs[oi - 1])
+			center = Vector2(cos(a_in) * rx_in, sin(a_in) * ry_in)
+		elif oi >= 4:
+			var a_out: float = deg_to_rad(out_degs[oi - 4])
+			center = Vector2(cos(a_out) * rx_out, sin(a_out) * ry_out)
+		var lbl_w: float = diam
+		if lbl_font != null and oi < label_variants.size():
+			var fsz: int = 10 if diam < 54.0 else 11
+			var variants: Array = label_variants[oi] as Array
+			for lv: Variant in variants:
+				var txt: String = str(lv)
+				lbl_w = maxf(lbl_w, lbl_font.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x + 16.0)
+		var lbl_ext: float = 22.0 if diam < 54.0 else 23.0
+		var half_w: float = maxf(diam, lbl_w) * 0.5
+		var half_h: float = diam * 0.5
+		min_x = minf(min_x, center.x - half_w)
+		max_x = maxf(max_x, center.x + half_w)
+		min_y = minf(min_y, center.y - half_h)
+		max_y = maxf(max_y, center.y + half_h + lbl_ext)
+		placed.append({"orb": orb_c, "center": center, "diam": diam})
+
+	var dock_w: float = ceilf(max_x - min_x)
+	var dock_h: float = ceilf(max_y - min_y)
+	_thumb_dock.custom_minimum_size = Vector2(dock_w, dock_h)
+	_thumb_dock.size = Vector2(dock_w, dock_h)
+
+	for item: Dictionary in placed:
+		var orb_node: Button = item["orb"] as Button
+		var c: Vector2 = item["center"] as Vector2
+		var diam_val: float = float(item["diam"])
+		orb_node.mouse_filter = Control.MOUSE_FILTER_STOP
+		orb_node.position = Vector2(c.x - min_x - diam_val * 0.5, c.y - min_y - diam_val * 0.5)
+		_thumb_dock.add_child(orb_node)
+
+	_thumb_dock_margin.add_child(_thumb_dock)
+	_last_editor_pulse = false
+	_last_mate_pulse = false
+	_refresh_wheel_buttons()
+	call_deferred("_sync_orb_pulses")
+	call_deferred("_refresh_hud_exclusions")
+
+
+func _sync_orb_pulses() -> void:
+	if not is_inside_tree():
+		return
+	if _evolve_btn != null and is_instance_valid(_evolve_btn):
+		UITheme.set_orb_pulse(_evolve_btn, _tribal_unlocked_in_dock)
+	var editor_ready: bool = (GameState.dna_points >= UPGRADE_READY_DNA) or _has_new_part_for_editor
+	if _editor_btn != null and is_instance_valid(_editor_btn) and editor_ready != _last_editor_pulse:
+		_last_editor_pulse = editor_ready
+		UITheme.set_orb_pulse(_editor_btn, editor_ready)
+	var mate_ready: bool = (GameState.dna_points >= UPGRADE_READY_DNA)
+	if _mate_btn != null and is_instance_valid(_mate_btn) and mate_ready != _last_mate_pulse:
+		_last_mate_pulse = mate_ready
+		UITheme.set_orb_pulse(_mate_btn, mate_ready)
+
+
+func _refresh_hud_exclusions() -> void:
+	if not is_inside_tree():
+		return
+	var rects: Array[Rect2] = []
+	if _radar != null and is_instance_valid(_radar):
+		var rr: Rect2 = _radar.get_global_rect()
+		if rr.size.x > 1.0 and rr.size.y > 1.0:
+			rects.append(rr.grow(8.0))
+	if _thumb_dock != null and is_instance_valid(_thumb_dock):
+		for ch: Node in _thumb_dock.get_children():
+			if ch is Control and is_instance_valid(ch) and (ch as Control).visible:
+				var cr: Rect2 = (ch as Control).get_global_rect()
+				if cr.size.x > 1.0 and cr.size.y > 1.0:
+					var ex_r: Rect2 = cr.grow(5.0)
+					var lbl_node: Label = ch.get_node_or_null("OrbLabel") as Label
+					if lbl_node != null and lbl_node.visible:
+						var lr: Rect2 = lbl_node.get_global_rect()
+						if lr.size.x > 1.0 and lr.size.y > 1.0:
+							ex_r = ex_r.merge(lr.grow(3.0))
+					rects.append(ex_r)
+	if _top_bar != null and is_instance_valid(_top_bar):
+		var tr: Rect2 = _top_bar.get_global_rect()
+		if tr.size.x > 1.0 and tr.size.y > 1.0:
+			rects.append(tr.grow(4.0))
+	TouchInput.set_hud_exclusion_rects(rects)
+
+
+func _apply_orb_visual(btn: Button, icon_name: String, short_lbl: String, accent: Color) -> void:
+	if btn == null or not is_instance_valid(btn):
+		return
+	var diam: float = float(btn.get_meta("_orb_diameter")) if btn.has_meta("_orb_diameter") else maxf(btn.custom_minimum_size.x, 48.0)
+	var icon_px: int = int(clampf(diam * 0.48, 22.0, 32.0))
+	var icon_rect: TextureRect = btn.get_node_or_null("OrbIcon") as TextureRect
+	if icon_rect != null and not icon_name.is_empty():
+		icon_rect.texture = AssetLib.icon(icon_name, icon_px)
+	var lbl: Label = btn.get_node_or_null("OrbLabel") as Label
+	if lbl != null and lbl.text != short_lbl:
+		lbl.text = short_lbl
+	var base_bg: Color = Color(
+		lerpf(0.06, accent.r, 0.72),
+		lerpf(0.14, accent.g, 0.72),
+		lerpf(0.24, accent.b, 0.72),
+		0.94
+	)
+	var base_bd: Color = Color(
+		lerpf(accent.r, 1.0, 0.78),
+		lerpf(accent.g, 1.0, 0.78),
+		lerpf(accent.b, 1.0, 0.78),
+		0.90
+	)
+	var norm_sb: StyleBoxFlat = btn.get_theme_stylebox("normal") as StyleBoxFlat
+	if norm_sb != null:
+		norm_sb.bg_color = base_bg
+		norm_sb.border_color = base_bd
+	var hov_sb: StyleBoxFlat = btn.get_theme_stylebox("hover") as StyleBoxFlat
+	if hov_sb != null:
+		hov_sb.bg_color = Color(minf(1.0, base_bg.r + 0.12), minf(1.0, base_bg.g + 0.12), minf(1.0, base_bg.b + 0.12), 0.98)
+	var prs_sb: StyleBoxFlat = btn.get_theme_stylebox("pressed") as StyleBoxFlat
+	if prs_sb != null:
+		prs_sb.bg_color = Color(minf(1.0, base_bg.r + 0.22), minf(1.0, base_bg.g + 0.22), minf(1.0, base_bg.b + 0.22), 1.0)
+
+
+func _style_outlined(lbl: Label) -> void:
+	if lbl == null:
+		return
+	lbl.add_theme_color_override("font_outline_color", Color(0.03, 0.06, 0.10, 0.95))
+	lbl.add_theme_constant_override("outline_size", 4)
+
+
+func _refresh_wheel_buttons() -> void:
+	var social_icons: Array[String] = ["sing", "dance", "charm", "star"]
+	var social_names: Array[String] = ["Sing", "Tanz", "Charm", "Pose"]
+	var social_accents: Array[Color] = [UITheme.ACCENT_CYAN, UITheme.ACCENT_GREEN, UITheme.ACCENT_AMBER, UITheme.ACCENT_PURPLE]
+
+	var combat_icons: Array[String] = ["bite", "strike", "spit", "boost"]
+	var combat_names: Array[String] = ["Biss", "Hieb", "Spuck", "Sturm"]
+	var combat_accents: Array[Color] = [UITheme.ACCENT_RED, UITheme.ACCENT_RED, UITheme.ACCENT_GREEN, UITheme.ACCENT_AMBER]
+
+	var is_soc: bool = (_wheel_mode == "social")
+	if _wheel_toggle_btn != null and is_instance_valid(_wheel_toggle_btn):
+		_apply_orb_visual(
+			_wheel_toggle_btn,
+			"diplomacy" if is_soc else "combat",
+			"Sozial" if is_soc else "Kampf",
+			UITheme.ACCENT_GREEN if is_soc else UITheme.ACCENT_RED
+		)
+	for i: int in range(mini(4, _wheel_buttons.size())):
+		if is_soc:
+			_apply_orb_visual(_wheel_buttons[i], social_icons[i], social_names[i], social_accents[i])
+		else:
+			_apply_orb_visual(_wheel_buttons[i], combat_icons[i], combat_names[i], combat_accents[i])
+
+
+func _on_world_event(event_text: String) -> void:
+	var clean: String = event_text.strip_edges()
+	if clean.is_empty():
+		return
+	_set_status("● %s" % clean)
+
+
+func _set_status(msg: String) -> void:
+	if _status_lbl != null and is_instance_valid(_status_lbl):
+		_status_lbl.text = msg
+
+
+func _update_hud() -> void:
+	SporeHUD.update_stat_chip(_dna_chip, "%d" % GameState.dna_points, UITheme.ACCENT_AMBER)
+	SporeHUD.update_stat_chip(_pack_chip, "%d/%d" % [_packmates.size(), PACK_MAX_SIZE], UITheme.ACCENT_CYAN)
+	SporeHUD.update_stat_chip(_tally_chip, "S:%d K:%d" % [_social_score, _combat_score], UITheme.ACCENT_PURPLE)
+
+	var cur_sec: int = int(_micro_run_elapsed) if is_finite(_micro_run_elapsed) else 0
+	var stay_tier_disp: int = maxi(0, GameState.creature_stay_tier) + 1
+	if cur_sec != _last_run_sec or stay_tier_disp != _last_stay_tier:
+		_last_run_sec = cur_sec
+		_last_stay_tier = stay_tier_disp
+		var mins: int = cur_sec / 60
+		var secs: int = cur_sec % 60
+		SporeHUD.update_stat_chip(_run_chip, "%d:%02d · T%d" % [mins, secs, stay_tier_disp], UITheme.ACCENT_AMBER)
+
+	var player_ok: bool = _player != null and is_instance_valid(_player)
+	if player_ok:
+		var b_id: int = IslandBuilder.sample_biome(_player.position.x, _player.position.z, _player.position.y)
+		SporeHUD.update_stat_chip(_biome_chip, "%s · %s" % [IslandBuilder.get_biome_name(b_id), _day_phase_name], UITheme.ACCENT_GREEN)
+
+	var hp_ratio: float = (_player_hp / maxf(1.0, _player_max_hp)) if (is_finite(_player_hp) and is_finite(_player_max_hp)) else 1.0
+	var hp_pct: int = clampi(int(round(hp_ratio * 100.0)), 0, 100)
+	var hp_col: Color = UITheme.ACCENT_RED if hp_pct < 35 else UITheme.ACCENT_GREEN
+	SporeHUD.update_stat_chip(_hp_chip, "%d%%" % hp_pct, hp_col)
+	if hp_pct != _last_hp_pct and not _hp_chip.is_empty():
+		_last_hp_pct = hp_pct
+		var hp_b: ProgressBar = _hp_chip.get("bar", null) as ProgressBar
+		if hp_b != null and is_instance_valid(hp_b):
+			hp_b.value = float(hp_pct)
+
+	var brain_pct: int = clampi(int(round(_brain_progress * 100.0)), 0, 100) if is_finite(_brain_progress) else 0
+	SporeHUD.update_stat_chip(_brain_chip, "%d%%" % brain_pct, UITheme.ACCENT_CYAN)
+	if brain_pct != _last_brain_pct and not _brain_chip.is_empty():
+		_last_brain_pct = brain_pct
+		var br_b: ProgressBar = _brain_chip.get("bar", null) as ProgressBar
+		if br_b != null and is_instance_valid(br_b):
+			br_b.value = float(brain_pct)
+
+	var hunger_pct: int = clampi(int(round(_hunger)), 0, 100) if is_finite(_hunger) else 100
+	var hunger_col: Color = UITheme.ACCENT_RED if hunger_pct < 25 else UITheme.ACCENT_AMBER
+	SporeHUD.update_stat_chip(_hunger_chip, "%d%%" % hunger_pct, hunger_col)
+	if hunger_pct != _last_hunger_pct and not _hunger_chip.is_empty():
+		_last_hunger_pct = hunger_pct
+		var hu_b: ProgressBar = _hunger_chip.get("bar", null) as ProgressBar
+		if hu_b != null and is_instance_valid(hu_b):
+			hu_b.value = float(hunger_pct)
+
+	# Unlock optional Lagerfeuer-Orb inside thumb-arc dock when brain hits 100%
+	if _brain_progress >= 1.0 and not _tribal_unlocked_in_dock:
+		_tribal_unlocked_in_dock = true
+		_rebuild_thumb_dock()
+
+	_sync_orb_pulses()
+
+	if _radar != null and is_instance_valid(_radar) and player_ok:
+		var sense_rad: float = _get_sense_radius()
+		var v_tier: int = _get_vision_tier()
+		var blip_pulse: float = 0.8 + 0.3 * sin(_world_time * 5.2)
+		var blips: Array[Dictionary] = []
+		blips.append({"pos": Vector2(_nest_pos.x, _nest_pos.z), "color": UITheme.ACCENT_CYAN, "radius": 4.5})
+		for r: Dictionary in _rivals:
+			if bool(r.get("extinct", false)):
+				continue
+			var rn: Node3D = r.get("node", null) as Node3D
+			if rn == null or not is_instance_valid(rn):
+				continue
+			var is_alpha_r: bool = bool(r.get("is_alpha", false))
+			var is_epic_r: bool = bool(r.get("is_epic", false))
+			var is_allied_r: bool = bool(r.get("allied", false))
+			var d_r: float = rn.position.distance_to(_player.position)
+			var rcol: Color = UITheme.ACCENT_GREEN if is_allied_r else (UITheme.ACCENT_RED if is_epic_r else (Color(1.0, 0.58, 0.14) if is_alpha_r else UITheme.ACCENT_AMBER))
+			var r_rad: float = 3.2
+			if is_epic_r:
+				r_rad = 4.8
+			elif is_alpha_r and not is_allied_r:
+				r_rad = 4.4 * (blip_pulse if (d_r < sense_rad or v_tier >= 2) else 1.0)
+			blips.append({"pos": Vector2(rn.position.x, rn.position.z), "color": rcol, "radius": r_rad})
+		for bp: Dictionary in _bone_piles:
+			var bn: Node3D = bp.get("node", null) as Node3D
+			if bn == null or not is_instance_valid(bn):
+				continue
+			var d_b: float = bn.position.distance_to(_player.position)
+			var b_rad: float = 2.6
+			var b_col: Color = Color(1.0, 0.90, 0.35)
+			if d_b < sense_rad or v_tier >= 2:
+				b_rad = 3.6 * blip_pulse
+				b_col = Color(0.55, 1.0, 1.0)
+			blips.append({"pos": Vector2(bn.position.x, bn.position.z), "color": b_col, "radius": b_rad})
+		_radar.set_radar_data(Vector2(_player.position.x, _player.position.z), _player.rotation.y, blips, sense_rad)
+
+	if _migration_panel != null and is_instance_valid(_migration_panel):
+		_migration_panel.visible = _migration_active
+		if _migration_active and player_ok and _migration_lbl != null and is_instance_valid(_migration_lbl):
+			var dist_m: int = int(round(_player.position.distance_to(_migration_target)))
+			_migration_lbl.text = "NEST-WANDERUNG! Folge dem Leuchtfeuer (%dm)" % dist_m
+
+	# Highlight requested rhythm emote orb via UITheme.set_orb_active
+	var desired_idx: int = -1
+	if _wheel_mode == "social" and _rhythm != null:
+		desired_idx = _rhythm.get_desired_emote_index()
+	for i: int in range(_wheel_buttons.size()):
+		if is_instance_valid(_wheel_buttons[i]):
+			UITheme.set_orb_active(_wheel_buttons[i], i == desired_idx, UITheme.ACCENT_AMBER)
+
+
+func _on_layout_changed(info: Dictionary) -> void:
+	if _root_margin != null and is_instance_valid(_root_margin):
+		LayoutManager.apply_safe_margins(_root_margin, 12)
+	if _top_hud_margin != null and is_instance_valid(_top_hud_margin):
+		_top_hud_margin.add_theme_constant_override("margin_right", LayoutManager.get_top_right_gear_clearance())
+	if _status_lbl != null and is_instance_valid(_status_lbl):
+		var max_q_w: float = maxf(140.0, LayoutManager.viewport_size.x - float(LayoutManager.get_top_right_gear_clearance()) - 42.0)
+		_status_lbl.custom_minimum_size = Vector2(minf(max_q_w, 178.0 if LayoutManager.is_narrow_phone() else 230.0), 0.0)
+	var safe_l: int = int(round(float(LayoutManager.safe_area_insets.get("left", 0.0))))
+	var safe_r: int = int(round(float(LayoutManager.safe_area_insets.get("right", 0.0))))
+	var safe_b: int = int(round(float(LayoutManager.safe_area_insets.get("bottom", 0.0))))
+	var vp: Vector2 = LayoutManager.viewport_size
+	var radar_sz: Vector2 = LayoutManager.get_radar_size()
+	if _radar != null and is_instance_valid(_radar):
+		_radar.custom_minimum_size = radar_sz
+		_radar.size = radar_sz
+		_radar.queue_redraw()
+	if _radar_anchor != null and is_instance_valid(_radar_anchor):
+		_radar_anchor.add_theme_constant_override("margin_left", 12 + safe_l)
+		_radar_anchor.add_theme_constant_override("margin_bottom", 12 + safe_b)
+
+	if _thumb_dock_margin != null and is_instance_valid(_thumb_dock_margin):
+		_thumb_dock_margin.add_theme_constant_override("margin_right", 12 + safe_r)
+		_thumb_dock_margin.add_theme_constant_override("margin_bottom", 12 + safe_b)
+
+	var is_narrow: bool = bool(info.get("is_narrow_phone", false)) or bool(info.get("is_portrait", false))
+	var is_short_land: bool = (not bool(info.get("is_portrait", false))) and vp.y < 520.0
+	if (is_narrow != _last_is_narrow or is_short_land != _last_short_land) and _thumb_dock_margin != null:
+		_rebuild_thumb_dock()
+
+	var dock_sz: Vector2 = _thumb_dock.custom_minimum_size if (_thumb_dock != null and is_instance_valid(_thumb_dock)) else Vector2(238.0, 296.0)
+	var joy_x: float = (20.0 if LayoutManager.is_narrow_phone() else 36.0) + float(safe_l)
+	var joy_right: float = joy_x + 128.0
+	var dock_left: float = vp.x - float(12 + safe_r) - dock_sz.x
+	var joy_clear: float = radar_sz.y + 24.0
+	if joy_right + 8.0 > dock_left:
+		joy_clear = maxf(joy_clear, dock_sz.y + 18.0)
+	TouchInput.set_joystick_bottom_clearance(joy_clear)
+
+	if _rhythm != null and _rhythm.has_method("refresh_layout"):
+		_rhythm.refresh_layout()
+	_update_hud()
+	call_deferred("_refresh_hud_exclusions")
+
+
+func _polish_chip_style(chip: Dictionary) -> void:
+	if chip.is_empty():
+		return
+	var panel: PanelContainer = chip.get("panel", null) as PanelContainer
+	if panel != null:
+		var sb: StyleBoxFlat = panel.get_theme_stylebox("panel") as StyleBoxFlat
+		if sb != null:
+			sb.border_blend = true
+			sb.corner_detail = 12
+			sb.anti_aliasing = true
+			sb.anti_aliasing_size = 1.2
+	var bar: ProgressBar = chip.get("bar", null) as ProgressBar
+	if bar != null:
+		var bg_sb: StyleBoxFlat = bar.get_theme_stylebox("background") as StyleBoxFlat
+		if bg_sb != null:
+			bg_sb.border_blend = true
+			bg_sb.corner_detail = 12
+			bg_sb.anti_aliasing = true
+			bg_sb.anti_aliasing_size = 1.2
+		var fill_sb: StyleBoxFlat = bar.get_theme_stylebox("fill") as StyleBoxFlat
+		if fill_sb != null:
+			fill_sb.border_blend = true
+			fill_sb.corner_detail = 12
+			fill_sb.anti_aliasing = true
+			fill_sb.anti_aliasing_size = 1.2
+
+
+func _polish_fossil_ribcage_materials(node: Node) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		if mi.material_override is StandardMaterial3D:
+			var ov_dup: StandardMaterial3D = (mi.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
+			ov_dup.albedo_color = Color(0.94, 0.89, 0.77)
+			ov_dup.roughness = clampf(ov_dup.roughness, 0.56, 0.74)
+			ov_dup.metallic = 0.0
+			ov_dup.rim_enabled = true
+			ov_dup.rim = 0.46
+			ov_dup.rim_tint = 0.52
+			ov_dup.emission_enabled = true
+			ov_dup.emission = Color(0.96, 0.78, 0.42)
+			ov_dup.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
+			ov_dup.emission_energy_multiplier = 0.22
+			mi.material_override = ov_dup
+		elif mi.mesh != null:
+			var node_name_l: String = mi.name.to_lower()
+			for s_idx: int in range(mi.mesh.get_surface_count()):
+				var smat: Material = mi.get_surface_override_material(s_idx)
+				if smat == null:
+					smat = mi.mesh.surface_get_material(s_idx)
+				if smat is StandardMaterial3D:
+					var dup: StandardMaterial3D = (smat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					var mat_name_l: String = dup.resource_name.to_lower()
+					var is_bed: bool = mat_name_l.contains("fossilbed") or mat_name_l.contains("stone") or node_name_l.contains("fossilbed")
+					if is_bed:
+						dup.albedo_color = Color(0.88, 0.84, 0.76)
+						dup.roughness = maxf(dup.roughness, 0.84)
+						dup.metallic = 0.0
+						dup.emission_enabled = false
+						dup.rim_enabled = true
+						dup.rim = 0.20
+						dup.rim_tint = 0.35
+					else:
+						dup.albedo_color = Color(0.95, 0.90, 0.78)
+						dup.roughness = clampf(dup.roughness, 0.56, 0.74)
+						dup.metallic = 0.0
+						dup.rim_enabled = true
+						dup.rim = 0.46
+						dup.rim_tint = 0.52
+						dup.emission_enabled = true
+						dup.emission = Color(0.98, 0.80, 0.40)
+						dup.emission_operator = BaseMaterial3D.EMISSION_OP_ADD
+						dup.emission_energy_multiplier = 0.24
+					mi.set_surface_override_material(s_idx, dup)
+	for ch: Node in node.get_children():
+		_polish_fossil_ribcage_materials(ch)

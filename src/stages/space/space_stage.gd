@@ -1,0 +1,4712 @@
+extends Node3D
+
+enum ZoomTier {
+	PLANET,
+	SYSTEM,
+	GALAXY,
+}
+
+const SpaceCatalogScript = preload("res://src/stages/space/space_catalog.gd")
+const SpaceDiplomacyScript = preload("res://src/stages/space/space_diplomacy_dialog.gd")
+
+const SPACE_TOOLS: Array[Dictionary] = SpaceCatalogScript.SPACE_TOOLS
+
+var _zoom_tier: int = ZoomTier.SYSTEM
+var _cam: Camera3D
+var _ship: Node3D
+var _ship_drive_halo: MeshInstance3D = null
+var _ship_pos: Vector3 = Vector3(0.0, 2.2, 8.0)
+var _ship_hp: float = 180.0
+var _ship_max_hp: float = 180.0
+var _ship_shield: float = 100.0
+var _ship_max_shield: float = 100.0
+var _drive_level: int = 1
+var _weapon_level: int = 1
+var _spice_cargo: int = 2
+var _spice_cargo_cap: int = 12
+var _bio_samples: int = 3
+var _staff_charges: int = 0
+var _wormhole_unlocked: bool = false
+var _auto_turret_timer: float = 0.0
+var _speed_boost_timer: float = 0.0
+var _superpower_cd: float = 0.0
+var _tool_cooldowns: Dictionary = {}
+var _core_reached: bool = false
+
+# Captain progression & badges
+var _captain_xp: int = 0
+var _badges: Dictionary = {}
+var _active_mission: Dictionary = {}
+var _systems_visited: Dictionary = {}
+var _enemies_defeated: int = 0
+var _wormholes_used: int = 0
+var _event_timer: float = 28.0
+var _spice_tick_timer: float = 0.0
+var _eco_drift_timer: float = 0.0
+
+# Galaxy & World Data
+var _systems: Array[Dictionary] = []
+var _wormholes: Array[Dictionary] = []
+var _empire_stats: Dictionary = {}
+var _home_sys_idx: int = 22
+var _current_sys_idx: int = 22
+var _current_planet_idx: int = 0
+
+# 3D Scene layers
+var _galaxy_group: Node3D
+var _system_group: Node3D
+var _planet_group: Node3D
+var _planet_props_group: Node3D
+var _combat_group: Node3D
+var _vfx_group: Node3D
+var _active_planet_mesh: MeshInstance3D
+var _active_clouds_mesh: MeshInstance3D
+var _active_atmo_mesh: MeshInstance3D
+var _jump_range_ring: MeshInstance3D
+var _jump_range_ring_r: float = -1.0
+var _home_star_inner_ring: MeshInstance3D = null
+var _home_star_outer_ring: MeshInstance3D = null
+var _tractor_beam_mesh: MeshInstance3D
+var _tractor_beam_timer: float = 0.0
+var _radar: SporeHUD.RadarMinimap = null
+var _radar_wrap: MarginContainer = null
+var _core_patrols: Array[Dictionary] = []
+var _enemies: Array[Dictionary] = []
+var _allies: Array[Dictionary] = []
+var _projectiles: Array[Dictionary] = []
+var _vfx: Array[Dictionary] = []
+var _warp_trail: Array[Dictionary] = []
+var _warp_trail_timer: float = 0.0
+var _asteroids: Array[Dictionary] = []
+var _shuttles: Array[Dictionary] = []
+var _space_station: Node3D = null
+var _station_planet_idx: int = 0
+var _station_orbit_ang: float = 0.0
+var _corona_nodes: Array[Node3D] = []
+var _sky_dome: MeshInstance3D = null
+var _corona_shader: Shader = null
+var _star_surface_shader: Shader = null
+var _wormhole_vortex_shader: Shader = null
+var _core_obsidian_shader: Shader = null
+var _core_accretion_shader: Shader = null
+var _core_obsidian_mat: ShaderMaterial = null
+var _core_halo_mat: ShaderMaterial = null
+var _core_accretion_mat: ShaderMaterial = null
+var _core_inner_ring_mat: StandardMaterial3D = null
+var _core_outer_ring_mat: StandardMaterial3D = null
+var _core_tilted_ring: MeshInstance3D = null
+var _core_accretion_disc: MeshInstance3D = null
+var _planet_beacons: Array[Dictionary] = []
+var _active_planet_ring: Node3D = null
+var _uber_turret_orbit: Node3D = null
+var _galaxy_twinkle_stars: Array[Dictionary] = []
+var _starlanes_group: Node3D = null
+var _starlane_mat: StandardMaterial3D = null
+var _anim_time: float = 0.0
+var _hud_canvas: CanvasLayer = null
+
+const CONCISE_TOOL_LABELS: Dictionary = {
+	"cloud_vacuum": "Wolken",
+	"ice_asteroid": "Eis-Ast",
+	"volcano": "Vulkan",
+	"eco_seed": "Öko",
+	"staff_of_life": "Stab.d.L.",
+	"antimatter_bomb": "Antimat.",
+	"auto_turret": "Geschütz",
+	"planet_buster": "Sprenger",
+	"eco_stabilizer": "Öko-Stab",
+	"bio_protector": "Bio-Sch.",
+	"wormhole_key": "Wurmloch",
+	"monolith": "Monolith",
+}
+
+# UI references
+var _root_margin: MarginContainer
+var _top_margin: MarginContainer
+var _top_stack: VBoxContainer
+var _top_bar: HFlowContainer
+var _quick_orb_bar: HFlowContainer
+var _info_margin: MarginContainer
+var _info_pill: PanelContainer
+var _eco_margin: MarginContainer
+var _dock_main_box: BoxContainer
+var _tab_row: HFlowContainer
+var _tool_scroll: ScrollContainer
+var _chip_sb: Dictionary = {}
+var _chip_hull: Dictionary = {}
+var _chip_shield: Dictionary = {}
+var _chip_spice: Dictionary = {}
+var _chip_rank: Dictionary = {}
+var _zoom_orbs: Dictionary = {}
+var _cat_orbs: Dictionary = {}
+var _tool_orbs: Dictionary = {}
+var _planet_lbl: Label
+var _eco_lbl: Label
+var _eco_info_row: HBoxContainer
+var _status_lbl: Label
+var _mission_lbl: Label
+var _tool_info_lbl: Label
+var _tool_info_row: HBoxContainer
+var _tool_info_icon: TextureRect
+var _super_btn: Button
+var _eco_bar_panel: PanelContainer
+var _next_p_btn: Button
+var _bot_panel: PanelContainer
+var _tool_scroll_box: HBoxContainer
+var _active_tool_cat: String = "terra"
+var _selected_tool_id: String = "heater"
+var _dip_dialog: Control
+var _finale_overlay: Control
+var _finale_card: PanelContainer
+var _last_hud_geom_sig: String = ""
+var _current_orb_d: float = -1.0
+var _is_short_landscape: bool = false
+var _challenge_allied_empires: Dictionary = {}
+var _last_space_ch_tip: String = ""
+var _last_rank_chip_txt: String = ""
+
+
+static func _spice_tint(spice_name: String) -> Color:
+	match spice_name:
+		"Rot-Gewürz":
+			return Color(0.96, 0.28, 0.24)
+		"Gelb-Gewürz":
+			return Color(0.98, 0.84, 0.26)
+		"Blau-Gewürz":
+			return Color(0.28, 0.72, 1.0)
+		"Grün-Gewürz":
+			return Color(0.28, 0.94, 0.56)
+		"Pink-Gewürz":
+			return Color(1.0, 0.42, 0.84)
+		"Violett-Gewürz":
+			return Color(0.68, 0.36, 1.0)
+		_:
+			return Color(1.0, 0.48, 0.78)
+
+
+static func compute_t_score(temp: float, atmo: float) -> int:
+	if not is_finite(temp) or not is_finite(atmo):
+		return 0
+	# Ideal earth-like center is (0.0, 0.0); values span -1.0 .. 1.0
+	var d: float = sqrt(temp * temp + atmo * atmo)
+	if not is_finite(d):
+		return 0
+	if d <= 0.25:
+		return 3
+	elif d <= 0.52:
+		return 2
+	elif d <= 0.85:
+		return 1
+	return 0
+
+
+static func compute_foodweb_tier(planet: Dictionary) -> int:
+	var flora_v: Variant = planet.get("flora", {})
+	var fauna_v: Variant = planet.get("fauna", {})
+	var flora: Dictionary = flora_v as Dictionary if flora_v is Dictionary else {}
+	var fauna: Dictionary = fauna_v as Dictionary if fauna_v is Dictionary else {}
+	var min_f: int = mini(int(flora.get("small", 0)), mini(int(flora.get("medium", 0)), int(flora.get("large", 0))))
+	var min_a: int = mini(int(fauna.get("herbivore_1", 0)), mini(int(fauna.get("herbivore_2", 0)), int(fauna.get("carnivore", 0))))
+	return clampi(mini(min_f, min_a), 0, 3)
+
+
+static func compute_stabilized_t_score(planet: Dictionary) -> int:
+	var raw_t: int = compute_t_score(float(planet.get("temp", 1.0)), float(planet.get("atmo", 1.0)))
+	if bool(planet.get("eco_stabilized", false)):
+		return raw_t
+	return mini(raw_t, compute_foodweb_tier(planet))
+
+
+func _ready() -> void:
+	GameState.current_stage = GameState.Stage.SPACE
+	TouchInput.set_gameplay_capture(true)
+	TouchInput.pinch_zoom.connect(_on_pinch)
+	TouchInput.world_tap.connect(_on_world_tap)
+	_apply_consequence_bonuses()
+	_generate_galaxy()
+	_build_3d_universe()
+	_build_ui()
+	_set_zoom_tier(ZoomTier.SYSTEM)
+	LayoutManager.layout_changed.connect(_on_layout_changed)
+	_on_layout_changed(LayoutManager.get_layout_info())
+	var swm: Node = get_node_or_null("/root/SharedWorldManager")
+	if swm != null and is_instance_valid(swm) and swm.has_signal("world_event_received"):
+		var ev_cb: Callable = Callable(self, "_on_shared_world_event")
+		if not swm.is_connected("world_event_received", ev_cb):
+			swm.connect("world_event_received", ev_cb)
+
+
+func _exit_tree() -> void:
+	var swm: Node = get_node_or_null("/root/SharedWorldManager")
+	if swm != null and is_instance_valid(swm) and swm.has_signal("world_event_received"):
+		var ev_cb: Callable = Callable(self, "_on_shared_world_event")
+		if swm.is_connected("world_event_received", ev_cb):
+			swm.disconnect("world_event_received", ev_cb)
+	_asteroids.clear()
+	_shuttles.clear()
+	_corona_nodes.clear()
+	_corona_shader = null
+	_star_surface_shader = null
+	_wormhole_vortex_shader = null
+	_core_obsidian_shader = null
+	_core_accretion_shader = null
+	_core_obsidian_mat = null
+	_core_halo_mat = null
+	_core_accretion_mat = null
+	_core_inner_ring_mat = null
+	_core_outer_ring_mat = null
+	_core_tilted_ring = null
+	_core_accretion_disc = null
+	_sky_dome = null
+	_planet_beacons.clear()
+	_galaxy_twinkle_stars.clear()
+	_warp_trail.clear()
+	_vfx.clear()
+	_ship_drive_halo = null
+	_uber_turret_orbit = null
+	_home_star_inner_ring = null
+	_home_star_outer_ring = null
+	TouchInput.set_hud_exclusion_rects([])
+	TouchInput.set_joystick_bottom_clearance(0.0)
+	TouchInput.set_gameplay_capture(false)
+
+
+func _apply_consequence_bonuses() -> void:
+	var bon: Dictionary = GameState.get_consequence_passive_bonuses()
+	var h_mult: float = float(bon.get("health_mult", 1.0))
+	if not is_finite(h_mult) or h_mult <= 0.0:
+		h_mult = 1.0
+	_ship_max_hp = maxf(1.0, 180.0 * h_mult)
+	_ship_hp = _ship_max_hp
+	_ship_max_shield = maxf(1.0, 100.0 * h_mult)
+	_ship_shield = _ship_max_shield
+
+
+func _generate_galaxy() -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 20080907
+	var spice_types: Array[String] = ["Rot-Gewürz", "Gelb-Gewürz", "Blau-Gewürz", "Grün-Gewürz", "Pink-Gewürz", "Violett-Gewürz"]
+	var friendly_empires: Array[String] = ["Kristall-Bund", "Blatt-Republik", "Sternen-Gilde", "Vortex-Orden", "Plasmoiden", "Solar-Pakt"]
+	var star_palette: Array[Color] = [
+		Color(1.0, 0.88, 0.48),
+		Color(0.65, 0.88, 1.0),
+		Color(1.0, 0.64, 0.34),
+		Color(0.95, 0.96, 1.0),
+		Color(0.45, 0.95, 0.78),
+	]
+
+	for ep: Dictionary in SpaceCatalogScript.EMPIRE_PROFILES:
+		var ename: String = str(ep.get("name", ""))
+		_empire_stats[ename] = {
+			"gifts": 0,
+			"missions": 0,
+			"embassy": false,
+			"conflict": 0,
+		}
+
+	var total_systems: int = 64
+	_home_sys_idx = 22
+	var online_assignments: Dictionary = {}
+	var swm: Node = get_node_or_null("/root/SharedWorldManager")
+	if swm != null and is_instance_valid(swm) and bool(swm.get("is_online")) and swm.has_method("get_online_peers_for_stage"):
+		var raw_online: Variant = swm.call("get_online_peers_for_stage", "space", 6)
+		if raw_online is Array:
+			var online_list: Array = raw_online as Array
+			if not online_list.is_empty():
+				var outer_slots: Array[int] = []
+				for si: int in range(total_systems):
+					if si == _home_sys_idx:
+						continue
+					var sr: float = 8.5 + (float(si) / float(total_systems)) * 54.0
+					if sr < 17.5:
+						continue
+					if si > _home_sys_idx and si % 3 == 0:
+						outer_slots.append(si)
+				if outer_slots.size() < online_list.size():
+					for si2: int in range(total_systems - 1, -1, -1):
+						if si2 == _home_sys_idx or outer_slots.has(si2):
+							continue
+						var sr2: float = 8.5 + (float(si2) / float(total_systems)) * 54.0
+						if sr2 >= 17.5:
+							outer_slots.append(si2)
+						if outer_slots.size() >= online_list.size():
+							break
+				var assign_count: int = mini(online_list.size(), outer_slots.size())
+				for oi: int in range(assign_count):
+					var peer_item: Variant = online_list[oi]
+					if peer_item is Dictionary:
+						online_assignments[outer_slots[oi]] = peer_item as Dictionary
+
+	for i: int in range(total_systems):
+		var arm: int = i % 4
+		var t_arm: float = float(i) / float(total_systems)
+		var r: float = 8.5 + t_arm * 54.0
+		var ang: float = t_arm * 6.4 + float(arm) * (PI * 0.5) + rng.randf_range(-0.22, 0.22)
+		var gpos: Vector3 = Vector3(cos(ang) * r, rng.randf_range(-1.8, 1.8), sin(ang) * r)
+		var is_home: bool = (i == _home_sys_idx)
+		var is_iron_swarm: bool = (r < 17.5 and not is_home)
+		var is_online_peer: bool = false
+		var peer_handle: String = ""
+		var peer_dna: Dictionary = {}
+
+		var owner_name: String = "Unbesiedelt"
+		if is_home:
+			owner_name = GameState.species_name
+		elif is_iron_swarm:
+			owner_name = "Eisenschwarm"
+		elif online_assignments.has(i):
+			var peer_d: Dictionary = online_assignments[i] as Dictionary
+			var sp_name: String = str(peer_d.get("species_name", "Sternen-Volk")).strip_edges()
+			if sp_name.is_empty():
+				sp_name = "Sternen-Volk"
+			if sp_name.length() > 20:
+				sp_name = sp_name.substr(0, 20).strip_edges()
+			peer_handle = str(peer_d.get("handle", "@Spieler")).strip_edges()
+			if peer_handle.is_empty():
+				peer_handle = "@Spieler"
+			if peer_handle.length() > 24:
+				peer_handle = peer_handle.substr(0, 24)
+			owner_name = "● %s (%s)" % [sp_name, peer_handle]
+			if not _empire_stats.has(owner_name):
+				_empire_stats[owner_name] = {
+					"gifts": 0,
+					"missions": 0,
+					"embassy": false,
+					"conflict": 0,
+				}
+			is_online_peer = true
+			var bundle_var: Variant = peer_d.get("dna_bundle", {})
+			if bundle_var is Dictionary:
+				var bundle_d: Dictionary = bundle_var as Dictionary
+				for dna_key: String in ["spaceship", "vehicle", "creature"]:
+					var cand_var: Variant = bundle_d.get(dna_key, null)
+					if cand_var is Dictionary and not (cand_var as Dictionary).is_empty():
+						peer_dna = (cand_var as Dictionary).duplicate(true)
+						break
+			if peer_dna.is_empty():
+				var direct_dna_var: Variant = peer_d.get("dna", null)
+				if direct_dna_var is Dictionary and not (direct_dna_var as Dictionary).is_empty():
+					peer_dna = (direct_dna_var as Dictionary).duplicate(true)
+		elif i % 3 == 0:
+			owner_name = friendly_empires[i % friendly_empires.size()]
+
+		var relation: int = 100
+		if not is_home:
+			if is_iron_swarm:
+				relation = 5
+			elif owner_name != "Unbesiedelt":
+				relation = rng.randi_range(42, 74)
+			else:
+				relation = 50
+
+		var planets: Array[Dictionary] = []
+		var p_count: int = rng.randi_range(2, 4)
+		for pi: int in range(p_count):
+			var is_home_planet: bool = (is_home and pi == 0)
+			var temp_v: float = 0.0 if is_home_planet else rng.randf_range(-0.95, 0.95)
+			var atmo_v: float = 0.0 if is_home_planet else rng.randf_range(-0.95, 0.95)
+			var base_t: int = compute_t_score(temp_v, atmo_v)
+			var start_eco: int = 3 if is_home_planet else (maxi(0, base_t - 1) if owner_name != "Unbesiedelt" else 0)
+			var p_col_lvl: int = 3 if is_home_planet else (1 if (owner_name != "Unbesiedelt" and pi == 0) else 0)
+			var p_kind: String = "gaia"
+			if not is_home_planet:
+				if pi == p_count - 1 and p_count >= 3:
+					p_kind = "gas"
+				elif temp_v > 0.35:
+					p_kind = "lava" if temp_v > 0.65 else "desert"
+				elif temp_v < -0.35:
+					p_kind = "ice"
+				elif base_t >= 2:
+					p_kind = "gaia"
+				else:
+					var kind_pool: Array[String] = ["desert", "ice", "lava", "gas"]
+					p_kind = kind_pool[(i + pi) % kind_pool.size()]
+			planets.append({
+				"name": (GameState.planet_name if is_home_planet else "Planet-%d-%d" % [i + 1, pi + 1]),
+				"planet_kind": p_kind,
+				"orbit_r": 5.5 + float(pi) * 4.6,
+				"orbit_ang": rng.randf_range(0.0, TAU),
+				"temp": temp_v,
+				"atmo": atmo_v,
+				"flora": {"small": start_eco, "medium": start_eco, "large": start_eco},
+				"fauna": {"herbivore_1": start_eco, "herbivore_2": start_eco, "carnivore": start_eco},
+				"colonized": is_home_planet,
+				"colony_level": p_col_lvl,
+				"spice": spice_types[(i + pi) % spice_types.size()],
+				"spice_stored": 4 if is_home_planet else 0,
+				"spice_cap": 10 if is_home_planet else 6,
+				"eco_stabilized": is_home_planet,
+				"bio_protected": false,
+				"uber_turret": is_home_planet,
+				"scanned": is_home_planet,
+				"destroyed": false,
+				"_best_t_score": maxi(base_t, start_eco if is_home_planet else 0),
+			})
+
+		var s_col: Color = Color(0.96, 0.25, 0.30) if is_iron_swarm else (Color(0.32, 0.96, 0.62) if is_home else star_palette[i % star_palette.size()])
+		var sys_dict: Dictionary = {
+			"name": ("Heimatsystem" if is_home else ("Schwarm-Sektor %d" % (i + 1) if is_iron_swarm else "Stern %d" % (i + 1))),
+			"pos": gpos,
+			"star_color": s_col,
+			"owner": owner_name,
+			"relation": relation,
+			"hostile": is_iron_swarm,
+			"planets": planets,
+			"wormhole_id": -1,
+		}
+		if is_online_peer:
+			sys_dict["is_online_player"] = true
+			sys_dict["owner_handle"] = peer_handle
+			sys_dict["peer_dna"] = peer_dna
+		_systems.append(sys_dict)
+
+	_current_sys_idx = _home_sys_idx
+	_systems_visited[_home_sys_idx] = true
+
+	# 4 paired glowing Wormholes connecting distant spiral arms
+	var wh_pairs: Array[Array] = [
+		[16, 46, Color(0.20, 0.92, 1.0), "Azur-Wurmloch"],
+		[25, 55, Color(0.84, 0.36, 1.0), "Vortex-Wurmloch"],
+		[30, 60, Color(1.0, 0.78, 0.24), "Solar-Wurmloch"],
+		[19, 50, Color(0.28, 0.96, 0.56), "Smaragd-Wurmloch"],
+	]
+	for wi: int in range(wh_pairs.size()):
+		var pair: Array = wh_pairs[wi]
+		var a_idx: int = int(pair[0])
+		var b_idx: int = int(pair[1])
+		var w_col: Color = pair[2] as Color
+		var w_name: String = str(pair[3])
+		_wormholes.append({
+			"id": wi,
+			"name": w_name,
+			"sys_a": a_idx,
+			"sys_b": b_idx,
+			"pos_a": (_systems[a_idx]["pos"] as Vector3) + Vector3(2.2, 0.5, 0.0),
+			"pos_b": (_systems[b_idx]["pos"] as Vector3) + Vector3(2.2, 0.5, 0.0),
+			"color": w_col,
+		})
+		_systems[a_idx]["wormhole_id"] = wi
+		_systems[b_idx]["wormhole_id"] = wi
+
+
+func _build_3d_universe() -> void:
+	var env_node: WorldEnvironment = WorldEnvironment.new()
+	var env: Environment = Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.03, 0.05, 0.11)
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 0.88
+	env.glow_enabled = true
+	env.glow_intensity = 0.30
+	env.glow_bloom = 0.04
+	env.glow_hdr_threshold = 1.34
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.50, 0.64, 0.90)
+	env.ambient_light_energy = 0.42
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.08
+	env.adjustment_saturation = 1.12
+	env_node.environment = env
+	add_child(env_node)
+
+	_cam = Camera3D.new()
+	add_child(_cam)
+
+	var sun: DirectionalLight3D = DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-42.0, 28.0, 0.0)
+	sun.light_color = Color(1.0, 0.96, 0.90)
+	sun.light_energy = 1.04
+	add_child(sun)
+
+	# Atmospheric cosmic galaxy nebula sky dome (visible in all zoom tiers, no raycast blocking)
+	_sky_dome = MeshInstance3D.new()
+	var sky_sphere: SphereMesh = SphereMesh.new()
+	sky_sphere.radius = 180.0
+	sky_sphere.height = 360.0
+	sky_sphere.radial_segments = 48
+	sky_sphere.rings = 24
+	_sky_dome.mesh = sky_sphere
+	var sky_mat: StandardMaterial3D = StandardMaterial3D.new()
+	sky_mat.cull_mode = BaseMaterial3D.CULL_FRONT
+	sky_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sky_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	sky_mat.albedo_color = Color(0.24, 0.30, 0.46)
+	var nebula_tex: Texture2D = AssetLib.texture("res://assets/textures/galaxy_bg.jpg")
+	if nebula_tex != null:
+		sky_mat.albedo_texture = nebula_tex
+	_sky_dome.material_override = sky_mat
+	_sky_dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_sky_dome.rotation_degrees = Vector3(24.0, -28.0, 10.0)
+	add_child(_sky_dome)
+
+	# 1. Spiral Galaxy Layer (High-res seamless hand-painted spiral galaxy panorama)
+	_galaxy_group = Node3D.new()
+	add_child(_galaxy_group)
+
+	var bg_quad: MeshInstance3D = MeshInstance3D.new()
+	var pm: PlaneMesh = PlaneMesh.new()
+	pm.size = Vector2(360.0, 210.0)
+	bg_quad.mesh = pm
+	bg_quad.position = Vector3(0.0, -4.5, 0.0)
+	var bg_mat: StandardMaterial3D = AssetLib.make_galaxy_material()
+	bg_mat.albedo_color = Color(0.56, 0.62, 0.76, 1.0)
+	bg_quad.material_override = bg_mat
+	bg_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_galaxy_group.add_child(bg_quad)
+
+	# Iron Swarm Crimson-Ember Fortress Core (Galactic Core stronghold)
+	var core_root: Node3D = Node3D.new()
+	core_root.name = "IronSwarmFortressCore"
+	core_root.position = Vector3(0.0, 0.55, 0.0)
+	_galaxy_group.add_child(core_root)
+
+	_core_obsidian_mat = ShaderMaterial.new()
+	_core_obsidian_mat.shader = _get_core_obsidian_shader()
+	var core: MeshInstance3D = _make_hi_sphere(3.05, _core_obsidian_mat, 64, 32)
+	core_root.add_child(core)
+
+	_core_halo_mat = ShaderMaterial.new()
+	_core_halo_mat.shader = _get_corona_shader()
+	_core_halo_mat.set_shader_parameter("core_color", Color(1.0, 0.38, 0.14, 1.0))
+	_core_halo_mat.set_shader_parameter("rim_color", Color(0.72, 0.08, 0.14, 1.0))
+	_core_halo_mat.set_shader_parameter("power", 2.8)
+	_core_halo_mat.set_shader_parameter("intensity", 0.78)
+	var core_halo: MeshInstance3D = _make_hi_sphere(4.75, _core_halo_mat, 48, 24)
+	core_root.add_child(core_halo)
+
+	_core_accretion_disc = MeshInstance3D.new()
+	var acc_mesh: PlaneMesh = PlaneMesh.new()
+	acc_mesh.size = Vector2(14.8, 14.8)
+	_core_accretion_disc.mesh = acc_mesh
+	_core_accretion_mat = ShaderMaterial.new()
+	_core_accretion_mat.shader = _get_core_accretion_shader()
+	_core_accretion_disc.material_override = _core_accretion_mat
+	_core_accretion_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	core_root.add_child(_core_accretion_disc)
+
+	var core_inner_ring: MeshInstance3D = _make_halo_ring(4.35, 0.055, Color(1.0, 0.40, 0.16, 0.42), 96)
+	_core_inner_ring_mat = core_inner_ring.material_override as StandardMaterial3D
+	if _core_inner_ring_mat != null:
+		_core_inner_ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	core_root.add_child(core_inner_ring)
+
+	_core_tilted_ring = _make_halo_ring(5.25, 0.036, Color(1.0, 0.52, 0.20, 0.24), 96)
+	var tilted_mat: StandardMaterial3D = _core_tilted_ring.material_override as StandardMaterial3D
+	if tilted_mat != null:
+		tilted_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_core_tilted_ring.rotation_degrees = Vector3(18.0, 0.0, -12.0)
+	core_root.add_child(_core_tilted_ring)
+
+	var core_outer_ring: MeshInstance3D = _make_halo_ring(6.85, 0.058, Color(0.95, 0.20, 0.22, 0.34), 128)
+	_core_outer_ring_mat = core_outer_ring.material_override as StandardMaterial3D
+	if _core_outer_ring_mat != null:
+		_core_outer_ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	core_root.add_child(core_outer_ring)
+
+	# Twinkling Ambient Galaxy Starfield
+	_galaxy_twinkle_stars.clear()
+	var g_rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	g_rng.seed = 42088
+	var twinkle_colors: Array[Color] = [
+		Color(0.88, 0.95, 1.0),
+		Color(0.68, 0.88, 1.0),
+		Color(1.0, 0.94, 0.76),
+		Color(0.82, 0.76, 1.0),
+	]
+	for ti: int in range(64):
+		var tc: Color = twinkle_colors[ti % twinkle_colors.size()]
+		var tmat: StandardMaterial3D = PartMeshFactory.make_solid_material(tc, 0.1, 0.0, tc)
+		var tsphere: MeshInstance3D = PartMeshFactory._sphere(g_rng.randf_range(0.16, 0.36), tmat)
+		var ta: float = g_rng.randf_range(0.0, TAU)
+		var tr: float = g_rng.randf_range(6.0, 82.0)
+		tsphere.position = Vector3(cos(ta) * tr, g_rng.randf_range(-3.2, 4.2), sin(ta) * tr)
+		_galaxy_group.add_child(tsphere)
+		_galaxy_twinkle_stars.append({
+			"node": tsphere,
+			"base_scale": 1.0,
+			"phase": g_rng.randf_range(0.0, TAU),
+			"speed": g_rng.randf_range(1.4, 3.8),
+		})
+
+	# Allied Starlane Beams Container
+	_starlanes_group = Node3D.new()
+	_galaxy_group.add_child(_starlanes_group)
+	_starlane_mat = StandardMaterial3D.new()
+	_starlane_mat.albedo_color = Color(0.26, 0.95, 0.76, 0.55)
+	_starlane_mat.emission_enabled = true
+	_starlane_mat.emission = Color(0.22, 0.92, 0.78)
+	_starlane_mat.emission_energy_multiplier = 1.6
+	_starlane_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_starlane_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_starlane_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+	# 64 Star Systems
+	for si: int in range(_systems.size()):
+		var sys: Dictionary = _systems[si]
+		var s_col: Color = sys["star_color"] as Color
+		var rad: float = 1.15 if si == _home_sys_idx else (0.95 if bool(sys["hostile"]) else 0.78)
+		var star: MeshInstance3D = PartMeshFactory._sphere(rad, PartMeshFactory.make_solid_material(s_col, 0.2, 0.0, s_col))
+		star.position = sys["pos"] as Vector3
+		_galaxy_group.add_child(star)
+		sys["star_node"] = star
+
+		if si == _home_sys_idx:
+			var hring: MeshInstance3D = _make_halo_ring(1.9, 0.065, Color(0.30, 0.96, 0.64, 0.62), 64)
+			hring.name = "HomeStarInnerRing"
+			hring.position = star.position
+			hring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var hr_mat: StandardMaterial3D = hring.material_override as StandardMaterial3D
+			if hr_mat != null:
+				hr_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			_galaxy_group.add_child(hring)
+			_home_star_inner_ring = hring
+
+			var outer_hring: MeshInstance3D = _make_halo_ring(2.75, 0.055, Color(0.30, 0.98, 0.72, 0.38), 64)
+			outer_hring.name = "HomeStarOuterRing"
+			outer_hring.position = star.position
+			outer_hring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var ohr_mat: StandardMaterial3D = outer_hring.material_override as StandardMaterial3D
+			if ohr_mat != null:
+				ohr_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			_galaxy_group.add_child(outer_hring)
+			_home_star_outer_ring = outer_hring
+		elif str(sys["owner"]) != "Unbesiedelt":
+			# Spore 2008 signature: translucent color-coded Empire Territory hairline ring
+			var terr_col: Color = Color(0.95, 0.32, 0.38, 0.45) if bool(sys["hostile"]) else Color(0.42, 0.78, 1.0, 0.36)
+			var terr_tube: float = 0.065 if bool(sys["hostile"]) else 0.055
+			var tring: MeshInstance3D = _make_halo_ring(2.55, terr_tube, terr_col, 64)
+			tring.position = star.position
+			_galaxy_group.add_child(tring)
+
+	# 1-draw-call radial soft corona halos for all 64 star systems
+	var halo_mm: MultiMesh = MultiMesh.new()
+	halo_mm.transform_format = MultiMesh.TRANSFORM_3D
+	halo_mm.use_colors = true
+	halo_mm.instance_count = _systems.size()
+	var halo_plane: PlaneMesh = PlaneMesh.new()
+	halo_plane.size = Vector2(4.6, 4.6)
+	var sg_grad: Gradient = Gradient.new()
+	sg_grad.offsets = PackedFloat32Array([0.0, 0.28, 0.68, 1.0])
+	sg_grad.colors = PackedColorArray([
+		Color(1.0, 1.0, 1.0, 0.72),
+		Color(1.0, 1.0, 1.0, 0.34),
+		Color(1.0, 1.0, 1.0, 0.08),
+		Color(1.0, 1.0, 1.0, 0.0),
+	])
+	var star_glow_tex: GradientTexture2D = GradientTexture2D.new()
+	star_glow_tex.gradient = sg_grad
+	star_glow_tex.width = 64
+	star_glow_tex.height = 64
+	star_glow_tex.fill = GradientTexture2D.FILL_RADIAL
+	star_glow_tex.fill_from = Vector2(0.5, 0.5)
+	star_glow_tex.fill_to = Vector2(1.0, 0.5)
+	var halo_mat: StandardMaterial3D = StandardMaterial3D.new()
+	halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	halo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	halo_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	halo_mat.vertex_color_use_as_albedo = true
+	halo_mat.albedo_texture = star_glow_tex
+	halo_mat.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
+	halo_plane.material = halo_mat
+	halo_mm.mesh = halo_plane
+	for si_h: int in range(_systems.size()):
+		var sys_h: Dictionary = _systems[si_h]
+		var s_pos_h: Vector3 = sys_h["pos"] as Vector3
+		var s_col_h: Color = sys_h["star_color"] as Color
+		var h_sc: float = 1.38 if si_h == _home_sys_idx else (1.16 if bool(sys_h["hostile"]) else 0.94)
+		halo_mm.set_instance_transform(si_h, Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * h_sc), s_pos_h + Vector3(0.0, -0.05, 0.0)))
+		halo_mm.set_instance_color(si_h, Color(s_col_h.r, s_col_h.g, s_col_h.b, 0.85))
+	var star_halos_mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+	star_halos_mmi.name = "GalaxyStarHalos"
+	star_halos_mmi.multimesh = halo_mm
+	star_halos_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_galaxy_group.add_child(star_halos_mmi)
+
+	_rebuild_allied_starlanes()
+
+	# Delicate translucent pearl-aqua hairline Jump Range Ring around player's current star
+	var init_jump_r: float = 18.0 + float(_drive_level) * 14.0
+	_jump_range_ring_r = init_jump_r
+	_jump_range_ring = _make_halo_ring(init_jump_r, 0.085, Color(0.45, 0.90, 1.0, 0.34), 128)
+	_galaxy_group.add_child(_jump_range_ring)
+
+	# 4 Paired Glowing Wormholes
+	for wh: Dictionary in _wormholes:
+		var w_col: Color = wh["color"] as Color
+		var node_a: Node3D = _make_wormhole_visual(w_col)
+		node_a.position = wh["pos_a"] as Vector3
+		_galaxy_group.add_child(node_a)
+		wh["node_a"] = node_a
+
+		var node_b: Node3D = _make_wormhole_visual(w_col)
+		node_b.position = wh["pos_b"] as Vector3
+		_galaxy_group.add_child(node_b)
+		wh["node_b"] = node_b
+
+	# Iron Swarm Patrols guarding the Galactic Core
+	for pi: int in range(6):
+		var patrol_ship: Node3D = _make_enemy_ship_mesh(true)
+		patrol_ship.scale = Vector3.ONE * 0.58
+		_galaxy_group.add_child(patrol_ship)
+		_core_patrols.append({
+			"node": patrol_ship,
+			"radius": 9.5 + float(pi % 3) * 3.0,
+			"angle": float(pi) * (TAU / 6.0),
+			"speed": 0.42 if pi % 2 == 0 else -0.35,
+		})
+
+	# 2. Solar System Layer
+	_system_group = Node3D.new()
+	add_child(_system_group)
+
+	# 3. Planet Surface Layer
+	_planet_group = Node3D.new()
+	add_child(_planet_group)
+
+	_active_planet_mesh = PartMeshFactory._sphere(6.5, PartMeshFactory.make_solid_material(Color(0.25, 0.72, 0.42), 0.6))
+	_active_planet_mesh.rotation_degrees = Vector3(-72.0, 0.0, 14.0)
+	_planet_group.add_child(_active_planet_mesh)
+
+	_active_clouds_mesh = PartMeshFactory._sphere(6.82, AssetLib.make_clouds_material())
+	_active_planet_mesh.add_child(_active_clouds_mesh)
+
+	_planet_props_group = Node3D.new()
+	_active_planet_mesh.add_child(_planet_props_group)
+
+	_active_atmo_mesh = PartMeshFactory._sphere(7.35, ShaderMaterial.new())
+	var am: ShaderMaterial = ShaderMaterial.new()
+	am.shader = load("res://src/shaders/planet_atmosphere.gdshader")
+	_active_atmo_mesh.material_override = am
+	_planet_group.add_child(_active_atmo_mesh)
+
+	# 4. Combat & VFX Layers (active in System & Planet views)
+	_combat_group = Node3D.new()
+	add_child(_combat_group)
+
+	# Spore 2008 signature: golden-yellow Tractor / Abduction Beam descending from UFO
+	_tractor_beam_mesh = MeshInstance3D.new()
+	var tb_cyl: CylinderMesh = CylinderMesh.new()
+	tb_cyl.top_radius = 0.25
+	tb_cyl.bottom_radius = 1.65
+	tb_cyl.height = 4.2
+	_tractor_beam_mesh.mesh = tb_cyl
+	var tb_mat: StandardMaterial3D = StandardMaterial3D.new()
+	tb_mat.albedo_color = Color(1.0, 0.88, 0.28, 0.42)
+	tb_mat.emission_enabled = true
+	tb_mat.emission = Color(1.0, 0.84, 0.25)
+	tb_mat.emission_energy_multiplier = 1.4
+	tb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_tractor_beam_mesh.material_override = tb_mat
+	_tractor_beam_mesh.visible = false
+	add_child(_tractor_beam_mesh)
+
+	_vfx_group = Node3D.new()
+	add_child(_vfx_group)
+
+	# 5. Player Spaceship (+ sleek Hero Escort Drone accent)
+	_ship = PartMeshFactory.build_creature_actor(GameState.spaceship_dna)
+	_ship.scale = Vector3.ONE * 0.75
+	var hero_accent: Node3D = AssetLib.spawn_model("spaceship_hero", 0.24, Color(0.76, 0.94, 1.0))
+	if hero_accent != null:
+		_apply_space_prop_rim(hero_accent, 0.42, 0.36, 0.95)
+		hero_accent.position = Vector3(1.18, 0.36, -0.32)
+		_ship.add_child(hero_accent)
+	var drive_halo: MeshInstance3D = MeshInstance3D.new()
+	drive_halo.name = "ShipDriveHalo"
+	var dh_torus: TorusMesh = TorusMesh.new()
+	dh_torus.inner_radius = 0.72
+	dh_torus.outer_radius = 0.88
+	dh_torus.rings = 32
+	dh_torus.ring_segments = 12
+	drive_halo.mesh = dh_torus
+	drive_halo.position = Vector3(0.0, -0.34, 0.0)
+	drive_halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var dh_mat: StandardMaterial3D = StandardMaterial3D.new()
+	dh_mat.albedo_color = Color(0.28, 0.94, 1.0, 0.68)
+	dh_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dh_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dh_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	drive_halo.material_override = dh_mat
+	_ship.add_child(drive_halo)
+	_ship_drive_halo = drive_halo
+
+	var drive_core: MeshInstance3D = MeshInstance3D.new()
+	drive_core.name = "ShipDriveCore"
+	var dc_sph: SphereMesh = SphereMesh.new()
+	dc_sph.radius = 0.30
+	dc_sph.height = 0.16
+	dc_sph.radial_segments = 16
+	dc_sph.rings = 8
+	drive_core.mesh = dc_sph
+	drive_core.position = Vector3(0.0, -0.30, 0.0)
+	drive_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var dc_mat: StandardMaterial3D = StandardMaterial3D.new()
+	dc_mat.albedo_color = Color(0.54, 0.98, 1.0, 0.80)
+	dc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	drive_core.material_override = dc_mat
+	_ship.add_child(drive_core)
+	add_child(_ship)
+
+	_rebuild_system_view()
+	_refresh_planet_visuals()
+
+
+func _make_torus(outer_r: float, pipe_r: float, col: Color, emit: Color) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var tm: TorusMesh = TorusMesh.new()
+	tm.outer_radius = outer_r
+	tm.inner_radius = maxf(0.1, outer_r - pipe_r * 2.0)
+	mi.mesh = tm
+	mi.material_override = PartMeshFactory.make_solid_material(col, 0.2, 0.1, emit)
+	return mi
+
+
+func _make_halo_ring(radius: float, tube_r: float, col: Color, rings: int = 64) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var tm: TorusMesh = TorusMesh.new()
+	tm.outer_radius = radius + tube_r
+	tm.inner_radius = maxf(0.1, radius - tube_r)
+	tm.rings = rings
+	tm.ring_segments = 8
+	mi.mesh = tm
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_BACK
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+func _make_orbit_ring(orbit_r: float) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var tm: TorusMesh = TorusMesh.new()
+	tm.outer_radius = orbit_r + 0.012
+	tm.inner_radius = maxf(0.1, orbit_r - 0.012)
+	tm.rings = 96
+	tm.ring_segments = 8
+	mi.mesh = tm
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color(0.55, 0.85, 1.0, 0.24)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_BACK
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+func _make_hi_sphere(radius: float, mat: Material, radial_segs: int = 64, ring_segs: int = 32) -> MeshInstance3D:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var sm: SphereMesh = SphereMesh.new()
+	sm.radius = radius
+	sm.height = radius * 2.0
+	sm.radial_segments = radial_segs
+	sm.rings = ring_segs
+	mi.mesh = sm
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+func _soften_gas_giant_ring(ring_root: Node) -> void:
+	if ring_root == null:
+		return
+	var band_palette: Dictionary = {
+		"ringtealinner": Color(0.50, 0.59, 0.64, 0.24),
+		"ringtealcrisp": Color(0.56, 0.64, 0.68, 0.42),
+		"ringamberinner": Color(0.76, 0.59, 0.43, 0.62),
+		"ringcreambright": Color(0.84, 0.75, 0.63, 0.70),
+		"ringenckeripple": Color(0.68, 0.54, 0.42, 0.48),
+		"ringambergold": Color(0.74, 0.55, 0.39, 0.66),
+		"ringcreamsoft": Color(0.80, 0.70, 0.59, 0.60),
+		"ringcassinigap": Color(0.46, 0.44, 0.52, 0.09),
+		"ringdustyrose": Color(0.78, 0.58, 0.50, 0.58),
+		"ringrosecream": Color(0.82, 0.68, 0.58, 0.55),
+		"ringtealouterband": Color(0.54, 0.60, 0.66, 0.38),
+		"ringambershepherd": Color(0.70, 0.56, 0.44, 0.34),
+		"ringfinehairline": Color(0.83, 0.74, 0.63, 0.46),
+		"ringoutermist": Color(0.58, 0.62, 0.68, 0.16),
+	}
+	if ring_root is MeshInstance3D:
+		var mi: MeshInstance3D = ring_root as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if mi.mesh != null:
+			for s: int in range(mi.mesh.get_surface_count()):
+				var smat: Material = mi.get_surface_override_material(s)
+				if smat == null:
+					smat = mi.mesh.surface_get_material(s)
+				if smat is StandardMaterial3D:
+					var src: StandardMaterial3D = smat as StandardMaterial3D
+					var dup: StandardMaterial3D = src.duplicate() as StandardMaterial3D
+					var key: String = src.resource_name.to_lower().strip_edges()
+					var target_col: Color
+					if band_palette.has(key):
+						target_col = band_palette[key] as Color
+					else:
+						target_col = Color(
+							src.albedo_color.r * 0.80,
+							src.albedo_color.g * 0.74,
+							src.albedo_color.b * 0.66,
+							clampf(src.albedo_color.a * 0.80, 0.08, 0.70)
+						)
+					dup.albedo_color = target_col
+					dup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+					dup.cull_mode = BaseMaterial3D.CULL_DISABLED
+					dup.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+					dup.roughness = maxf(dup.roughness, 0.86)
+					dup.metallic = 0.0
+					dup.metallic_specular = 0.14
+					dup.emission_enabled = true
+					dup.emission = Color(target_col.r, target_col.g, target_col.b, 1.0)
+					var emit_energy: float = 0.06 if target_col.a < 0.25 else (0.08 if key == "ringcreambright" else 0.10)
+					dup.emission_energy_multiplier = emit_energy
+					mi.set_surface_override_material(s, dup)
+	for ch: Node in ring_root.get_children():
+		_soften_gas_giant_ring(ch)
+
+
+func _apply_space_prop_rim(node: Node, rim_val: float, rim_col_tint: float, emit_cap: float = 0.95) -> void:
+	if node == null:
+		return
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if mi.material_override is StandardMaterial3D:
+			var ov_dup: StandardMaterial3D = (mi.material_override as StandardMaterial3D).duplicate() as StandardMaterial3D
+			ov_dup.rim_enabled = true
+			ov_dup.rim = rim_val
+			ov_dup.rim_tint = rim_col_tint
+			if ov_dup.emission_enabled:
+				ov_dup.emission_energy_multiplier = minf(ov_dup.emission_energy_multiplier, emit_cap)
+			mi.material_override = ov_dup
+		elif mi.mesh != null:
+			for s: int in range(mi.mesh.get_surface_count()):
+				var smat: Material = mi.get_surface_override_material(s)
+				if smat == null:
+					smat = mi.mesh.surface_get_material(s)
+				if smat is StandardMaterial3D:
+					var dup: StandardMaterial3D = (smat as StandardMaterial3D).duplicate() as StandardMaterial3D
+					dup.rim_enabled = true
+					dup.rim = rim_val
+					dup.rim_tint = rim_col_tint
+					if dup.emission_enabled:
+						dup.emission_energy_multiplier = minf(dup.emission_energy_multiplier, emit_cap)
+					mi.set_surface_override_material(s, dup)
+	for ch: Node in node.get_children():
+		_apply_space_prop_rim(ch, rim_val, rim_col_tint, emit_cap)
+
+
+func _apply_planet_depth_rim(mat: StandardMaterial3D, p_kind: String) -> void:
+	if mat == null:
+		return
+	mat.rim_enabled = true
+	match p_kind:
+		"ice":
+			mat.rim = 0.34
+			mat.rim_tint = 0.32
+		"desert":
+			mat.rim = 0.20
+			mat.rim_tint = 0.40
+		"lava":
+			mat.rim = 0.22
+			mat.rim_tint = 0.45
+		"gas":
+			mat.rim = 0.24
+			mat.rim_tint = 0.38
+		_:
+			mat.rim = 0.26
+			mat.rim_tint = 0.35
+
+
+func _get_corona_shader() -> Shader:
+	if _corona_shader == null:
+		_corona_shader = Shader.new()
+		_corona_shader.code = """shader_type spatial;
+render_mode blend_add, depth_draw_never, unshaded, cull_front;
+uniform vec4 core_color : source_color = vec4(1.0, 0.90, 0.56, 1.0);
+uniform vec4 rim_color : source_color = vec4(1.0, 0.48, 0.16, 1.0);
+uniform float power = 2.8;
+uniform float intensity = 0.95;
+void fragment() {
+	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
+	float falloff = pow(ndv, power);
+	ALBEDO = mix(rim_color.rgb, core_color.rgb, ndv) * falloff * intensity;
+	ALPHA = clamp(falloff * intensity, 0.0, 1.0);
+}
+"""
+	return _corona_shader
+
+
+func _get_star_surface_shader() -> Shader:
+	if _star_surface_shader == null:
+		_star_surface_shader = Shader.new()
+		_star_surface_shader.code = """shader_type spatial;
+render_mode unshaded, cull_back;
+uniform vec4 core_color : source_color = vec4(1.0, 0.95, 0.78, 1.0);
+uniform vec4 rim_color : source_color = vec4(1.0, 0.62, 0.24, 1.0);
+uniform float glow_strength = 1.28;
+varying vec3 v_local_dir;
+void vertex() {
+	v_local_dir = normalize(VERTEX);
+}
+void fragment() {
+	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
+	vec3 p = v_local_dir * 6.5 + vec3(TIME * 0.12, -TIME * 0.08, TIME * 0.06);
+	float gran = 0.5 + 0.5 * sin(p.x * 2.4 + sin(p.y * 3.1 + p.z * 2.2)) * cos(p.z * 2.6 - p.x * 1.9);
+	float fine = 0.5 + 0.5 * sin(p.y * 5.2 - p.z * 4.7 + TIME * 0.18);
+	float swirl = gran * 0.72 + fine * 0.28;
+	float limb = pow(ndv, 0.78);
+	vec3 col = mix(rim_color.rgb, core_color.rgb, clamp(limb * 0.72 + swirl * 0.28, 0.0, 1.0));
+	ALBEDO = col * glow_strength;
+}
+"""
+	return _star_surface_shader
+
+
+func _resolve_star_spectral_palette(s_col: Color, is_home: bool, is_iron_swarm: bool) -> Dictionary:
+	# Map star spectral class gracefully so home/G-stars glow warm gold/amber (never neon green)
+	if is_iron_swarm or (s_col.r > s_col.g * 1.6 and s_col.r > s_col.b * 1.6):
+		return {
+			"surface_core": Color(1.0, 0.82, 0.62, 1.0),
+			"surface_rim": Color(0.98, 0.34, 0.22, 1.0),
+			"corona_core": Color(1.0, 0.56, 0.34, 1.0),
+			"corona_rim": Color(0.94, 0.18, 0.20, 1.0),
+			"light": Color(1.0, 0.78, 0.68),
+		}
+	if not is_home and s_col.b > s_col.r * 1.08:
+		return {
+			"surface_core": Color(0.94, 0.98, 1.0, 1.0),
+			"surface_rim": Color(0.54, 0.78, 1.0, 1.0),
+			"corona_core": Color(0.78, 0.92, 1.0, 1.0),
+			"corona_rim": Color(0.32, 0.62, 1.0, 1.0),
+			"light": Color(0.84, 0.92, 1.0),
+		}
+	if not is_home and s_col.r > s_col.g * 1.15 and s_col.g > s_col.b * 1.1:
+		return {
+			"surface_core": Color(1.0, 0.90, 0.68, 1.0),
+			"surface_rim": Color(0.98, 0.50, 0.24, 1.0),
+			"corona_core": Color(1.0, 0.76, 0.44, 1.0),
+			"corona_rim": Color(1.0, 0.36, 0.16, 1.0),
+			"light": Color(1.0, 0.86, 0.72),
+		}
+	return {
+		"surface_core": Color(1.0, 0.90, 0.58, 1.0),
+		"surface_rim": Color(0.98, 0.46, 0.14, 1.0),
+		"corona_core": Color(1.0, 0.78, 0.36, 1.0),
+		"corona_rim": Color(0.98, 0.36, 0.10, 1.0),
+		"light": Color(1.0, 0.94, 0.82),
+	}
+
+
+func _get_core_obsidian_shader() -> Shader:
+	if _core_obsidian_shader == null:
+		_core_obsidian_shader = Shader.new()
+		_core_obsidian_shader.code = """shader_type spatial;
+render_mode unshaded, cull_back;
+uniform vec4 obsidian_color : source_color = vec4(0.055, 0.025, 0.042, 1.0);
+uniform vec4 crimson_color : source_color = vec4(0.88, 0.14, 0.14, 1.0);
+uniform vec4 ember_color : source_color = vec4(1.0, 0.48, 0.14, 1.0);
+uniform float pulse_strength = 1.0;
+varying vec3 v_local_dir;
+void vertex() {
+	v_local_dir = normalize(VERTEX);
+}
+void fragment() {
+	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
+	vec3 p = v_local_dir * 5.2 + vec3(TIME * 0.18, -TIME * 0.11, TIME * 0.14);
+	float veins = 0.5 + 0.5 * sin(p.x * 2.4 + sin(p.y * 2.8 + p.z * 2.1)) * cos(p.z * 2.6 - p.y * 1.9);
+	float fissure = smoothstep(0.68, 0.94, veins) * (0.35 + 0.65 * (1.0 - ndv));
+	float rim = pow(1.0 - ndv, 2.35);
+	vec3 rim_col = mix(crimson_color.rgb, ember_color.rgb, pow(1.0 - ndv, 1.1) * 0.65);
+	vec3 vein_col = mix(crimson_color.rgb, ember_color.rgb, smoothstep(0.75, 0.98, veins));
+	vec3 col = obsidian_color.rgb;
+	col = mix(col, vein_col * 0.92, fissure * 0.62 * pulse_strength);
+	col += rim_col * rim * 1.05 * pulse_strength;
+	ALBEDO = col;
+}
+"""
+	return _core_obsidian_shader
+
+
+func _get_core_accretion_shader() -> Shader:
+	if _core_accretion_shader == null:
+		_core_accretion_shader = Shader.new()
+		_core_accretion_shader.code = """shader_type spatial;
+render_mode blend_add, depth_draw_never, unshaded, cull_disabled;
+uniform vec4 crimson_color : source_color = vec4(0.86, 0.12, 0.16, 1.0);
+uniform vec4 amber_color : source_color = vec4(1.0, 0.48, 0.14, 1.0);
+uniform float pulse_strength = 1.0;
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float r = length(p);
+	float ang = atan(p.y, p.x + 0.00001);
+	float swirl_a = 0.5 + 0.5 * sin(ang * 3.0 - r * 8.5 + TIME * 1.35);
+	float swirl_b = 0.5 + 0.5 * cos(ang * 5.0 + r * 6.0 - TIME * 0.85);
+	float band = smoothstep(0.32, 0.47, r) * (1.0 - smoothstep(0.56, 0.95, r));
+	float photon_rim = exp(-pow((r - 0.44) * 9.0, 2.0));
+	float outer_wisp = exp(-pow((r - 0.72) * 7.5, 2.0)) * (0.28 + 0.72 * swirl_b);
+	vec3 grad = mix(crimson_color.rgb, amber_color.rgb, clamp(photon_rim * 0.68 + swirl_a * 0.42, 0.0, 1.0));
+	float energy = (band * (0.24 + 0.54 * swirl_a) * 0.56 + photon_rim * 0.42 + outer_wisp * 0.18) * pulse_strength;
+	float fade = 1.0 - smoothstep(0.88, 0.99, r);
+	ALBEDO = grad * energy * fade;
+	ALPHA = clamp(energy * fade, 0.0, 0.68);
+}
+"""
+	return _core_accretion_shader
+
+
+func _get_wormhole_vortex_shader() -> Shader:
+	if _wormhole_vortex_shader == null:
+		_wormhole_vortex_shader = Shader.new()
+		_wormhole_vortex_shader.code = """shader_type spatial;
+render_mode blend_add, depth_draw_never, unshaded, cull_disabled;
+uniform vec4 cyan_color : source_color = vec4(0.28, 0.88, 1.0, 1.0);
+uniform vec4 violet_color : source_color = vec4(0.62, 0.36, 1.0, 1.0);
+uniform vec4 accent_color : source_color = vec4(0.35, 0.85, 1.0, 1.0);
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float r = length(p);
+	float ang = atan(p.y, p.x + 0.00001);
+	float swirl_a = 0.5 + 0.5 * sin(ang * 3.0 + r * 7.2 - TIME * 1.9);
+	float swirl_b = 0.5 + 0.5 * cos(ang * 2.0 - r * 5.0 + TIME * 1.2);
+	float band = smoothstep(0.14, 0.38, r) * (1.0 - smoothstep(0.54, 0.98, r));
+	float inner_rim = exp(-pow((r - 0.31) * 6.8, 2.0));
+	vec3 grad = mix(violet_color.rgb, cyan_color.rgb, clamp(swirl_a * 0.62 + swirl_b * 0.38, 0.0, 1.0));
+	vec3 col = mix(grad, accent_color.rgb, 0.22);
+	float energy = band * (0.34 + 0.66 * swirl_a) * 0.58 + inner_rim * 0.42;
+	ALBEDO = col * energy;
+	ALPHA = clamp(energy, 0.0, 0.82);
+}
+"""
+	return _wormhole_vortex_shader
+
+
+func _make_wormhole_visual(col: Color) -> Node3D:
+	var root: Node3D = Node3D.new()
+	var cyan_col: Color = Color(0.28, 0.88, 1.0).lerp(col, 0.30)
+	var violet_col: Color = Color(0.62, 0.36, 1.0).lerp(col, 0.22)
+
+	var core_mat: StandardMaterial3D = StandardMaterial3D.new()
+	core_mat.albedo_color = Color(0.10, 0.08, 0.26, 0.56)
+	core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	core_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	var core: MeshInstance3D = PartMeshFactory._sphere(0.48, core_mat)
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(core)
+
+	var halo_mat: ShaderMaterial = ShaderMaterial.new()
+	halo_mat.shader = _get_corona_shader()
+	halo_mat.set_shader_parameter("core_color", cyan_col)
+	halo_mat.set_shader_parameter("rim_color", violet_col)
+	halo_mat.set_shader_parameter("power", 2.6)
+	halo_mat.set_shader_parameter("intensity", 0.38)
+	var halo_sphere: MeshInstance3D = PartMeshFactory._sphere(1.15, halo_mat)
+	halo_sphere.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(halo_sphere)
+
+	var disc: MeshInstance3D = MeshInstance3D.new()
+	var disc_mesh: PlaneMesh = PlaneMesh.new()
+	disc_mesh.size = Vector2(3.6, 3.6)
+	disc.mesh = disc_mesh
+	var vortex_mat: ShaderMaterial = ShaderMaterial.new()
+	vortex_mat.shader = _get_wormhole_vortex_shader()
+	vortex_mat.set_shader_parameter("cyan_color", cyan_col)
+	vortex_mat.set_shader_parameter("violet_color", violet_col)
+	vortex_mat.set_shader_parameter("accent_color", col)
+	disc.material_override = vortex_mat
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(disc)
+
+	var r1: MeshInstance3D = _make_halo_ring(1.42, 0.065, Color(cyan_col.r, cyan_col.g, cyan_col.b, 0.34), 48)
+	var r1_mat: StandardMaterial3D = r1.material_override as StandardMaterial3D
+	if r1_mat != null:
+		r1_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	root.add_child(r1)
+
+	var r2: MeshInstance3D = _make_halo_ring(1.06, 0.045, Color(violet_col.r, violet_col.g, violet_col.b, 0.46), 48)
+	var r2_mat: StandardMaterial3D = r2.material_override as StandardMaterial3D
+	if r2_mat != null:
+		r2_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	r2.rotation_degrees = Vector3(58.0, 24.0, 0.0)
+	root.add_child(r2)
+	return root
+
+
+func _style_enemy_saucer_materials(node: Node, is_iron_swarm: bool) -> void:
+	var accent_col: Color = Color(1.0, 0.30, 0.22) if is_iron_swarm else Color(1.0, 0.64, 0.24)
+	var hull_albedo: Color = Color(0.72, 0.38, 0.40, 1.0) if is_iron_swarm else Color(0.74, 0.62, 0.48, 1.0)
+	var hull_emit: Color = Color(0.74, 0.24, 0.26, 1.0) if is_iron_swarm else Color(0.56, 0.40, 0.24, 1.0)
+	var hull_emit_energy: float = 0.58 if is_iron_swarm else 0.42
+	if node is MeshInstance3D:
+		var mi: MeshInstance3D = node as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mesh_name: String = mi.name.to_lower()
+		if mi.mesh != null:
+			for s: int in range(mi.mesh.get_surface_count()):
+				var raw_mat: Material = mi.get_surface_override_material(s)
+				if raw_mat == null:
+					raw_mat = mi.mesh.surface_get_material(s)
+				var mat_name: String = raw_mat.resource_name.to_lower().strip_edges() if raw_mat != null else ""
+				var dup: StandardMaterial3D = StandardMaterial3D.new()
+				dup.albedo_texture = null
+				dup.emission_texture = null
+				dup.vertex_color_use_as_albedo = false
+				var is_engine: bool = (mat_name.find("engine") != -1 or mesh_name.find("engine") != -1 or mesh_name.find("rimpod") != -1)
+				var is_cupola: bool = (mat_name.find("cupola") != -1 or mesh_name.find("cupola") != -1)
+				if is_engine:
+					dup.albedo_color = accent_col
+					dup.metallic = 0.08
+					dup.roughness = 0.24
+					dup.emission_enabled = true
+					dup.emission = accent_col
+					dup.emission_energy_multiplier = 1.05
+				elif is_cupola:
+					dup.albedo_color = Color(1.0, 0.44, 0.28, 1.0) if is_iron_swarm else accent_col
+					dup.metallic = 0.12
+					dup.roughness = 0.22
+					dup.emission_enabled = true
+					dup.emission = accent_col
+					dup.emission_energy_multiplier = 0.96
+				else:
+					dup.albedo_color = hull_albedo
+					dup.metallic = 0.22
+					dup.roughness = 0.36
+					dup.emission_enabled = true
+					dup.emission = hull_emit
+					dup.emission_energy_multiplier = hull_emit_energy
+				mi.set_surface_override_material(s, dup)
+	for ch: Node in node.get_children():
+		_style_enemy_saucer_materials(ch, is_iron_swarm)
+
+
+func _make_enemy_ship_mesh(is_iron_swarm: bool) -> Node3D:
+	var accent_col: Color = Color(1.0, 0.30, 0.22) if is_iron_swarm else Color(1.0, 0.64, 0.24)
+	var saucer: Node3D = AssetLib.spawn_model("enemy_saucer", 0.72 if is_iron_swarm else 0.62, Color(1.0, 1.0, 1.0))
+	if saucer != null:
+		_style_enemy_saucer_materials(saucer, is_iron_swarm)
+		if is_iron_swarm:
+			var halo: MeshInstance3D = _make_halo_ring(1.92, 0.085, Color(1.0, 0.34, 0.24, 0.56), 48)
+			var halo_mat: StandardMaterial3D = halo.material_override as StandardMaterial3D
+			if halo_mat != null:
+				halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			saucer.add_child(halo)
+		return saucer
+
+	var root: Node3D = Node3D.new()
+	var body_col: Color = Color(0.36, 0.18, 0.20) if is_iron_swarm else Color(0.50, 0.36, 0.26)
+	var hull_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(body_col, 0.46, 0.42, body_col * 0.55)
+	hull_mat.emission_energy_multiplier = 0.28 if is_iron_swarm else 0.22
+	var hull: MeshInstance3D = PartMeshFactory._sphere(0.65, hull_mat)
+	hull.scale = Vector3(1.2, 0.55, 1.65)
+	root.add_child(hull)
+	var eye_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(accent_col, 0.22, 0.12, accent_col)
+	eye_mat.emission_energy_multiplier = 0.96
+	var eye: MeshInstance3D = PartMeshFactory._sphere(0.28, eye_mat)
+	eye.position = Vector3(0.0, 0.25, 0.35)
+	root.add_child(eye)
+	var wing_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(body_col, 0.46, 0.42, body_col * 0.50)
+	wing_mat.emission_energy_multiplier = 0.24 if is_iron_swarm else 0.20
+	for side: float in [-1.0, 1.0]:
+		var wing: MeshInstance3D = MeshInstance3D.new()
+		var bm: BoxMesh = BoxMesh.new()
+		bm.size = Vector3(0.95, 0.14, 0.55)
+		wing.mesh = bm
+		wing.material_override = wing_mat
+		wing.position = Vector3(side * 0.95, 0.0, -0.15)
+		wing.rotation_degrees = Vector3(0.0, side * -18.0, side * -12.0)
+		root.add_child(wing)
+	if is_iron_swarm:
+		var fb_halo: MeshInstance3D = _make_halo_ring(1.38, 0.045, Color(1.0, 0.26, 0.20, 0.38), 48)
+		var fb_halo_mat: StandardMaterial3D = fb_halo.material_override as StandardMaterial3D
+		if fb_halo_mat != null:
+			fb_halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		root.add_child(fb_halo)
+	return root
+
+
+func _orient_to_normal(node: Node3D, n: Vector3) -> void:
+	var up: Vector3 = n.normalized()
+	var ref: Vector3 = Vector3.RIGHT if absf(up.dot(Vector3.UP)) > 0.92 else Vector3.UP
+	var x_ax: Vector3 = ref.cross(up).normalized()
+	var z_ax: Vector3 = up.cross(x_ax).normalized()
+	node.basis = Basis(x_ax, up, z_ax)
+
+
+func _get_planet_kind(p: Dictionary) -> String:
+	var raw_t: int = compute_t_score(float(p.get("temp", 1.0)), float(p.get("atmo", 1.0)))
+	var stab_t: int = compute_stabilized_t_score(p)
+	var base_kind: String = str(p.get("planet_kind", ""))
+	if base_kind.is_empty():
+		var tv: float = float(p.get("temp", 0.0))
+		if stab_t >= 2:
+			base_kind = "gaia"
+		elif tv > 0.55:
+			base_kind = "lava"
+		elif tv > 0.15:
+			base_kind = "desert"
+		elif tv < -0.35:
+			base_kind = "ice"
+		else:
+			base_kind = "gas"
+	if base_kind != "gas" and (stab_t >= 2 or raw_t >= 3):
+		return "gaia"
+	return base_kind
+
+
+func _make_starlane_beam(pos_a: Vector3, pos_b: Vector3, mat: StandardMaterial3D) -> MeshInstance3D:
+	var dist: float = pos_a.distance_to(pos_b)
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var cm: CylinderMesh = CylinderMesh.new()
+	cm.top_radius = 0.085
+	cm.bottom_radius = 0.085
+	cm.height = maxf(0.1, dist)
+	cm.radial_segments = 6
+	mi.mesh = cm
+	mi.material_override = mat
+	var mid: Vector3 = (pos_a + pos_b) * 0.5
+	mi.position = mid
+	var up_dir: Vector3 = (pos_b - pos_a).normalized()
+	_orient_to_normal(mi, up_dir)
+	return mi
+
+
+func _rebuild_allied_starlanes() -> void:
+	if _starlanes_group == null or _starlane_mat == null:
+		return
+	for ch: Node in _starlanes_group.get_children():
+		ch.queue_free()
+	var friendly_indices: Array[int] = []
+	for si: int in range(_systems.size()):
+		var sys: Dictionary = _systems[si]
+		var own: String = str(sys.get("owner", ""))
+		if own == GameState.species_name or (own != "Unbesiedelt" and not bool(sys.get("hostile", false)) and int(sys.get("relation", 0)) >= 75):
+			friendly_indices.append(si)
+	# Connect player/allied stars to nearest neighbor within 28 units
+	var drawn: Dictionary = {}
+	for i: int in range(friendly_indices.size()):
+		var a_idx: int = friendly_indices[i]
+		var pa: Vector3 = _systems[a_idx]["pos"] as Vector3
+		var closest_b: int = -1
+		var closest_d: float = 34.0
+		for j: int in range(friendly_indices.size()):
+			if i == j:
+				continue
+			var b_idx: int = friendly_indices[j]
+			var pb: Vector3 = _systems[b_idx]["pos"] as Vector3
+			var d: float = pa.distance_to(pb)
+			if d < 32.0:
+				var key: String = "%d_%d" % [mini(a_idx, b_idx), maxi(a_idx, b_idx)]
+				if not drawn.has(key) and (a_idx == _home_sys_idx or b_idx == _home_sys_idx or d < 22.0):
+					drawn[key] = true
+					_starlanes_group.add_child(_make_starlane_beam(pa, pb, _starlane_mat))
+			if d < closest_d:
+				closest_d = d
+				closest_b = b_idx
+		if closest_b >= 0:
+			var key2: String = "%d_%d" % [mini(a_idx, closest_b), maxi(a_idx, closest_b)]
+			if not drawn.has(key2):
+				drawn[key2] = true
+				_starlanes_group.add_child(_make_starlane_beam(pa, _systems[closest_b]["pos"] as Vector3, _starlane_mat))
+
+
+func _rebuild_system_view() -> void:
+	for c: Node in _system_group.get_children():
+		c.queue_free()
+	_asteroids.clear()
+	_shuttles.clear()
+	_corona_nodes.clear()
+	_space_station = null
+	_station_planet_idx = 0
+	_clear_combat_entities()
+
+	var sys: Dictionary = _systems[_current_sys_idx]
+	var s_col: Color = sys["star_color"] as Color
+	var is_home_sys: bool = (_current_sys_idx == _home_sys_idx)
+	var is_swarm_sys: bool = (str(sys.get("owner", "")) == "Eisenschwarm")
+	var pal: Dictionary = _resolve_star_spectral_palette(s_col, is_home_sys, is_swarm_sys)
+	var surface_core: Color = pal["surface_core"] as Color
+	var surface_rim: Color = pal["surface_rim"] as Color
+	var corona_core: Color = pal["corona_core"] as Color
+	var corona_rim: Color = pal["corona_rim"] as Color
+	var light_col: Color = pal["light"] as Color
+
+	# High-subdivision 64x32 glowing warm photosphere
+	var star_mat: ShaderMaterial = ShaderMaterial.new()
+	star_mat.shader = _get_star_surface_shader()
+	star_mat.set_shader_parameter("core_color", surface_core)
+	star_mat.set_shader_parameter("rim_color", surface_rim)
+	star_mat.set_shader_parameter("glow_strength", 0.96)
+	var star: MeshInstance3D = _make_hi_sphere(2.45, star_mat, 64, 32)
+	_system_group.add_child(star)
+
+	# Silky, smooth radial Fresnel plasma Solar Corona (fades cleanly to alpha=0 at outer rim)
+	var corona_inner_mat: ShaderMaterial = ShaderMaterial.new()
+	corona_inner_mat.shader = _get_corona_shader()
+	corona_inner_mat.set_shader_parameter("core_color", corona_core)
+	corona_inner_mat.set_shader_parameter("rim_color", corona_rim)
+	corona_inner_mat.set_shader_parameter("power", 2.6)
+	corona_inner_mat.set_shader_parameter("intensity", 0.72)
+	var corona_inner: MeshInstance3D = _make_hi_sphere(3.65, corona_inner_mat, 64, 32)
+	_system_group.add_child(corona_inner)
+	_corona_nodes.append(corona_inner)
+
+	var corona_outer_mat: ShaderMaterial = ShaderMaterial.new()
+	corona_outer_mat.shader = _get_corona_shader()
+	corona_outer_mat.set_shader_parameter("core_color", corona_core.lerp(corona_rim, 0.25))
+	corona_outer_mat.set_shader_parameter("rim_color", corona_rim)
+	corona_outer_mat.set_shader_parameter("power", 3.4)
+	corona_outer_mat.set_shader_parameter("intensity", 0.42)
+	var corona_outer: MeshInstance3D = _make_hi_sphere(5.25, corona_outer_mat, 64, 32)
+	_system_group.add_child(corona_outer)
+	_corona_nodes.append(corona_outer)
+
+	var star_light: OmniLight3D = OmniLight3D.new()
+	star_light.light_color = light_col
+	star_light.light_energy = 1.95
+	star_light.omni_range = 44.0
+	_system_group.add_child(star_light)
+
+	# Deep-space starfield around the star system
+	var star_m: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.95, 0.98, 1.0), 0.1, 0.0, Color(0.95, 0.98, 1.0))
+	var srng: RandomNumberGenerator = RandomNumberGenerator.new()
+	srng.seed = 7700 + _current_sys_idx
+	for si: int in range(95):
+		var st_pt: MeshInstance3D = PartMeshFactory._sphere(srng.randf_range(0.07, 0.18), star_m)
+		var sa: float = srng.randf_range(0.0, TAU)
+		var sr: float = srng.randf_range(34.0, 62.0)
+		st_pt.position = Vector3(cos(sa) * sr, srng.randf_range(-18.0, 18.0), sin(sa) * sr)
+		_system_group.add_child(st_pt)
+
+	var planets: Array = sys["planets"]
+	var max_orbit_r: float = 10.0
+	var station_found: bool = false
+	for pi: int in range(planets.size()):
+		var p: Dictionary = planets[pi]
+		var orb_r: float = float(p["orbit_r"])
+		max_orbit_r = maxf(max_orbit_r, orb_r)
+		# Refined translucent pearl-aqua hairline orbital ring
+		var orbit_ring: MeshInstance3D = _make_orbit_ring(orb_r)
+		_system_group.add_child(orbit_ring)
+		var t_sc: int = compute_stabilized_t_score(p)
+		var is_dest: bool = bool(p.get("destroyed", false))
+		var p_kind: String = _get_planet_kind(p)
+		var p_rad: float = 1.56 if p_kind == "gas" else (1.28 if p_kind == "gaia" else 1.16)
+		var pmat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.25, 0.22, 0.24), 0.75) if is_dest else AssetLib.make_planet_material_variant(p_kind)
+		if not is_dest:
+			_apply_planet_depth_rim(pmat, p_kind)
+		var pm: MeshInstance3D = PartMeshFactory._sphere(p_rad, pmat)
+		var ang: float = float(p["orbit_ang"])
+		pm.position = Vector3(cos(ang) * orb_r, 0.0, sin(ang) * orb_r)
+		_system_group.add_child(pm)
+		p["sys_node"] = pm
+
+		if not is_dest and (p_kind == "gaia" or t_sc >= 2):
+			var c_shell: MeshInstance3D = PartMeshFactory._sphere(p_rad * 1.045, AssetLib.make_clouds_material())
+			c_shell.name = "CloudShell"
+			pm.add_child(c_shell)
+		if not is_dest and p_kind == "gas":
+			# Soften gas_giant_ring's 14 translucent double-sided BLEND bands into warm cosmic tones
+			var ring_glb: Node3D = AssetLib.spawn_model("gas_giant_ring", p_rad * 0.92)
+			if ring_glb != null:
+				_soften_gas_giant_ring(ring_glb)
+				ring_glb.rotation_degrees = Vector3(22.0, 0.0, 14.0)
+				ring_glb.name = "GasRing"
+				pm.add_child(ring_glb)
+
+		if bool(p.get("colonized", false)):
+			var ring: MeshInstance3D = _make_halo_ring(p_rad + 0.42, 0.048, Color(0.32, 0.94, 0.78, 0.62), 64)
+			pm.add_child(ring)
+			if not station_found:
+				_station_planet_idx = pi
+				station_found = true
+
+	# Choose allied home planet for space station if player hasn't colonized here
+	var sys_owner: String = str(sys.get("owner", "Unbesiedelt"))
+	var has_station: bool = station_found or (sys_owner != "Unbesiedelt" and not bool(sys.get("hostile", false)) and planets.size() > 0)
+	if has_station:
+		var st_glb: Node3D = AssetLib.spawn_model("space_station", 0.56, Color(1.0, 1.0, 1.0))
+		if st_glb != null:
+			_apply_space_prop_rim(st_glb, 0.38, 0.36, 0.90)
+			_space_station = st_glb
+			_system_group.add_child(_space_station)
+			_station_orbit_ang = 0.4
+
+	# Outer Asteroid Belt of tumbling cratered rocks with ore veins & crystal clusters
+	var belt_r_min: float = max_orbit_r + 3.2
+	var belt_count: int = 18
+	for ai: int in range(belt_count):
+		var a_ang: float = float(ai) * (TAU / float(belt_count)) + srng.randf_range(-0.18, 0.18)
+		var a_rad: float = belt_r_min + srng.randf_range(0.0, 4.4)
+		var a_sc: float = srng.randf_range(0.24, 0.58)
+		var rock: Node3D = AssetLib.spawn_model("asteroid_rock", a_sc, Color(1.0, 1.0, 1.0))
+		if rock != null:
+			_apply_space_prop_rim(rock, 0.26, 0.42, 0.85)
+			rock.position = Vector3(cos(a_ang) * a_rad, srng.randf_range(-1.1, 1.1), sin(a_ang) * a_rad)
+			rock.rotation = Vector3(srng.randf_range(0.0, TAU), srng.randf_range(0.0, TAU), srng.randf_range(0.0, TAU))
+			_system_group.add_child(rock)
+			_asteroids.append({
+				"node": rock,
+				"angle": a_ang,
+				"radius": a_rad,
+				"y": rock.position.y,
+				"orbit_speed": srng.randf_range(0.025, 0.065),
+				"tumble": Vector3(srng.randf_range(-0.5, 0.5), srng.randf_range(-0.7, 0.7), srng.randf_range(-0.4, 0.4)),
+			})
+
+	# 3 Ambient Trade Shuttles (civ_airship, nose aimed -Z forward) arcing between planets/station
+	if planets.size() >= 2:
+		var shuttle_count: int = 3 if has_station else 2
+		var shuttle_tints: Array[Color] = [
+			Color(1.0, 1.0, 1.0),
+			Color(0.86, 0.96, 1.0),
+			Color(1.0, 0.94, 0.80),
+		]
+		for shi: int in range(shuttle_count):
+			var sh_glb: Node3D = AssetLib.spawn_model("civ_airship", 0.34, shuttle_tints[shi % shuttle_tints.size()])
+			if sh_glb != null:
+				_apply_space_prop_rim(sh_glb, 0.42, 0.36, 0.92)
+				_system_group.add_child(sh_glb)
+				var from_i: int = shi % planets.size()
+				var to_i: int = (shi + 1) % planets.size()
+				_shuttles.append({
+					"node": sh_glb,
+					"from_idx": from_i,
+					"to_idx": to_i,
+					"t": srng.randf_range(0.0, 1.0),
+					"speed": srng.randf_range(0.11, 0.18),
+					"arc_h": srng.randf_range(1.6, 3.0),
+				})
+
+	# Spawn Iron Swarm interceptors when entering hostile Iron Swarm systems
+	if bool(sys.get("hostile", false)) or int(sys.get("relation", 50)) < 15:
+		var is_swarm: bool = (str(sys.get("owner", "")) == "Eisenschwarm")
+		var count: int = 3 if is_swarm else 2
+		_spawn_enemy_wave(count, is_swarm)
+
+
+func _refresh_planet_visuals() -> void:
+	var planets: Array = _systems[_current_sys_idx]["planets"]
+	if _current_planet_idx >= planets.size():
+		_current_planet_idx = 0
+	var p: Dictionary = planets[_current_planet_idx]
+	var raw_t: int = compute_t_score(float(p["temp"]), float(p["atmo"]))
+	var stab_t: int = compute_stabilized_t_score(p)
+	var is_destroyed: bool = bool(p.get("destroyed", false))
+	var p_kind: String = _get_planet_kind(p)
+	var active_pmat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.22, 0.18, 0.20), 0.72) if is_destroyed else AssetLib.make_planet_material_variant(p_kind)
+	if not is_destroyed:
+		_apply_planet_depth_rim(active_pmat, p_kind)
+	_active_planet_mesh.material_override = active_pmat
+	if _active_clouds_mesh != null:
+		_active_clouds_mesh.visible = (not is_destroyed and p_kind != "gas" and (p_kind == "gaia" or raw_t >= 1))
+	_active_atmo_mesh.visible = (not is_destroyed and (raw_t >= 1 or p_kind == "gas" or p_kind == "gaia"))
+	if _active_atmo_mesh.visible and _active_atmo_mesh.material_override is ShaderMaterial:
+		var amat: ShaderMaterial = _active_atmo_mesh.material_override as ShaderMaterial
+		var atmo_col: Color = Color(0.28, 0.80, 1.0, 1.0)
+		if p_kind == "lava":
+			atmo_col = Color(1.0, 0.42, 0.18, 0.85)
+		elif p_kind == "ice":
+			atmo_col = Color(0.68, 0.90, 1.0, 0.92)
+		elif p_kind == "desert":
+			atmo_col = Color(0.96, 0.78, 0.48, 0.82)
+		elif p_kind == "gas":
+			atmo_col = Color(0.88, 0.72, 0.48, 0.90)
+		elif stab_t >= 2:
+			atmo_col = Color(0.28, 0.80, 1.0, 1.0)
+		elif raw_t >= 2:
+			atmo_col = Color(0.55, 0.85, 0.65, 0.9)
+		else:
+			atmo_col = Color(0.85, 0.72, 0.45, 0.75)
+		amat.set_shader_parameter("atmosphere_color", atmo_col)
+		amat.set_shader_parameter("intensity", 1.0 + float(raw_t) * 0.25)
+
+	# Rebuild surface vegetation, colonies, gas ring & orbital turret props
+	_planet_beacons.clear()
+	_active_planet_ring = null
+	_uber_turret_orbit = null
+	for c: Node in _planet_props_group.get_children():
+		c.queue_free()
+	if is_destroyed:
+		return
+
+	if p_kind == "gas":
+		var p_ring: Node3D = AssetLib.spawn_model("gas_giant_ring", 5.2)
+		if p_ring != null:
+			_soften_gas_giant_ring(p_ring)
+			p_ring.rotation_degrees = Vector3(18.0, 0.0, 12.0)
+			_planet_props_group.add_child(p_ring)
+			_active_planet_ring = p_ring
+
+	if p_kind != "gas":
+		var sp_col: Color = _spice_tint(str(p.get("spice", "Pink-Gewürz")))
+		var vent_mesh: CylinderMesh = CylinderMesh.new()
+		vent_mesh.top_radius = 0.14
+		vent_mesh.bottom_radius = 0.30
+		vent_mesh.height = 0.20
+		vent_mesh.radial_segments = 12
+		var vent_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.20, 0.19, 0.24), 0.78, 0.08)
+		var gring_mesh: TorusMesh = TorusMesh.new()
+		gring_mesh.inner_radius = 0.28
+		gring_mesh.outer_radius = 0.38
+		gring_mesh.rings = 20
+		gring_mesh.ring_segments = 8
+		var gring_mat: StandardMaterial3D = StandardMaterial3D.new()
+		gring_mat.albedo_color = Color(sp_col.r, sp_col.g, sp_col.b, 0.46)
+		gring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		gring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		gring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		gring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		var plume_mesh: CylinderMesh = CylinderMesh.new()
+		plume_mesh.cap_top = false
+		plume_mesh.cap_bottom = false
+		plume_mesh.top_radius = 0.25
+		plume_mesh.bottom_radius = 0.07
+		plume_mesh.height = 0.88
+		plume_mesh.radial_segments = 16
+		plume_mesh.rings = 4
+		var plume_grad: Gradient = Gradient.new()
+		plume_grad.offsets = PackedFloat32Array([0.0, 0.45, 0.85, 1.0])
+		plume_grad.colors = PackedColorArray([
+			Color(1.0, 1.0, 1.0, 0.0),
+			Color(1.0, 1.0, 1.0, 0.52),
+			Color(1.0, 1.0, 1.0, 1.0),
+			Color(1.0, 1.0, 1.0, 0.20),
+		])
+		var plume_grad_tex: GradientTexture2D = GradientTexture2D.new()
+		plume_grad_tex.gradient = plume_grad
+		plume_grad_tex.width = 64
+		plume_grad_tex.height = 64
+		plume_grad_tex.fill = GradientTexture2D.FILL_LINEAR
+		plume_grad_tex.fill_from = Vector2(0.5, 0.0)
+		plume_grad_tex.fill_to = Vector2(0.5, 1.0)
+		var plume_mat: StandardMaterial3D = StandardMaterial3D.new()
+		plume_mat.albedo_texture = plume_grad_tex
+		plume_mat.albedo_color = Color(sp_col.r, sp_col.g, sp_col.b, 0.42)
+		plume_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		plume_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		plume_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		plume_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		plume_mat.cull_mode = BaseMaterial3D.CULL_BACK
+		for gi: int in range(3):
+			var g_ang: float = 1.22 + float(gi) * (TAU / 3.0)
+			var g_y: float = 0.14 - 0.18 * float(gi % 2)
+			var g_dir: Vector3 = Vector3(cos(g_ang) * 0.94, g_y, sin(g_ang) * 0.94).normalized()
+			var g_holder: Node3D = Node3D.new()
+			g_holder.name = "SpiceGeyser_%d" % gi
+			g_holder.position = g_dir * 6.46
+			_orient_to_normal(g_holder, g_dir)
+			var vent_mi: MeshInstance3D = MeshInstance3D.new()
+			vent_mi.name = "SpiceVentMesh"
+			vent_mi.mesh = vent_mesh
+			vent_mi.material_override = vent_mat
+			vent_mi.position.y = 0.08
+			vent_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			g_holder.add_child(vent_mi)
+			var gring_mi: MeshInstance3D = MeshInstance3D.new()
+			gring_mi.name = "SpiceGeyserRing"
+			gring_mi.mesh = gring_mesh
+			gring_mi.material_override = gring_mat
+			gring_mi.position.y = 0.08
+			gring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			g_holder.add_child(gring_mi)
+			var plume_mi: MeshInstance3D = MeshInstance3D.new()
+			plume_mi.name = "SpiceGeyserPlume"
+			plume_mi.mesh = plume_mesh
+			plume_mi.material_override = plume_mat
+			plume_mi.position.y = 0.52
+			plume_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			g_holder.add_child(plume_mi)
+			_planet_beacons.append({
+				"node": plume_mi,
+				"ring": gring_mi,
+				"phase": float(gi) * 1.9,
+				"is_geyser": true,
+			})
+			_planet_props_group.add_child(g_holder)
+
+	var flora_v: Variant = p.get("flora", {})
+	var flora: Dictionary = flora_v as Dictionary if flora_v is Dictionary else {}
+	var flora_total: int = int(flora.get("small", 0)) + int(flora.get("medium", 0)) + int(flora.get("large", 0))
+	var tree_count: int = mini(14, flora_total * 2)
+	if tree_count > 0:
+		var eco_crystal_mat: StandardMaterial3D = StandardMaterial3D.new()
+		eco_crystal_mat.albedo_color = Color(0.16, 0.92, 0.74, 0.72)
+		eco_crystal_mat.emission_enabled = true
+		eco_crystal_mat.emission = Color(0.12, 0.96, 0.70)
+		eco_crystal_mat.emission_energy_multiplier = 1.45
+		eco_crystal_mat.roughness = 0.12
+		eco_crystal_mat.metallic = 0.25
+		eco_crystal_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		eco_crystal_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		eco_crystal_mat.cull_mode = BaseMaterial3D.CULL_BACK
+
+		var eco_sprout_mat: StandardMaterial3D = StandardMaterial3D.new()
+		eco_sprout_mat.albedo_color = Color(0.28, 0.98, 0.80, 0.58)
+		eco_sprout_mat.emission_enabled = true
+		eco_sprout_mat.emission = Color(0.20, 0.94, 0.76)
+		eco_sprout_mat.emission_energy_multiplier = 1.15
+		eco_sprout_mat.roughness = 0.18
+		eco_sprout_mat.metallic = 0.15
+		eco_sprout_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		eco_sprout_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		eco_sprout_mat.cull_mode = BaseMaterial3D.CULL_BACK
+
+		var eco_ring_mat: StandardMaterial3D = StandardMaterial3D.new()
+		eco_ring_mat.albedo_color = Color(0.18, 0.96, 0.80, 0.44)
+		eco_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		eco_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		eco_ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		eco_ring_mat.cull_mode = BaseMaterial3D.CULL_BACK
+
+		var eco_dot_mat: StandardMaterial3D = StandardMaterial3D.new()
+		eco_dot_mat.albedo_color = Color(0.55, 1.0, 0.88, 0.62)
+		eco_dot_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		eco_dot_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		eco_dot_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+		var eco_top_mesh: CylinderMesh = CylinderMesh.new()
+		eco_top_mesh.top_radius = 0.002
+		eco_top_mesh.bottom_radius = 0.088
+		eco_top_mesh.height = 0.19
+		eco_top_mesh.radial_segments = 6
+		eco_top_mesh.rings = 1
+
+		var eco_bot_mesh: CylinderMesh = CylinderMesh.new()
+		eco_bot_mesh.top_radius = 0.088
+		eco_bot_mesh.bottom_radius = 0.002
+		eco_bot_mesh.height = 0.105
+		eco_bot_mesh.radial_segments = 6
+		eco_bot_mesh.rings = 1
+
+		var eco_leaf_mesh: CylinderMesh = CylinderMesh.new()
+		eco_leaf_mesh.top_radius = 0.002
+		eco_leaf_mesh.bottom_radius = 0.036
+		eco_leaf_mesh.height = 0.12
+		eco_leaf_mesh.radial_segments = 4
+		eco_leaf_mesh.rings = 1
+
+		var eco_ring_mesh: TorusMesh = TorusMesh.new()
+		eco_ring_mesh.outer_radius = 0.172
+		eco_ring_mesh.inner_radius = 0.146
+		eco_ring_mesh.rings = 24
+		eco_ring_mesh.ring_segments = 8
+
+		var eco_dot_mesh: SphereMesh = SphereMesh.new()
+		eco_dot_mesh.radius = 0.032
+		eco_dot_mesh.height = 0.064
+		eco_dot_mesh.radial_segments = 10
+		eco_dot_mesh.rings = 6
+
+		for ti: int in range(tree_count):
+			var lat: float = -0.8 + float(ti % 5) * 0.4
+			var lon: float = float(ti) * 1.37
+			var dir: Vector3 = Vector3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon)).normalized()
+			var eco_scale: float = 0.78 + float(ti % 3) * 0.15
+			var base_y: float = 0.21 + float(ti % 3) * 0.025
+
+			var eco_holder: Node3D = Node3D.new()
+			eco_holder.position = dir * 6.50
+			_orient_to_normal(eco_holder, dir)
+
+			# Soft glowing halo ring & anchor dot on the planet surface
+			var glow_ring: MeshInstance3D = MeshInstance3D.new()
+			glow_ring.mesh = eco_ring_mesh
+			glow_ring.material_override = eco_ring_mat
+			glow_ring.position = Vector3(0.0, 0.03, 0.0)
+			glow_ring.scale = Vector3(eco_scale, 1.0, eco_scale)
+			glow_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			eco_holder.add_child(glow_ring)
+
+			var anchor_dot: MeshInstance3D = MeshInstance3D.new()
+			anchor_dot.mesh = eco_dot_mesh
+			anchor_dot.material_override = eco_dot_mat
+			anchor_dot.position = Vector3(0.0, 0.035, 0.0)
+			anchor_dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			eco_holder.add_child(anchor_dot)
+
+			# Delicate floating teal-emerald crystal/sprout beacon
+			var crystal_pivot: Node3D = Node3D.new()
+			crystal_pivot.position = Vector3(0.0, base_y, 0.0)
+			crystal_pivot.rotation.y = float(ti) * 1.1
+			crystal_pivot.scale = Vector3.ONE * eco_scale
+
+			var upper_gem: MeshInstance3D = MeshInstance3D.new()
+			upper_gem.mesh = eco_top_mesh
+			upper_gem.material_override = eco_crystal_mat
+			upper_gem.position = Vector3(0.0, 0.095, 0.0)
+			upper_gem.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			crystal_pivot.add_child(upper_gem)
+
+			var lower_gem: MeshInstance3D = MeshInstance3D.new()
+			lower_gem.mesh = eco_bot_mesh
+			lower_gem.material_override = eco_crystal_mat
+			lower_gem.position = Vector3(0.0, -0.0525, 0.0)
+			lower_gem.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			crystal_pivot.add_child(lower_gem)
+
+			for side: int in [-1, 1]:
+				var s_f: float = float(side)
+				var sprout_leaf: MeshInstance3D = MeshInstance3D.new()
+				sprout_leaf.mesh = eco_leaf_mesh
+				sprout_leaf.material_override = eco_sprout_mat
+				sprout_leaf.position = Vector3(s_f * 0.038, -0.005, 0.0)
+				sprout_leaf.rotation.z = s_f * -0.62
+				sprout_leaf.scale = Vector3(0.85, 1.0, 0.35)
+				sprout_leaf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				crystal_pivot.add_child(sprout_leaf)
+
+			eco_holder.add_child(crystal_pivot)
+			_planet_beacons.append({
+				"node": crystal_pivot,
+				"ring": glow_ring,
+				"phase": float(ti) * 0.9,
+				"is_eco": true,
+				"base_y": base_y,
+				"hover_amp": 0.028,
+				"base_scale": eco_scale,
+			})
+			_planet_props_group.add_child(eco_holder)
+
+	var col_lvl: int = int(p.get("colony_level", 0))
+	if col_lvl > 0:
+		var dome_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.95, 0.82, 0.32), 0.25, 0.35, Color(0.98, 0.78, 0.25) * 0.4)
+		var col_ring_mesh: TorusMesh = TorusMesh.new()
+		col_ring_mesh.inner_radius = 0.56
+		col_ring_mesh.outer_radius = 0.68
+		col_ring_mesh.rings = 28
+		col_ring_mesh.ring_segments = 10
+		var col_ring_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.32, 0.90, 0.96), 0.34, 0.25, Color(0.24, 0.86, 0.96))
+		col_ring_mat.rim_enabled = true
+		col_ring_mat.rim = 0.38
+		col_ring_mat.emission_energy_multiplier = 0.28
+		var col_shield_mesh: SphereMesh = SphereMesh.new()
+		col_shield_mesh.radius = 0.72
+		col_shield_mesh.height = 1.12
+		col_shield_mesh.radial_segments = 24
+		col_shield_mesh.rings = 12
+		var col_shield_mat: StandardMaterial3D = StandardMaterial3D.new()
+		col_shield_mat.albedo_color = Color(0.26, 0.92, 1.0, 0.16)
+		col_shield_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		col_shield_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		col_shield_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		col_shield_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		col_shield_mat.cull_mode = BaseMaterial3D.CULL_BACK
+		for ci: int in range(col_lvl):
+			var c_ang: float = float(ci) * (TAU / maxf(1.0, float(col_lvl)))
+			var c_dir: Vector3 = Vector3(cos(c_ang) * 0.85, 0.52, sin(c_ang) * 0.85).normalized()
+			var holder: Node3D = Node3D.new()
+			holder.name = "ColonyHub_%d" % ci
+			holder.position = c_dir * 6.45
+			_orient_to_normal(holder, c_dir)
+			var base_ring: MeshInstance3D = MeshInstance3D.new()
+			base_ring.name = "ColonyBaseRing"
+			base_ring.mesh = col_ring_mesh
+			base_ring.material_override = col_ring_mat
+			base_ring.position.y = 0.06
+			base_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			holder.add_child(base_ring)
+			var shield_aura: MeshInstance3D = MeshInstance3D.new()
+			shield_aura.name = "ColonyShieldAura"
+			shield_aura.mesh = col_shield_mesh
+			shield_aura.material_override = col_shield_mat
+			shield_aura.position.y = 0.22
+			shield_aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			holder.add_child(shield_aura)
+			var dome_glb: Node3D = AssetLib.spawn_model("colony_dome", 0.45, Color(1.0, 0.95, 0.82))
+			if dome_glb != null:
+				_apply_space_prop_rim(dome_glb, 0.46, 0.34, 0.92)
+				holder.add_child(dome_glb)
+			else:
+				var dome: MeshInstance3D = PartMeshFactory._sphere(0.62, dome_mat)
+				dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				holder.add_child(dome)
+			# Animated glowing colony beacon
+			var beacon_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(UITheme.ACCENT_CYAN, 0.1, 0.0, UITheme.ACCENT_CYAN)
+			beacon_mat.emission_energy_multiplier = 0.95
+			var beacon: MeshInstance3D = PartMeshFactory._sphere(0.18, beacon_mat)
+			beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			beacon.position = Vector3(0.0, 0.88, 0.0)
+			holder.add_child(beacon)
+			_planet_beacons.append({"node": beacon, "shield": shield_aura, "phase": float(ci) * 1.4})
+			_planet_props_group.add_child(holder)
+
+	if bool(p.get("monolith_placed", false)):
+		var m_dir: Vector3 = Vector3(0.0, 0.92, 0.38).normalized()
+		var m_holder: Node3D = Node3D.new()
+		m_holder.position = m_dir * 6.45
+		_orient_to_normal(m_holder, m_dir)
+		var mono_glb: Node3D = AssetLib.spawn_model("monolith_obelisk", 0.55, Color(0.88, 0.96, 1.0))
+		if mono_glb != null:
+			_apply_space_prop_rim(mono_glb, 0.50, 0.30, 0.95)
+			StoryCutscene._clamp_model_emission(mono_glb, 0.65)
+			m_holder.add_child(mono_glb)
+		var mono_ring: MeshInstance3D = _make_torus(0.75, 0.06, UITheme.ACCENT_CYAN, UITheme.ACCENT_CYAN)
+		mono_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mono_ring.position.y = 0.08
+		m_holder.add_child(mono_ring)
+		_planet_props_group.add_child(m_holder)
+
+	if bool(p.get("uber_turret", false)):
+		var orbit_root: Node3D = Node3D.new()
+		orbit_root.name = "UberTurretOrbit"
+		orbit_root.rotation_degrees = Vector3(22.0, 0.0, 0.0)
+		_planet_props_group.add_child(orbit_root)
+		_uber_turret_orbit = orbit_root
+
+		var turret_ring: MeshInstance3D = _make_halo_ring(8.1, 0.048, Color(0.96, 0.80, 0.36, 0.34), 96)
+		turret_ring.name = "UberTurretHalo"
+		turret_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var tr_mat: StandardMaterial3D = turret_ring.material_override as StandardMaterial3D
+		if tr_mat != null:
+			tr_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		orbit_root.add_child(turret_ring)
+
+		var sent_mesh: SphereMesh = SphereMesh.new()
+		sent_mesh.radius = 0.26
+		sent_mesh.height = 0.36
+		sent_mesh.radial_segments = 6
+		sent_mesh.rings = 3
+		var sent_mat: StandardMaterial3D = StandardMaterial3D.new()
+		sent_mat.albedo_color = Color(0.94, 0.78, 0.38)
+		sent_mat.metallic = 0.72
+		sent_mat.roughness = 0.24
+		sent_mat.emission_enabled = true
+		sent_mat.emission = Color(0.75, 0.56, 0.20)
+		sent_mat.emission_energy_multiplier = 0.35
+		var sent_mm: MultiMesh = MultiMesh.new()
+		sent_mm.transform_format = MultiMesh.TRANSFORM_3D
+		sent_mm.mesh = sent_mesh
+		sent_mm.instance_count = 6
+
+		var core_mesh: TorusMesh = TorusMesh.new()
+		core_mesh.inner_radius = 0.26
+		core_mesh.outer_radius = 0.34
+		core_mesh.rings = 16
+		core_mesh.ring_segments = 8
+		var core_mat: StandardMaterial3D = StandardMaterial3D.new()
+		core_mat.albedo_color = Color(0.36, 0.96, 1.0, 0.78)
+		core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		core_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		core_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		var core_mm: MultiMesh = MultiMesh.new()
+		core_mm.transform_format = MultiMesh.TRANSFORM_3D
+		core_mm.mesh = core_mesh
+		core_mm.instance_count = 6
+
+		for si: int in range(6):
+			var ang: float = float(si) * (TAU / 6.0) + 0.32
+			var spos: Vector3 = Vector3(cos(ang) * 8.1, 0.0, sin(ang) * 8.1)
+			var sbasis: Basis = Basis(Vector3.UP, -ang)
+			sent_mm.set_instance_transform(si, Transform3D(sbasis, spos))
+			core_mm.set_instance_transform(si, Transform3D(sbasis, spos))
+
+		var sent_mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		sent_mmi.name = "UberTurretSentinels"
+		sent_mmi.multimesh = sent_mm
+		sent_mmi.material_override = sent_mat
+		sent_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		orbit_root.add_child(sent_mmi)
+
+		var core_mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
+		core_mmi.name = "UberTurretCores"
+		core_mmi.multimesh = core_mm
+		core_mmi.material_override = core_mat
+		core_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		orbit_root.add_child(core_mmi)
+
+	# Sync system planet sphere material too
+	var sys_node: MeshInstance3D = p.get("sys_node") as MeshInstance3D
+	if sys_node != null:
+		var sys_pmat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.25, 0.22, 0.24), 0.72) if is_destroyed else AssetLib.make_planet_material_variant(p_kind)
+		if not is_destroyed:
+			_apply_planet_depth_rim(sys_pmat, p_kind)
+		sys_node.material_override = sys_pmat
+
+
+func _planet_color_for_tscore(t_sc: int) -> Color:
+	match t_sc:
+		3:
+			return Color(0.20, 0.80, 0.48)
+		2:
+			return Color(0.34, 0.72, 0.58)
+		1:
+			return Color(0.62, 0.66, 0.42)
+		_:
+			return Color(0.58, 0.38, 0.32)
+
+
+func _set_zoom_tier(tier: int) -> void:
+	_zoom_tier = tier
+	_galaxy_group.visible = (tier == ZoomTier.GALAXY)
+	_system_group.visible = (tier == ZoomTier.SYSTEM)
+	_planet_group.visible = (tier == ZoomTier.PLANET)
+	_combat_group.visible = (tier != ZoomTier.GALAXY)
+	if _eco_margin != null:
+		_eco_margin.visible = (tier == ZoomTier.PLANET)
+	if _eco_bar_panel != null:
+		_eco_bar_panel.visible = (tier == ZoomTier.PLANET)
+	for z_k: int in _zoom_orbs.keys():
+		var zb: Button = _zoom_orbs[z_k] as Button
+		if zb != null:
+			UITheme.set_orb_active(zb, z_k == tier, UITheme.ACCENT_GREEN)
+	if tier == ZoomTier.GALAXY:
+		_ship_pos = (_systems[_current_sys_idx]["pos"] as Vector3) + Vector3(0.0, 2.5, 0.0)
+	elif tier == ZoomTier.PLANET:
+		_ship_pos = Vector3(0.0, 9.2, 3.0)
+	else:
+		_ship_pos = Vector3(0.0, 2.5, 9.0)
+	call_deferred("_sync_hud_geometry")
+
+
+func _process(delta: float) -> void:
+	_anim_time += delta
+	_superpower_cd = maxf(0.0, _superpower_cd - delta)
+	_auto_turret_timer = maxf(0.0, _auto_turret_timer - delta)
+	_speed_boost_timer = maxf(0.0, _speed_boost_timer - delta)
+	_ship_shield = minf(_ship_max_shield, _ship_shield + delta * 3.5)
+
+	for tid: String in _tool_cooldowns.keys():
+		_tool_cooldowns[tid] = maxf(0.0, float(_tool_cooldowns[tid]) - delta)
+
+	# Ship movement & luminous warp-trail spheres
+	var mv: Vector2 = TouchInput.move_vector
+	var bon: Dictionary = GameState.get_consequence_passive_bonuses()
+	var spd_mult: float = float(bon.get("speed_mult", 1.0)) * (1.75 if _speed_boost_timer > 0.0 else 1.0)
+	var spd: float = ((20.0 if _zoom_tier == ZoomTier.GALAXY else 11.5) + float(_drive_level) * 2.5) * spd_mult
+	var is_moving: bool = mv.length() > 0.05
+	if is_moving:
+		var step: Vector3 = Vector3(mv.x, 0.0, mv.y).normalized() * spd * delta
+		_ship_pos += step
+		_ship.rotation.y = lerpf(_ship.rotation.y, atan2(step.x, step.z), delta * 8.0)
+
+	_warp_trail_timer -= delta
+	if is_moving and _warp_trail_timer <= 0.0:
+		_warp_trail_timer = 0.045
+		var fwd: Vector3 = Vector3(sin(_ship.rotation.y), 0.0, cos(_ship.rotation.y))
+		var trail_col: Color = UITheme.ACCENT_AMBER if _speed_boost_timer > 0.0 else UITheme.ACCENT_CYAN
+		_spawn_warp_trail_puff(_ship_pos - fwd * 0.95, trail_col)
+
+	# Passive spice production & climate drift
+	_tick_economy_and_eco(delta)
+	_tick_random_events(delta)
+	_tick_vfx(delta)
+	_tick_warp_trail(delta)
+	if _ship_drive_halo != null and is_instance_valid(_ship_drive_halo):
+		var drive_pulse: float = 1.0 + sin(_anim_time * 4.2) * 0.07
+		_ship_drive_halo.scale = Vector3(drive_pulse, 1.0, drive_pulse)
+		_ship_drive_halo.rotation.y += delta * 1.4
+
+	if _zoom_tier == ZoomTier.GALAXY:
+		_ship.position = _ship_pos
+		_cam.look_at_from_position(_ship_pos + Vector3(0.0, 34.0, 20.0), _ship_pos)
+		_tick_galaxy_visuals(delta)
+		if not _core_reached and Vector2(_ship_pos.x, _ship_pos.z).length() < 6.5:
+			_trigger_galactic_core_finale()
+	elif _zoom_tier == ZoomTier.SYSTEM:
+		var planets: Array = _systems[_current_sys_idx]["planets"]
+		for pi: int in range(planets.size()):
+			var p: Dictionary = planets[pi]
+			p["orbit_ang"] = float(p["orbit_ang"]) + delta * 0.14
+			var sn: Node3D = p.get("sys_node") as Node3D
+			if sn != null and is_instance_valid(sn):
+				sn.position = Vector3(cos(float(p["orbit_ang"])) * float(p["orbit_r"]), 0.0, sin(float(p["orbit_ang"])) * float(p["orbit_r"]))
+				sn.rotation.y += delta * 0.16
+		_tick_system_landmarks(delta, planets)
+		_ship.position = _ship_pos
+		_cam.look_at_from_position(_ship_pos + Vector3(0.0, 16.5, 14.5), _ship_pos)
+		_tick_combat(delta)
+	else:
+		_active_planet_mesh.rotation.y += delta * 0.14
+		if _active_clouds_mesh != null and _active_clouds_mesh.visible:
+			_active_clouds_mesh.rotation.y += delta * 0.07
+		if _active_planet_ring != null and is_instance_valid(_active_planet_ring):
+			_active_planet_ring.rotation.y += delta * 0.05
+		if _uber_turret_orbit != null and is_instance_valid(_uber_turret_orbit):
+			_uber_turret_orbit.rotation.y += delta * 0.28
+		for bi: int in range(_planet_beacons.size()):
+			var binfo: Dictionary = _planet_beacons[bi]
+			var bnode: Node3D = binfo.get("node") as Node3D
+			if bnode != null and is_instance_valid(bnode):
+				var phase: float = float(binfo.get("phase", 0.0))
+				if bool(binfo.get("is_eco", false)):
+					var base_y: float = float(binfo.get("base_y", 0.22))
+					var hover_amp: float = float(binfo.get("hover_amp", 0.028))
+					var base_scale: float = float(binfo.get("base_scale", 1.0))
+					bnode.position.y = base_y + sin(_anim_time * 2.2 + phase) * hover_amp
+					bnode.rotation.y += delta * 0.55
+					var epulse: float = 0.92 + 0.10 * sin(_anim_time * 2.8 + phase)
+					bnode.scale = Vector3.ONE * (base_scale * epulse)
+					var rnode: Node3D = binfo.get("ring") as Node3D
+					if rnode != null and is_instance_valid(rnode):
+						var rpulse: float = base_scale * (0.94 + 0.14 * sin(_anim_time * 2.2 + phase))
+						rnode.scale = Vector3(rpulse, 1.0, rpulse)
+				elif bool(binfo.get("is_geyser", false)):
+					var gx: float = 0.96 + 0.10 * sin(_anim_time * 3.1 + phase)
+					var gy: float = 0.88 + 0.24 * sin(_anim_time * 2.6 + phase)
+					bnode.scale = Vector3(gx, gy, gx)
+					var gr_node: Node3D = binfo.get("ring") as Node3D
+					if gr_node != null and is_instance_valid(gr_node):
+						var grp: float = 0.94 + 0.12 * sin(_anim_time * 2.4 + phase)
+						gr_node.scale = Vector3(grp, 1.0, grp)
+				else:
+					var pulse: float = 0.72 + 0.45 * sin(_anim_time * 3.8 + phase)
+					bnode.scale = Vector3.ONE * pulse
+					var snode: Node3D = binfo.get("shield") as Node3D
+					if snode != null and is_instance_valid(snode):
+						var spulse: float = 0.97 + 0.05 * sin(_anim_time * 2.4 + phase)
+						snode.scale = Vector3.ONE * spulse
+		_ship.position = _ship_pos
+		_cam.look_at_from_position(_ship_pos + Vector3(0.0, 8.5, 11.5), Vector3(0.0, 3.0, 0.0))
+		_tick_combat(delta)
+
+	# Spore 2008 Jump Range Ring & Golden Tractor Beam updates
+	if _jump_range_ring != null and _current_sys_idx >= 0 and _current_sys_idx < _systems.size():
+		var jump_r: float = 18.0 + float(_drive_level) * 14.0
+		if absf(jump_r - _jump_range_ring_r) > 0.01:
+			_jump_range_ring_r = jump_r
+			var jtm: TorusMesh = _jump_range_ring.mesh as TorusMesh
+			if jtm != null:
+				jtm.outer_radius = jump_r + 0.085
+				jtm.inner_radius = maxf(0.1, jump_r - 0.085)
+		_jump_range_ring.position = (_systems[_current_sys_idx]["pos"] as Vector3) + Vector3(0.0, 0.25, 0.0)
+		var j_pulse: float = 1.0 + sin(_anim_time * 1.8) * 0.008
+		_jump_range_ring.scale = Vector3(j_pulse, 1.0, j_pulse)
+		_jump_range_ring.rotation.y += delta * 0.08
+		_jump_range_ring.visible = (_zoom_tier == ZoomTier.GALAXY)
+
+	if _tractor_beam_mesh != null:
+		if _tractor_beam_timer > 0.0 and _zoom_tier == ZoomTier.PLANET:
+			_tractor_beam_timer -= delta
+			_tractor_beam_mesh.visible = true
+			_tractor_beam_mesh.position = _ship_pos + Vector3(0.0, -2.3, 0.0)
+			_tractor_beam_mesh.rotation.y += delta * 3.5
+		else:
+			_tractor_beam_mesh.visible = false
+
+	_update_hud()
+
+
+func _tick_system_landmarks(delta: float, planets: Array) -> void:
+	# Soft pulsing Solar Corona Fresnel plasma shells
+	for ci: int in range(_corona_nodes.size()):
+		var cn: Node3D = _corona_nodes[ci]
+		if cn != null and is_instance_valid(cn):
+			var p_amt: float = 1.0 + 0.045 * sin(_anim_time * (1.8 + float(ci) * 0.6) + float(ci) * 1.1)
+			cn.scale = Vector3.ONE * p_amt
+
+	# Rotating Space Station orbiting the home/allied planet
+	if _space_station != null and is_instance_valid(_space_station) and planets.size() > 0:
+		var host_idx: int = clampi(_station_planet_idx, 0, planets.size() - 1)
+		var host_node: Node3D = (planets[host_idx] as Dictionary).get("sys_node") as Node3D
+		if host_node != null and is_instance_valid(host_node):
+			_station_orbit_ang += delta * 0.55
+			_space_station.position = host_node.position + Vector3(cos(_station_orbit_ang) * 2.55, 0.85, sin(_station_orbit_ang) * 2.55)
+			_space_station.rotation.y += delta * 0.65
+
+	# Tumbling outer Asteroid Belt
+	for ai: int in range(_asteroids.size()):
+		var ast: Dictionary = _asteroids[ai]
+		var anode: Node3D = ast.get("node") as Node3D
+		if anode == null or not is_instance_valid(anode):
+			continue
+		var ang: float = float(ast["angle"]) + float(ast["orbit_speed"]) * delta
+		ast["angle"] = ang
+		var rad: float = float(ast["radius"])
+		anode.position = Vector3(cos(ang) * rad, float(ast["y"]), sin(ang) * rad)
+		var tumble: Vector3 = ast["tumble"] as Vector3
+		anode.rotation += tumble * delta
+
+	# Ambient Trade Shuttles (civ_airship, nose aimed -Z forward) gracefully arcing between planets
+	if planets.size() >= 2:
+		for shi: int in range(_shuttles.size()):
+			var sh: Dictionary = _shuttles[shi]
+			var snode: Node3D = sh.get("node") as Node3D
+			if snode == null or not is_instance_valid(snode):
+				continue
+			var t_val: float = float(sh["t"]) + float(sh["speed"]) * delta
+			if t_val >= 1.0:
+				t_val -= 1.0
+				var old_to: int = int(sh["to_idx"])
+				sh["from_idx"] = old_to
+				sh["to_idx"] = (old_to + 1 + (shi % maxi(1, planets.size() - 1))) % planets.size()
+			sh["t"] = t_val
+			var f_idx: int = clampi(int(sh["from_idx"]), 0, planets.size() - 1)
+			var t_idx: int = clampi(int(sh["to_idx"]), 0, planets.size() - 1)
+			var fn: Node3D = (planets[f_idx] as Dictionary).get("sys_node") as Node3D
+			var tn: Node3D = (planets[t_idx] as Dictionary).get("sys_node") as Node3D
+			if fn != null and is_instance_valid(fn) and tn != null and is_instance_valid(tn):
+				var p_a: Vector3 = fn.position
+				var p_b: Vector3 = tn.position
+				if f_idx == _station_planet_idx and _space_station != null and is_instance_valid(_space_station):
+					p_a = _space_station.position
+				var mid: Vector3 = (p_a + p_b) * 0.5 + Vector3(0.0, float(sh["arc_h"]), 0.0)
+				var u: float = 1.0 - t_val
+				var cur_p: Vector3 = u * u * p_a + 2.0 * u * t_val * mid + t_val * t_val * p_b
+				var tang: Vector3 = 2.0 * u * (mid - p_a) + 2.0 * t_val * (p_b - mid)
+				snode.position = cur_p
+				if tang.length_squared() > 0.001:
+					snode.look_at(cur_p + tang.normalized(), Vector3.UP)
+
+
+func _tick_galaxy_visuals(delta: float) -> void:
+	if _home_star_inner_ring != null and is_instance_valid(_home_star_inner_ring):
+		_home_star_inner_ring.rotation.y += delta * 0.45
+	if _home_star_outer_ring != null and is_instance_valid(_home_star_outer_ring):
+		_home_star_outer_ring.rotation.y -= delta * 0.28
+		var hs_p: float = 0.96 + 0.08 * sin(_anim_time * 2.1)
+		_home_star_outer_ring.scale = Vector3(hs_p, 1.0, hs_p)
+	for wh: Dictionary in _wormholes:
+		var na: Node3D = wh.get("node_a") as Node3D
+		var nb: Node3D = wh.get("node_b") as Node3D
+		if na != null:
+			na.rotation.y += delta * 1.4
+		if nb != null:
+			nb.rotation.y -= delta * 1.4
+
+	for cp: Dictionary in _core_patrols:
+		var ang: float = float(cp["angle"]) + float(cp["speed"]) * delta
+		cp["angle"] = ang
+		var rad: float = float(cp["radius"])
+		var pn: Node3D = cp.get("node") as Node3D
+		if pn != null:
+			pn.position = Vector3(cos(ang) * rad, 1.2, sin(ang) * rad)
+			pn.rotation.y = -ang
+
+	# Twinkling galaxy stars
+	for ti: int in range(_galaxy_twinkle_stars.size()):
+		var tw: Dictionary = _galaxy_twinkle_stars[ti]
+		var tnode: Node3D = tw.get("node") as Node3D
+		if tnode != null and is_instance_valid(tnode):
+			var sc: float = 0.65 + 0.55 * sin(_anim_time * float(tw["speed"]) + float(tw["phase"]))
+			tnode.scale = Vector3.ONE * maxf(0.25, sc)
+
+	# Subtle breathing pulse on Iron Swarm Fortress Core
+	var core_pulse: float = 0.90 + 0.16 * sin(_anim_time * 1.85)
+	if _core_obsidian_mat != null:
+		_core_obsidian_mat.set_shader_parameter("pulse_strength", core_pulse)
+	if _core_halo_mat != null:
+		_core_halo_mat.set_shader_parameter("intensity", 0.68 + 0.20 * (0.5 + 0.5 * sin(_anim_time * 1.55)))
+	if _core_accretion_mat != null:
+		_core_accretion_mat.set_shader_parameter("pulse_strength", 0.88 + 0.18 * sin(_anim_time * 2.1 + 0.6))
+	if _core_accretion_disc != null and is_instance_valid(_core_accretion_disc):
+		_core_accretion_disc.rotation.y -= delta * 0.22
+	if _core_tilted_ring != null and is_instance_valid(_core_tilted_ring):
+		_core_tilted_ring.rotation.y += delta * 0.18
+	if _core_inner_ring_mat != null:
+		_core_inner_ring_mat.albedo_color = Color(1.0, 0.40, 0.16, 0.34 + 0.16 * sin(_anim_time * 2.4))
+	if _core_outer_ring_mat != null:
+		_core_outer_ring_mat.albedo_color = Color(0.95, 0.20, 0.22, 0.24 + 0.14 * sin(_anim_time * 1.4 + 1.2))
+
+	# Gentle pulse on allied starlane beams
+	if _starlane_mat != null:
+		var lane_a: float = 0.36 + 0.24 * sin(_anim_time * 2.4)
+		_starlane_mat.albedo_color = Color(0.26, 0.95, 0.76, lane_a)
+		_starlane_mat.emission_energy_multiplier = 1.2 + 0.65 * sin(_anim_time * 2.4)
+
+
+func _tick_economy_and_eco(delta: float) -> void:
+	if not is_finite(delta) or delta <= 0.0:
+		return
+	_spice_tick_timer += delta
+	if _spice_tick_timer >= 6.0:
+		_spice_tick_timer = 0.0
+		for sys: Dictionary in _systems:
+			var planets: Array = sys["planets"]
+			for p: Dictionary in planets:
+				if bool(p.get("colonized", false)) and not bool(p.get("destroyed", false)):
+					var prod: int = maxi(0, 1 + maxi(0, int(p.get("colony_level", 1))))
+					var cap: int = maxi(0, int(p.get("spice_cap", 10)))
+					var cur_stored: int = maxi(0, int(p.get("spice_stored", 0)))
+					p["spice_stored"] = mini(cap, cur_stored + prod)
+
+	_eco_drift_timer += delta
+	if _eco_drift_timer >= 14.0:
+		_eco_drift_timer = 0.0
+		var cur_p: Dictionary = _get_current_planet()
+		if not bool(cur_p.get("eco_stabilized", false)) and not bool(cur_p.get("destroyed", false)):
+			var raw_temp: float = float(cur_p.get("temp", 0.0))
+			var raw_atmo: float = float(cur_p.get("atmo", 0.0))
+			if is_finite(raw_temp) and is_finite(raw_atmo):
+				var raw_t: int = compute_t_score(raw_temp, raw_atmo)
+				var fw_t: int = compute_foodweb_tier(cur_p)
+				if raw_t > fw_t:
+					cur_p["temp"] = clampf(raw_temp + (0.04 if raw_temp >= 0.0 else -0.04), -1.0, 1.0)
+					_refresh_planet_visuals()
+
+
+func _tick_random_events(delta: float) -> void:
+	_event_timer -= delta
+	if _event_timer > 0.0:
+		return
+	_event_timer = 32.0
+	if _zoom_tier == ZoomTier.GALAXY:
+		return
+
+	var roll: int = randi() % 3
+	if roll == 0:
+		# Pirate Raid
+		_spawn_enemy_wave(2, false)
+		_set_status("ALARM: Piraten-Überfall im System! Verteidige dein Schiff & Kolonien!")
+		AudioSynth.play_laser()
+	elif roll == 1:
+		# Eco-Disaster on current planet if colonized/terraformed
+		var p: Dictionary = _get_current_planet()
+		if not bool(p.get("bio_protected", false)) and not bool(p.get("eco_stabilized", false)) and compute_t_score(float(p["temp"]), float(p["atmo"])) >= 1:
+			p["temp"] = clampf(float(p["temp"]) + 0.18, -1.0, 1.0)
+			_refresh_planet_visuals()
+			_set_status("ÖKO-KATASTROPHE auf %s! Stabilisiere das Klima oder nutze Bio-Protektor!" % str(p["name"]))
+		else:
+			_spawn_enemy_wave(2, false)
+			_set_status("Piraten-Späher gesichtet! Waffensysteme bereit.")
+	else:
+		# Iron Swarm Interceptor
+		_spawn_enemy_wave(2, true)
+		_set_status("WARNUNG: Eisenschwarm-Abfangjäger aus dem Galaxiekern eingetroffen!")
+		AudioSynth.play_laser()
+
+
+func _spawn_enemy_wave(count: int, is_iron_swarm: bool) -> void:
+	if _enemies.size() >= 8:
+		return
+	for i: int in range(count):
+		var ang: float = randf_range(0.0, TAU)
+		var dist: float = randf_range(10.0, 15.0)
+		var e_node: Node3D = _make_enemy_ship_mesh(is_iron_swarm)
+		e_node.position = _ship_pos + Vector3(cos(ang) * dist, 0.0, sin(ang) * dist)
+		_combat_group.add_child(e_node)
+		var max_hp: float = 95.0 if is_iron_swarm else 65.0
+		_enemies.append({
+			"node": e_node,
+			"hp": max_hp,
+			"max_hp": max_hp,
+			"is_swarm": is_iron_swarm,
+			"fire_cd": randf_range(0.9, 1.8),
+			"stasis": 0.0,
+			"orbit_dir": 1.0 if (i % 2 == 0) else -1.0,
+		})
+
+
+func _spawn_ally_wingmen(count: int, duration: float, mini_player: bool) -> void:
+	for i: int in range(count):
+		var a_node: Node3D = null
+		if mini_player:
+			a_node = PartMeshFactory.build_creature_actor(GameState.spaceship_dna)
+			a_node.scale = Vector3.ONE * 0.42
+		else:
+			var ally_tint: Color = UITheme.ACCENT_AMBER.lerp(Color.WHITE, 0.42)
+			a_node = AssetLib.spawn_model("spaceship_hero", 0.52, ally_tint)
+			if a_node != null:
+				_apply_space_prop_rim(a_node, 0.44, 0.38, 0.95)
+			else:
+				a_node = _make_enemy_ship_mesh(false)
+				a_node.scale = Vector3.ONE * 0.65
+		a_node.position = _ship_pos + Vector3(cos(float(i) * 2.1) * 3.0, 0.5, sin(float(i) * 2.1) * 3.0)
+		_combat_group.add_child(a_node)
+		_allies.append({
+			"node": a_node,
+			"life": duration,
+			"fire_cd": 0.5,
+			"angle": float(i) * (TAU / maxf(1.0, float(count))),
+		})
+
+
+func _clear_combat_entities() -> void:
+	for e: Dictionary in _enemies:
+		var en: Node3D = e.get("node") as Node3D
+		if en != null:
+			en.queue_free()
+	_enemies.clear()
+	for a: Dictionary in _allies:
+		var an: Node3D = a.get("node") as Node3D
+		if an != null:
+			an.queue_free()
+	_allies.clear()
+	for pr: Dictionary in _projectiles:
+		var pn: Node3D = pr.get("node") as Node3D
+		if pn != null:
+			pn.queue_free()
+	_projectiles.clear()
+
+
+func _spawn_projectile(from_pos: Vector3, dir: Vector3, from_player: bool, dmg: float, speed: float, col: Color, homing: bool = false, aoe: float = 0.0) -> void:
+	var bolt: MeshInstance3D = PartMeshFactory._sphere(0.32 if aoe > 0.0 else 0.20, PartMeshFactory.make_solid_material(col, 0.1, 0.0, col))
+	bolt.position = from_pos
+	_combat_group.add_child(bolt)
+	_projectiles.append({
+		"node": bolt,
+		"vel": dir.normalized() * speed,
+		"speed": speed,
+		"from_player": from_player,
+		"dmg": dmg,
+		"life": 3.2,
+		"homing": homing,
+		"aoe": aoe,
+		"color": col,
+	})
+
+
+func _spawn_vfx_burst(pos: Vector3, col: Color, max_scale: float = 3.2, dur: float = 0.55) -> void:
+	var sphere: MeshInstance3D = PartMeshFactory._sphere(0.45, PartMeshFactory.make_solid_material(col, 0.1, 0.0, col))
+	sphere.position = pos
+	_vfx_group.add_child(sphere)
+	_vfx.append({
+		"node": sphere,
+		"t": 0.0,
+		"dur": dur,
+		"max_scale": max_scale,
+		"kind": "burst",
+	})
+
+
+func _spawn_terraform_ring(col: Color, start_scale: float = 0.9, end_scale: float = 2.0, dur: float = 0.85) -> void:
+	var rmat: StandardMaterial3D = StandardMaterial3D.new()
+	rmat.albedo_color = Color(col.r, col.g, col.b, 0.82)
+	rmat.emission_enabled = true
+	rmat.emission = col
+	rmat.emission_energy_multiplier = 2.2
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var ring: MeshInstance3D = MeshInstance3D.new()
+	var tm: TorusMesh = TorusMesh.new()
+	tm.outer_radius = 6.9
+	tm.inner_radius = 6.5
+	ring.mesh = tm
+	ring.material_override = rmat
+	var center_pos: Vector3 = Vector3.ZERO
+	if _zoom_tier == ZoomTier.SYSTEM:
+		var p: Dictionary = _get_current_planet()
+		var sn: Node3D = p.get("sys_node") as Node3D
+		if sn != null and is_instance_valid(sn):
+			center_pos = sn.position
+		start_scale *= 0.22
+		end_scale *= 0.26
+	ring.position = center_pos + Vector3(0.0, 2.2 if _zoom_tier == ZoomTier.PLANET else 0.8, 0.0)
+	_vfx_group.add_child(ring)
+	_vfx.append({
+		"node": ring,
+		"mat": rmat,
+		"base_col": col,
+		"t": 0.0,
+		"dur": dur,
+		"start_scale": start_scale,
+		"max_scale": end_scale,
+		"start_y": ring.position.y,
+		"end_y": center_pos.y - (1.8 if _zoom_tier == ZoomTier.PLANET else 0.4),
+		"kind": "ring",
+	})
+
+
+func _spawn_warp_trail_puff(world_pos: Vector3, col: Color) -> void:
+	if _vfx_group == null or _warp_trail.size() >= 20:
+		return
+	var pmat: StandardMaterial3D = StandardMaterial3D.new()
+	pmat.albedo_color = Color(col.r, col.g, col.b, 0.72)
+	pmat.emission_enabled = true
+	pmat.emission = col
+	pmat.emission_energy_multiplier = 1.9
+	pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	pmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	pmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var puff_r: float = 0.42 if _zoom_tier == ZoomTier.GALAXY else 0.24
+	var puff: MeshInstance3D = PartMeshFactory._sphere(puff_r, pmat)
+	puff.position = world_pos
+	_vfx_group.add_child(puff)
+	_warp_trail.append({
+		"node": puff,
+		"mat": pmat,
+		"base_col": col,
+		"t": 0.0,
+		"dur": 0.52,
+	})
+
+
+func _tick_warp_trail(delta: float) -> void:
+	var keep: Array[Dictionary] = []
+	for wt: Dictionary in _warp_trail:
+		var t: float = float(wt["t"]) + delta
+		var dur: float = float(wt["dur"])
+		var wn: Node3D = wt.get("node") as Node3D
+		if not is_finite(dur) or dur <= 0.0 or t >= dur or wn == null or not is_instance_valid(wn):
+			if wn != null and is_instance_valid(wn):
+				wn.queue_free()
+			continue
+		wt["t"] = t
+		var prog: float = t / dur
+		var inv: float = 1.0 - prog
+		wn.scale = Vector3.ONE * maxf(0.08, inv * 1.15)
+		var mat: StandardMaterial3D = wt.get("mat") as StandardMaterial3D
+		if mat != null:
+			var bc: Color = wt["base_col"] as Color
+			mat.albedo_color = Color(bc.r, bc.g, bc.b, 0.72 * inv * inv)
+		keep.append(wt)
+	_warp_trail = keep
+
+
+func _spawn_world_float(world_pos: Vector3, text: String, col: Color = Color(1.0, 0.94, 0.45), font_size: int = 18) -> void:
+	if _hud_canvas == null or _cam == null or not is_inside_tree():
+		return
+	var spos: Vector2 = SporeHUD.project_to_screen(_cam, world_pos)
+	SporeHUD.spawn_floating_text(_hud_canvas, spos, text, col, font_size)
+
+
+func _tick_vfx(delta: float) -> void:
+	var keep: Array[Dictionary] = []
+	for v: Dictionary in _vfx:
+		var t: float = float(v["t"]) + delta
+		var dur: float = float(v["dur"])
+		var vn: Node3D = v.get("node") as Node3D
+		if not is_finite(dur) or dur <= 0.0 or t >= dur or vn == null or not is_instance_valid(vn):
+			if vn != null and is_instance_valid(vn):
+				vn.queue_free()
+			continue
+		v["t"] = t
+		var prog: float = t / dur
+		if str(v.get("kind", "burst")) == "ring":
+			var sc_r: float = lerpf(float(v.get("start_scale", 0.9)), float(v["max_scale"]), prog)
+			vn.scale = Vector3(sc_r, 1.0, sc_r)
+			vn.position.y = lerpf(float(v.get("start_y", 0.0)), float(v.get("end_y", 0.0)), prog)
+			var rmat: StandardMaterial3D = v.get("mat") as StandardMaterial3D
+			if rmat != null:
+				var bc: Color = v["base_col"] as Color
+				rmat.albedo_color = Color(bc.r, bc.g, bc.b, 0.85 * (1.0 - prog))
+		else:
+			var sc: float = lerpf(0.5, float(v["max_scale"]), prog)
+			vn.scale = Vector3.ONE * sc
+		keep.append(v)
+	_vfx = keep
+
+
+func _tick_combat(delta: float) -> void:
+	# Auto-turret & Planetary Uber-Turret firing
+	var cur_p: Dictionary = _get_current_planet()
+	var has_auto: bool = (_auto_turret_timer > 0.0) or (bool(cur_p.get("uber_turret", false)) and _zoom_tier == ZoomTier.PLANET)
+	if has_auto and not _enemies.is_empty():
+		var auto_cd: float = float(_tool_cooldowns.get("_auto_fire", 0.0))
+		if auto_cd <= 0.0:
+			_tool_cooldowns["_auto_fire"] = 0.65
+			var target: Dictionary = _enemies[0]
+			var tn: Node3D = target.get("node") as Node3D
+			if tn != null:
+				_spawn_projectile(_ship_pos, tn.position - _ship_pos, true, 22.0, 26.0, UITheme.ACCENT_CYAN, false, 0.0)
+
+	# Allies AI
+	var keep_allies: Array[Dictionary] = []
+	for a: Dictionary in _allies:
+		var life: float = float(a["life"]) - delta
+		var an: Node3D = a.get("node") as Node3D
+		if life <= 0.0 or an == null:
+			if an != null:
+				an.queue_free()
+			continue
+		a["life"] = life
+		var ang: float = float(a["angle"]) + delta * 1.9
+		a["angle"] = ang
+		an.position = _ship_pos + Vector3(cos(ang) * 3.4, 0.6, sin(ang) * 3.4)
+		an.rotation.y = -ang
+		var fcd: float = float(a["fire_cd"]) - delta
+		if fcd <= 0.0 and not _enemies.is_empty():
+			fcd = 0.8
+			var en: Node3D = _enemies[0].get("node") as Node3D
+			if en != null:
+				_spawn_projectile(an.position, en.position - an.position, true, 26.0, 26.0, UITheme.ACCENT_AMBER)
+		a["fire_cd"] = fcd
+		keep_allies.append(a)
+	_allies = keep_allies
+
+	# Enemies AI
+	var keep_enemies: Array[Dictionary] = []
+	for e: Dictionary in _enemies:
+		var en: Node3D = e.get("node") as Node3D
+		if en == null or float(e["hp"]) <= 0.0:
+			if en != null:
+				_spawn_vfx_burst(en.position, UITheme.ACCENT_AMBER, 3.5, 0.5)
+				en.queue_free()
+			_on_enemy_destroyed(bool(e.get("is_swarm", false)))
+			continue
+		var stasis: float = maxf(0.0, float(e.get("stasis", 0.0)) - delta)
+		e["stasis"] = stasis
+		if stasis <= 0.0:
+			var to_ship: Vector3 = _ship_pos - en.position
+			var dist: float = to_ship.length()
+			var move_dir: Vector3 = to_ship.normalized()
+			if dist < 6.5:
+				move_dir = Vector3(-move_dir.z, 0.0, move_dir.x) * float(e["orbit_dir"])
+			en.position += move_dir * (6.2 if bool(e["is_swarm"]) else 5.2) * delta
+			en.rotation.y = atan2(to_ship.x, to_ship.z)
+
+			var fcd: float = float(e["fire_cd"]) - delta
+			if fcd <= 0.0 and dist < 24.0:
+				fcd = 1.65 if bool(e["is_swarm"]) else 2.2
+				var dmg: float = 14.0 if bool(e["is_swarm"]) else 9.0
+				if bool(cur_p.get("bio_protected", false)):
+					dmg *= 0.5
+				_spawn_projectile(en.position, to_ship, false, dmg, 18.0, UITheme.ACCENT_RED)
+			e["fire_cd"] = fcd
+		keep_enemies.append(e)
+	_enemies = keep_enemies
+
+	# Projectiles update & collision
+	var keep_proj: Array[Dictionary] = []
+	for pr: Dictionary in _projectiles:
+		var life: float = float(pr["life"]) - delta
+		var pn: Node3D = pr.get("node") as Node3D
+		if life <= 0.0 or pn == null:
+			if pn != null:
+				pn.queue_free()
+			continue
+		pr["life"] = life
+
+		if bool(pr["homing"]) and bool(pr["from_player"]) and not _enemies.is_empty():
+			var tn: Node3D = _enemies[0].get("node") as Node3D
+			if tn != null:
+				var desired: Vector3 = (tn.position - pn.position).normalized() * float(pr["speed"])
+				pr["vel"] = (pr["vel"] as Vector3).lerp(desired, delta * 5.0)
+
+		pn.position += (pr["vel"] as Vector3) * delta
+		var hit: bool = false
+
+		if bool(pr["from_player"]):
+			for e: Dictionary in _enemies:
+				var en: Node3D = e.get("node") as Node3D
+				if en != null and pn.position.distance_to(en.position) < 1.8:
+					var aoe: float = float(pr["aoe"])
+					if aoe > 0.0:
+						_spawn_vfx_burst(pn.position, pr["color"] as Color, 6.5, 0.7)
+						for e2: Dictionary in _enemies:
+							var en2: Node3D = e2.get("node") as Node3D
+							if en2 != null and pn.position.distance_to(en2.position) <= aoe:
+								e2["hp"] = float(e2["hp"]) - float(pr["dmg"])
+					else:
+						e["hp"] = float(e["hp"]) - float(pr["dmg"])
+						_spawn_vfx_burst(pn.position, pr["color"] as Color, 1.8, 0.3)
+					hit = true
+					break
+		else:
+			if pn.position.distance_to(_ship_pos) < 1.5:
+				_damage_player(float(pr["dmg"]))
+				_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_RED, 2.0, 0.3)
+				hit = true
+
+		if hit:
+			pn.queue_free()
+		else:
+			keep_proj.append(pr)
+	_projectiles = keep_proj
+
+
+func _damage_player(dmg: float) -> void:
+	if not is_finite(dmg) or dmg <= 0.0:
+		return
+	var safe_dmg: float = dmg
+	if _ship_shield > 0.0:
+		var absorbed: float = minf(_ship_shield, safe_dmg)
+		_ship_shield = maxf(0.0, _ship_shield - absorbed)
+		safe_dmg -= absorbed
+	if safe_dmg > 0.0:
+		_ship_hp = maxf(0.0, _ship_hp - safe_dmg)
+	if _ship_hp <= 0.0:
+		# Emergency warp back to homeworld with hull restored
+		_ship_hp = _ship_max_hp * 0.75
+		_ship_shield = _ship_max_shield
+		_current_sys_idx = _home_sys_idx
+		_current_planet_idx = 0
+		_rebuild_system_view()
+		_refresh_planet_visuals()
+		_set_zoom_tier(ZoomTier.SYSTEM)
+		_set_status("Schiff schwer beschädigt! Notfall-Warp zurück ins Heimatsystem.")
+
+
+func _on_enemy_destroyed(is_swarm: bool) -> void:
+	_enemies_defeated += 1
+	var reward_sb: int = 450 if is_swarm else 280
+	var reward_xp: int = 55 if is_swarm else 35
+	GameState.add_sporebucks(reward_sb)
+	_award_xp(reward_xp)
+	_award_badge("Raumjäger", _enemies_defeated)
+	_advance_mission("defend_colony", 1)
+	AudioSynth.play_dna()
+	_spawn_world_float(_ship_pos + Vector3(0.0, 1.8, 0.0), "+%d Sporebucks" % reward_sb, UITheme.ACCENT_AMBER, 18)
+	_set_status("Feind zerstört! +%d SB & +%d XP" % [reward_sb, reward_xp])
+
+
+func _on_world_tap(screen_pos: Vector2) -> void:
+	if _dip_dialog != null and _dip_dialog.visible:
+		return
+	if _finale_overlay != null and _finale_overlay.visible:
+		return
+
+	var origin: Vector3 = _cam.project_ray_origin(screen_pos)
+	var dir: Vector3 = _cam.project_ray_normal(screen_pos)
+
+	if _zoom_tier == ZoomTier.GALAXY:
+		# First check wormholes
+		for wh: Dictionary in _wormholes:
+			for end_key: Array in [["pos_a", "sys_b"], ["pos_b", "sys_a"]]:
+				var wp: Vector3 = wh[end_key[0]] as Vector3
+				var v_w: Vector3 = wp - origin
+				var d_w: float = wp.distance_to(origin + dir * maxf(0.0, v_w.dot(dir)))
+				if d_w < 2.6:
+					_try_use_wormhole(wh, int(wh[end_key[1]]))
+					return
+
+		# Check star systems
+		var best_i: int = -1
+		var best_d: float = 3.2
+		for i: int in range(_systems.size()):
+			var sp: Vector3 = _systems[i]["pos"] as Vector3
+			var v: Vector3 = sp - origin
+			var d: float = sp.distance_to(origin + dir * maxf(0.0, v.dot(dir)))
+			if d < best_d:
+				best_d = d
+				best_i = i
+		if best_i >= 0:
+			var rank_info: Dictionary = SpaceCatalogScript.get_rank_for_xp(_captain_xp)
+			var max_jump: float = 20.0 + float(_drive_level) * 14.0 + float(rank_info.get("drive_bonus", 0.0))
+			if (_systems[best_i]["pos"] as Vector3).distance_to(_systems[_current_sys_idx]["pos"] as Vector3) <= max_jump:
+				_jump_to_system(best_i)
+			else:
+				_set_status("Zu weit (Max %.0f LJ)! Verbessere Antrieb oder Kapitäns-Rang." % max_jump)
+	elif _zoom_tier == ZoomTier.SYSTEM:
+		# Tap a planet to zoom into it
+		var planets: Array = _systems[_current_sys_idx]["planets"]
+		for pi: int in range(planets.size()):
+			var p: Dictionary = planets[pi]
+			var sn: Node3D = p.get("sys_node") as Node3D
+			if sn != null:
+				var vp: Vector3 = sn.position - origin
+				var dp: float = sn.position.distance_to(origin + dir * maxf(0.0, vp.dot(dir)))
+				if dp < 2.2:
+					_current_planet_idx = pi
+					_refresh_planet_visuals()
+					_set_zoom_tier(ZoomTier.PLANET)
+					AudioSynth.play_click()
+					return
+
+
+func _jump_to_system(target_idx: int) -> void:
+	_current_sys_idx = target_idx
+	_current_planet_idx = 0
+	if not _systems_visited.has(target_idx):
+		_systems_visited[target_idx] = true
+		_award_xp(25)
+		_award_badge("Entdecker", _systems_visited.size())
+	_rebuild_system_view()
+	_refresh_planet_visuals()
+	_set_zoom_tier(ZoomTier.SYSTEM)
+	AudioSynth.play_evolve()
+	_set_status("Willkommen in %s (%s)" % [str(_systems[target_idx]["name"]), str(_systems[target_idx]["owner"])])
+
+
+func _try_use_wormhole(wh: Dictionary, dest_sys_idx: int) -> void:
+	if not _wormhole_unlocked:
+		_set_status("Wurmloch gesperrt! Aktiviere den Wurmloch-Schlüssel unter 'Erkund.'.")
+		return
+	_wormholes_used += 1
+	_award_xp(60)
+	_award_badge("Wurmloch-Springer", _wormholes_used)
+	_jump_to_system(dest_sys_idx)
+	_set_status("%s durchquert! Sprung nach %s!" % [str(wh["name"]), str(_systems[dest_sys_idx]["name"])])
+
+
+func _on_pinch(d: float) -> void:
+	if d > 0.35 and _zoom_tier > ZoomTier.PLANET:
+		_set_zoom_tier(_zoom_tier - 1)
+	elif d < -0.35 and _zoom_tier < ZoomTier.GALAXY:
+		_set_zoom_tier(_zoom_tier + 1)
+
+
+func _get_current_planet() -> Dictionary:
+	var planets: Array = _systems[_current_sys_idx]["planets"]
+	if _current_planet_idx >= planets.size():
+		_current_planet_idx = 0
+	return planets[_current_planet_idx]
+
+
+func _use_tool(tool_id: String) -> void:
+	var info: Dictionary = SpaceCatalogScript.get_tool(tool_id)
+	if info.is_empty():
+		return
+
+	var cd_rem: float = float(_tool_cooldowns.get(tool_id, 0.0))
+	if not is_finite(cd_rem):
+		cd_rem = 0.0
+		_tool_cooldowns[tool_id] = 0.0
+	if cd_rem > 0.05:
+		_set_status("%s lädt noch (%.1fs)." % [str(info["name"]), cd_rem])
+		return
+
+	var cur_rank: int = int(SpaceCatalogScript.get_rank_for_xp(_captain_xp).get("rank", 1))
+	var min_rank: int = int(info.get("min_rank", 1))
+	if tool_id == "staff_of_life" and _staff_charges <= 0 and cur_rank < min_rank:
+		_set_status("Stab des Lebens: Erreiche den Galaxiekern oder Rang %d!" % min_rank)
+		return
+	if cur_rank < min_rank and tool_id != "staff_of_life":
+		_set_status("%s benötigt Kapitäns-Rang %d (aktuell Rang %d)." % [str(info["name"]), min_rank, cur_rank])
+		return
+
+	var cost: int = maxi(0, int(info.get("cost", 0)))
+	if cost > 0 and GameState.sporebucks < cost:
+		_set_status("Nicht genug Sporebucks (%d benötigt)." % cost)
+		return
+
+	var sys: Dictionary = _systems[_current_sys_idx]
+	var p: Dictionary = _get_current_planet()
+	var bon: Dictionary = GameState.get_consequence_passive_bonuses()
+	var bon_w_mult: float = float(bon.get("weapon_mult", 1.0))
+	if not is_finite(bon_w_mult) or bon_w_mult <= 0.0:
+		bon_w_mult = 1.0
+	var w_mult: float = bon_w_mult * (1.0 + float(maxi(0, _weapon_level - 1)) * 0.25)
+
+	var spent: bool = false
+	var old_raw_t: int = compute_t_score(float(p["temp"]), float(p["atmo"]))
+	var old_stab_t: int = compute_stabilized_t_score(p)
+	var float_anchor: Vector3 = Vector3(0.0, 4.2, 0.0) if _zoom_tier == ZoomTier.PLANET else _ship_pos + Vector3(0.0, 1.8, 0.0)
+	match tool_id:
+		# --- TERRAFORMING ---
+		"heater":
+			p["temp"] = clampf(float(p["temp"]) + 0.22, -1.0, 1.0)
+			_refresh_planet_visuals()
+			_spawn_terraform_ring(UITheme.ACCENT_AMBER, 0.92, 1.55, 0.72)
+			AudioSynth.play_build()
+			_set_status("Wärmestrahl: Temperatur +0.22 (T%d)." % compute_t_score(float(p["temp"]), float(p["atmo"])))
+			spent = true
+		"cooler":
+			p["temp"] = clampf(float(p["temp"]) - 0.22, -1.0, 1.0)
+			_refresh_planet_visuals()
+			_spawn_terraform_ring(UITheme.ACCENT_CYAN, 0.92, 1.55, 0.72)
+			AudioSynth.play_build()
+			_set_status("Kühlstrahl: Temperatur -0.22 (T%d)." % compute_t_score(float(p["temp"]), float(p["atmo"])))
+			spent = true
+		"atmo_gen":
+			p["atmo"] = clampf(float(p["atmo"]) + 0.22, -1.0, 1.0)
+			_refresh_planet_visuals()
+			_spawn_terraform_ring(UITheme.ACCENT_GREEN, 0.92, 1.65, 0.78)
+			AudioSynth.play_build()
+			_set_status("Atmo-Gen+: Atmosphäre +0.22 (T%d)." % compute_t_score(float(p["temp"]), float(p["atmo"])))
+			spent = true
+		"atmo_drain":
+			p["atmo"] = clampf(float(p["atmo"]) - 0.22, -1.0, 1.0)
+			_refresh_planet_visuals()
+			_spawn_terraform_ring(UITheme.ACCENT_PURPLE, 1.45, 0.88, 0.72)
+			AudioSynth.play_build()
+			_set_status("Atmo-Sog-: Atmosphäre -0.22 (T%d)." % compute_t_score(float(p["temp"]), float(p["atmo"])))
+			spent = true
+		"cloud_vacuum":
+			p["temp"] = clampf(float(p["temp"]) - 0.18, -1.0, 1.0)
+			p["atmo"] = clampf(float(p["atmo"]) - 0.22, -1.0, 1.0)
+			_refresh_planet_visuals()
+			_spawn_terraform_ring(Color(0.76, 0.90, 1.0), 1.5, 0.9, 0.78)
+			AudioSynth.play_build()
+			_set_status("Wolken-Vakuum angewendet! Klima: T%d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
+			spent = true
+		"ice_asteroid":
+			p["temp"] = clampf(float(p["temp"]) - 0.28, -1.0, 1.0)
+			p["atmo"] = clampf(float(p["atmo"]) + 0.24, -1.0, 1.0)
+			_refresh_planet_visuals()
+			_spawn_terraform_ring(UITheme.ACCENT_CYAN, 0.88, 1.85, 0.85)
+			_spawn_vfx_burst(Vector3.ZERO, UITheme.ACCENT_CYAN, 5.5, 0.7)
+			AudioSynth.play_build()
+			_set_status("Eis-Asteroid eingeschlagen! Klima: T%d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
+			spent = true
+		"volcano":
+			p["temp"] = clampf(float(p["temp"]) + 0.28, -1.0, 1.0)
+			p["atmo"] = clampf(float(p["atmo"]) + 0.24, -1.0, 1.0)
+			_refresh_planet_visuals()
+			_spawn_terraform_ring(UITheme.ACCENT_RED, 0.88, 1.85, 0.85)
+			_spawn_vfx_burst(Vector3.ZERO, UITheme.ACCENT_RED, 5.5, 0.7)
+			AudioSynth.play_build()
+			_set_status("Vulkan-Zünder ausgelöst! Klima: T%d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
+			spent = true
+		"eco_seed":
+			if _fill_next_eco_slot(p):
+				_refresh_planet_visuals()
+				_spawn_terraform_ring(UITheme.ACCENT_GREEN, 0.90, 1.65, 0.78)
+				_award_xp(25)
+				AudioSynth.play_evolve()
+				spent = true
+			else:
+				_set_status("Ökosystem auf %s ist bereits komplett für T%d!" % [str(p["name"]), compute_t_score(float(p["temp"]), float(p["atmo"]))])
+		"staff_of_life":
+			p["temp"] = 0.0
+			p["atmo"] = 0.0
+			p["flora"] = {"small": 3, "medium": 3, "large": 3}
+			p["fauna"] = {"herbivore_1": 3, "herbivore_2": 3, "carnivore": 3}
+			p["eco_stabilized"] = true
+			if _staff_charges > 0:
+				_staff_charges -= 1
+			_refresh_planet_visuals()
+			_spawn_terraform_ring(UITheme.ACCENT_GREEN, 0.85, 2.15, 1.05)
+			_spawn_vfx_burst(Vector3.ZERO, UITheme.ACCENT_GREEN, 9.0, 0.9)
+			_award_xp(120)
+			_award_badge("Terraformer", 3)
+			_advance_mission("terraform_planet", 1)
+			AudioSynth.play_superpower()
+			_set_status("STAB DES LEBENS! %s ist sofort ein stabiles T3-Paradies!" % str(p["name"]))
+			spent = true
+
+		# --- WAFFEN / WEAPONS ---
+		"pulse_laser":
+			_fire_player_weapon(26.0 * w_mult, 28.0, UITheme.ACCENT_CYAN, false, 0.0)
+			AudioSynth.play_laser()
+			spent = true
+		"mega_laser":
+			_fire_player_weapon(78.0 * w_mult, 34.0, UITheme.ACCENT_AMBER, false, 0.0)
+			AudioSynth.play_laser()
+			spent = true
+		"proton_missile":
+			_fire_player_weapon(95.0 * w_mult, 22.0, UITheme.ACCENT_GREEN, true, 0.0)
+			AudioSynth.play_laser()
+			spent = true
+		"antimatter_bomb":
+			_fire_player_weapon(150.0 * w_mult, 18.0, Color(0.95, 0.35, 1.0), true, 12.0)
+			AudioSynth.play_superpower()
+			spent = true
+		"auto_turret":
+			_auto_turret_timer = 20.0
+			AudioSynth.play_build()
+			_set_status("Auto-Geschütz für 20s aktiviert!")
+			spent = true
+		"energy_shield":
+			_ship_shield = _ship_max_shield
+			_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_CYAN, 3.0, 0.45)
+			AudioSynth.play_evolve()
+			_set_status("Energieschild auf 100% aufgeladen!")
+			spent = true
+		"repair_nanites":
+			_ship_hp = minf(_ship_max_hp, _ship_hp + 80.0)
+			_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_GREEN, 2.8, 0.45)
+			AudioSynth.play_evolve()
+			_set_status("Reparatur-Naniten: Schiffshülle +80 HP!")
+			spent = true
+		"planet_buster":
+			if _current_sys_idx == _home_sys_idx:
+				_set_status("Heimatsystem kann nicht gesprengt werden!")
+			else:
+				p["destroyed"] = true
+				p["colonized"] = false
+				p["colony_level"] = 0
+				for s: Dictionary in _systems:
+					if str(s["owner"]) != GameState.species_name and str(s["owner"]) != "Unbesiedelt":
+						_apply_relation_delta(s, -35)
+				_clear_combat_entities()
+				_refresh_planet_visuals()
+				_spawn_vfx_burst(Vector3.ZERO, UITheme.ACCENT_RED, 12.0, 1.1)
+				AudioSynth.play_superpower()
+				_set_status("PLANETEN-SPRENGER! %s zerstört! Galaxie-Beziehungen -35!" % str(p["name"]))
+				spent = true
+
+		# --- KOLONIE / COLONY ---
+		"colony_pack":
+			var max_cap: int = 1 + compute_stabilized_t_score(p)
+			var cur_lvl: int = int(p.get("colony_level", 0))
+			if bool(p.get("destroyed", false)):
+				_set_status("Zerstörter Planet kann nicht kolonisiert werden.")
+			elif cur_lvl >= max_cap:
+				_set_status("Kolonie-Limit (%d/%d) erreicht! Erhöhe T-Score für mehr Kolonien." % [cur_lvl, max_cap])
+			else:
+				p["colonized"] = true
+				p["colony_level"] = cur_lvl + 1
+				sys["owner"] = GameState.species_name
+				sys["hostile"] = false
+				_refresh_planet_visuals()
+				_rebuild_allied_starlanes()
+				_award_xp(85)
+				_award_badge("Kolonisator", _count_player_colonies())
+				AudioSynth.play_evolve()
+				_spawn_world_float(float_anchor, "Kolonie gegründet!", UITheme.ACCENT_AMBER, 20)
+				_set_status("Kolonie Stufe %d/%d auf %s errichtet!" % [int(p["colony_level"]), max_cap, str(p["name"])])
+				spent = true
+		"spice_storage":
+			p["spice_cap"] = maxi(0, int(p.get("spice_cap", 10))) + 10
+			_spice_cargo_cap = maxi(0, _spice_cargo_cap) + 6
+			AudioSynth.play_build()
+			_set_status("Gewürz-Silo gebaut! Planetenspeicher: %d, Schiffsfracht: %d." % [int(p["spice_cap"]), _spice_cargo_cap])
+			spent = true
+		"uber_turret":
+			p["uber_turret"] = true
+			_refresh_planet_visuals()
+			AudioSynth.play_build()
+			_set_status("Über-Geschütz im Orbit von %s installiert!" % str(p["name"]))
+			spent = true
+		"eco_stabilizer":
+			p["eco_stabilized"] = true
+			_refresh_planet_visuals()
+			_award_xp(45)
+			_advance_mission("terraform_planet", 1)
+			AudioSynth.play_evolve()
+			_set_status("Öko-Stabilisator aktiv! T-Score von %s ist dauerhaft fixiert." % str(p["name"]))
+			spent = true
+		"bio_protector":
+			p["bio_protected"] = true
+			AudioSynth.play_build()
+			_set_status("Bio-Protektor schützt %s vor Öko-Katastrophen & Piraten!" % str(p["name"]))
+			spent = true
+		"spice_harvester":
+			var stored: int = maxi(0, int(p.get("spice_stored", 0)))
+			var take: int = maxi(1, stored)
+			_spice_cargo = maxi(0, _spice_cargo)
+			_spice_cargo_cap = maxi(0, _spice_cargo_cap)
+			var space_left: int = maxi(0, _spice_cargo_cap - _spice_cargo)
+			if space_left <= 0:
+				_set_status("Frachtraum voll (%d/%d)! Verkaufe Gewürz zuerst." % [_spice_cargo, _spice_cargo_cap])
+			else:
+				var gained: int = mini(take, space_left)
+				_spice_cargo += gained
+				p["spice_stored"] = maxi(0, stored - gained)
+				AudioSynth.play_dna()
+				_spawn_world_float(float_anchor, "+%d Gewürz" % gained, UITheme.ACCENT_PURPLE, 18)
+				_set_status("%d %s geerntet! Fracht: %d/%d." % [gained, str(p["spice"]), _spice_cargo, _spice_cargo_cap])
+				spent = true
+
+		# --- ERKUNDUNG & DIPLOMATIE / EXPLORE ---
+		"abduction_beam":
+			_tractor_beam_timer = 1.6
+			var stab_t: int = compute_stabilized_t_score(p)
+			var flora_var: Variant = p.get("flora", {})
+			var flora_small: int = int((flora_var as Dictionary).get("small", 0)) if flora_var is Dictionary else 0
+			if _bio_samples > 0 and compute_t_score(float(p["temp"]), float(p["atmo"])) > compute_foodweb_tier(p):
+				if _fill_next_eco_slot(p):
+					_bio_samples -= 1
+					_refresh_planet_visuals()
+					AudioSynth.play_evolve()
+					spent = true
+			elif stab_t >= 1 or flora_small > 0:
+				_bio_samples = mini(12, _bio_samples + 2)
+				AudioSynth.play_dna()
+				_set_status("Entführungsstrahl: +2 Flora/Fauna-Proben gebeamt (Vorrat: %d)!" % _bio_samples)
+				spent = true
+			else:
+				_bio_samples = mini(12, _bio_samples + 1)
+				AudioSynth.play_dna()
+				_set_status("Entführungsstrahl: +1 Mikro-Probe gesammelt (Vorrat: %d)." % _bio_samples)
+				spent = true
+		"scanner":
+			if not bool(p.get("scanned", false)):
+				p["scanned"] = true
+				var bonus_sb: int = 350 + randi_range(0, 350)
+				GameState.add_sporebucks(bonus_sb)
+				_award_xp(45)
+				AudioSynth.play_dna()
+				_spawn_world_float(float_anchor, "+%d Sporebucks" % bonus_sb, UITheme.ACCENT_AMBER, 18)
+				_set_status("Scan erfolgreich! Seltene Daten auf %s: +%d SB & +45 XP!" % [str(p["name"]), bonus_sb])
+			else:
+				_set_status("Planet %s bereits gescannt (%s, T%d)." % [str(p["name"]), str(p["spice"]), compute_stabilized_t_score(p)])
+			spent = true
+		"happy_ray":
+			if str(sys["owner"]) != GameState.species_name and str(sys["owner"]) != "Unbesiedelt":
+				var prev_rel_hr: int = clampi(int(sys.get("relation", 50)), 0, 100)
+				var next_rel_hr: int = _apply_relation_delta(sys, 15)
+				_award_xp(30)
+				if next_rel_hr >= 80 and prev_rel_hr < 80:
+					_advance_mission("ally_empire", 1)
+					_rebuild_allied_starlanes()
+					_spawn_world_float(float_anchor, "Allianz!", UITheme.ACCENT_GREEN, 20)
+					_record_space_empire_ally(str(sys["owner"]), float_anchor)
+				AudioSynth.play_sing(1.2)
+				_set_status("Glücks-Strahl! Beziehung zu %s jetzt %d/100." % [str(sys["owner"]), next_rel_hr])
+				spent = true
+			else:
+				_set_status("Glücks-Strahl wirkt nur in Systemen fremder Imperien.")
+		"monolith":
+			if str(sys["owner"]) == "Unbesiedelt" and compute_t_score(float(p["temp"]), float(p["atmo"])) >= 1:
+				var new_emp: String = "Neu-Gloopia-%d" % (_current_sys_idx + 1)
+				sys["owner"] = new_emp
+				sys["relation"] = 85
+				p["monolith_placed"] = true
+				_empire_stats[new_emp] = {"gifts": 0, "missions": 0, "embassy": false, "conflict": 0}
+				_refresh_planet_visuals()
+				_rebuild_allied_starlanes()
+				_award_xp(110)
+				_advance_mission("ally_empire", 1)
+				AudioSynth.play_superpower()
+				_spawn_world_float(float_anchor, "Allianz!", UITheme.ACCENT_GREEN, 20)
+				_record_space_empire_ally(new_emp, float_anchor)
+				_set_status("Monolith errichtet! %s ist erwacht und dir verbündet (85/100)!" % new_emp)
+				spent = true
+			else:
+				_set_status("Monolith benötigt einen unbesiedelten Planeten mit mindestens T1!")
+		"embassy":
+			var ename: String = str(sys["owner"])
+			if ename != GameState.species_name and ename != "Unbesiedelt":
+				var est: Dictionary = _empire_stats.get(ename, {"gifts": 0, "missions": 0, "embassy": false, "conflict": 0})
+				est["embassy"] = true
+				_empire_stats[ename] = est
+				var prev_rel_em: int = clampi(int(sys.get("relation", 50)), 0, 100)
+				var next_rel_em: int = _apply_relation_delta(sys, 25)
+				_award_xp(75)
+				if next_rel_em >= 80 and prev_rel_em < 80:
+					_advance_mission("ally_empire", 1)
+					_rebuild_allied_starlanes()
+					_spawn_world_float(float_anchor, "Allianz!", UITheme.ACCENT_GREEN, 20)
+					_record_space_empire_ally(ename, float_anchor)
+				AudioSynth.play_evolve()
+				_set_status("Botschaft bei %s eröffnet! Beziehung dauerhaft +25." % ename)
+				spent = true
+			else:
+				_set_status("Botschaft kann nur bei einem fremden Imperium gebaut werden.")
+		"wormhole_key":
+			if not _wormhole_unlocked:
+				_wormhole_unlocked = true
+				_award_xp(50)
+				AudioSynth.play_evolve()
+				_set_status("Wurmloch-Schlüssel aktiviert! Tippe in der Galaxie auf ein Wurmloch!")
+				spent = true
+			else:
+				var wh_id: int = int(sys.get("wormhole_id", -1))
+				if wh_id >= 0 and wh_id < _wormholes.size():
+					var wh: Dictionary = _wormholes[wh_id]
+					var dest: int = int(wh["sys_b"]) if int(wh["sys_a"]) == _current_sys_idx else int(wh["sys_a"])
+					_try_use_wormhole(wh, dest)
+				else:
+					_set_status("Wurmloch-Schlüssel bereit! Fliege zu einem leuchtenden Wurmloch in der Galaxie.")
+		"return_beacon":
+			_jump_to_system(_home_sys_idx)
+			_set_status("Heimkehr-Bake gezündet! Zurück im Heimatsystem.")
+			spent = true
+		"cash_converter":
+			_spice_cargo = maxi(0, _spice_cargo)
+			if _spice_cargo <= 0:
+				_set_status("Kein Gewürz in der Fracht zum Verkaufen.")
+			else:
+				var base_p: int = maxi(1, int(SpaceCatalogScript.SPICE_PRICES.get(str(p.get("spice", "")), 500)))
+				var raw_inc_mult: float = float(bon.get("income_mult", 1.0))
+				if not is_finite(raw_inc_mult) or raw_inc_mult <= 0.0:
+					raw_inc_mult = 1.0
+				var inc_mult: float = raw_inc_mult * 1.25
+				var raw_gain: float = float(_spice_cargo * base_p) * inc_mult
+				var gain: int = maxi(0, int(round(raw_gain))) if is_finite(raw_gain) else 0
+				var sold_amt: int = _spice_cargo
+				_spice_cargo = 0
+				if gain > 0:
+					GameState.add_sporebucks(gain)
+				_award_xp(sold_amt * 12)
+				_award_badge("Handelsmogul", sold_amt)
+				_advance_mission("spice_delivery", sold_amt)
+				AudioSynth.play_dna()
+				_spawn_world_float(float_anchor, "+%d Sporebucks" % gain, UITheme.ACCENT_AMBER, 19)
+				_set_status("%d Gewürz verkauft für %d Sporebucks (+25%% Handelskonverter-Bonus)!" % [sold_amt, gain])
+				spent = true
+		"super_drive":
+			if _drive_level >= 5:
+				_set_status("Super-Antrieb bereits auf Maximalstufe 5!")
+			else:
+				_drive_level += 1
+				_award_xp(45)
+				AudioSynth.play_build()
+				_set_status("Super-Antrieb auf Stufe %d verbessert!" % _drive_level)
+				spent = true
+
+	if spent:
+		if cost > 0:
+			GameState.add_sporebucks(-cost)
+		var tool_cd: float = float(info.get("cooldown", 0.5))
+		_tool_cooldowns[tool_id] = tool_cd if (is_finite(tool_cd) and tool_cd >= 0.0) else 0.5
+		var new_raw_t: int = compute_t_score(float(p["temp"]), float(p["atmo"]))
+		var new_stab_t: int = compute_stabilized_t_score(p)
+		if new_stab_t > old_stab_t or new_raw_t > old_raw_t:
+			_spawn_world_float(float_anchor, "T-Score ↑", UITheme.ACCENT_GREEN, 20)
+			_record_space_terra_upgrade(p, new_raw_t, new_stab_t, float_anchor)
+
+
+func _fill_next_eco_slot(p: Dictionary) -> bool:
+	var raw_t: int = compute_t_score(float(p["temp"]), float(p["atmo"]))
+	if raw_t <= 0:
+		_set_status("Klima ist T0! Terraforme Temperatur & Atmosphäre zuerst auf T1+.")
+		return false
+	var flora: Dictionary = p["flora"]
+	var fauna: Dictionary = p["fauna"]
+	var flora_labels: Dictionary = {"small": "Klein", "medium": "Mittel", "large": "Groß"}
+	var fauna_labels: Dictionary = {"herbivore_1": "Pflanzenfresser 1", "herbivore_2": "Pflanzenfresser 2", "carnivore": "Fleischfresser"}
+	for fk: String in ["small", "medium", "large"]:
+		if int(flora.get(fk, 0)) < raw_t:
+			flora[fk] = int(flora.get(fk, 0)) + 1
+			_set_status("Flora (%s) auf %s gepflanzt! Stabilisiert: T%d" % [str(flora_labels.get(fk, fk)), str(p["name"]), compute_stabilized_t_score(p)])
+			if compute_stabilized_t_score(p) >= 1:
+				_advance_mission("terraform_planet", 1)
+				_award_badge("Terraformer", compute_stabilized_t_score(p))
+			return true
+	for ak: String in ["herbivore_1", "herbivore_2", "carnivore"]:
+		if int(fauna.get(ak, 0)) < raw_t:
+			fauna[ak] = int(fauna.get(ak, 0)) + 1
+			_set_status("Fauna (%s) auf %s angesiedelt! Stabilisiert: T%d" % [str(fauna_labels.get(ak, ak)), str(p["name"]), compute_stabilized_t_score(p)])
+			if compute_stabilized_t_score(p) >= 1:
+				_advance_mission("terraform_planet", 1)
+				_award_badge("Terraformer", compute_stabilized_t_score(p))
+			return true
+	return false
+
+
+func _fire_player_weapon(dmg: float, speed: float, col: Color, homing: bool, aoe: float) -> void:
+	var dir: Vector3 = Vector3(sin(_ship.rotation.y), 0.0, cos(_ship.rotation.y))
+	if not _enemies.is_empty():
+		var best_e: Node3D = _enemies[0].get("node") as Node3D
+		if best_e != null:
+			dir = (best_e.position - _ship_pos).normalized()
+	_spawn_projectile(_ship_pos + dir * 1.2, dir, true, dmg, speed, col, homing, aoe)
+
+
+func _trigger_superpower() -> void:
+	if _superpower_cd > 0.0:
+		return
+	var arch: int = GameState.get_current_archetype()
+	var info: Dictionary = GameState.get_archetype_info(arch)
+	_superpower_cd = float(info.get("cooldown", 20.0))
+	var sid: String = str(info.get("superpower_id", "wanderer_boost"))
+	AudioSynth.play_superpower()
+	TouchInput.vibrate(35)
+
+	match sid:
+		"raider_rally":
+			_spawn_ally_wingmen(3, 18.0, false)
+			_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_RED, 4.5, 0.6)
+			_set_status("Kaper-Flotte: 3 Kampfschiffe zur Unterstützung gerufen!")
+		"return_ticket":
+			_ship_shield = minf(_ship_max_shield, _ship_shield + _ship_max_shield * 0.5)
+			_jump_to_system(_home_sys_idx)
+			_set_status("Heimkehr-Portal aktiviert! Schilde +50%.")
+		"cash_infusion":
+			_spice_cargo = maxi(0, _spice_cargo)
+			var bonus_cargo: int = _spice_cargo * 700
+			_spice_cargo = 0
+			var total_gain: int = maxi(0, 3500 + bonus_cargo)
+			GameState.add_sporebucks(total_gain)
+			_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+%d Sporebucks" % total_gain, UITheme.ACCENT_AMBER, 20)
+			_set_status("Kapital-Spritze: +%d Sporebucks sofort erhalten!" % total_gain)
+		"fanatical_frenzy":
+			var sys: Dictionary = _systems[_current_sys_idx]
+			var p: Dictionary = _get_current_planet()
+			sys["owner"] = GameState.species_name
+			sys["hostile"] = false
+			p["colonized"] = true
+			p["colony_level"] = maxi(1, int(p.get("colony_level", 0)))
+			_refresh_planet_visuals()
+			_rebuild_allied_starlanes()
+			_award_xp(90)
+			_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "Kolonie gegründet!", UITheme.ACCENT_AMBER, 20)
+			_set_status("Fanatischer Aufstand: %s friedlich übernommen!" % str(sys["name"]))
+		"gravitation_wave":
+			_spawn_vfx_burst(_ship_pos, Color(0.72, 0.42, 1.0), 14.0, 0.9)
+			for e: Dictionary in _enemies:
+				e["hp"] = 0.0
+			_set_status("Gravitationswelle entfesselt! Alle Feindschiffe im Sektor vernichtet!")
+		"soothing_song":
+			for s: Dictionary in _systems:
+				if str(s["owner"]) != "Unbesiedelt":
+					_apply_relation_delta(s, 25)
+			_clear_combat_entities()
+			_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_CYAN, 7.0, 0.7)
+			_set_status("Beruhigendes Lied: Alle Imperien +25 Beziehung & Frieden im Sektor!")
+		"safari_vacuum":
+			var p2: Dictionary = _get_current_planet()
+			var sv_old_raw: int = compute_t_score(float(p2["temp"]), float(p2["atmo"]))
+			var sv_old_stab: int = compute_stabilized_t_score(p2)
+			p2["temp"] = lerpf(float(p2["temp"]), 0.0, 0.55)
+			p2["atmo"] = lerpf(float(p2["atmo"]), 0.0, 0.55)
+			_fill_next_eco_slot(p2)
+			_fill_next_eco_slot(p2)
+			var sv_new_raw: int = compute_t_score(float(p2["temp"]), float(p2["atmo"]))
+			var sv_new_stab: int = compute_stabilized_t_score(p2)
+			if sv_new_stab > sv_old_stab or sv_new_raw > sv_old_raw:
+				_record_space_terra_upgrade(p2, sv_new_raw, sv_new_stab, _ship_pos + Vector3(0.0, 1.8, 0.0))
+			_refresh_planet_visuals()
+			_set_status("Safari-Vakuum hat Klima & 2 Ökosystem-Slots stabilisiert!")
+		"static_cling":
+			for e: Dictionary in _enemies:
+				e["stasis"] = 12.0
+			_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_BLUE, 8.0, 0.65)
+			_set_status("Stasis-Feld: Alle Feindschiffe für 12s eingefroren!")
+		"summon_mini_u":
+			_spawn_ally_wingmen(1, 25.0, true)
+			_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_AMBER, 3.8, 0.55)
+			_set_status("Mini-Begleiter beschworen! Begleitschiff kämpft 25s an deiner Seite!")
+		_:
+			# wanderer_boost
+			_ship_hp = _ship_max_hp
+			_ship_shield = _ship_max_shield
+			_speed_boost_timer = 12.0
+			_spice_cargo = mini(maxi(0, _spice_cargo_cap), maxi(0, _spice_cargo) + 3)
+			_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_CYAN, 4.5, 0.55)
+			_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+3 Gewürz", UITheme.ACCENT_PURPLE, 18)
+			_set_status("Hyper-Impuls: Hülle & Schild 100%, Turbo 12s & +3 Gewürz!")
+
+
+func _apply_relation_delta(sys: Dictionary, delta_rel: int) -> int:
+	var cur_rel: int = clampi(int(sys.get("relation", 50)), 0, 100)
+	var next_rel: int = clampi(cur_rel + delta_rel, 0, 100)
+	sys["relation"] = next_rel
+	return next_rel
+
+
+func _award_xp(amount: int) -> void:
+	if amount <= 0:
+		return
+	_captain_xp = maxi(0, _captain_xp)
+	var old_rank: int = int(SpaceCatalogScript.get_rank_for_xp(_captain_xp).get("rank", 1))
+	_captain_xp = mini(1000000000, _captain_xp + amount)
+	var new_info: Dictionary = SpaceCatalogScript.get_rank_for_xp(_captain_xp)
+	var new_rank: int = int(new_info.get("rank", 1))
+	if new_rank > old_rank:
+		AudioSynth.play_superpower()
+		_set_status("RANG-AUFSTIEG! Rang %d: %s – %s" % [new_rank, str(new_info.get("name", "Neuling")), str(new_info.get("desc", ""))])
+
+
+func _award_badge(badge_name: String, count_val: int) -> void:
+	if badge_name.strip_edges().is_empty() or count_val <= 0:
+		return
+	var tier: int = 1
+	if count_val >= 8:
+		tier = 3
+	elif count_val >= 4:
+		tier = 2
+	if int(_badges.get(badge_name, 0)) < tier:
+		_badges[badge_name] = tier
+
+
+func _advance_mission(m_type: String, amount: int) -> void:
+	if _active_mission.is_empty() or amount <= 0:
+		return
+	if str(_active_mission.get("type", "")) != m_type:
+		return
+	var targ: int = maxi(1, int(_active_mission.get("target", 1)))
+	var cur_prog: int = maxi(0, int(_active_mission.get("progress", 0)))
+	var prog: int = mini(targ, cur_prog + amount)
+	_active_mission["progress"] = prog
+	if prog >= targ:
+		_set_status("Mission '%s' erfüllt! Öffne Diplomatie für deine Belohnung!" % str(_active_mission.get("title", "")))
+
+
+func _count_player_colonies() -> int:
+	var total: int = 0
+	for sys: Dictionary in _systems:
+		var planets: Array = sys["planets"]
+		for p: Dictionary in planets:
+			if bool(p.get("colonized", false)):
+				total += 1
+	return total
+
+
+func _count_allies() -> int:
+	var seen: Dictionary = {}
+	for sys: Dictionary in _systems:
+		var owner_n: String = str(sys["owner"])
+		if owner_n != GameState.species_name and owner_n != "Unbesiedelt" and int(sys["relation"]) >= 80:
+			seen[owner_n] = true
+	return seen.size()
+
+
+func _build_diplomacy_state() -> Dictionary:
+	var sys: Dictionary = _systems[_current_sys_idx]
+	var ename: String = str(sys["owner"])
+	var est: Dictionary = _empire_stats.get(ename, {"gifts": 0, "missions": 0, "embassy": false, "conflict": 0})
+	return {
+		"system_name": str(sys["name"]),
+		"empire_name": ename,
+		"relation": clampi(int(sys.get("relation", 50)), 0, 100),
+		"is_own": (ename == GameState.species_name),
+		"is_uncolonized": (ename == "Unbesiedelt"),
+		"has_embassy": bool(est.get("embassy", false)),
+		"gifts_given": int(est.get("gifts", 0)),
+		"empire_missions_done": int(est.get("missions", 0)),
+		"conflict_penalty": int(est.get("conflict", 0)),
+		"spice_cargo": _spice_cargo,
+		"colony_count": _count_player_colonies(),
+		"ally_count": _count_allies(),
+		"active_mission": _active_mission,
+		"captain_xp": _captain_xp,
+		"badges": _badges,
+	}
+
+
+func _on_diplomacy_action(action_id: String, payload: Dictionary) -> void:
+	var sys: Dictionary = _systems[_current_sys_idx]
+	var ename: String = str(payload.get("empire", str(sys["owner"])))
+	var est: Dictionary = _empire_stats.get(ename, {"gifts": 0, "missions": 0, "embassy": false, "conflict": 0})
+
+	match action_id:
+		"gift":
+			if GameState.sporebucks >= 500:
+				GameState.add_sporebucks(-500)
+				est["gifts"] = maxi(0, int(est.get("gifts", 0))) + 1
+				_empire_stats[ename] = est
+				_apply_relation_delta(sys, 15)
+				_award_xp(30)
+				AudioSynth.play_sing(1.1)
+				_set_status("Geschenk an %s gesendet (+15 Beziehung)!" % ename)
+			else:
+				_set_status("500 Sporebucks für Geschenk benötigt.")
+		"trade":
+			_spice_cargo = maxi(0, _spice_cargo)
+			if _spice_cargo > 0:
+				var sold: int = _spice_cargo
+				var gain: int = maxi(0, sold * 580)
+				_spice_cargo = 0
+				GameState.add_sporebucks(gain)
+				_apply_relation_delta(sys, 8)
+				_award_xp(sold * 15)
+				_advance_mission("spice_delivery", sold)
+				AudioSynth.play_dna()
+				_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+%d Sporebucks" % gain, UITheme.ACCENT_AMBER, 19)
+				_set_status("%d Gewürz an %s verkauft (+%d SB, +8 Bez.)!" % [sold, ename, gain])
+			else:
+				_set_status("Kein Gewürz an Bord zum Handeln.")
+		"embassy":
+			if GameState.sporebucks >= 1200 and not bool(est.get("embassy", false)):
+				GameState.add_sporebucks(-1200)
+				est["embassy"] = true
+				_empire_stats[ename] = est
+				var prev_rel_d: int = clampi(int(sys.get("relation", 50)), 0, 100)
+				var next_rel_d: int = _apply_relation_delta(sys, 25)
+				if next_rel_d >= 80 and prev_rel_d < 80:
+					_rebuild_allied_starlanes()
+					_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "Allianz!", UITheme.ACCENT_GREEN, 20)
+					_record_space_empire_ally(ename, _ship_pos + Vector3(0.0, 2.0, 0.0))
+				_award_xp(75)
+				AudioSynth.play_evolve()
+				_set_status("Botschaft bei %s errichtet (+25 Beziehung)!" % ename)
+		"ally":
+			if clampi(int(sys.get("relation", 0)), 0, 100) >= 75:
+				sys["relation"] = 100
+				_rebuild_allied_starlanes()
+				_award_xp(120)
+				_award_badge("Galaxie-Diplomat", _count_allies())
+				_advance_mission("ally_empire", 1)
+				AudioSynth.play_superpower()
+				_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "Allianz!", UITheme.ACCENT_GREEN, 22)
+				_record_space_empire_ally(ename, _ship_pos + Vector3(0.0, 2.0, 0.0))
+				_set_status("BÜNDNIS geschlossen mit %s!" % ename)
+		"peace":
+			if GameState.sporebucks >= 1000:
+				GameState.add_sporebucks(-1000)
+				sys["relation"] = 45
+				sys["hostile"] = false
+				_rebuild_allied_starlanes()
+				_clear_combat_entities()
+				AudioSynth.play_sing(1.0)
+				_set_status("Friedensvertrag mit %s unterzeichnet!" % ename)
+		"war":
+			sys["relation"] = 5
+			sys["hostile"] = true
+			_rebuild_allied_starlanes()
+			est["conflict"] = int(est.get("conflict", 0)) + 25
+			_empire_stats[ename] = est
+			_spawn_enemy_wave(2, ename == "Eisenschwarm")
+			AudioSynth.play_laser()
+			_set_status("KRIEG mit %s erklärt! Feindliche Abfangjäger starten!" % ename)
+		"accept_mission":
+			_active_mission = payload.duplicate(true)
+			_active_mission["progress"] = 0
+			AudioSynth.play_click()
+			_set_status("Mission angenommen: %s" % str(_active_mission["title"]))
+		"cancel_mission":
+			_active_mission = {}
+			_set_status("Mission abgebrochen.")
+		"claim_mission":
+			if not _active_mission.is_empty():
+				var m_prog: int = maxi(0, int(_active_mission.get("progress", 0)))
+				var m_targ: int = maxi(1, int(_active_mission.get("target", 1)))
+				if m_prog < m_targ:
+					_set_status("Mission '%s' noch nicht erfüllt (%d/%d)." % [str(_active_mission.get("title", "")), m_prog, m_targ])
+				else:
+					var r_sb: int = maxi(0, int(_active_mission.get("reward_sb", 1200)))
+					var r_xp: int = maxi(0, int(_active_mission.get("reward_xp", 140)))
+					if r_sb > 0:
+						GameState.add_sporebucks(r_sb)
+					if r_xp > 0:
+						_award_xp(r_xp)
+					if str(sys["owner"]) != GameState.species_name and str(sys["owner"]) != "Unbesiedelt":
+						est["missions"] = maxi(0, int(est.get("missions", 0))) + 1
+						_empire_stats[ename] = est
+						_apply_relation_delta(sys, 18)
+					_active_mission = {}
+					AudioSynth.play_superpower()
+					_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+%d Sporebucks" % r_sb, UITheme.ACCENT_AMBER, 20)
+					_set_status("Mission abgeschlossen! +%d SB & +%d XP!" % [r_sb, r_xp])
+
+	if _dip_dialog != null and _dip_dialog.visible:
+		_dip_dialog.refresh_state(_build_diplomacy_state())
+
+
+func _trigger_galactic_core_finale() -> void:
+	_core_reached = true
+	_staff_charges = 42
+	GameState.add_sporebucks(10000)
+	_award_xp(650)
+	_award_badge("Kern-Entdecker", 10)
+	if GameState.unlock_milestone("space_core"):
+		AudioSynth.play_milestone()
+	AudioSynth.play_superpower()
+	_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_AMBER, 16.0, 1.4)
+	_set_status("GALAXIEKERN ERREICHT! +10.000 SB & 42x Stab des Lebens freigeschaltet!")
+	_show_finale_celebration()
+
+
+func _update_finale_modal_layout() -> void:
+	if _finale_card != null and is_instance_valid(_finale_card):
+		var finale_h: float = 388.0 if LayoutManager.is_portrait else 292.0
+		UITheme.clamp_modal_card(_finale_card, Vector2(540.0, finale_h), 16.0)
+
+
+func _show_finale_celebration() -> void:
+	TouchInput.set_gameplay_capture(false)
+	if _finale_overlay != null:
+		_update_finale_modal_layout()
+		_finale_overlay.visible = true
+		return
+	var canvas: CanvasLayer = get_node_or_null("SpaceHUDLayer") as CanvasLayer
+	if canvas == null:
+		return
+
+	_finale_overlay = Control.new()
+	_finale_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_finale_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	canvas.add_child(_finale_overlay)
+
+	var bg: ColorRect = ColorRect.new()
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.color = Color(0.02, 0.04, 0.10, 0.82)
+	_finale_overlay.add_child(bg)
+
+	var center: CenterContainer = CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_finale_overlay.add_child(center)
+
+	_finale_card = PanelContainer.new()
+	var finale_rim: Color = Color(
+		lerpf(UITheme.ACCENT_AMBER.r, 0.36, 0.34),
+		lerpf(UITheme.ACCENT_AMBER.g, 0.95, 0.34),
+		lerpf(UITheme.ACCENT_AMBER.b, 0.88, 0.34),
+		0.62
+	)
+	var finale_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.09, 0.20, 0.92), finale_rim, 20, 2)
+	finale_sb.border_color = finale_rim
+	finale_sb.set_border_width_all(2)
+	finale_sb.border_blend = true
+	finale_sb.corner_detail = 12
+	finale_sb.shadow_color = Color(0.01, 0.05, 0.16, 0.54)
+	finale_sb.shadow_size = 18
+	finale_sb.shadow_offset = Vector2(0.0, 6.0)
+	_finale_card.add_theme_stylebox_override("panel", finale_sb)
+	_attach_glass_sheen(_finale_card, 20.0, 0.055, 0.28, 0.20)
+	_update_finale_modal_layout()
+	center.add_child(_finale_card)
+
+	var scroll: ScrollContainer = ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_finale_card.add_child(scroll)
+
+	var finale_scroll_pad: MarginContainer = MarginContainer.new()
+	finale_scroll_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	finale_scroll_pad.add_theme_constant_override("margin_right", 8)
+	scroll.add_child(finale_scroll_pad)
+
+	var vb: VBoxContainer = VBoxContainer.new()
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 12)
+	finale_scroll_pad.add_child(vb)
+
+	var title_row: HBoxContainer = HBoxContainer.new()
+	title_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_row.add_theme_constant_override("separation", 10)
+	vb.add_child(title_row)
+	var star_tex: Texture2D = AssetLib.icon("star")
+	if star_tex != null:
+		var sl: TextureRect = TextureRect.new()
+		sl.texture = star_tex
+		sl.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		sl.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		sl.custom_minimum_size = Vector2(22.0, 22.0)
+		title_row.add_child(sl)
+	var title: Label = Label.new()
+	title.text = "GALAXIEKERN ERREICHT!"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	title.add_theme_font_override("font", UITheme.get_display_font(700))
+	title.add_theme_font_size_override("font_size", 17 if LayoutManager.is_narrow_phone() else 22)
+	title.add_theme_color_override("font_color", UITheme.ACCENT_AMBER)
+	title_row.add_child(title)
+	if star_tex != null:
+		var sr: TextureRect = TextureRect.new()
+		sr.texture = star_tex
+		sr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		sr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		sr.custom_minimum_size = Vector2(22.0, 22.0)
+		title_row.add_child(sr)
+
+	var finale_div: ColorRect = ColorRect.new()
+	finale_div.custom_minimum_size = Vector2(0.0, 2.0)
+	finale_div.color = Color(
+		lerpf(UITheme.ACCENT_AMBER.r, 0.36, 0.45),
+		lerpf(UITheme.ACCENT_AMBER.g, 0.95, 0.45),
+		lerpf(UITheme.ACCENT_AMBER.b, 0.88, 0.45),
+		0.52
+	)
+	finale_div.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(finale_div)
+
+	var arch_info: Dictionary = GameState.get_archetype_info(GameState.get_current_archetype())
+	var rank_info: Dictionary = SpaceCatalogScript.get_rank_for_xp(_captain_xp)
+
+	var lead_lbl: Label = Label.new()
+	lead_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lead_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lead_lbl.text = "Das Geheimnis des Kosmos offenbart sich %s!" % GameState.species_name
+	lead_lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
+	lead_lbl.add_theme_font_size_override("font_size", 14)
+	lead_lbl.add_theme_color_override("font_color", UITheme.TEXT_PRIMARY)
+	vb.add_child(lead_lbl)
+
+	var reward_card: PanelContainer = PanelContainer.new()
+	reward_card.name = "FinaleRewardCard"
+	reward_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var reward_rim: Color = Color(
+		lerpf(UITheme.ACCENT_AMBER.r, 0.36, 0.28),
+		lerpf(UITheme.ACCENT_AMBER.g, 0.95, 0.28),
+		lerpf(UITheme.ACCENT_AMBER.b, 0.88, 0.28),
+		0.58
+	)
+	var reward_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.05, 0.12, 0.24, 0.82), reward_rim, 14, 1)
+	reward_sb.content_margin_left = 14
+	reward_sb.content_margin_right = 14
+	reward_sb.content_margin_top = 12
+	reward_sb.content_margin_bottom = 12
+	reward_card.add_theme_stylebox_override("panel", reward_sb)
+	vb.add_child(reward_card)
+
+	var reward_vb: VBoxContainer = VBoxContainer.new()
+	reward_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reward_vb.add_theme_constant_override("separation", 8)
+	reward_card.add_child(reward_vb)
+
+	var is_narrow_fin: bool = LayoutManager.is_portrait or LayoutManager.is_narrow_phone()
+	var reward_pill: PanelContainer = PanelContainer.new()
+	reward_pill.name = "FinaleRewardPill"
+	reward_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL if is_narrow_fin else Control.SIZE_SHRINK_CENTER
+	var rp_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.14, 0.12, 0.06, 0.86), Color(0.98, 0.84, 0.38, 0.62), 11, 1)
+	rp_sb.border_blend = true
+	rp_sb.corner_detail = 10
+	rp_sb.anti_aliasing = true
+	rp_sb.content_margin_left = 10
+	rp_sb.content_margin_right = 10
+	rp_sb.content_margin_top = 4
+	rp_sb.content_margin_bottom = 4
+	reward_pill.add_theme_stylebox_override("panel", rp_sb)
+	reward_vb.add_child(reward_pill)
+
+	var reward_row: HBoxContainer = HBoxContainer.new()
+	reward_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reward_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	reward_row.add_theme_constant_override("separation", 8)
+	reward_pill.add_child(reward_row)
+
+	var gal_tex: Texture2D = AssetLib.icon("galaxy", 22)
+	if gal_tex != null:
+		var gal_ic: TextureRect = TextureRect.new()
+		gal_ic.texture = gal_tex
+		gal_ic.custom_minimum_size = Vector2(22.0, 22.0)
+		gal_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		gal_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		gal_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		gal_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		reward_row.add_child(gal_ic)
+
+	var reward_lbl: Label = Label.new()
+	reward_lbl.text = "Belohnung: +10.000 Sporebucks & 42× Stab des Lebens!"
+	reward_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	reward_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if is_narrow_fin else TextServer.AUTOWRAP_OFF
+	reward_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL if is_narrow_fin else Control.SIZE_SHRINK_CENTER
+	reward_lbl.add_theme_font_override("font", UITheme.get_display_font(650))
+	reward_lbl.add_theme_font_size_override("font_size", 14)
+	reward_lbl.add_theme_color_override("font_color", UITheme.ACCENT_AMBER)
+	reward_row.add_child(reward_lbl)
+
+	var arch_row: HBoxContainer = HBoxContainer.new()
+	arch_row.name = "FinaleArchetypeRow"
+	arch_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	arch_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	arch_row.add_theme_constant_override("separation", 6)
+	reward_vb.add_child(arch_row)
+
+	var arch_ic_name: String = str(arch_info.get("icon", "star"))
+	var arch_tex: Texture2D = AssetLib.icon(arch_ic_name, 16)
+	if arch_tex != null:
+		var arch_ic: TextureRect = TextureRect.new()
+		arch_ic.name = "FinaleArchetypeIcon"
+		arch_ic.texture = arch_tex
+		arch_ic.custom_minimum_size = Vector2(16.0, 16.0)
+		arch_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		arch_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		arch_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		arch_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		arch_row.add_child(arch_ic)
+
+	var arch_wrap: bool = LayoutManager.viewport_size.x < 340.0
+	var arch_lbl: Label = Label.new()
+	arch_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	arch_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if arch_wrap else TextServer.AUTOWRAP_OFF
+	arch_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL if arch_wrap else Control.SIZE_SHRINK_CENTER
+	arch_lbl.text = "Archetyp: %s · Rang: %s (%d XP)" % [
+		str(arch_info.get("name", "Wanderer")),
+		str(rank_info.get("name", "Neuling")),
+		_captain_xp,
+	]
+	arch_lbl.add_theme_font_override("font", UITheme.get_ui_font(650))
+	arch_lbl.add_theme_font_size_override("font_size", 13)
+	arch_lbl.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
+	arch_row.add_child(arch_lbl)
+
+	var stats_flow: HFlowContainer = HFlowContainer.new()
+	stats_flow.name = "FinaleStatsRow"
+	stats_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stats_flow.alignment = FlowContainer.ALIGNMENT_CENTER
+	stats_flow.add_theme_constant_override("h_separation", 8)
+	stats_flow.add_theme_constant_override("v_separation", 4)
+	reward_vb.add_child(stats_flow)
+
+	var fin_stats: Array = [
+		["colonies", "planet", "Kolonien: %d" % _count_player_colonies()],
+		["allies", "diplomacy", "Verbündete: %d" % _count_allies()],
+		["systems", "radar", "Systeme: %d/%d" % [_systems_visited.size(), _systems.size()]],
+	]
+	for fs: Array in fin_stats:
+		var fk: String = str(fs[0])
+		var f_ic_name: String = str(fs[1])
+		var f_txt: String = str(fs[2])
+		var f_chip: PanelContainer = PanelContainer.new()
+		f_chip.name = "FinaleStatChip_" + fk
+		var fc_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.11, 0.20, 0.84), Color(0.38, 0.90, 0.96, 0.34), 10, 1)
+		fc_sb.border_blend = true
+		fc_sb.corner_detail = 10
+		fc_sb.anti_aliasing = true
+		fc_sb.content_margin_left = 8
+		fc_sb.content_margin_right = 8
+		fc_sb.content_margin_top = 3
+		fc_sb.content_margin_bottom = 3
+		f_chip.add_theme_stylebox_override("panel", fc_sb)
+		stats_flow.add_child(f_chip)
+
+		var f_row: HBoxContainer = HBoxContainer.new()
+		f_row.name = "FinaleStat_" + fk
+		f_row.add_theme_constant_override("separation", 5)
+		f_chip.add_child(f_row)
+
+		var f_ic: TextureRect = TextureRect.new()
+		f_ic.name = "FinaleStatIcon_" + fk
+		f_ic.texture = AssetLib.icon(f_ic_name, 14)
+		f_ic.custom_minimum_size = Vector2(14.0, 14.0)
+		f_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		f_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		f_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		f_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		f_row.add_child(f_ic)
+
+		var f_lbl: Label = Label.new()
+		f_lbl.text = f_txt
+		f_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+		f_lbl.add_theme_font_override("font", UITheme.get_ui_font(650))
+		f_lbl.add_theme_font_size_override("font_size", 12)
+		f_lbl.add_theme_color_override("font_color", Color(0.86, 0.96, 1.0))
+		f_row.add_child(f_lbl)
+
+	var row: HFlowContainer = HFlowContainer.new()
+	row.alignment = FlowContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("h_separation", 12)
+	row.add_theme_constant_override("v_separation", 8)
+	vb.add_child(row)
+
+	var b_cont: Button = UITheme.make_button("Galaxie weiter erkunden", UITheme.ACCENT_GREEN, Vector2(200.0, 48.0), "play")
+	b_cont.pressed.connect(func() -> void:
+		_finale_overlay.visible = false
+		_on_modal_closed()
+	)
+	row.add_child(b_cont)
+
+	var b_menu: Button = UITheme.make_button("Hauptmenü", UITheme.ACCENT_BLUE, Vector2(146.0, 48.0), "close")
+	b_menu.pressed.connect(func() -> void: GameState.go_to_stage(GameState.Stage.MAIN_MENU))
+	row.add_child(b_menu)
+
+
+func _on_modal_closed() -> void:
+	if (_dip_dialog == null or not _dip_dialog.visible) and (_finale_overlay == null or not _finale_overlay.visible):
+		TouchInput.set_gameplay_capture(true)
+		call_deferred("_sync_hud_geometry")
+
+
+func _is_short_landscape_vp() -> bool:
+	var vp: Vector2 = LayoutManager.viewport_size
+	return vp.y < 520.0 and vp.x > vp.y
+
+
+func _get_space_orb_diameter() -> float:
+	if _is_short_landscape_vp():
+		return 42.0
+	return UITheme.get_orb_diameter(54.0)
+
+
+func _get_space_radar_size() -> Vector2:
+	if _is_short_landscape_vp():
+		return Vector2(76.0, 76.0)
+	return LayoutManager.get_radar_size()
+
+
+func _format_tool_orb_label(t: Dictionary) -> String:
+	var tid: String = str(t.get("id", ""))
+	if CONCISE_TOOL_LABELS.has(tid):
+		return str(CONCISE_TOOL_LABELS[tid])
+	return str(t.get("short", str(t.get("name", ""))))
+
+
+func _make_dock_panel_style(short_land: bool) -> StyleBoxFlat:
+	var radius: int = 14 if short_land else 18
+	var aqua_rim: Color = Color(0.36, 0.95, 0.88, 0.44)
+	var sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.10, 0.18, 0.90), aqua_rim, radius, 1)
+	sb.border_color = aqua_rim
+	sb.set_border_width_all(1)
+	sb.border_width_top = 2
+	sb.border_blend = true
+	if short_land:
+		sb.content_margin_left = 10
+		sb.content_margin_right = 10
+		sb.content_margin_top = 5
+		sb.content_margin_bottom = 5
+	return sb
+
+
+func _make_eco_bar_style(short_land: bool) -> StyleBoxFlat:
+	var radius: int = 12 if short_land else 14
+	var aqua_rim: Color = Color(0.36, 0.95, 0.88, 0.45)
+	var sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.04, 0.10, 0.18, 0.86), aqua_rim, radius, 1)
+	sb.border_color = aqua_rim
+	sb.set_border_width_all(1)
+	sb.border_width_top = 2
+	sb.border_blend = true
+	sb.corner_detail = 12
+	sb.shadow_color = Color(0.01, 0.04, 0.12, 0.36)
+	sb.shadow_size = 8
+	sb.shadow_offset = Vector2(0.0, 3.0)
+	if short_land:
+		sb.content_margin_left = 10
+		sb.content_margin_right = 10
+		sb.content_margin_top = 4
+		sb.content_margin_bottom = 4
+	return sb
+
+
+func _attach_glass_sheen(panel: PanelContainer, corner_r: float, sheen_alpha: float = 0.055, rim_alpha: float = 0.28, band_ratio: float = 0.40) -> void:
+	if panel == null:
+		return
+	var sheen_sb: StyleBoxFlat = StyleBoxFlat.new()
+	sheen_sb.bg_color = Color(0.68, 0.95, 1.0, sheen_alpha)
+	var top_r: int = maxi(4, int(corner_r) - 2)
+	sheen_sb.corner_radius_top_left = top_r
+	sheen_sb.corner_radius_top_right = top_r
+	sheen_sb.anti_aliasing = true
+	sheen_sb.corner_detail = 10
+	panel.draw.connect(func() -> void:
+		if not is_instance_valid(panel):
+			return
+		var sz: Vector2 = panel.size
+		if sz.x <= corner_r * 2.0 + 6.0 or sz.y < 18.0:
+			return
+		var band_h: float = clampf(sz.y * band_ratio, 10.0, 120.0)
+		var bot_r: int = maxi(4, mini(top_r, int(band_h * 0.45)))
+		sheen_sb.corner_radius_bottom_left = bot_r
+		sheen_sb.corner_radius_bottom_right = bot_r
+		panel.draw_style_box(sheen_sb, Rect2(Vector2(2.0, 2.0), Vector2(sz.x - 4.0, band_h)))
+
+		var x0: float = corner_r + 2.0
+		var x1: float = sz.x - corner_r - 2.0
+		var span: float = x1 - x0
+		if span > 16.0:
+			var y: float = 1.5
+			var pts: PackedVector2Array = PackedVector2Array([
+				Vector2(x0, y),
+				Vector2(x0 + span * 0.22, y),
+				Vector2(x0 + span * 0.50, y),
+				Vector2(x0 + span * 0.78, y),
+				Vector2(x1, y),
+			])
+			var cols: PackedColorArray = PackedColorArray([
+				Color(0.56, 0.96, 1.0, 0.0),
+				Color(0.68, 0.98, 1.0, rim_alpha * 0.72),
+				Color(0.92, 1.0, 1.0, rim_alpha),
+				Color(0.68, 0.98, 1.0, rim_alpha * 0.72),
+				Color(0.56, 0.96, 1.0, 0.0),
+			])
+			panel.draw_polyline_colors(pts, cols, 1.5, true)
+	)
+
+
+func _attach_dock_glass_sheen(panel: PanelContainer) -> void:
+	if panel == null:
+		return
+	var sheen_sb: StyleBoxFlat = StyleBoxFlat.new()
+	sheen_sb.bg_color = Color(0.68, 0.95, 1.0, 0.048)
+	sheen_sb.anti_aliasing = true
+	sheen_sb.corner_detail = 10
+	panel.draw.connect(func() -> void:
+		if not is_instance_valid(panel):
+			return
+		var sz: Vector2 = panel.size
+		var corner_r: float = 14.0 if _is_short_landscape else 18.0
+		if sz.x <= corner_r * 2.0 + 6.0 or sz.y < 18.0:
+			return
+		var top_r: int = maxi(4, int(corner_r) - 2)
+		var band_h: float = clampf(sz.y * 0.24, 10.0, 34.0)
+		var bot_r: int = maxi(4, mini(top_r, int(band_h * 0.45)))
+		sheen_sb.corner_radius_top_left = top_r
+		sheen_sb.corner_radius_top_right = top_r
+		sheen_sb.corner_radius_bottom_left = bot_r
+		sheen_sb.corner_radius_bottom_right = bot_r
+		panel.draw_style_box(sheen_sb, Rect2(Vector2(2.0, 2.0), Vector2(sz.x - 4.0, band_h)))
+
+		var x0: float = corner_r + 2.0
+		var x1: float = sz.x - corner_r - 2.0
+		var span: float = x1 - x0
+		if span > 16.0:
+			var y: float = 1.5
+			var pts: PackedVector2Array = PackedVector2Array([
+				Vector2(x0, y),
+				Vector2(x0 + span * 0.22, y),
+				Vector2(x0 + span * 0.50, y),
+				Vector2(x0 + span * 0.78, y),
+				Vector2(x1, y),
+			])
+			var cols: PackedColorArray = PackedColorArray([
+				Color(0.36, 0.95, 0.88, 0.0),
+				Color(0.36, 0.95, 0.88, 0.42),
+				Color(0.76, 1.0, 0.97, 0.56),
+				Color(0.36, 0.95, 0.88, 0.42),
+				Color(0.36, 0.95, 0.88, 0.0),
+			])
+			panel.draw_polyline_colors(pts, cols, 2.0, true)
+	)
+
+
+func _build_ui() -> void:
+	var canvas: CanvasLayer = CanvasLayer.new()
+	canvas.name = "SpaceHUDLayer"
+	canvas.layer = 12
+	add_child(canvas)
+	_hud_canvas = canvas
+
+	_root_margin = MarginContainer.new()
+	_root_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_root_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.add_child(_root_margin)
+
+	var vbox: VBoxContainer = VBoxContainer.new()
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_theme_constant_override("separation", 4)
+	_root_margin.add_child(vbox)
+
+	# Top HUD Chips + Quick Action Orbs (with top-right gear clearance)
+	_top_margin = MarginContainer.new()
+	_top_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_margin.add_theme_constant_override("margin_right", LayoutManager.get_top_right_gear_clearance())
+	_top_margin.add_theme_constant_override("margin_bottom", 22)
+	vbox.add_child(_top_margin)
+
+	_top_stack = VBoxContainer.new()
+	_top_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_stack.add_theme_constant_override("separation", 5)
+	_top_margin.add_child(_top_stack)
+
+	_top_bar = HFlowContainer.new()
+	_top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_bar.add_theme_constant_override("h_separation", 6)
+	_top_bar.add_theme_constant_override("v_separation", 5)
+	_top_stack.add_child(_top_bar)
+
+	_chip_sb = SporeHUD.make_compact_stat_chip("gold", "3500 SB", UITheme.ACCENT_AMBER)
+	_top_bar.add_child(_chip_sb["panel"] as Control)
+
+	_chip_hull = SporeHUD.make_compact_stat_chip("heart", "180/180", UITheme.ACCENT_GREEN)
+	_top_bar.add_child(_chip_hull["panel"] as Control)
+
+	_chip_shield = SporeHUD.make_compact_stat_chip("shield", "100", UITheme.ACCENT_CYAN)
+	_top_bar.add_child(_chip_shield["panel"] as Control)
+
+	_chip_spice = SporeHUD.make_compact_stat_chip("planet", "2/12", UITheme.ACCENT_PURPLE)
+	_top_bar.add_child(_chip_spice["panel"] as Control)
+
+	_chip_rank = SporeHUD.make_compact_stat_chip("star", "R1 Neuling", UITheme.ACCENT_GREEN)
+	_top_bar.add_child(_chip_rank["panel"] as Control)
+
+	_quick_orb_bar = HFlowContainer.new()
+	_quick_orb_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_quick_orb_bar.add_theme_constant_override("h_separation", 10 if LayoutManager.is_narrow_phone() else 16)
+	_quick_orb_bar.add_theme_constant_override("v_separation", 6)
+	_top_stack.add_child(_quick_orb_bar)
+
+	# Spore 2008 signature: green radar minimap on bottom-right above dock (clear of left joystick)
+	_radar_wrap = MarginContainer.new()
+	_radar_wrap.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	_radar_wrap.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_radar_wrap.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_radar_wrap.add_theme_constant_override("margin_right", 12)
+	_radar_wrap.add_theme_constant_override("margin_bottom", 178)
+	_radar_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.add_child(_radar_wrap)
+	_radar = SporeHUD.RadarMinimap.new(_get_space_radar_size(), UITheme.ACCENT_GREEN)
+	_radar_wrap.add_child(_radar)
+
+	_info_margin = MarginContainer.new()
+	_info_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info_margin.add_theme_constant_override("margin_right", LayoutManager.get_top_right_gear_clearance())
+	vbox.add_child(_info_margin)
+
+	_info_pill = PanelContainer.new()
+	_info_pill.name = "InfoPill"
+	_info_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_attach_glass_sheen(_info_pill, 12.0, 0.038, 0.20)
+	_info_margin.add_child(_info_pill)
+
+	var info_row: HBoxContainer = HBoxContainer.new()
+	info_row.name = "InfoPillRow"
+	info_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_row.add_theme_constant_override("separation", 7)
+	_info_pill.add_child(info_row)
+
+	var info_ic_tex: Texture2D = AssetLib.icon("galaxy", 16)
+	if info_ic_tex != null:
+		var info_ic: TextureRect = TextureRect.new()
+		info_ic.name = "InfoPillIcon"
+		info_ic.texture = info_ic_tex
+		info_ic.custom_minimum_size = Vector2(16.0, 16.0)
+		info_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		info_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		info_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		info_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		info_row.add_child(info_ic)
+
+	var info_vb: VBoxContainer = VBoxContainer.new()
+	info_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	info_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_vb.add_theme_constant_override("separation", 2)
+	info_row.add_child(info_vb)
+
+	_planet_lbl = Label.new()
+	_planet_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_planet_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_planet_lbl.add_theme_color_override("font_color", UITheme.ACCENT_CYAN)
+	_planet_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.14, 0.90))
+	_planet_lbl.add_theme_constant_override("outline_size", 3)
+	_planet_lbl.add_theme_font_size_override("font_size", 13)
+	info_vb.add_child(_planet_lbl)
+
+	_status_lbl = Label.new()
+	_status_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_lbl.text = "Erkunde 64 Sternensysteme, 4 Wurmlöcher & bezwinge den Eisenschwarm!"
+	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status_lbl.add_theme_color_override("font_color", UITheme.TEXT_PRIMARY)
+	_status_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.14, 0.90))
+	_status_lbl.add_theme_constant_override("outline_size", 3)
+	_status_lbl.add_theme_font_size_override("font_size", 13)
+	info_vb.add_child(_status_lbl)
+
+	_mission_lbl = Label.new()
+	_mission_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mission_lbl.text = ""
+	_mission_lbl.visible = false
+	_mission_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_mission_lbl.add_theme_color_override("font_color", UITheme.ACCENT_AMBER)
+	_mission_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.14, 0.90))
+	_mission_lbl.add_theme_constant_override("outline_size", 3)
+	_mission_lbl.add_theme_font_size_override("font_size", 12)
+	info_vb.add_child(_mission_lbl)
+	_update_info_pill_layout()
+
+	var spacer: Control = Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(spacer)
+
+	# Planet T-Score & Food-Web Bar (visible in Planet view)
+	_eco_margin = MarginContainer.new()
+	_eco_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(_eco_margin)
+
+	_eco_bar_panel = PanelContainer.new()
+	_eco_bar_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_eco_bar_panel.add_theme_stylebox_override("panel", _make_eco_bar_style(false))
+	_attach_glass_sheen(_eco_bar_panel, 14.0, 0.045, 0.22)
+	_eco_margin.add_child(_eco_bar_panel)
+
+	var eco_row: HBoxContainer = HBoxContainer.new()
+	eco_row.add_theme_constant_override("separation", 12)
+	_eco_bar_panel.add_child(eco_row)
+
+	_eco_info_row = HBoxContainer.new()
+	_eco_info_row.name = "EcoBarInfoRow"
+	_eco_info_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_eco_info_row.add_theme_constant_override("separation", 7)
+	eco_row.add_child(_eco_info_row)
+
+	var eco_icon: TextureRect = TextureRect.new()
+	eco_icon.name = "EcoBarIcon"
+	eco_icon.texture = AssetLib.icon("leaf", 16)
+	eco_icon.custom_minimum_size = Vector2(16.0, 16.0)
+	eco_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	eco_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	eco_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	eco_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_eco_info_row.add_child(eco_icon)
+
+	_eco_lbl = Label.new()
+	_eco_lbl.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_eco_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_eco_lbl.add_theme_font_size_override("font_size", 12)
+	_eco_lbl.add_theme_color_override("font_color", UITheme.TEXT_PRIMARY)
+	_eco_info_row.add_child(_eco_lbl)
+
+	_next_p_btn = UITheme.make_button("Nächster", UITheme.ACCENT_BLUE, Vector2(104.0, 36.0), "planet")
+	_next_p_btn.pressed.connect(func() -> void:
+		var planets: Array = _systems[_current_sys_idx]["planets"]
+		_current_planet_idx = (_current_planet_idx + 1) % maxi(1, planets.size())
+		_refresh_planet_visuals()
+	)
+	eco_row.add_child(_next_p_btn)
+
+	# Sleek Mobile Orb Tool Dock (32 Tools across 4 Categories + Superpower Orb)
+	_bot_panel = PanelContainer.new()
+	_bot_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bot_panel.add_theme_stylebox_override("panel", _make_dock_panel_style(false))
+	_attach_dock_glass_sheen(_bot_panel)
+	vbox.add_child(_bot_panel)
+
+	var dock_outer_vb: VBoxContainer = VBoxContainer.new()
+	dock_outer_vb.add_theme_constant_override("separation", 4)
+	_bot_panel.add_child(dock_outer_vb)
+
+	_tool_info_row = HBoxContainer.new()
+	_tool_info_row.name = "ToolInfoRow"
+	_tool_info_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_tool_info_row.add_theme_constant_override("separation", 6)
+	_tool_info_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dock_outer_vb.add_child(_tool_info_row)
+
+	_tool_info_icon = TextureRect.new()
+	_tool_info_icon.name = "ToolInfoIcon"
+	_tool_info_icon.texture = AssetLib.icon("star", 15)
+	_tool_info_icon.custom_minimum_size = Vector2(15.0, 15.0)
+	_tool_info_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_tool_info_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_tool_info_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_tool_info_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tool_info_row.add_child(_tool_info_icon)
+
+	_tool_info_lbl = Label.new()
+	_tool_info_lbl.text = ""
+	_tool_info_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tool_info_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tool_info_lbl.add_theme_font_size_override("font_size", 12)
+	_tool_info_lbl.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
+	_tool_info_row.add_child(_tool_info_lbl)
+
+	_dock_main_box = BoxContainer.new()
+	_dock_main_box.vertical = true
+	_dock_main_box.add_theme_constant_override("separation", 6)
+	dock_outer_vb.add_child(_dock_main_box)
+
+	_tab_row = HFlowContainer.new()
+	_tab_row.add_theme_constant_override("h_separation", 8)
+	_tab_row.add_theme_constant_override("v_separation", 6)
+	_dock_main_box.add_child(_tab_row)
+
+	_tool_scroll = ScrollContainer.new()
+	_tool_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tool_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_dock_main_box.add_child(_tool_scroll)
+
+	var scroll_pad: MarginContainer = MarginContainer.new()
+	scroll_pad.add_theme_constant_override("margin_left", 6)
+	scroll_pad.add_theme_constant_override("margin_right", 6)
+	scroll_pad.add_theme_constant_override("margin_top", 4)
+	scroll_pad.add_theme_constant_override("margin_bottom", 22)
+	_tool_scroll.add_child(scroll_pad)
+
+	_tool_scroll_box = HBoxContainer.new()
+	_tool_scroll_box.add_theme_constant_override("separation", 16)
+	scroll_pad.add_child(_tool_scroll_box)
+
+	_apply_responsive_hud_layout()
+
+	# Diplomacy, Missions & Rank Modal Dialog
+	_dip_dialog = SpaceDiplomacyScript.new()
+	_dip_dialog.action_requested.connect(_on_diplomacy_action)
+	_dip_dialog.closed.connect(_on_modal_closed)
+	canvas.add_child(_dip_dialog)
+
+
+func _rebuild_responsive_orbs(orb_d: float) -> void:
+	_current_orb_d = orb_d
+	if _quick_orb_bar != null:
+		for ch: Node in _quick_orb_bar.get_children():
+			ch.queue_free()
+		_zoom_orbs.clear()
+
+		var z_planet: Button = UITheme.make_action_orb("planet", "Planet", UITheme.ACCENT_GREEN, orb_d)
+		z_planet.tooltip_text = "Planetenansicht (Terraforming & Kolonien)"
+		z_planet.pressed.connect(func() -> void: _set_zoom_tier(ZoomTier.PLANET))
+		_quick_orb_bar.add_child(z_planet)
+		_zoom_orbs[ZoomTier.PLANET] = z_planet
+
+		var z_sys: Button = UITheme.make_action_orb("radar", "System", UITheme.ACCENT_CYAN, orb_d)
+		z_sys.tooltip_text = "Sternensystem-Ansicht"
+		z_sys.pressed.connect(func() -> void: _set_zoom_tier(ZoomTier.SYSTEM))
+		_quick_orb_bar.add_child(z_sys)
+		_zoom_orbs[ZoomTier.SYSTEM] = z_sys
+
+		var z_gal: Button = UITheme.make_action_orb("galaxy", "Galaxie", UITheme.ACCENT_BLUE, orb_d)
+		z_gal.tooltip_text = "Spiralgalaxie-Ansicht (Wurmlöcher & Reisen)"
+		z_gal.pressed.connect(func() -> void: _set_zoom_tier(ZoomTier.GALAXY))
+		_quick_orb_bar.add_child(z_gal)
+		_zoom_orbs[ZoomTier.GALAXY] = z_gal
+
+		var dip_btn: Button = UITheme.make_action_orb("diplomacy", "Diplo", UITheme.ACCENT_CYAN, orb_d)
+		dip_btn.tooltip_text = "Diplomatie, Missionen & Kapitäns-Rang"
+		dip_btn.pressed.connect(func() -> void:
+			if _dip_dialog != null:
+				TouchInput.set_gameplay_capture(false)
+				_dip_dialog.open_with_state(_build_diplomacy_state(), "diplomacy")
+		)
+		_quick_orb_bar.add_child(dip_btn)
+
+		var ship_ed: Button = UITheme.make_action_orb("ufo", "Schiff", UITheme.ACCENT_AMBER, orb_d)
+		ship_ed.tooltip_text = "Raumschiff-Editor öffnen"
+		ship_ed.pressed.connect(func() -> void: GameState.open_editor("spaceship", GameState.Stage.SPACE))
+		_quick_orb_bar.add_child(ship_ed)
+
+		for z_k: int in _zoom_orbs.keys():
+			var zb: Button = _zoom_orbs[z_k] as Button
+			if zb != null:
+				UITheme.set_orb_active(zb, z_k == _zoom_tier, UITheme.ACCENT_GREEN)
+
+	if _tab_row != null:
+		for ch: Node in _tab_row.get_children():
+			ch.queue_free()
+		_cat_orbs.clear()
+
+		var tab_defs: Array[Array] = [
+			["terra", "Terra", "leaf", UITheme.ACCENT_GREEN],
+			["weapon", "Waffen", "combat", UITheme.ACCENT_RED],
+			["colony", "Kolonie", "city", UITheme.ACCENT_AMBER],
+			["explore", "Erkund.", "radar", UITheme.ACCENT_CYAN],
+		]
+		for td: Array in tab_defs:
+			var cat_id: String = str(td[0])
+			var tb: Button = UITheme.make_action_orb(str(td[2]), str(td[1]), td[3] as Color, orb_d)
+			tb.tooltip_text = "Kategorie: %s" % str(td[1])
+			tb.pressed.connect(func() -> void: _select_tool_category(cat_id))
+			_tab_row.add_child(tb)
+			_cat_orbs[cat_id] = tb
+
+		var arch_info: Dictionary = GameState.get_archetype_info(GameState.get_current_archetype())
+		var arch_ic: String = str(arch_info.get("icon", "star")).strip_edges()
+		if arch_ic.is_empty():
+			arch_ic = "star"
+		_super_btn = UITheme.make_action_orb(arch_ic, "Kraft", arch_info["color"] as Color, orb_d)
+		_super_btn.tooltip_text = str(arch_info["superpower_name"])
+		_super_btn.pressed.connect(_trigger_superpower)
+		_tab_row.add_child(_super_btn)
+
+	_select_tool_category(_active_tool_cat)
+
+
+func _update_info_pill_layout() -> void:
+	if _info_pill == null or _planet_lbl == null or _status_lbl == null:
+		return
+	var vp: Vector2 = LayoutManager.viewport_size
+	var safe_left: float = float(LayoutManager.safe_area_insets.get("left", 0.0))
+	var safe_right: float = float(LayoutManager.safe_area_insets.get("right", 0.0))
+	var is_narrow: bool = LayoutManager.is_narrow_phone()
+	var is_short_land: bool = _is_short_landscape_vp()
+	var root_pad: float = 8.0 if is_short_land else 10.0
+	var gear_clear: float = float(LayoutManager.get_top_right_gear_clearance())
+	var h_pad: int = 8 if is_narrow else 10
+	var info_sb: StyleBoxFlat = StyleBoxFlat.new()
+	info_sb.bg_color = Color(0.03, 0.11, 0.19, 0.72)
+	info_sb.border_color = Color(0.36, 0.95, 0.88, 0.34)
+	info_sb.set_border_width_all(1)
+	info_sb.border_blend = true
+	info_sb.set_corner_radius_all(12)
+	info_sb.corner_detail = 12
+	info_sb.anti_aliasing = true
+	info_sb.anti_aliasing_size = 1.2
+	info_sb.content_margin_left = float(h_pad)
+	info_sb.content_margin_right = float(h_pad)
+	info_sb.content_margin_top = 5.0
+	info_sb.content_margin_bottom = 5.0
+	info_sb.shadow_color = Color(0.01, 0.04, 0.09, 0.42)
+	info_sb.shadow_size = 6
+	info_sb.shadow_offset = Vector2(0.0, 2.0)
+	_info_pill.add_theme_stylebox_override("panel", info_sb)
+	_info_pill.queue_redraw()
+	var avail_inner_w: float = maxf(140.0, vp.x - safe_left - safe_right - root_pad * 2.0 - gear_clear - float(h_pad) * 2.0 - 28.0)
+	var max_w: float = avail_inner_w if is_narrow else (560.0 if is_short_land else 680.0)
+	var target_inner_w: float = minf(avail_inner_w, max_w)
+	_planet_lbl.custom_minimum_size = Vector2(target_inner_w, 0.0)
+	_status_lbl.custom_minimum_size = Vector2(target_inner_w, 0.0)
+	if _mission_lbl != null:
+		_mission_lbl.custom_minimum_size = Vector2(target_inner_w, 0.0)
+
+
+func _apply_responsive_hud_layout() -> void:
+	var short_land: bool = _is_short_landscape_vp()
+	_is_short_landscape = short_land
+	var orb_d: float = _get_space_orb_diameter()
+	var radar_sz: Vector2 = _get_space_radar_size()
+
+	if _top_stack != null:
+		_top_stack.add_theme_constant_override("separation", 3 if short_land else 6)
+	if _quick_orb_bar != null:
+		_quick_orb_bar.add_theme_constant_override("h_separation", 10 if LayoutManager.is_narrow_phone() else 16)
+	if _planet_lbl != null:
+		_planet_lbl.add_theme_font_size_override("font_size", 12 if short_land else 13)
+	if _status_lbl != null:
+		_status_lbl.add_theme_font_size_override("font_size", 12 if short_land else 13)
+	_update_info_pill_layout()
+
+	if _dock_main_box != null:
+		_dock_main_box.vertical = not short_land
+		_dock_main_box.add_theme_constant_override("separation", 10 if short_land else 22)
+	if _tab_row != null:
+		var cat_sep: int = 6 if short_land else 8
+		_tab_row.add_theme_constant_override("h_separation", cat_sep)
+		_tab_row.custom_minimum_size = Vector2(5.0 * orb_d + 4.0 * float(cat_sep) + 2.0, 0.0) if short_land else Vector2.ZERO
+	if _tool_info_row != null:
+		_tool_info_row.visible = not short_land
+	if _tool_info_lbl != null:
+		_tool_info_lbl.visible = not short_land
+	if _bot_panel != null:
+		_bot_panel.add_theme_stylebox_override("panel", _make_dock_panel_style(short_land))
+		_bot_panel.queue_redraw()
+	_update_tool_dock_width(orb_d)
+	if _eco_bar_panel != null:
+		var eco_wide_hug: bool = (not short_land) and (LayoutManager.viewport_size.x >= 860.0)
+		_eco_bar_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if eco_wide_hug else Control.SIZE_EXPAND_FILL
+		_eco_bar_panel.add_theme_stylebox_override("panel", _make_eco_bar_style(short_land))
+		_eco_bar_panel.queue_redraw()
+	var eco_wide_lbl: bool = (not short_land) and (LayoutManager.viewport_size.x >= 860.0)
+	if _eco_info_row != null:
+		_eco_info_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if eco_wide_lbl else Control.SIZE_EXPAND_FILL
+	if _eco_lbl != null:
+		_eco_lbl.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if eco_wide_lbl else Control.SIZE_EXPAND_FILL
+		_eco_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF if eco_wide_lbl else TextServer.AUTOWRAP_WORD_SMART
+		_eco_lbl.add_theme_font_size_override("font_size", 11 if short_land else 12)
+	if _next_p_btn != null:
+		_next_p_btn.custom_minimum_size = Vector2(92.0, 32.0) if short_land else Vector2(104.0, 36.0)
+	if _eco_margin != null:
+		_eco_margin.add_theme_constant_override("margin_left", 168 if short_land else 0)
+		_eco_margin.add_theme_constant_override("margin_right", int(radar_sz.x) + 18 if short_land else 0)
+	if _radar != null:
+		_radar.custom_minimum_size = radar_sz
+		_radar.size = radar_sz
+
+	if absf(orb_d - _current_orb_d) > 0.5:
+		_rebuild_responsive_orbs(orb_d)
+
+
+func _select_tool_category(cat: String) -> void:
+	_active_tool_cat = cat
+	for c_k: String in _cat_orbs.keys():
+		var cb: Button = _cat_orbs[c_k] as Button
+		if cb != null:
+			UITheme.set_orb_active(cb, c_k == cat, UITheme.ACCENT_GREEN)
+
+	if _tool_scroll_box == null:
+		return
+	for c: Node in _tool_scroll_box.get_children():
+		c.queue_free()
+	_tool_orbs.clear()
+
+	var accent: Color = UITheme.ACCENT_GREEN
+	if cat == "weapon":
+		accent = UITheme.ACCENT_RED
+	elif cat == "colony":
+		accent = UITheme.ACCENT_AMBER
+	elif cat == "explore":
+		accent = UITheme.ACCENT_CYAN
+
+	var orb_d: float = _get_space_orb_diameter()
+	var tools: Array[Dictionary] = SpaceCatalogScript.get_tools_by_category(cat)
+	var first_id: String = ""
+	var has_selected: bool = false
+	for t: Dictionary in tools:
+		var tid: String = str(t["id"])
+		if first_id.is_empty():
+			first_id = tid
+		if tid == _selected_tool_id:
+			has_selected = true
+		var cost: int = int(t["cost"])
+		var min_r: int = int(t["min_rank"])
+		var icon_n: String = str(t.get("icon", "star"))
+		var short_lbl: String = _format_tool_orb_label(t)
+
+		var btn: Button = UITheme.make_action_orb(icon_n, short_lbl, accent, orb_d)
+		var cost_txt: String = ("%d SB" % cost) if cost > 0 else "Gratis"
+		btn.tooltip_text = "%s (%s, ab Rang %d) — %s" % [str(t["name"]), cost_txt, min_r, str(t.get("desc", ""))]
+		btn.pressed.connect(func() -> void:
+			_set_selected_tool(tid)
+			_use_tool(tid)
+		)
+		_tool_scroll_box.add_child(btn)
+		_tool_orbs[tid] = btn
+		UITheme.set_orb_cooldown(btn, float(_tool_cooldowns.get(tid, 0.0)))
+
+	if not has_selected and not first_id.is_empty():
+		_selected_tool_id = first_id
+	_set_selected_tool(_selected_tool_id)
+	_update_tool_dock_width(orb_d)
+	call_deferred("_sync_hud_geometry")
+
+
+func _update_tool_dock_width(orb_d: float) -> void:
+	var short_land: bool = _is_short_landscape_vp()
+	var vp_w: float = LayoutManager.viewport_size.x
+	var safe_l: float = float(LayoutManager.safe_area_insets.get("left", 0.0))
+	var safe_r: float = float(LayoutManager.safe_area_insets.get("right", 0.0))
+	var wide_hug: bool = (not short_land) and (vp_w >= 860.0)
+	if _bot_panel != null:
+		_bot_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if wide_hug else Control.SIZE_EXPAND_FILL
+	if _tool_scroll != null:
+		if wide_hug:
+			var tool_count: int = maxi(1, _tool_orbs.size())
+			var needed_tools_w: float = float(tool_count) * (orb_d + 16.0) + 16.0
+			var needed_tabs_w: float = 5.0 * (orb_d + 8.0) + 16.0
+			var max_dock_w: float = maxf(320.0, vp_w - safe_l - safe_r - 72.0)
+			_tool_scroll.custom_minimum_size = Vector2(clampf(maxf(needed_tools_w, needed_tabs_w), 320.0, max_dock_w), orb_d + 28.0)
+		else:
+			_tool_scroll.custom_minimum_size = Vector2(0.0, orb_d + 28.0)
+
+
+func _set_selected_tool(tid: String) -> void:
+	_selected_tool_id = tid
+	for k: String in _tool_orbs.keys():
+		var ob: Button = _tool_orbs[k] as Button
+		if ob != null:
+			UITheme.set_orb_active(ob, k == tid, UITheme.ACCENT_GREEN)
+	if _tool_info_lbl != null:
+		var info: Dictionary = SpaceCatalogScript.get_tool(tid)
+		if not info.is_empty():
+			if _tool_info_icon != null:
+				var ti_tex: Texture2D = AssetLib.icon(str(info.get("icon", "star")), 15)
+				if ti_tex != null:
+					_tool_info_icon.texture = ti_tex
+			var cost: int = int(info.get("cost", 0))
+			var min_r: int = int(info.get("min_rank", 1))
+			var cost_s: String = ("%d SB" % cost) if cost > 0 else "Gratis"
+			var rank_s: String = (" · Ab Rang %d" % min_r) if min_r > 1 else ""
+			_tool_info_lbl.text = "%s (%s%s): %s" % [str(info["name"]), cost_s, rank_s, str(info.get("desc", ""))]
+
+
+func _set_status(msg: String) -> void:
+	if _status_lbl != null:
+		_status_lbl.text = msg
+
+
+func _on_shared_world_event(event_text: String) -> void:
+	var clean_text: String = event_text.strip_edges()
+	if clean_text.is_empty():
+		return
+	if clean_text.length() > 140:
+		clean_text = clean_text.substr(0, 140).strip_edges()
+	_set_status("● %s" % clean_text)
+
+
+func _record_space_terra_upgrade(p: Dictionary, new_raw_t: int, new_stab_t: int, anchor: Vector3) -> void:
+	var peak_t: int = maxi(new_raw_t, new_stab_t)
+	var prev_best: int = int(p.get("_best_t_score", 0))
+	if peak_t <= prev_best:
+		return
+	p["_best_t_score"] = peak_t
+	if GameState.record_challenge_progress("space_terra_boom", 1):
+		AudioSynth.play_milestone()
+		_spawn_world_float(anchor + Vector3(0.0, 0.7, 0.0), "Challenge!", UITheme.ACCENT_AMBER, 20)
+
+
+func _record_space_empire_ally(empire_name: String, anchor: Vector3) -> void:
+	if empire_name.is_empty() or empire_name == GameState.species_name or empire_name == "Unbesiedelt":
+		return
+	if _challenge_allied_empires.has(empire_name):
+		return
+	_challenge_allied_empires[empire_name] = true
+	if GameState.record_challenge_progress("space_terra_boom", 1):
+		AudioSynth.play_milestone()
+		_spawn_world_float(anchor + Vector3(0.0, 0.7, 0.0), "Challenge!", UITheme.ACCENT_AMBER, 20)
+
+
+func _get_space_challenge_chip_info() -> Dictionary:
+	var list: Array[Dictionary] = GameState.get_weekly_challenges("space")
+	for ch: Dictionary in list:
+		if str(ch.get("id", "")) == "space_terra_boom":
+			var title: String = str(ch.get("title", ch.get("name", "Terra-Boom")))
+			var prog: int = int(ch.get("progress", ch.get("current", 0)))
+			var goal: int = maxi(1, int(ch.get("target", ch.get("goal", 1))))
+			var done: bool = bool(ch.get("completed", ch.get("done", prog >= goal)))
+			return {
+				"done": done,
+				"tooltip": "Kapitäns-Rang · %s: %d/%d%s" % [title, mini(prog, goal), goal, " (Fertig)" if done else ""],
+			}
+	return {"done": false, "tooltip": "Kapitäns-Rang"}
+
+
+func _update_hud() -> void:
+	SporeHUD.update_stat_chip(_chip_sb, "%d SB" % GameState.sporebucks, UITheme.ACCENT_AMBER)
+
+	var hp_ratio: float = _ship_hp / maxf(1.0, _ship_max_hp)
+	var hull_col: Color = UITheme.ACCENT_GREEN if hp_ratio > 0.60 else (UITheme.ACCENT_AMBER if hp_ratio > 0.30 else UITheme.ACCENT_RED)
+	SporeHUD.update_stat_chip(_chip_hull, "%d/%d" % [int(_ship_hp), int(_ship_max_hp)], hull_col)
+
+	var sh_col: Color = UITheme.ACCENT_CYAN if _ship_shield >= 25.0 else UITheme.ACCENT_AMBER
+	SporeHUD.update_stat_chip(_chip_shield, "%d" % int(_ship_shield), sh_col)
+	SporeHUD.update_stat_chip(_chip_spice, "%d/%d" % [_spice_cargo, _spice_cargo_cap], UITheme.ACCENT_PURPLE)
+
+	var rinfo: Dictionary = SpaceCatalogScript.get_rank_for_xp(_captain_xp)
+	var ch_info: Dictionary = _get_space_challenge_chip_info()
+	var rank_txt: String = "R%d %s · OK" % [int(rinfo["rank"]), str(rinfo["name"])] if bool(ch_info["done"]) else "R%d %s" % [int(rinfo["rank"]), str(rinfo["name"])]
+	if rank_txt != _last_rank_chip_txt:
+		_last_rank_chip_txt = rank_txt
+		SporeHUD.update_stat_chip(_chip_rank, rank_txt, UITheme.ACCENT_GREEN)
+	var ch_tip: String = str(ch_info["tooltip"])
+	if ch_tip != _last_space_ch_tip:
+		_last_space_ch_tip = ch_tip
+		var rp: Control = _chip_rank.get("panel", null) as Control
+		if rp != null:
+			rp.tooltip_text = ch_tip
+
+	var sys: Dictionary = _systems[_current_sys_idx]
+	var p: Dictionary = _get_current_planet()
+	var raw_t: int = compute_t_score(float(p["temp"]), float(p["atmo"]))
+	var stab_t: int = compute_stabilized_t_score(p)
+
+	if _planet_lbl != null:
+		var enemy_str: String = (" · FEINDE: %d" % _enemies.size()) if not _enemies.is_empty() else ""
+		_planet_lbl.text = "%s (%s, Bez.%d) · %s: T%d (Klima T%d) · %s · Antrieb Lv.%d%s" % [
+			str(sys["name"]),
+			str(sys["owner"]),
+			int(sys["relation"]),
+			str(p["name"]),
+			stab_t,
+			raw_t,
+			str(p["spice"]),
+			_drive_level,
+			enemy_str,
+		]
+
+	if _eco_lbl != null:
+		var fl: Dictionary = p["flora"]
+		var fa: Dictionary = p["fauna"]
+		_eco_lbl.text = "Öko T%d/%d · Flora S:%d M:%d L:%d · Fauna P1:%d P2:%d R:%d · Kolonien: %d/%d · Proben: %d" % [
+			stab_t,
+			raw_t,
+			int(fl["small"]),
+			int(fl["medium"]),
+			int(fl["large"]),
+			int(fa["herbivore_1"]),
+			int(fa["herbivore_2"]),
+			int(fa["carnivore"]),
+			int(p.get("colony_level", 0)),
+			1 + stab_t,
+			_bio_samples,
+		]
+
+	if _mission_lbl != null:
+		if _active_mission.is_empty():
+			_mission_lbl.text = ""
+			_mission_lbl.visible = false
+		else:
+			_mission_lbl.visible = true
+			_mission_lbl.text = "Mission: %s (%d/%d)" % [
+				str(_active_mission["title"]),
+				int(_active_mission.get("progress", 0)),
+				int(_active_mission.get("target", 1)),
+			]
+
+	if _radar != null:
+		var sblips: Array[Dictionary] = []
+		if _zoom_tier == ZoomTier.GALAXY:
+			for s_i: Dictionary in _systems:
+				var sp: Vector3 = s_i["pos"] as Vector3
+				var col: Color = UITheme.ACCENT_RED if bool(s_i["hostile"]) else (UITheme.ACCENT_GREEN if str(s_i["owner"]) == GameState.species_name else UITheme.ACCENT_AMBER)
+				sblips.append({"pos": Vector2(sp.x, sp.z), "color": col, "radius": 2.4})
+			_radar.set_radar_data(Vector2(_ship_pos.x, _ship_pos.z), _ship.rotation.y, sblips, 55.0)
+		else:
+			var pls: Array = sys["planets"]
+			for pl: Dictionary in pls:
+				var pa: float = float(pl["orbit_ang"])
+				var pr: float = float(pl["orbit_r"])
+				sblips.append({"pos": Vector2(cos(pa) * pr, sin(pa) * pr), "color": UITheme.ACCENT_CYAN, "radius": 3.2})
+			for en: Dictionary in _enemies:
+				var ep: Vector3 = (en["node"] as Node3D).position
+				sblips.append({"pos": Vector2(ep.x, ep.z), "color": UITheme.ACCENT_RED, "radius": 3.5})
+			_radar.set_radar_data(Vector2(_ship_pos.x, _ship_pos.z), _ship.rotation.y, sblips, 24.0)
+
+	for tid: String in _tool_orbs.keys():
+		var tb: Button = _tool_orbs[tid] as Button
+		if tb != null:
+			UITheme.set_orb_cooldown(tb, float(_tool_cooldowns.get(tid, 0.0)))
+
+	if _super_btn != null:
+		UITheme.set_orb_cooldown(_super_btn, _superpower_cd)
+
+	var geom_sig: String = "%d_%d_%d" % [
+		int(_bot_panel.size.y) if _bot_panel != null else 0,
+		int(_eco_bar_panel.size.y) if (_eco_bar_panel != null and _eco_bar_panel.visible) else 0,
+		int(_top_bar.size.y) if _top_bar != null else 0,
+	]
+	if geom_sig != _last_hud_geom_sig:
+		_last_hud_geom_sig = geom_sig
+		_sync_hud_geometry()
+
+
+func _sync_hud_geometry() -> void:
+	if not is_inside_tree():
+		return
+	var short_land: bool = _is_short_landscape_vp()
+	var bot_h: float = (72.0 if short_land else 166.0)
+	if _bot_panel != null and _bot_panel.size.y > 10.0:
+		bot_h = _bot_panel.size.y
+	var eco_h: float = 0.0
+	if not short_land and _eco_bar_panel != null and _eco_bar_panel.visible:
+		eco_h = (_eco_bar_panel.size.y if _eco_bar_panel.size.y > 10.0 else 54.0) + 6.0
+	var clearance: float = bot_h + (12.0 if short_land else 14.0) + eco_h
+	if not short_land:
+		clearance = maxf(168.0, clearance)
+	if _radar_wrap != null:
+		_radar_wrap.add_theme_constant_override("margin_bottom", int(round(clearance)))
+	if TouchInput.is_gameplay_capture_enabled():
+		TouchInput.set_joystick_bottom_clearance(clearance)
+		var rects: Array[Rect2] = []
+		for c: Control in [_top_bar, _quick_orb_bar, _bot_panel, _eco_bar_panel, _radar]:
+			if c != null and c.visible and c.size.x > 1.0 and c.size.y > 1.0:
+				rects.append(c.get_global_rect())
+		TouchInput.set_hud_exclusion_rects(rects)
+
+
+func _on_layout_changed(_info: Dictionary) -> void:
+	if _root_margin != null:
+		LayoutManager.apply_safe_margins(_root_margin, 8 if _is_short_landscape_vp() else 10)
+	var gear_clear: int = LayoutManager.get_top_right_gear_clearance()
+	if _top_margin != null:
+		_top_margin.add_theme_constant_override("margin_right", gear_clear)
+	if _info_margin != null:
+		_info_margin.add_theme_constant_override("margin_right", gear_clear)
+	_apply_responsive_hud_layout()
+	if _finale_card != null:
+		_update_finale_modal_layout()
+	call_deferred("_sync_hud_geometry")
