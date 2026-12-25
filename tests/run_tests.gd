@@ -1411,7 +1411,10 @@ func test_mesh_fuse() -> void:
 		var found: Array[Node] = actor.find_children("*", "MeshInstance3D", true, false)
 		for mi: MeshInstance3D in found:
 			for surface: int in range(mi.mesh.get_surface_count() if mi.mesh != null else 0):
-				faces += (mi.mesh.surface_get_arrays(surface)[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
+				# Some surfaces have no index list, then every vertex counts.
+				var arrays: Array = mi.mesh.surface_get_arrays(surface)
+				var corners: Variant = arrays[Mesh.ARRAY_INDEX]
+				faces += (corners if corners != null else arrays[Mesh.ARRAY_VERTEX]).size()
 				materials = materials and (mi.material_override != null or mi.get_active_material(surface) != null)
 		size.append(faces)
 		pieces.append(found.size())
