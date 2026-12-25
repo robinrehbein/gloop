@@ -1,4 +1,83 @@
 extends Node
+## Spielt Effekte und Musik aus assets/audio (erzeugt von tools/audio/make_audio.py).
+## Melodien und Effekte teilen den Tonvorrat D E Fis A H und passen so zu jeder Phasenmusik.
+## Musik folgt GameState.current_stage von selbst; Ebene B wächst mit der Intensität.
+
+const _SFX_DIR: String = "res://assets/audio/sfx/"
+const _MUSIC_DIR: String = "res://assets/audio/music/"
+const _BUS_MUSIC: StringName = &"Music"
+const _BUS_SFX: StringName = &"SFX"
+const _MAX_PLAYERS: int = 14
+const _OUTPUT_CLAMP: float = 0.98
+const _LIMIT_KNEE: float = 0.65
+
+## Varianten, Tonhöhenstreuung, Vorrang. Gestimmte Klänge streuen nur um wenige Cent.
+const _SFX: Dictionary = {
+	"click": [4, 0.06, 0],
+	"undo": [2, 0.03, 0],
+	"eat_plant": [4, 0.003, 0],
+	"eat_meat": [4, 0.003, 0],
+	"bite": [4, 0.09, 0],
+	"dodge": [3, 0.08, 0],
+	"snap": [3, 0.05, 0],
+	"snap_center": [1, 0.003, 0],
+	"delete": [2, 0.06, 0],
+	"alpha_warning": [2, 0.02, 2],
+	"milestone": [1, 0.0, 3],
+	"idle_claim": [1, 0.0, 2],
+	"dna": [3, 0.003, 1],
+	"evolve": [1, 0.0, 5],
+	"superpower": [1, 0.0, 4],
+	"build": [3, 0.003, 0],
+	"laser": [3, 0.05, 0],
+	"electric": [3, 0.06, 0],
+	"poison": [3, 0.07, 0],
+	"splash": [3, 0.08, 0],
+	"voice_happy": [4, 0.05, 1],
+	"voice_curious": [3, 0.05, 1],
+	"voice_charm": [3, 0.05, 1],
+	"voice_celebrate": [3, 0.05, 1],
+	"voice_angry": [3, 0.05, 1],
+	"voice_sing": [4, 0.003, 1],
+	"tone": [1, 0.0, 0],
+	"hurt": [4, 0.05, 1],
+	"player_down": [1, 0.0, 3],
+}
+
+## Belohnungsklänge, die oft im selben Moment ausgelöst werden: nur der größte klingt.
+const _REWARDS: Array[String] = ["milestone", "idle_claim", "dna", "evolve", "superpower"]
+const _REWARD_WINDOW: float = 0.15
+const _REPEAT_GAP: float = 0.04
+const _HURT_GAP: float = 0.3
+
+const _PENTATONIC: Array[int] = [0, 2, 4, 7, 9]
+const _EAT_COMBO_WINDOW: float = 1.4
+const _TONE_HZ: float = 293.66
+
+## Grundintensität der zweiten Ebene und Startstufe der Fress-Kombo (Stufe im Tonvorrat, 0 = D).
+const _MUSIC: Dictionary = {
+	"menu": {"calm": 0.5, "root": 0, "action": false},
+	"cell": {"calm": 0.3, "root": -1, "action": true},
+	"creature": {"calm": 0.35, "root": 0, "action": true},
+	"tribal": {"calm": 0.4, "root": 1, "action": true},
+	"civ": {"calm": 0.4, "root": -2, "action": true},
+	"space": {"calm": 0.3, "root": -1, "action": true},
+	"editor": {"calm": 0.55, "root": 0, "action": false},
+}
+const _CROSSFADE_SEC: float = 2.2
+const _MUTE_FADE_SEC: float = 0.12
+const _HEAT_HOLD_SEC: float = 3.0
+const _HEAT_FADE_SEC: float = 6.0
+
+
+class _Deck:
+	var track: String = ""
+	var player: AudioStreamPlayer = null
+	var layers: AudioStreamSynchronized = null
+	var fade: float = 0.0
+	var target: float = 1.0
+	var layer_db: float = 999.0
+
 
 var is_headless: bool = false
 var muted: bool = false:
@@ -7,203 +86,85 @@ var muted: bool = false:
 			return
 		muted = value
 		if muted:
-			if is_headless or _playback == null:
-				_clear_voices()
-				_drone_env = 0.0
-				_reset_drone_phases()
-				_master_gain = 0.0
-				_needs_flush = false
+			_stop_sfx()
 		else:
 			_resume_playback()
-var ambient_enabled: bool = false:
-	set(value):
-		if ambient_enabled == value:
-			return
-		ambient_enabled = value
-		if ambient_enabled and _drone_env <= 0.0:
-			_drone_base_freq = _drone_target_freq
-			_drone_amp = _drone_target_amp
-			_reset_drone_phases()
+var ambient_enabled: bool = false
 
+var _players: Array[AudioStreamPlayer] = []
+var _player_priority: Array[int] = []
+var _player_started: Array[float] = []
+var _streams: Dictionary = {}
+var _last_variant: Dictionary = {}
+var _last_played: Dictionary = {}
+var _queue: Array[Dictionary] = []
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
-class _Voice:
-	var f0: float = 440.0
-	var f1: float = 440.0
-	var dur: float = 0.1
-	var amp: float = 0.2
-	var wave_kind: int = 0
-	var delay: float = 0.0
-	var vib_rate: float = 0.0
-	var vib_depth: float = 0.0
-	var pan_l: float = 1.0
-	var pan_r: float = 1.0
-	var atk: float = 0.006
-	var inv_dur: float = 10.0
-	var inv_atk: float = 166.6667
-	var inv_rel: float = 10.6383
-	var curve: float = 0.55
-	var glide: int = 0
-	var t: float = 0.0
-	var phase: float = 0.0
-	var lp: float = 0.0
-	var nstate: int = 1
-	var seq: int = 0
-
-
-var _player: AudioStreamPlayer = null
-var _playback: AudioStreamGeneratorPlayback = null
-var _sample_rate: float = 22050.0
-var _voice_pool: Array[_Voice] = []
-var _active_count: int = 0
-var _voice_seq: int = 0
-var _drone_phase_a: float = 0.0
-var _drone_phase_b: float = 0.0
-var _drone_lfo_phase: float = 0.0
-var _drone_base_freq: float = 98.0
-var _drone_target_freq: float = 98.0
-var _drone_amp: float = 0.045
-var _drone_target_amp: float = 0.045
-var _drone_env: float = 0.0
+var _decks: Array[_Deck] = []
+var _music_name: String = ""
+var _seen_stage: int = -1
+var _user_intensity: float = 0.0
+var _heat: float = 0.0
+var _heat_hold: float = 0.0
+var _layer_level: float = 0.0
 var _master_gain: float = 1.0
+var _duck: float = 1.0
+var _duck_depth: float = 1.0
+var _duck_hold: float = 0.0
+
+var _ambience: AudioStreamPlayer = null
+var _ambience_gain: float = 0.0
+var _drone_target_freq: float = 98.0
+var _drone_target_amp: float = 0.045
+
 var _app_paused: bool = false
 var _focus_lost: bool = false
-var _needs_flush: bool = false
-var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
-var _noise_seed: int = 133791
-var _clock: float = 0.0
 var _last_eat_time: float = -10.0
 var _eat_combo: int = 0
+var _last_reward: String = ""
+var _last_reward_time: float = -10.0
+var _last_reward_player: int = -1
 
-const _DEFAULT_SAMPLE_RATE: float = 22050.0
-const _MIN_SAMPLE_RATE: float = 8000.0
-const _MAX_SAMPLE_RATE: float = 96000.0
-const _MIN_FREQ: float = 20.0
-const _MAX_VOICES: int = 20
-const _MAX_FRAMES_PER_TICK: int = 512
-const _FLUSH_ZERO_FRAMES: int = 16
-const _MUTE_FADE_SEC: float = 0.008
-const _DRONE_FADE_SEC: float = 0.042
-const _DRONE_SMOOTH_SEC: float = 0.045
-const _LIMIT_KNEE: float = 0.65
-const _OUTPUT_CLAMP: float = 0.98
-const _LIMIT_HEADROOM: float = 0.33
-const _DENORMAL_EPS: float = 1e-12
-const _LCG_TO_UNIT: float = 2.0 / 2147483647.0
-
-const _WAVE_SINE: int = 0
-const _WAVE_TRI: int = 1
-const _WAVE_WARM: int = 2
-const _WAVE_SQUARE: int = 3
-const _WAVE_NOISE: int = 4
-
-const _EAT_SCALE: Array[float] = [1.0, 1.0595, 1.1225, 1.1892, 1.2599]
-
-
-static func _safe_finite(v: float, fallback: float = 0.0) -> float:
-	return v if is_finite(v) else fallback
-
-
-static func _wave_to_id(wave: String) -> int:
-	match wave:
-		"sine":
-			return _WAVE_SINE
-		"tri":
-			return _WAVE_TRI
-		"warm":
-			return _WAVE_WARM
-		"noise":
-			return _WAVE_NOISE
-		_:
-			return _WAVE_SQUARE
-
-
-static func _soft_limit(x: float) -> float:
-	if not is_finite(x):
-		return 0.0
-	var ax: float = absf(x)
-	if ax < _DENORMAL_EPS:
-		return 0.0
-	if ax <= _LIMIT_KNEE:
-		return x
-	var over: float = ax - _LIMIT_KNEE
-	var limited: float = _LIMIT_KNEE + _LIMIT_HEADROOM * (over / (_LIMIT_HEADROOM + over))
-	if limited > _OUTPUT_CLAMP:
-		limited = _OUTPUT_CLAMP
-	return limited if x >= 0.0 else -limited
-
-
-func _ensure_voice_pool() -> void:
-	if _voice_pool.size() == _MAX_VOICES:
-		return
-	_voice_pool.clear()
-	_voice_pool.resize(_MAX_VOICES)
-	for i: int in range(_MAX_VOICES):
-		_voice_pool[i] = _Voice.new()
-	_active_count = 0
-
-
-func _clear_voices() -> void:
-	_active_count = 0
-
-
-func _reset_drone_phases() -> void:
-	_drone_phase_a = 0.0
-	_drone_phase_b = 0.0
-	_drone_lfo_phase = 0.0
-
-
-func _valid_sample_rate() -> float:
-	if not is_finite(_sample_rate) or _sample_rate <= 0.0:
-		_sample_rate = _DEFAULT_SAMPLE_RATE
-	else:
-		_sample_rate = clampf(_sample_rate, _MIN_SAMPLE_RATE, _MAX_SAMPLE_RATE)
-	return _sample_rate
-
-
-func _can_play() -> bool:
-	return not is_headless and not muted and not _app_paused and not _focus_lost and _playback != null
-
-
-func _suspend_playback() -> void:
-	_clear_voices()
-	_drone_env = 0.0
-	_reset_drone_phases()
-	_master_gain = 0.0
-	_needs_flush = false
-	if _player != null and is_instance_valid(_player):
-		_player.stream_paused = true
-
-
-func _resume_playback() -> void:
-	if is_headless or muted or _app_paused or _focus_lost:
-		return
-	if _player == null or not is_instance_valid(_player):
-		return
-	_player.stream_paused = false
-	_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
+## Anzahl gerade klingender Effekte, höchstens _MAX_PLAYERS.
+var _active_count: int:
+	get:
+		var n: int = 0
+		for p: AudioStreamPlayer in _players:
+			if p.playing:
+				n += 1
+		return n
 
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	_rng.randomize()
-	_ensure_voice_pool()
-	var sr: float = _valid_sample_rate()
 	is_headless = DisplayServer.get_name() == "headless"
-	if is_headless or AudioServer.get_driver_name() == "Dummy":
+	if is_headless:
 		return
-	if _player != null:
-		return
-	_player = AudioStreamPlayer.new()
-	var gen: AudioStreamGenerator = AudioStreamGenerator.new()
-	gen.mix_rate = sr
-	gen.buffer_length = 0.12
-	_player.stream = gen
-	_player.volume_db = -8.0
-	add_child(_player)
-	_player.play()
-	_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
-	if muted or _app_paused or _focus_lost:
-		_master_gain = 0.0
-		_player.stream_paused = true
+	_setup_buses()
+	for i: int in range(_MAX_PLAYERS):
+		var p: AudioStreamPlayer = AudioStreamPlayer.new()
+		p.bus = _BUS_SFX
+		add_child(p)
+		_players.append(p)
+		_player_priority.append(0)
+		_player_started.append(0.0)
+	for key: String in _SFX:
+		var list: Array[AudioStream] = []
+		for v: int in range(int(_SFX[key][0])):
+			var stream: AudioStream = _load_stream("%s%s_%d.wav" % [_SFX_DIR, key, v + 1])
+			if stream != null:
+				list.append(stream)
+		_streams[key] = list
+
+
+func _exit_tree() -> void:
+	_stop_sfx()
+	for deck: _Deck in _decks:
+		deck.player.stop()
+	_decks.clear()
+	if _ambience != null:
+		_ambience.stop()
 
 
 func _notification(what: int) -> void:
@@ -220,506 +181,456 @@ func _notification(what: int) -> void:
 			_suspend_playback()
 		NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_WM_WINDOW_FOCUS_IN:
 			_focus_lost = false
-			if not _app_paused:
-				_resume_playback()
-
-
-func _exit_tree() -> void:
-	_clear_voices()
-	_drone_env = 0.0
-	_reset_drone_phases()
-	_master_gain = 0.0
-	_needs_flush = false
-	_playback = null
-	if _player != null:
-		if is_instance_valid(_player):
-			_player.stop()
-			_player.stream = null
-			if _player.get_parent() == self:
-				remove_child(_player)
-			_player.queue_free()
-		_player = null
-	_voice_pool.clear()
-
-
-func set_ambient_drone(enabled: bool, base_freq: float = 98.0, amp: float = 0.045) -> void:
-	if enabled:
-		var safe_freq: float = base_freq if (is_finite(base_freq) and base_freq > 0.0) else 98.0
-		var safe_amp: float = amp if (is_finite(amp) and amp >= 0.0) else 0.0
-		_drone_target_freq = clampf(safe_freq, 55.0, 220.0)
-		_drone_target_amp = clampf(safe_amp, 0.0, 0.12)
-		if _drone_env <= 0.0:
-			_drone_base_freq = _drone_target_freq
-			_drone_amp = _drone_target_amp
-			_reset_drone_phases()
-	ambient_enabled = enabled
-
-
-func _detune(spread: float = 0.055) -> float:
-	return 1.0 + _rng.randf_range(-spread, spread)
+			_resume_playback()
 
 
 func _process(delta: float) -> void:
-	if is_finite(delta) and delta > 0.0:
-		_clock += minf(delta, 0.25)
-	if is_headless or _playback == null or _app_paused or _focus_lost:
+	if is_headless or _app_paused or _focus_lost:
+		return
+	var dt: float = clampf(_safe_finite(delta), 0.0, 0.1)
+	_follow_stage()
+	_run_queue()
+
+	_master_gain = move_toward(_master_gain, 0.0 if muted else 1.0, dt / _MUTE_FADE_SEC)
+	if muted and _master_gain <= 0.0:
+		_mix_decks(dt)  # Phasenwechsel auch stumm zu Ende blenden
+		_set_loops_paused(true)
 		return
 
-	var has_drone: bool = ambient_enabled or _drone_env > 0.0
-	var has_audio: bool = _active_count > 0 or has_drone
-	if muted:
-		if _master_gain <= 0.0 or not has_audio:
-			_clear_voices()
-			_drone_env = 0.0
-			_reset_drone_phases()
-			_master_gain = 0.0
-			if _needs_flush:
-				var flush_avail: int = mini(_playback.get_frames_available(), _FLUSH_ZERO_FRAMES)
-				for _fi: int in range(flush_avail):
-					_playback.push_frame(Vector2.ZERO)
-				_needs_flush = false
-			if _player != null and is_instance_valid(_player) and not _player.stream_paused:
-				_player.stream_paused = true
+	_duck_hold -= dt
+	if _duck_hold > 0.0:
+		_duck = move_toward(_duck, _duck_depth, dt / 0.08)
+	else:
+		_duck = move_toward(_duck, 1.0, dt / 0.9)
+
+	_heat_hold -= dt
+	if _heat_hold <= 0.0:
+		_heat = move_toward(_heat, 0.0, dt / _HEAT_FADE_SEC)
+	var info: Dictionary = _MUSIC.get(_music_name, {})
+	var goal: float = maxf(float(info.get("calm", 0.0)), _user_intensity)
+	if bool(info.get("action", false)):
+		goal = maxf(goal, _heat)
+	_layer_level = move_toward(_layer_level, goal, dt / (0.9 if goal > _layer_level else 2.5))
+
+	_mix_decks(dt)
+	_mix_ambience(dt)
+
+
+# --- Musik ------------------------------------------------------------------
+
+
+## Startet die Schleife einer Phase (menu, cell, creature, tribal, civ, space, editor) mit
+## weichem Übergang. Leerer Name blendet aus. Gilt bis zum nächsten Phasenwechsel.
+func play_music(track: String) -> void:
+	if track != "" and not _MUSIC.has(track):
+		push_warning("AudioSynth: unbekannte Musik '%s'." % track)
+		return
+	if track == _music_name:
+		return
+	_music_name = track
+	_user_intensity = 0.0
+	_heat = 0.0
+	if is_headless:
+		return
+	var found: bool = false
+	for deck: _Deck in _decks:
+		deck.target = 1.0 if deck.track == track else 0.0
+		found = found or deck.track == track
+	if found or track == "":
+		return
+	var layers: AudioStreamSynchronized = AudioStreamSynchronized.new()
+	layers.stream_count = 2
+	for i: int in range(2):
+		var stream: AudioStream = _load_stream("%s%s_%s.wav" % [_MUSIC_DIR, track, "ab"[i]])
+		if stream == null:
 			return
-	elif not has_audio:
-		if _needs_flush:
-			var idle_avail: int = mini(_playback.get_frames_available(), _FLUSH_ZERO_FRAMES)
-			for _fi: int in range(idle_avail):
-				_playback.push_frame(Vector2.ZERO)
-			_needs_flush = false
+		layers.set_sync_stream(i, stream)
+	var fresh: _Deck = _Deck.new()
+	fresh.track = track
+	fresh.layers = layers
+	fresh.player = AudioStreamPlayer.new()
+	fresh.player.bus = _BUS_MUSIC
+	fresh.player.stream = layers
+	fresh.player.volume_db = -80.0
+	add_child(fresh.player)
+	fresh.player.play()
+	_decks.append(fresh)
+
+
+## 0 = ruhig, 1 = volle rhythmische Ebene. Gilt bis zum nächsten Musikwechsel.
+## Kampfklänge heben die Ebene zusätzlich von selbst kurz an.
+func set_music_intensity(value: float) -> void:
+	_user_intensity = clampf(_safe_finite(value), 0.0, 1.0)
+
+
+func _follow_stage() -> void:
+	# Abfragen statt Signal: main.gd und das Laden setzen current_stage auch ohne Signal.
+	if GameState.current_stage == _seen_stage:
 		return
+	_seen_stage = GameState.current_stage
+	match _seen_stage:
+		GameState.Stage.CELL:
+			play_music("cell")
+		GameState.Stage.CREATURE:
+			play_music("creature")
+		GameState.Stage.TRIBAL:
+			play_music("tribal")
+		GameState.Stage.CIV:
+			play_music("civ")
+		GameState.Stage.SPACE:
+			play_music("space")
+		GameState.Stage.EDITOR:
+			play_music("editor")
+		_:
+			play_music("menu")
 
-	var frames_avail: int = _playback.get_frames_available()
-	if frames_avail <= 0:
+
+func _mix_decks(dt: float) -> void:
+	for i: int in range(_decks.size() - 1, -1, -1):
+		var deck: _Deck = _decks[i]
+		deck.fade = move_toward(deck.fade, deck.target, dt / _CROSSFADE_SEC)
+		if deck.fade <= 0.0 and deck.target <= 0.0:
+			deck.player.stop()
+			deck.player.queue_free()
+			_decks.remove_at(i)
+			continue
+		deck.player.volume_db = _to_db(sin(deck.fade * PI * 0.5) * _duck * _master_gain)
+		if deck.track == _music_name:
+			var db: float = _to_db(_layer_level)
+			if absf(db - deck.layer_db) > 0.05:
+				deck.layer_db = db
+				deck.layers.set_sync_stream_volume(1, db)
+
+
+func _mix_ambience(dt: float) -> void:
+	_ambience_gain = move_toward(_ambience_gain, 1.0 if ambient_enabled else 0.0, dt / 1.5)
+	if _ambience_gain <= 0.0:
+		if _ambience != null and _ambience.playing:
+			_ambience.stop()
 		return
-
-	var sr: float = _valid_sample_rate()
-	var step: float = 1.0 / sr
-	var two_pi_step: float = TAU * step
-	var max_freq: float = sr * 0.45
-	var nyquist_lp: float = sr * 0.35
-	var master_step: float = step / _MUTE_FADE_SEC
-	var drone_env_step: float = step / _DRONE_FADE_SEC
-	var drone_smooth: float = 1.0 - exp(-step / _DRONE_SMOOTH_SEC)
-	var target_master: float = 0.0 if muted else 1.0
-	var to_push: int = mini(frames_avail, _MAX_FRAMES_PER_TICK)
-	var stopped_mid_chunk: bool = false
-
-	for _i: int in range(to_push):
-		if _master_gain != target_master:
-			if _master_gain < target_master:
-				_master_gain = minf(target_master, _master_gain + master_step)
-			else:
-				_master_gain = maxf(target_master, _master_gain - master_step)
-				if _master_gain < _DENORMAL_EPS:
-					_master_gain = 0.0
-
-		var sample_l: float = 0.0
-		var sample_r: float = 0.0
-
-		if ambient_enabled:
-			if _drone_env < 1.0:
-				_drone_env = minf(1.0, _drone_env + drone_env_step)
-		elif _drone_env > 0.0:
-			_drone_env = maxf(0.0, _drone_env - drone_env_step)
-			if _drone_env < _DENORMAL_EPS:
-				_drone_env = 0.0
-				_reset_drone_phases()
-
-		if _drone_env > 0.0:
-			_drone_base_freq += (_drone_target_freq - _drone_base_freq) * drone_smooth
-			_drone_amp += (_drone_target_amp - _drone_amp) * drone_smooth
-			_drone_lfo_phase += 0.16 * two_pi_step
-			if not is_finite(_drone_lfo_phase) or _drone_lfo_phase < 0.0:
-				_drone_lfo_phase = 0.0
-			elif _drone_lfo_phase >= TAU:
-				_drone_lfo_phase = fmod(_drone_lfo_phase, TAU)
-			var lfo: float = 0.5 + 0.5 * sin(_drone_lfo_phase)
-			_drone_phase_a += _drone_base_freq * two_pi_step
-			if not is_finite(_drone_phase_a) or _drone_phase_a < 0.0:
-				_drone_phase_a = 0.0
-			elif _drone_phase_a >= TAU:
-				_drone_phase_a = fmod(_drone_phase_a, TAU)
-			_drone_phase_b += (_drone_base_freq * 1.4983) * two_pi_step
-			if not is_finite(_drone_phase_b) or _drone_phase_b < 0.0:
-				_drone_phase_b = 0.0
-			elif _drone_phase_b >= TAU:
-				_drone_phase_b = fmod(_drone_phase_b, TAU)
-			var sa: float = sin(_drone_phase_a)
-			var sb: float = sin(_drone_phase_b)
-			var sa2: float = sa * cos(_drone_phase_a) * 2.0
-			var swell: float = (0.62 + 0.38 * lfo) * _drone_amp * _drone_env
-			sample_l += (sa * 0.62 + sa2 * 0.08 + sb * 0.30) * swell
-			sample_r += (sa * 0.60 + sa2 * 0.06 + sb * 0.34) * swell * (0.94 + 0.06 * lfo)
-
-		var vi: int = _active_count - 1
-		while vi >= 0:
-			var v: _Voice = _voice_pool[vi]
-			if v.delay > 0.0:
-				v.delay -= step
-				vi -= 1
-				continue
-
-			var t: float = v.t
-			if not is_finite(t) or not is_finite(v.dur) or v.dur <= 0.0 or t >= v.dur:
-				_active_count -= 1
-				if vi < _active_count:
-					_voice_pool[vi] = _voice_pool[_active_count]
-					_voice_pool[_active_count] = v
-				vi -= 1
-				continue
-
-			var prog: float = t * v.inv_dur
-			var g: float = prog
-			if v.glide == 1:
-				g = prog * (2.0 - prog)
-			elif v.glide == 2:
-				g = prog * prog
-
-			var freq: float = lerpf(v.f0, v.f1, g)
-			if v.vib_rate > 0.0:
-				freq += sin(t * v.vib_rate * TAU) * v.vib_depth
-			if not is_finite(freq):
-				freq = v.f0
-			freq = clampf(freq, _MIN_FREQ, max_freq)
-
-			var env_shape: float = 0.0
-			if t < v.atk:
-				var u: float = clampf(t * v.inv_atk, 0.0, 1.0)
-				env_shape = u * u * (3.0 - 2.0 * u)
-			else:
-				var rem: float = clampf(1.0 - (t - v.atk) * v.inv_rel, 0.0, 1.0)
-				env_shape = lerpf(rem, rem * rem, v.curve)
-			var env: float = env_shape * v.amp
-
-			var phase: float = v.phase + freq * two_pi_step
-			if not is_finite(phase) or phase < 0.0:
-				phase = 0.0
-			elif phase >= TAU:
-				phase = fmod(phase, TAU)
-			v.phase = phase
-
-			var wave: float = 0.0
-			var wk: int = v.wave_kind
-			if wk == _WAVE_NOISE:
-				var nstate: int = (v.nstate * 1664525 + 1013904223) & 0x7FFFFFFF
-				v.nstate = nstate
-				var white: float = float(nstate) * _LCG_TO_UNIT - 1.0
-				var lp: float = lerpf(v.lp, white, clampf(freq / nyquist_lp, 0.04, 0.65))
-				if not is_finite(lp) or absf(lp) < _DENORMAL_EPS:
-					lp = 0.0
-				v.lp = lp
-				wave = lp * 1.45
-			else:
-				var s: float = sin(phase)
-				if wk == _WAVE_SINE:
-					wave = s
-				else:
-					var c: float = cos(phase)
-					var s2: float = 2.0 * s * c
-					var s3: float = s * (3.0 - 4.0 * s * s)
-					var bright: float = 1.0 - prog * 0.65
-					if wk == _WAVE_TRI:
-						wave = s * 0.80 + s2 * 0.09 * bright - s3 * 0.11 * bright
-					elif wk == _WAVE_WARM:
-						wave = s * 0.66 + s2 * 0.24 * bright + s3 * 0.10 * bright * bright
-					else:
-						var raw: float = s * 1.55 + s2 * 0.16 * bright - s3 * 0.34 * bright
-						wave = raw / (1.0 + absf(raw) * 0.35)
-
-			var val: float = wave * env
-			sample_l += val * v.pan_l
-			sample_r += val * v.pan_r
-			v.t = t + step
-			vi -= 1
-
-		sample_l = _soft_limit(sample_l * _master_gain)
-		sample_r = _soft_limit(sample_r * _master_gain)
-		_playback.push_frame(Vector2(sample_l, sample_r))
-		_needs_flush = sample_l != 0.0 or sample_r != 0.0
-
-		if muted and _master_gain <= 0.0:
-			_clear_voices()
-			_drone_env = 0.0
-			_reset_drone_phases()
-			_needs_flush = false
-			stopped_mid_chunk = true
-			break
-
-	if stopped_mid_chunk and _player != null and is_instance_valid(_player) and not _player.stream_paused:
-		_player.stream_paused = true
+	if _ambience == null:
+		_ambience = AudioStreamPlayer.new()
+		_ambience.bus = _BUS_MUSIC
+		_ambience.stream = _load_stream(_MUSIC_DIR + "ambience_water.wav")
+		add_child(_ambience)
+	if not _ambience.playing:
+		_ambience.play()
+	_ambience.pitch_scale = clampf(_drone_target_freq / 98.0, 0.8, 1.25)
+	_ambience.volume_db = _to_db(_ambience_gain * _duck * _master_gain * minf(_drone_target_amp / 0.045, 1.5))
 
 
-func _add_voice(
-	f0: float,
-	f1: float,
-	dur: float,
-	amp: float = 0.26,
-	wave: String = "sine",
-	delay: float = 0.0,
-	vib_rate: float = 0.0,
-	vib_depth: float = 0.0,
-	pan: float = 0.0,
-	atk: float = 0.006,
-	curve: float = 0.55,
-	glide: int = 0
-) -> void:
+## Hintergrundatmosphäre (Wasserbett). base_freq färbt sie dunkler oder heller, amp regelt die Lautstärke.
+func set_ambient_drone(enabled: bool, base_freq: float = 98.0, amp: float = 0.045) -> void:
+	if enabled:
+		var safe_freq: float = base_freq if (is_finite(base_freq) and base_freq > 0.0) else 98.0
+		_drone_target_freq = clampf(safe_freq, 55.0, 220.0)
+		_drone_target_amp = clampf(_safe_finite(amp), 0.0, 0.12)
+	ambient_enabled = enabled
+
+
+func _duck_music(depth_db: float, hold: float) -> void:
+	var depth: float = db_to_linear(depth_db)
+	_duck_depth = minf(depth, _duck_depth) if _duck_hold > 0.0 else depth
+	_duck_hold = maxf(_duck_hold, hold)
+
+
+func _add_heat(amount: float) -> void:
+	_heat = minf(1.0, _heat + amount)
+	_heat_hold = _HEAT_HOLD_SEC
+
+
+# --- Effekte ----------------------------------------------------------------
+
+
+func _play(key: String, pitch: float = 1.0, volume_db: float = 0.0) -> int:
+	if not _can_play():
+		return -1
+	var list: Array = _streams.get(key, [])
+	if list.is_empty():
+		return -1
+	var now: float = _now()
+	if key != "tone" and now - float(_last_played.get(key, -10.0)) < _REPEAT_GAP:
+		return -1
+	_last_played[key] = now
+
+	var variant: int = _rng.randi_range(0, list.size() - 1)
+	if list.size() > 1 and variant == int(_last_variant.get(key, -1)):
+		variant = (variant + 1 + _rng.randi_range(0, list.size() - 2)) % list.size()
+	_last_variant[key] = variant
+
+	var spec: Array = _SFX[key]
+	var spread: float = float(spec[1])
+	var idx: int = _pick_player()
+	var p: AudioStreamPlayer = _players[idx]
+	_player_priority[idx] = int(spec[2])
+	_player_started[idx] = now
+	p.stream = list[variant]
+	p.pitch_scale = clampf(_safe_pitch(pitch) * (1.0 + _rng.randf_range(-spread, spread)), 0.25, 4.0)
+	p.volume_db = volume_db + _rng.randf_range(-1.5, 0.0)
+	p.play()
+	return idx
+
+
+## Freier Spieler, sonst der älteste mit dem geringsten Vorrang.
+func _pick_player() -> int:
+	var best: int = 0
+	for i: int in range(_players.size()):
+		if not _players[i].playing:
+			return i
+		if (
+			_player_priority[i] < _player_priority[best]
+			or (_player_priority[i] == _player_priority[best] and _player_started[i] < _player_started[best])
+		):
+			best = i
+	return best
+
+
+func _play_reward(key: String, duck_db: float, hold: float) -> void:
 	if not _can_play():
 		return
-	if not is_finite(dur) or dur <= 0.0:
+	var now: float = _now()
+	if now - _last_reward_time < _REWARD_WINDOW and _REWARDS.has(_last_reward):
+		if int(_SFX[key][2]) <= int(_SFX[_last_reward][2]):
+			return
+		if _last_reward_player >= 0:
+			_players[_last_reward_player].stop()
+	_last_reward_player = _play(key)
+	if _last_reward_player < 0:
 		return
-	if not is_finite(amp) or amp <= 0.0:
-		return
-
-	var sr: float = _valid_sample_rate()
-	var max_freq: float = sr * 0.45
-	var f0_valid: bool = is_finite(f0) and f0 > 0.0
-	var f1_valid: bool = is_finite(f1) and f1 > 0.0
-	if not f0_valid and not f1_valid:
-		return
-	var safe_f0: float = clampf(f0 if f0_valid else f1, _MIN_FREQ, max_freq)
-	var safe_f1: float = clampf(f1 if f1_valid else f0, _MIN_FREQ, max_freq)
-	var safe_dur: float = clampf(dur, 0.012, 10.0)
-	var safe_atk: float = clampf(_safe_finite(atk, 0.006), 0.003, safe_dur * 0.45)
-	var safe_pan: float = clampf(_safe_finite(pan, 0.0), -1.0, 1.0)
-
-	_ensure_voice_pool()
-	var v: _Voice = null
-	if _active_count < _MAX_VOICES:
-		v = _voice_pool[_active_count]
-		_active_count += 1
-	else:
-		var oldest_idx: int = 0
-		var oldest_seq: int = _voice_pool[0].seq
-		for idx: int in range(1, _MAX_VOICES):
-			if _voice_pool[idx].seq < oldest_seq:
-				oldest_seq = _voice_pool[idx].seq
-				oldest_idx = idx
-		v = _voice_pool[oldest_idx]
-
-	_noise_seed = (_noise_seed * 1664525 + 1013904223) & 0x7FFFFFFF
-	_voice_seq += 1
-	v.f0 = safe_f0
-	v.f1 = safe_f1
-	v.dur = safe_dur
-	v.amp = clampf(amp, 0.0, 1.0)
-	v.wave_kind = _wave_to_id(wave)
-	v.delay = maxf(0.0, _safe_finite(delay, 0.0))
-	v.vib_rate = maxf(0.0, _safe_finite(vib_rate, 0.0))
-	v.vib_depth = clampf(_safe_finite(vib_depth, 0.0), 0.0, max_freq * 0.5)
-	v.pan_l = 1.0 - maxf(0.0, safe_pan) * 0.45
-	v.pan_r = 1.0 + minf(0.0, safe_pan) * 0.45
-	v.atk = safe_atk
-	v.inv_dur = 1.0 / safe_dur
-	v.inv_atk = 1.0 / safe_atk
-	v.inv_rel = 1.0 / maxf(0.001, safe_dur - safe_atk)
-	v.curve = clampf(_safe_finite(curve, 0.55), 0.0, 1.0)
-	v.glide = glide
-	v.t = 0.0
-	v.phase = 0.0
-	v.lp = 0.0
-	v.nstate = _noise_seed
-	v.seq = _voice_seq
+	_last_reward = key
+	_last_reward_time = now
+	_duck_music(duck_db, hold)
 
 
-func play_chord(freqs: Array, dur: float = 0.32, amp: float = 0.16, wave: String = "warm", arpeggio_step: float = 0.04) -> void:
-	if not _can_play() or freqs.is_empty():
+func _run_queue() -> void:
+	var now: float = _now()
+	for i: int in range(_queue.size() - 1, -1, -1):
+		if now >= float(_queue[i]["at"]):
+			var item: Dictionary = _queue[i]
+			_queue.remove_at(i)
+			_play("tone", float(item["pitch"]), float(item["db"]))
+
+
+## Freier Akkord aus Frequenzen in Hz. wave bleibt nur für alte Aufrufer erhalten.
+func play_chord(freqs: Array, dur: float = 0.32, amp: float = 0.16, _wave: String = "warm", arpeggio_step: float = 0.04) -> void:
+	if not _can_play() or not is_finite(dur) or dur <= 0.0 or not is_finite(amp) or amp <= 0.0:
 		return
-	if not is_finite(dur) or dur <= 0.0 or not is_finite(amp) or amp <= 0.0:
-		return
-	var safe_step: float = maxf(0.0, _safe_finite(arpeggio_step, 0.04))
-	var denom: float = maxf(1.0, float(freqs.size() - 1))
-	for idx: int in range(freqs.size()):
-		var raw_f: Variant = freqs[idx]
-		var t_id: int = typeof(raw_f)
-		if t_id != TYPE_FLOAT and t_id != TYPE_INT:
+	var gap: float = clampf(_safe_finite(arpeggio_step, 0.04), 0.0, 1.0)
+	var db: float = linear_to_db(_soft_limit(amp / 0.16 * 0.4))
+	for i: int in range(mini(freqs.size(), 8)):
+		var raw: Variant = freqs[i]
+		if typeof(raw) != TYPE_FLOAT and typeof(raw) != TYPE_INT:
 			continue
-		var f: float = float(raw_f)
-		if not is_finite(f) or f <= 0.0:
-			continue
-		var pan: float = lerpf(-0.38, 0.38, float(idx) / denom)
-		_add_voice(f * 0.985, f * 1.003, dur, amp, wave, float(idx) * safe_step, 4.2, f * 0.010, pan, 0.012, 0.62, 1)
+		var f: float = float(raw)
+		if is_finite(f) and f > 0.0:
+			_queue.append({"at": _now() + float(i) * gap, "pitch": f / _TONE_HZ, "db": db})
 
 
 func play_vocal(mood: String = "happy", pitch_mult: float = 1.0) -> void:
-	if not _can_play():
-		return
-	var safe_pm: float = pitch_mult if (is_finite(pitch_mult) and pitch_mult > 0.0) else 1.0
-	var pm: float = clampf(safe_pm, 0.5, 2.2) * _detune(0.045)
+	var key: String = "voice_happy"
 	match mood:
-		"happy", "charm":
-			_add_voice(340.0 * pm, 540.0 * pm, 0.15, 0.22, "warm", 0.0, 8.0, 16.0, -0.15, 0.009, 0.5, 1)
-			_add_voice(460.0 * pm, 680.0 * pm, 0.19, 0.19, "tri", 0.105, 7.0, 20.0, 0.15, 0.010, 0.55, 1)
 		"angry", "growl":
-			_add_voice(170.0 * pm, 105.0 * pm, 0.23, 0.26, "square", 0.0, 16.0, 13.0, 0.0, 0.010, 0.45, 2)
-			_add_voice(125.0 * pm, 82.0 * pm, 0.25, 0.20, "tri", 0.03, 12.0, 9.0, 0.0, 0.012, 0.5, 2)
-		"curious":
-			_add_voice(310.0 * pm, 590.0 * pm, 0.20, 0.22, "warm", 0.0, 6.0, 14.0, 0.0, 0.010, 0.45, 1)
-		"celebrate":
-			play_chord([392.0 * pm, 493.88 * pm, 587.33 * pm, 783.99 * pm], 0.38, 0.15, "warm", 0.052)
-			_add_voice(783.99 * pm, 1046.5 * pm, 0.28, 0.09, "tri", 0.21, 5.5, 12.0, 0.12, 0.016, 0.6, 1)
-		_:
-			_add_voice(360.0 * pm, 480.0 * pm, 0.18, 0.21, "warm", 0.0, 6.0, 13.0, 0.0, 0.009, 0.5, 1)
+			key = "voice_angry"
+		"curious", "charm", "celebrate":
+			key = "voice_" + mood
+	_play(key, clampf(_safe_pitch(pitch_mult), 0.5, 2.0))
 
 
-func play_click() -> void:
-	if not _can_play():
-		return
-	var pm: float = _detune(0.05)
-	_add_voice(520.0 * pm, 700.0 * pm, 0.055, 0.19, "tri", 0.0, 0.0, 0.0, 0.0, 0.004, 0.8, 1)
-	_add_voice(260.0 * pm, 190.0 * pm, 0.032, 0.08, "sine", 0.0, 0.0, 0.0, 0.0, 0.004, 0.85, 2)
-
-
-func play_undo() -> void:
-	if not _can_play():
-		return
-	var pm: float = _detune(0.04)
-	_add_voice(520.0 * pm, 340.0 * pm, 0.095, 0.19, "tri", 0.0, 0.0, 0.0, 0.0, 0.005, 0.7, 2)
-	_add_voice(260.0 * pm, 170.0 * pm, 0.08, 0.08, "sine", 0.015, 0.0, 0.0, 0.0, 0.006, 0.7, 2)
+## Gesungener Ton, auf die gemeinsame Tonleiter gerundet: Tonfolgen werden zur Melodie.
+func play_sing(pitch_mult: float = 1.0) -> void:
+	var semis: float = 12.0 * log(clampf(_safe_pitch(pitch_mult), 0.5, 2.0)) / log(2.0)
+	var best: int = 0
+	for degree: int in range(-5, 6):
+		if absf(float(_degree_semitones(degree)) - semis) < absf(float(best) - semis):
+			best = _degree_semitones(degree)
+	if _play("voice_sing", _semitones(best)) >= 0:
+		_duck_music(-3.0, 0.35)
 
 
 func play_eat(is_meat: bool = false) -> void:
-	if not _can_play():
+	var now: float = _now()
+	if now - _last_eat_time < _REPEAT_GAP:
 		return
-	if is_meat:
-		var pm: float = _detune(0.07)
-		_add_voice(250.0 * pm, 125.0 * pm, 0.095, 0.26, "square", 0.0, 0.0, 0.0, 0.0, 0.004, 0.7, 2)
-		_add_voice(580.0 * pm, 210.0 * pm, 0.085, 0.16, "noise", 0.018, 0.0, 0.0, 0.0, 0.004, 0.85, 2)
-		_add_voice(145.0 * pm, 95.0 * pm, 0.075, 0.14, "sine", 0.045, 0.0, 0.0, 0.0, 0.008, 0.65, 2)
-	else:
-		if _clock - _last_eat_time < 1.15:
-			_eat_combo = mini(_eat_combo + 1, _EAT_SCALE.size() - 1)
-		else:
-			_eat_combo = 0
-		_last_eat_time = _clock
-		var pm: float = _EAT_SCALE[_eat_combo] * _detune(0.045)
-		_add_voice(320.0 * pm, 660.0 * pm, 0.11, 0.22, "warm", 0.0, 0.0, 0.0, 0.0, 0.005, 0.65, 1)
-		_add_voice(540.0 * pm, 880.0 * pm, 0.10, 0.14, "tri", 0.04, 0.0, 0.0, 0.08, 0.005, 0.75, 1)
+	_eat_combo = _eat_combo + 1 if now - _last_eat_time < _EAT_COMBO_WINDOW else 0
+	_last_eat_time = now
+	# Sieben Stufen hinauf ab knapp unter dem Grundton, danach pendelt die Kombo oben weiter.
+	var rung: int = _eat_combo if _eat_combo <= 7 else 5 + (_eat_combo - 5) % 3
+	var root: int = int(_MUSIC.get(_music_name, {}).get("root", 0))
+	_play("eat_meat" if is_meat else "eat_plant", _semitones(_degree_semitones(root - 2 + rung)))
+
+
+func play_click() -> void:
+	_play("click")
+
+
+func play_undo() -> void:
+	_play("undo")
 
 
 func play_dodge() -> void:
-	if not _can_play():
-		return
-	var pm: float = _detune(0.065)
-	_add_voice(440.0 * pm, 900.0 * pm, 0.10, 0.19, "tri", 0.0, 10.0, 20.0, 0.0, 0.007, 0.55, 1)
-	_add_voice(880.0 * pm, 300.0 * pm, 0.12, 0.13, "noise", 0.012, 0.0, 0.0, 0.0, 0.010, 0.6, 2)
+	_play("dodge")
+	_add_heat(0.15)
 
 
 func play_snap(is_centerline: bool = false) -> void:
-	if not _can_play():
-		return
-	if is_centerline:
-		var pm: float = _detune(0.04)
-		_add_voice(587.33 * pm, 880.0 * pm, 0.09, 0.20, "warm", 0.0, 0.0, 0.0, 0.0, 0.004, 0.75, 1)
-		_add_voice(880.0 * pm, 1174.66 * pm, 0.08, 0.13, "tri", 0.025, 0.0, 0.0, 0.0, 0.004, 0.8, 1)
-	else:
-		var pm: float = _detune(0.06)
-		_add_voice(420.0 * pm, 640.0 * pm, 0.065, 0.18, "tri", 0.0, 0.0, 0.0, 0.0, 0.004, 0.8, 1)
-		_add_voice(190.0 * pm, 260.0 * pm, 0.045, 0.11, "sine", 0.0, 0.0, 0.0, 0.0, 0.004, 0.85, 1)
+	_play("snap_center" if is_centerline else "snap")
 
 
 func play_delete_whoosh() -> void:
-	if not _can_play():
-		return
-	var pm: float = _detune(0.06)
-	_add_voice(740.0 * pm, 140.0 * pm, 0.17, 0.20, "noise", 0.0, 6.0, 18.0, 0.0, 0.012, 0.6, 2)
-	_add_voice(350.0 * pm, 115.0 * pm, 0.13, 0.13, "warm", 0.018, 0.0, 0.0, 0.0, 0.008, 0.65, 2)
+	_play("delete")
 
 
 func play_alpha_warning() -> void:
-	if not _can_play():
-		return
-	var pm: float = _detune(0.02)
-	_add_voice(196.0 * pm, 130.81 * pm, 0.26, 0.25, "square", 0.0, 7.0, 9.0, 0.0, 0.022, 0.45, 2)
-	_add_voice(146.83 * pm, 103.83 * pm, 0.32, 0.23, "square", 0.19, 6.0, 7.5, 0.0, 0.025, 0.5, 2)
-	_add_voice(293.66 * pm, 196.0 * pm, 0.22, 0.12, "warm", 0.19, 5.0, 8.0, 0.0, 0.018, 0.55, 2)
+	_add_heat(1.0)
+	if _play("alpha_warning") >= 0:
+		_duck_music(-7.0, 0.8)
 
 
 func play_milestone() -> void:
-	if not _can_play():
-		return
-	play_chord([392.0, 493.88, 587.33, 783.99, 987.77], 0.48, 0.15, "warm", 0.055)
-	_add_voice(1174.66, 1179.0, 0.36, 0.08, "tri", 0.24, 5.0, 10.0, 0.22, 0.018, 0.65, 1)
+	_play_reward("milestone", -8.0, 1.3)
 
 
 func play_idle_claim() -> void:
-	if not _can_play():
-		return
-	play_chord([523.25, 659.25, 783.99, 1046.5], 0.38, 0.15, "warm", 0.048)
+	_play_reward("idle_claim", -5.0, 0.7)
 
 
 func play_dna() -> void:
-	if not _can_play():
-		return
-	var pm: float = _detune(0.045)
-	play_chord([440.0 * pm, 554.37 * pm, 659.25 * pm, 880.0 * pm], 0.26, 0.13, "tri", 0.038)
-
-
-func play_sing(pitch_mult: float = 1.0) -> void:
-	if not _can_play():
-		return
-	var safe_pm: float = pitch_mult if (is_finite(pitch_mult) and pitch_mult > 0.0) else 1.0
-	var pm: float = clampf(safe_pm, 0.5, 2.2) * _detune(0.03)
-	_add_voice(380.0 * pm, 540.0 * pm, 0.24, 0.21, "warm", 0.0, 6.2, 15.0, -0.2, 0.016, 0.4, 1)
-	_add_voice(570.0 * pm, 720.0 * pm, 0.28, 0.15, "tri", 0.075, 5.5, 16.0, 0.2, 0.018, 0.45, 1)
+	_play_reward("dna", -2.5, 0.3)
 
 
 func play_bite() -> void:
-	if not _can_play():
-		return
-	var pm: float = _detune(0.075)
-	_add_voice(225.0 * pm, 76.0 * pm, 0.125, 0.28, "square", 0.0, 0.0, 0.0, 0.0, 0.003, 0.72, 2)
-	_add_voice(640.0 * pm, 140.0 * pm, 0.095, 0.19, "noise", 0.012, 0.0, 0.0, 0.0, 0.003, 0.85, 2)
+	_play("bite")
+	_add_heat(0.3)
+
+
+## Die eigene Figur wird getroffen. Dichte Trefferfolgen werden ausgedünnt.
+func play_hurt() -> void:
+	_add_heat(0.3)
+	if _now() - float(_last_played.get("hurt", -10.0)) >= _HURT_GAP:
+		_play("hurt")
+
+
+## Die eigene Figur wird ohnmächtig oder gefressen.
+func play_player_down() -> void:
+	if _play("player_down") >= 0:
+		_duck_music(-7.0, 0.9)
 
 
 func play_build() -> void:
-	if not _can_play():
-		return
-	var pm: float = _detune(0.045)
-	play_chord([293.66 * pm, 440.0 * pm, 587.33 * pm], 0.22, 0.14, "warm", 0.032)
+	_play("build")
 
 
 func play_laser() -> void:
-	if not _can_play():
-		return
-	var pm: float = _detune(0.06)
-	_add_voice(960.0 * pm, 210.0 * pm, 0.16, 0.20, "square", 0.0, 22.0, 32.0, 0.0, 0.004, 0.6, 2)
-	_add_voice(640.0 * pm, 175.0 * pm, 0.13, 0.14, "warm", 0.018, 0.0, 0.0, 0.0, 0.005, 0.65, 2)
+	_play("laser")
+	_add_heat(0.3)
 
 
 func play_electric() -> void:
-	if not _can_play():
-		return
-	var pm: float = _detune(0.07)
-	_add_voice(1140.0 * pm, 410.0 * pm, 0.18, 0.19, "square", 0.0, 38.0, 85.0, -0.3, 0.004, 0.55, 2)
-	_add_voice(1300.0 * pm, 340.0 * pm, 0.21, 0.17, "noise", 0.03, 28.0, 65.0, 0.3, 0.006, 0.6, 2)
+	_play("electric")
+	_add_heat(0.35)
 
 
 func play_poison() -> void:
-	if not _can_play():
-		return
-	var pm: float = _detune(0.06)
-	_add_voice(440.0 * pm, 130.0 * pm, 0.28, 0.19, "noise", 0.0, 8.0, 45.0, 0.0, 0.018, 0.5, 2)
-	_add_voice(320.0 * pm, 185.0 * pm, 0.24, 0.14, "warm", 0.04, 11.0, 26.0, 0.0, 0.014, 0.55, 2)
+	_play("poison")
+	_add_heat(0.25)
 
 
 func play_splash() -> void:
-	if not _can_play():
-		return
-	var pm: float = _detune(0.065)
-	_add_voice(950.0 * pm, 120.0 * pm, 0.34, 0.24, "noise", 0.0, 12.0, 48.0, 0.0, 0.010, 0.55, 2)
-	_add_voice(230.0 * pm, 510.0 * pm, 0.22, 0.17, "warm", 0.07, 7.0, 22.0, 0.0, 0.008, 0.6, 1)
+	_play("splash")
 
 
 func play_evolve() -> void:
-	if not _can_play():
-		return
-	play_chord([261.63, 329.63, 392.0, 523.25, 659.25], 0.48, 0.15, "warm", 0.058)
-	_add_voice(783.99, 1046.5, 0.42, 0.09, "tri", 0.29, 5.0, 11.0, 0.18, 0.025, 0.6, 1)
+	_play_reward("evolve", -9.0, 2.0)
 
 
 func play_superpower() -> void:
-	if not _can_play():
-		return
-	play_chord([220.0, 329.63, 440.0, 659.25, 880.0], 0.52, 0.15, "warm", 0.048)
-	_add_voice(110.0, 111.5, 0.56, 0.16, "sine", 0.0, 3.0, 2.0, 0.0, 0.030, 0.4, 1)
+	_play_reward("superpower", -8.0, 1.5)
+
+
+# --- Helfer -----------------------------------------------------------------
+
+
+func _setup_buses() -> void:
+	for bus: StringName in [_BUS_MUSIC, _BUS_SFX]:
+		if AudioServer.get_bus_index(bus) < 0:
+			AudioServer.add_bus()
+			var idx: int = AudioServer.bus_count - 1
+			AudioServer.set_bus_name(idx, bus)
+			AudioServer.set_bus_send(idx, &"Master")
+	for i: int in range(AudioServer.get_bus_effect_count(0)):
+		if AudioServer.get_bus_effect(0, i) is AudioEffectHardLimiter:
+			return
+	var limiter: AudioEffectHardLimiter = AudioEffectHardLimiter.new()
+	limiter.ceiling_db = -1.0
+	AudioServer.add_bus_effect(0, limiter)
+
+
+func _load_stream(path: String) -> AudioStream:
+	if not ResourceLoader.exists(path):
+		push_warning("AudioSynth: %s fehlt." % path)
+		return null
+	return load(path) as AudioStream
+
+
+func _can_play() -> bool:
+	return not is_headless and not muted and not _app_paused and not _focus_lost and not _players.is_empty()
+
+
+func _stop_sfx() -> void:
+	_queue.clear()
+	for p: AudioStreamPlayer in _players:
+		p.stop()
+
+
+func _set_loops_paused(paused: bool) -> void:
+	for deck: _Deck in _decks:
+		deck.player.stream_paused = paused
+	if _ambience != null:
+		_ambience.stream_paused = paused
+
+
+func _suspend_playback() -> void:
+	_stop_sfx()
+	_master_gain = 0.0
+	_set_loops_paused(true)
+
+
+func _resume_playback() -> void:
+	if not muted and not _app_paused and not _focus_lost:
+		_set_loops_paused(false)
+
+
+func _now() -> float:
+	return float(Time.get_ticks_msec()) * 0.001
+
+
+func _to_db(linear: float) -> float:
+	return linear_to_db(maxf(linear, 0.0001))
+
+
+func _semitones(count: int) -> float:
+	return pow(2.0, float(count) / 12.0)
+
+
+## Halbtonabstand einer Stufe im Tonvorrat zu D, auch für negative Stufen.
+func _degree_semitones(degree: int) -> int:
+	return 12 * floori(float(degree) / 5.0) + _PENTATONIC[posmod(degree, 5)]
+
+
+static func _safe_finite(v: float, fallback: float = 0.0) -> float:
+	return v if is_finite(v) else fallback
+
+
+static func _safe_pitch(v: float) -> float:
+	return v if (is_finite(v) and v > 0.0) else 1.0
+
+
+## Begrenzt Pegel weich auf höchstens 0,98.
+static func _soft_limit(x: float) -> float:
+	if not is_finite(x):
+		return 0.0
+	var over: float = absf(x) - _LIMIT_KNEE
+	if over <= 0.0:
+		return x
+	var room: float = _OUTPUT_CLAMP - _LIMIT_KNEE
+	return signf(x) * (_LIMIT_KNEE + room * over / (room + over))

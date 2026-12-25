@@ -1877,6 +1877,19 @@ func test_round44_ui_and_retry_ramp() -> void:
 			is_equal_approx(sf_nan, 1.0) and absf(sl_hi) <= 0.98 and sl_nan == 0.0 and active_cnt <= 20,
 			"R71: AudioSynth clamps NaN/extreme amplitudes & bounds voice pool safely"
 		)
+		var missing: PackedStringArray = PackedStringArray()
+		var consts: Dictionary = (audio_r71.get_script() as Script).get_script_constant_map()
+		for key: String in consts["_SFX"]:
+			for v: int in range(int(consts["_SFX"][key][0])):
+				var sfx_path: String = "%s%s_%d.wav" % [consts["_SFX_DIR"], key, v + 1]
+				if not ResourceLoader.exists(sfx_path):
+					missing.append(sfx_path)
+		for track: String in consts["_MUSIC"]:
+			for layer: String in ["a", "b"]:
+				var music_path: String = "%s%s_%s.wav" % [consts["_MUSIC_DIR"], track, layer]
+				if not ResourceLoader.exists(music_path):
+					missing.append(music_path)
+		_assert(missing.is_empty(), "R169-A: every sound and music layer exists (missing: %s)" % ", ".join(missing))
 
 	# R72: mouth_beak leaf icon, CivCityPlanner middot separators & TribalNav NaN/OOB safety
 	if ed_script_r71 != null:

@@ -3667,6 +3667,7 @@ func _tick_core_guard(delta: float) -> void:
 		return
 	_core_hint_cd = maxf(0.0, _core_hint_cd - delta)
 	if _core_fight:
+		AudioSynth.set_music_intensity(0.6 + 0.2 * float(_core_wave))
 		_tick_combat(delta)
 		if not _core_fight or not _enemies.is_empty():
 			return
@@ -3727,6 +3728,7 @@ func _end_core_fight() -> void:
 	if not _core_fight:
 		return
 	_core_fight = false
+	AudioSynth.set_music_intensity(0.0)
 	_set_star_map_visible(true)
 	_clear_combat_entities()
 	if _zoom_tier == ZoomTier.GALAXY:

@@ -18,6 +18,7 @@ global uniform vec4 gloop_focus;
 varying vec3 v_base;
 varying flat float v_kind;
 varying float v_seed;
+varying float v_gap;
 
 float hash21(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -50,14 +51,15 @@ void vertex() {
 	float tremble = sin(t * 3.7 + dot(VERTEX, vec3(2.3, 1.7, 2.9))) * 0.30 * is_leaf * clamp(UV.y, 0.0, 1.0);
 	VERTEX += NORMAL * tremble * sway;
 
-	// Leaves in the line of sight to the player bend aside, so no crown hides a fight.
-	if (gloop_focus.w > 0.0 && abs(v_kind - 1.0) > 0.5) {
+	// Plants between camera and player open a round gap, so no crown hides a fight.
+	// Shadows keep their full shape: only the player's own camera sees the gap.
+	v_gap = 0.0;
+	if (gloop_focus.w > 0.0 && distance(CAMERA_POSITION_WORLD, gloop_eye) < 0.5) {
 		vec3 line = gloop_focus.xyz - gloop_eye;
-		float along = clamp(dot(VERTEX - gloop_eye, line) / max(dot(line, line), 0.01), 0.0, 0.94);
-		vec3 off = VERTEX - (gloop_eye + line * along);
-		float d = length(off);
-		float gap = mix(0.7, 2.1, along) * gloop_focus.w;
-		VERTEX += off / max(d, 0.05) * max(gap - d, 0.0) * (1.0 - step(0.935, along));
+		float along = dot(VERTEX - gloop_eye, line) / max(dot(line, line), 0.01);
+		float d = length(VERTEX - gloop_eye - line * along);
+		float radius = mix(0.9, 3.0, clamp(along, 0.0, 1.0));
+		v_gap = (1.0 - smoothstep(radius * 0.7, radius * 1.25, d)) * (1.0 - smoothstep(1.0, 1.2, along)) * gloop_focus.w;
 	}
 
 	v_base = pow(COLOR.rgb, vec3(2.2));
@@ -67,6 +69,10 @@ void vertex() {
 }
 
 void fragment() {
+	// Interleaved gradient noise turns the gap into a soft screen-door fade.
+	if (v_gap > 0.01 && fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715)))) < v_gap * 1.05) {
+		discard;
+	}
 	// Normals are baked for the visible side (leaves: the volume of their crown), so undo
 	// the flip the engine applies to back faces.
 	if (!FRONT_FACING) {
