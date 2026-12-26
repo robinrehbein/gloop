@@ -38,6 +38,7 @@ var _obstacles: Array[Vector4] = []
 # The wide world
 ## How deep a swimming creature lies in the water.
 const SWIM_DRAFT: float = 0.62
+const POLLEN_SHARE: float = 0.35
 var _world: WildWorld = null
 var _life: WildLife = WildLife.new()
 var _hunter: DeepHunter = null
@@ -569,7 +570,8 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 				online_handle = str(online_pick.get("handle", "")).strip_edges()
 				creator = online_handle
 				base_name = str(online_pick.get("species_name", "")).strip_edges()
-		if not is_online_player:
+		# Most nests hold a species of their own, the rest come from the Gloopedia.
+		if not is_online_player and _rival_rng.randf() < POLLEN_SHARE:
 			var pick: Dictionary = PollenManager.pick_random_rival("creature", _rival_rng)
 			var pick_dna_v: Variant = pick.get("dna", {})
 			if pick_dna_v is Dictionary and not (pick_dna_v as Dictionary).is_empty():
