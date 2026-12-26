@@ -4,6 +4,8 @@ extends RefCounted
 ## Shared cinematic look for every stage: grading, glow, fog, key and rim light.
 ## Tuned for the mobile renderer, so it only uses effects that renderer supports.
 
+static var _soft_dot: GradientTexture2D = null
+
 const PRESETS: Dictionary = {
 	"cell": {
 		"exposure": 0.94, "glow": 0.38, "bloom": 0.03, "threshold": 1.25,
@@ -102,6 +104,32 @@ static func make_terrain_material(water_level: float, sand_top: float, maps: Dic
 	ShoreKit.apply_maps(mat, maps)
 	mat.set_shader_parameter("water_level", water_level)
 	mat.set_shader_parameter("sand_top", sand_top)
+	return mat
+
+
+## Camera-facing round sprite that fades to its edge: halos (additive) and smoke puffs.
+static func make_glow_sprite(col: Color, additive: bool) -> StandardMaterial3D:
+	if _soft_dot == null:
+		var ramp: Gradient = Gradient.new()
+		ramp.offsets = PackedFloat32Array([0.0, 0.25, 0.6, 1.0])
+		ramp.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.55), Color(1, 1, 1, 0.12), Color(1, 1, 1, 0)])
+		_soft_dot = GradientTexture2D.new()
+		_soft_dot.gradient = ramp
+		_soft_dot.fill = GradientTexture2D.FILL_RADIAL
+		_soft_dot.fill_from = Vector2(0.5, 0.5)
+		_soft_dot.fill_to = Vector2(1.0, 0.5)
+		_soft_dot.width = 64
+		_soft_dot.height = 64
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.albedo_texture = _soft_dot
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD if additive else BaseMaterial3D.BLEND_MODE_MIX
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.billboard_keep_scale = true
+	mat.disable_fog = additive
 	return mat
 
 

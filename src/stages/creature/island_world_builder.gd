@@ -177,6 +177,7 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 
 	# Sea bed, shore, soil and meadow all read the same baked maps.
 	var maps: Dictionary = ShoreKit.bake(visual_height, _ground_cover, MAP_HALF, WATER_LEVEL)
+	FloraKit.set_water_level(WATER_LEVEL)
 	parent.add_child(_build_terrain(maps))
 	var water: MeshInstance3D = ShoreKit.build_sea(maps, ISLAND_RADIUS)
 	water.name = "OceanWater"
@@ -318,9 +319,9 @@ static func _build_coastal_pebbles(parent: Node3D) -> void:
 	var p_pal: Array[Color] = [
 		Color(0.84, 0.79, 0.70),
 		Color(0.72, 0.68, 0.63),
-		Color(0.58, 0.63, 0.68),
-		Color(0.86, 0.76, 0.68),
-		Color(0.48, 0.52, 0.55),
+		Color(0.62, 0.59, 0.54),
+		Color(0.86, 0.74, 0.66),
+		Color(0.52, 0.48, 0.43),
 	]
 
 	var p_transforms: Array[Transform3D] = []
@@ -345,7 +346,7 @@ static func _build_coastal_pebbles(parent: Node3D) -> void:
 		var yaw_basis: Basis = Basis(Vector3.UP, p_rng.randf_range(0.0, TAU))
 		var tilt_basis: Basis = Basis(Quaternion(Vector3.UP, up_dir))
 		var sx: float = p_rng.randf_range(0.85, 1.65)
-		var sy: float = p_rng.randf_range(0.38, 0.62)
+		var sy: float = p_rng.randf_range(0.70, 1.10)
 		var sz: float = p_rng.randf_range(0.72, 1.45)
 		var xf: Transform3D = Transform3D(tilt_basis * yaw_basis * Basis.from_scale(Vector3(sx, sy, sz)), Vector3(px, py + 0.04 * sy, pz))
 		p_transforms.append(xf)
@@ -378,7 +379,7 @@ static func _ground_cover(x: float, z: float, h: float) -> Color:
 	var col: Color = Color(0.36, 0.55, 0.20).lerp(Color(0.30, 0.49, 0.23), clampf((h - 0.8) / 3.2, 0.0, 1.0))
 	var p: Vector2 = Vector2(x, z)
 	var grove: float = 1.0 - smoothstep(GROVE_RADIUS * 0.55, GROVE_RADIUS * 1.05, p.distance_to(GROVE_CENTER))
-	col = col.lerp(Color(0.20, 0.45, 0.36), grove)
+	col = col.lerp(Color(0.27, 0.49, 0.25), grove)
 	var ridge: float = 1.0 - smoothstep(RIDGE_RADIUS * 0.45, RIDGE_RADIUS * 0.95, p.distance_to(RIDGE_CENTER))
 	col = col.lerp(Color(0.46, 0.50, 0.32), ridge * 0.8)
 	var steep: float = smoothstep(0.90, 0.80, sample_normal(x, z).y)
@@ -425,7 +426,7 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 
 		if biome == Biome.FOREST:
 			var h_scale: float = rng.randf_range(0.85, 1.35)
-			prop.add_child(FloraKit.make_tree(i, h_scale))
+			prop.add_child(FloraKit.make_tree(FloraKit.tree_variant_at(prop.position.x, prop.position.z), h_scale))
 			obstacles.append(Vector4(tx, tz, 0.45 * h_scale, ty + 3.0 * h_scale))
 			# Add cozy fern tuft nestling near tree roots
 			if i % 2 == 0:
@@ -672,7 +673,7 @@ static func _grow_groves(parent: Node3D, obstacles: Array[Vector4], keep_clear: 
 	var bushes: Dictionary = {}
 	var hearts: Array[Vector2] = []
 	for tries: int in range(900):
-		if hearts.size() >= 40:
+		if hearts.size() >= 50:
 			break
 		var palm_stand: bool = hearts.size() % 5 >= 2
 		var a: float = rng.randf_range(0.0, TAU)
@@ -685,23 +686,24 @@ static func _grow_groves(parent: Node3D, obstacles: Array[Vector4], keep_clear: 
 		if hearts.any(func(o: Vector2) -> bool: return o.distance_squared_to(c) < 130.0):
 			continue
 		hearts.append(c)
-		var look: int = rng.randi_range(0, 4)
-		for i: int in range(rng.randi_range(5, 9)):
-			var p: Vector2 = c + Vector2(rng.randfn(0.0, 1.0), rng.randfn(0.0, 1.0)) * (3.4 if palm_stand else 4.3)
+		var look: int = [0, 1, 2, 3, 0, 1, 3, 4][rng.randi_range(0, 7)]
+		for i: int in range(rng.randi_range(8, 13) if palm_stand else rng.randi_range(5, 9)):
+			var p: Vector2 = c + Vector2(rng.randfn(0.0, 1.0), rng.randfn(0.0, 1.0)) * (3.1 if palm_stand else 4.3)
 			var h: float = sample_height(p.x, p.y)
-			var room: float = 1.7 if palm_stand else 2.7
+			var room: float = 1.25 if palm_stand else 2.7
 			if h < WATER_LEVEL + 0.28 or _is_kept_clear(p.x, p.y, keep_clear) or p.length() < 13.0:
 				continue
 			if obstacles.any(func(o: Vector4) -> bool: return Vector2(o.x, o.y).distance_squared_to(p) < room * room):
 				continue
 			var turn: Basis = Basis(Vector3.UP, rng.randf_range(0.0, TAU))
 			if palm_stand:
-				var ps: float = rng.randf_range(0.78, 1.28)
+				# Old giants, grown palms and knee-high young ones in one stand.
+				var ps: float = [0.42, 0.66, 0.95, 1.12, 1.45][rng.randi_range(0, 4)] * rng.randf_range(0.90, 1.12)
 				_store(palms, rng.randi_range(0, FloraKit.PALM_VARIANTS - 1), Transform3D(turn.scaled(Vector3.ONE * ps), Vector3(p.x, h, p.y)))
 				obstacles.append(Vector4(p.x, p.y, 0.24 * ps, h + 3.0 * ps))
 			else:
 				# One kind leads each wood; bigger trees stand in the middle.
-				var kind: int = look if rng.randf() < 0.62 else rng.randi_range(0, 4)
+				var kind: int = look if rng.randf() < 0.62 else rng.randi_range(0, 3)
 				var ts: float = rng.randf_range(0.80, 1.15) + 0.38 * exp(-p.distance_squared_to(c) / 18.0)
 				_store(trees, kind, Transform3D(turn.scaled(Vector3.ONE * ts), Vector3(p.x, h, p.y)))
 				obstacles.append(Vector4(p.x, p.y, 0.45 * ts, h + 3.0 * ts))
@@ -827,7 +829,8 @@ static func update_day_night(
 		moon.light_energy = 1.15 * float(light["night"])
 
 	if is_instance_valid(env):
-		env.fog_light_color = light["low"] as Color
+		# Against a low sun far islands stand as mauve silhouettes.
+		env.fog_light_color = (light["low"] as Color).lerp(light["shade"] as Color, 0.55 * float(light["dusk"]))
 		env.ambient_light_color = light["ambient"] as Color
 		env.ambient_light_energy = float(light["ambient_energy"])
 		# Eyes lose colour in the dark; without this the meadow stays neon green all night.

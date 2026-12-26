@@ -92,8 +92,8 @@ func build(parent: Node3D, ground: Callable) -> void:
 
 		var pollen: MeshInstance3D = MeshInstance3D.new()
 		var drop: SphereMesh = SphereMesh.new()
-		drop.radius = 0.42
-		drop.height = 0.95
+		drop.radius = 0.26
+		drop.height = 0.60
 		drop.radial_segments = 16
 		drop.rings = 8
 		pollen.mesh = drop
@@ -107,6 +107,13 @@ func build(parent: Node3D, ground: Callable) -> void:
 		glow.rim_enabled = true
 		glow.rim = 0.8
 		pollen.material_override = glow
+		# A soft halo makes it read as light instead of a pale disc.
+		var halo: MeshInstance3D = MeshInstance3D.new()
+		halo.mesh = QuadMesh.new()
+		(halo.mesh as QuadMesh).size = Vector2(2.6, 2.6)
+		halo.material_override = LookKit.make_glow_sprite(Color(1.0, 0.72, 0.30, 0.55), true)
+		halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		pollen.add_child(halo)
 		root.add_child(pollen)
 		updrafts.append({"pos": root.position, "pollen": pollen, "cooldown": 0.0})
 

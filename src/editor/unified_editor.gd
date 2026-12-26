@@ -636,7 +636,10 @@ func _rebuild_studio_environment() -> void:
 	if _studio_env_root == null:
 		return
 
+	FloraKit.set_water_level()
 	if _mode != "cell" and _mode != "spaceship":
+		WorldSky.build(_studio_env_root)
+		WorldSky.set_light(0.75, Vector3(0.4, 0.75, 0.5), Vector3.UP)
 		var meadow_mat: StandardMaterial3D = AssetLib.make_grass_material(0.24)
 		var meadow: MeshInstance3D = PartMeshFactory._cylinder(38.0, 0.4, meadow_mat)
 		meadow.position = Vector3(0.0, -0.42, 0.0)

@@ -18,5 +18,5 @@ void fragment() {
 	// Fades where the tube is seen edge-on, so no outline gives it away.
 	float facing = abs(dot(normalize(NORMAL), VIEW));
 	ALBEDO = mix(warm, cool, h);
-	ALPHA = ends * wisp * smoothstep(0.05, 0.60, facing) * 0.20 * mix(1.0, 0.45, gloop_night);
+	ALPHA = ends * wisp * smoothstep(0.05, 0.60, facing) * 0.16 * mix(1.0, 0.25, gloop_night) * smoothstep(9.0, 24.0, distance(CAMERA_POSITION_WORLD, (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz));
 }

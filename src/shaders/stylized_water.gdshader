@@ -124,7 +124,7 @@ void fragment() {
 		float edge = 1.0 - smoothstep(0.0, 0.040, depth);
 		float film = (1.0 - smoothstep(0.02, 0.17, depth)) * 0.50;
 		float amount = max(max(roll * 1.10, film), edge * 0.95);
-		foam = smoothstep(1.0 - amount, 1.32 - amount * 0.75, web + amount * 0.35);
+		foam = smoothstep(1.0 - amount, 1.55 - amount * 0.80, web + amount * 0.35);
 		foam = max(foam, smoothstep(0.55, 0.85, roll));
 		// Close up the lines break into bubbles.
 		float bubbles = max(texture(waves, p * 0.83 + slope * 0.05).a, texture(waves, p.yx * 1.31).a * 0.8);
@@ -134,7 +134,7 @@ void fragment() {
 	float caps = smoothstep(0.80, 0.93, w2.z * 0.55 + w3.z * 0.45 + w1.z * 0.12) * smoothstep(0.35, 0.8, w1.a) * smoothstep(3.0, 7.0, depth);
 	foam = max(foam, caps * 0.55 * exp(-dist * 0.004));
 
-	vec3 foam_lit = foam_color.rgb * (gloop_sun_light * (0.16 + 0.34 * max(gloop_sun_dir.y, 0.0)) + gloop_cloud_shade * mix(0.95, 1.5, gloop_night));
+	vec3 foam_lit = foam_color.rgb * (gloop_sun_light * (0.16 + 0.34 * max(gloop_sun_dir.y, 0.0)) + mix(gloop_cloud_shade, vec3(dot(gloop_sky_low, vec3(0.3333))), 0.55) * mix(0.95, 1.15, gloop_night));
 	foam_lit *= mix(0.78, 1.0, smoothstep(0.55, 1.0, foam)) * mix(0.86, 1.02, w0.z);
 	float alpha = max(cover, fres);
 	alpha = clamp(max(alpha, dot(glint, vec3(0.5))), 0.0, 1.0);

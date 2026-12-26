@@ -10,6 +10,7 @@ uniform vec3 moss_dark : source_color = vec3(0.12, 0.22, 0.07);
 uniform vec3 moss_light : source_color = vec3(0.38, 0.48, 0.16);
 uniform vec3 vein_color : source_color = vec3(0.16, 0.86, 0.76);
 uniform sampler2D ground_noise : filter_linear_mipmap, repeat_enable;
+uniform float water_level = -1000.0;
 uniform float moss_amount = 1.0;
 uniform float night : hint_range(0.0, 1.0) = 0.0;
 
@@ -77,6 +78,18 @@ void fragment() {
 	vec3 moss_col = mix(moss_dark, moss_light, clamp(small.g * 0.7 + mid.r * 0.5 - 0.1, 0.0, 1.0)) * mix(0.70, 1.20, small.a);
 	col = mix(col, moss_col, smoothstep(0.15, 0.75, moss + (small.g - 0.5) * 0.5));
 	col *= COLOR.rgb;
+	// At the sea: a dark wet band, a broken foam collar, and sand settled on what lies below.
+	float above = v_pos.y - water_level - sin(TIME * 0.62 + v_pos.x * 0.4) * 0.035;
+	float wet = 0.0;
+	float collar = 0.0;
+	if (above < 0.8 && water_level > -900.0) {
+		wet = 1.0 - smoothstep(0.10, 0.42, above + (small.a - 0.5) * 0.30);
+		col *= mix(1.0, 0.50, wet);
+		col = mix(col, vec3(0.42, 0.36, 0.25), smoothstep(0.02, -0.22, above) * 0.85);
+		float lace = stone_tex(v_pos * vec3(0.75, 1.4, 0.75) + vec3(0.0, TIME * 0.02, 0.0), w).a;
+		collar = smoothstep(0.075, 0.0, abs(above - 0.02 - (lace - 0.5) * 0.10)) * smoothstep(0.36, 0.60, lace);
+		col = mix(col, vec3(0.80, 0.83, 0.83), collar * 0.85);
+	}
 
 	// Gloop seams only wake up in the dark.
 	float crack = abs(noise3(v_pos * 1.3 + 19.0) - 0.5);
@@ -89,6 +102,6 @@ void fragment() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(bumped, 0.0)).xyz);
 	ALBEDO = col;
 	EMISSION = vein_color * vein * 0.9 * night * night;
-	ROUGHNESS = mix(0.80, 0.95, moss);
+	ROUGHNESS = mix(mix(0.80, 0.95, moss), 0.42, wet * (1.0 - collar));
 	SPECULAR = 0.22;
 }

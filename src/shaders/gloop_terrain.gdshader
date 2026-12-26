@@ -7,6 +7,8 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 #include "res://src/shaders/include/world_sky.gdshaderinc"
 #include "res://src/shaders/include/world_ground.gdshaderinc"
 
+global uniform vec4 gloop_focus;
+
 uniform sampler2D grass_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D caustics : filter_linear_mipmap, repeat_enable;
 uniform float grass_scale = 0.14;
@@ -55,8 +57,8 @@ void fragment() {
 	vec3 col = mix(grass, earth, max(smoothstep(0.15, 0.95, bare + (n_near.r - 0.5) * 0.6) * 0.62, trodden * 0.90));
 
 	// --- Beach: pale dry sand, wind ripples, a line of dried weed at the high-water mark
-	float edge = (broad - 0.5) * 0.9 + (n_mid.a - 0.5) * 0.30 + (n_near.a - 0.5) * 0.20;
-	float meadow_w = smoothstep(sand_top - blend_width * 0.35, sand_top + blend_width * 0.35, v_pos.y + edge);
+	float edge = (broad - 0.5) * 0.9 + (n_mid.r - 0.5) * 0.34 + (n_near.r - 0.5) * 0.12;
+	float meadow_w = smoothstep(sand_top - blend_width * 0.45, sand_top + blend_width * 0.55, v_pos.y + edge);
 	float grain = n_near.g * 0.6 + texture(ground_noise, p * 1.9).g * 0.4;
 	float ripple = texture(ground_noise, p * 0.115).b;
 	float close = exp(-eye * 0.035);
@@ -82,6 +84,10 @@ void fragment() {
 	col *= mix(1.0, 0.80, damp * 0.7);
 	col = mix(col, col * vec3(0.62, 0.60, 0.60), wet);
 
+	// The player stands on the ground, not above it.
+	float foot = (1.0 - smoothstep(0.10, 1.0, length(p - gloop_focus.xz))) * step(0.5, gloop_focus.w) * (1.0 - smoothstep(0.3, 1.8, abs(gloop_focus.y - 0.9 - v_pos.y)));
+	col *= 1.0 - 0.50 * foot;
+
 	float under = max(-above, 0.0);
 	vec3 emit = vec3(0.0);
 	if (above < 0.05) {
@@ -104,6 +110,6 @@ void fragment() {
 
 	ALBEDO = col;
 	EMISSION = emit;
-	ROUGHNESS = mix(0.94, 0.22, wet * (1.0 - smoothstep(0.0, 0.1, under)));
-	SPECULAR = mix(0.12, 0.55, wet);
+	ROUGHNESS = mix(0.94, mix(0.26, 0.46, gloop_night), wet * (1.0 - smoothstep(0.0, 0.1, under)));
+	SPECULAR = mix(0.12, mix(0.50, 0.22, gloop_night), wet);
 }
