@@ -137,3 +137,14 @@ Gilt für Insel und Stamm, die Zwischensequenzen nutzen Wasser- und Bodenshader 
 - **Nahrung:** Haine und Stege leeren sich und wachsen nach. Das Rathaus kostet Nahrung.
 - **Alte Spielstände:** Ohne gespeicherte Feste gelten die fälligen als gefeiert.
 - **Messen:** `tests/tools/tribal_playthrough.gd` spielt die Phase. Vorher 2,1 bis 2,3 Minuten, jetzt 7,2 bis 9,2 Minuten.
+
+## Zivilisationsphase: Tempo und Weltrat
+
+- **Bogen:** Mit jeder gewonnenen Stadt werden die übrigen stärker, bauen Türme und reparieren sich. Alle Zahlen stehen in `civ_rules.gd`.
+- **Offenheit:** Jede Stadt ist für einen Weg besonders offen und für ihren eigenen kaum: Militärstädte für Glauben, Handelsstädte für Militär, Glaubensstädte für Handel. Der Einsatzknopf zeigt es an.
+- **Weltrat:** Nach jeder der ersten vier Städte kostet ein Rat Lumen und verlangt zufriedene Städte. Er bringt eines von zwei Gesetzen. So bekommt der Stadtplaner einen Zweck.
+- **Geld:** Schlote zahlen nur noch einmal, nicht je Stadt. Einheiten werden teurer, und nur eine begrenzte Zahl ist gleichzeitig unterwegs.
+- **Diplomatie:** Ein Pakt gewinnt keine Stadt mehr allein. Verbündete treten nach einer Bündniszeit bei. Pakte schützen vor Grenzstreit.
+- **Superkräfte:** Sie helfen, entscheiden die Phase aber nicht mehr allein.
+- **Alte Spielstände:** Ohne gespeicherte Räte gelten die fälligen als abgehalten.
+- **Messen:** `tests/tools/civ_playthrough.gd` spielt die Phase. Vorher 2,2 bis 3,9 Minuten, jetzt 7,2 bis 9,3 Minuten.
