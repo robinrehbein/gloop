@@ -87,6 +87,10 @@ static func _lip(t: float, smile: float) -> float:
 
 ## One half of a muzzle, domed on one side and nearly flat along the lip.
 func _half(mat: Material, wide: float, high: float, length: float, tip: float, smile: float, upper: bool) -> MeshInstance3D:
+	var key: Array = ["jaw", wide, high, length, tip, smile, upper]
+	var known: MeshInstance3D = Sculpt._known(key, mat)
+	if known != null:
+		return known
 	var rings: Array[PackedVector3Array] = []
 	for si: int in range(13):
 		var u: float = float(si) / 12.0
@@ -100,7 +104,9 @@ func _half(mat: Material, wide: float, high: float, length: float, tip: float, s
 			var tall: float = h if (up > 0.0) == upper else 0.014
 			ring.append(Vector3(-signf(cos(ang)) * pow(absf(cos(ang)), 0.75) * w, _lip(t, smile) + signf(up) * pow(absf(up), 0.85) * tall, lerpf(BACK, length, t)))
 		rings.append(ring)
-	return _loft(rings, mat)
+	var built: MeshInstance3D = _loft(rings, mat)
+	Sculpt._shapes[key] = built.mesh
+	return built
 
 
 func _loft(rings: Array[PackedVector3Array], mat: Material) -> MeshInstance3D:

@@ -1345,6 +1345,10 @@ static func _add_veins(blade: MeshInstance3D, span: float, chord: float, sweep: 
 
 
 static func _make_swept_blade_mesh(span_x: float, max_chord: float, max_thick: float, sweep_z: float, arch_y: float, mat: Material) -> MeshInstance3D:
+	var key: Array = ["blade", span_x, max_chord, max_thick, sweep_z, arch_y]
+	var known: MeshInstance3D = Sculpt._known(key, mat)
+	if known != null:
+		return known
 	var safe_span: float = _safe_pos_float(span_x, 0.60, 0.001)
 	var safe_chord: float = _safe_pos_float(max_chord, 0.30, 0.001)
 	var safe_thick: float = _safe_pos_float(max_thick, 0.02, 0.001)
@@ -1373,6 +1377,7 @@ static func _make_swept_blade_mesh(span_x: float, max_chord: float, max_thick: f
 		rings.append(ring)
 	var mi: MeshInstance3D = MeshInstance3D.new()
 	mi.mesh = _build_lofted_mesh(rings)
+	Sculpt._shapes[key] = mi.mesh
 	mi.material_override = mat
 	return mi
 
