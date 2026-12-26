@@ -68,6 +68,7 @@ var _wing_count: int = 0
 var _mouths: Array[Node3D] = []
 var _mouth_base_scales: Array[Vector3] = []
 var _mouth_count: int = 0
+var _jaws: Array[Node3D] = []
 
 var _tails: Array[Node3D] = []
 var _tail_count: int = 0
@@ -252,6 +253,11 @@ func _ready() -> void:
 		_mouths.append(mouth_node)
 		_mouth_base_scales.append(_finite_v3(mouth_node.scale, Vector3.ONE))
 	_mouth_count = _mouths.size()
+	_jaws.clear()
+	for mouth: Node3D in _mouths:
+		for child: Node in mouth.get_children():
+			if child is Node3D and child.has_meta("jaw_wide"):
+				_jaws.append(child as Node3D)
 
 	_tails.clear()
 	for tail_var: Variant in raw_tails:
@@ -286,6 +292,46 @@ func trigger_emote(emote: String, duration: float = 0.75) -> void:
 	var safe_dur: float = _finite_f(duration, 0.75)
 	_emote_duration = maxf(0.15, safe_dur)
 	_emote_timer = _emote_duration
+
+
+## How far the jaw is open, 0 shut to 1 wide. Below zero it hangs at rest. Follows the emote
+## directly, because a bite can be over in a quarter of a second.
+func _jaw_opening(prog: float) -> float:
+	if _emote_timer <= 0.0:
+		return -1.0
+	match _emote_name:
+		"bite":
+			# Opens on the way forward and snaps shut on the prey.
+			return smoothstep(0.0, 0.30, prog) * (1.0 - smoothstep(0.46, 0.58, prog))
+		"eat":
+			# Whole chews, so that it always ends shut.
+			var chews: float = maxf(1.0, roundf(_emote_duration / 0.26))
+			return 0.75 * absf(sin(prog * chews * PI))
+		"strike":
+			return 0.45 * sin(prog * PI)
+		"spit":
+			return smoothstep(0.12, 0.32, prog) * (1.0 - smoothstep(0.60, 0.90, prog))
+		"charge":
+			return 0.70
+		"sing":
+			return 0.25 + 0.55 * absf(sin(_time * 10.5))
+		"charm", "celebrate":
+			return 0.30 + 0.25 * absf(sin(_time * 8.5))
+	return -1.0
+
+
+func _move_jaws(dt: float, prog: float) -> void:
+	if _jaws.is_empty():
+		return
+	var open: float = _jaw_opening(prog)
+	var follow: float = 1.0 - exp((-38.0 if open >= 0.0 else -9.0) * dt)
+	for jaw: Node3D in _jaws:
+		if jaw == null or not is_instance_valid(jaw):
+			continue
+		var goal: Vector3 = jaw.get_meta("jaw_rest")
+		if open >= 0.0:
+			goal = (jaw.get_meta("jaw_shut") as Vector3).lerp(jaw.get_meta("jaw_wide"), open)
+		jaw.rotation = jaw.rotation.lerp(goal, follow)
 
 
 func _worth_moving() -> bool:
@@ -453,7 +499,7 @@ func _process(delta: float) -> void:
 				emote_z = 0.32 * bite_env
 				var bite_pos: float = maxf(0.0, bite_env)
 				emote_scale = Vector3(1.0 - bite_pos * 0.06, 1.0 - bite_pos * 0.05, 1.0 + bite_pos * 0.12)
-				mouth_scale_mult = Vector3(1.12 + bite_pos * 0.26, 1.18 + bite_pos * 0.42, 1.15)
+				mouth_scale_mult = Vector3.ONE * (1.05 + bite_pos * 0.10) if not _jaws.is_empty() else Vector3(1.12 + bite_pos * 0.26, 1.18 + bite_pos * 0.42, 1.15)
 				eye_emote_y_mult = 0.72
 				emote_arm_x = -0.25 + bite_env * 0.55
 				emote_elbow_x = -0.35
@@ -492,7 +538,7 @@ func _process(delta: float) -> void:
 				var eat_pos: float = maxf(0.0, pulse)
 				emote_scale = Vector3(1.0 + eat_pos * 0.12, 1.0 - eat_pos * 0.06, 1.0 + eat_pos * 0.12)
 				emote_rx = 0.10 + eat_pos * 0.08
-				mouth_scale_mult = Vector3.ONE * (1.15 + eat_pos * 0.24)
+				mouth_scale_mult = Vector3.ONE * (1.06 if not _jaws.is_empty() else 1.15 + eat_pos * 0.24)
 				eye_emote_y_mult = 0.88
 
 	# Rigid mechanical modes (building / vehicle / spaceship): no organic breathing or wing flapping
@@ -760,6 +806,7 @@ func _process(delta: float) -> void:
 			var base_ms: Vector3 = _mouth_base_scales[i]
 			var target_ms: Vector3 = Vector3(base_ms.x * mx_mult, base_ms.y * my_mult, base_ms.z * mz_mult)
 			mn.scale = _damp_v3(mn.scale, target_ms, k_pose, base_ms)
+	_move_jaws(dt, emote_prog)
 
 	# 8. Autonomous eye blinking with ~15% double-blink personality
 	if _eye_count > 0:

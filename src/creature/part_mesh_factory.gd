@@ -369,9 +369,7 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 			root.add_child(socket)
 			root.add_child(ey)
 			if recipe == "eye_fierce":
-				var brow: MeshInstance3D = _box(Vector3(0.24, 0.055, 0.12), skin_mat)
-				brow.position = Vector3(0.0, 0.12, 0.07)
-				brow.rotation.z = -0.32
+				var brow: MeshInstance3D = Sculpt.tube([Vector3(-0.15, 0.03, 0.07), Vector3(-0.05, 0.095, 0.125), Vector3(0.07, 0.135, 0.10), Vector3(0.16, 0.13, 0.02)], [0.026, 0.044, 0.040, 0.018], skin_mat, 9, 10)
 				root.add_child(brow)
 
 		"eye_stalk":
@@ -428,113 +426,16 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 		"cell_filter_mouth", "cell_jaw_mouth", "cell_proboscis", "cell_siphon":
 			MouthKit.build(recipe, root, skin_mat, coat_mat, accent_mat, horn_mat, dark_mat)
 
-		# === ARTICULATED 2-SEGMENT LEGS ===
-		"leg_stubby", "leg_runner", "leg_hopper", "leg_insect", "leg_hoof", "leg_webbed":
-			var limb_len: float = 0.48 if recipe == "leg_stubby" else (0.84 if recipe == "leg_runner" or recipe == "leg_hoof" else 0.74)
-			var limb_rad: float = 0.115 if recipe == "leg_stubby" else (0.055 if recipe == "leg_insect" else 0.088)
-			var upper_len: float = limb_len * 0.52
-			var lower_len: float = limb_len * 0.50
-
-			var hip_collar: MeshInstance3D = _make_socket_collar(limb_rad * 1.55, Vector3(1.18, 1.24, 1.22), Vector3(-0.035, 0.02, -0.02), skin_mat)
-			root.add_child(hip_collar)
-			var hip: MeshInstance3D = _sphere(limb_rad * 1.15, skin_mat)
-			root.add_child(hip)
-
-			var upper: MeshInstance3D = _capsule(limb_rad, upper_len, skin_mat)
-			upper.name = "UpperSeg"
-			upper.position = Vector3(0.05, -upper_len * 0.45, 0.03 if recipe == "leg_hopper" else 0.0)
-			upper.rotation.z = -0.16
-			upper.rotation.x = -0.22 if recipe == "leg_hopper" else 0.08
-			root.add_child(upper)
-
-			# Articulated KneeJoint pivot for ProceduralAnimator
-			var knee: Node3D = Node3D.new()
-			knee.name = "KneeJoint"
-			knee.position = Vector3(0.08, -upper_len * 0.88, -0.04 if recipe == "leg_hopper" else 0.03)
-			knee.set_meta("rest_rot", Vector3.ZERO)
-			root.add_child(knee)
-
-			var knee_cap: MeshInstance3D = _sphere(limb_rad * 0.92, coat_mat)
-			knee.add_child(knee_cap)
-
-			var lower: MeshInstance3D = _capsule(limb_rad * 0.80, lower_len, skin_mat)
-			lower.name = "LowerSeg"
-			lower.position = Vector3(0.0, -lower_len * 0.48, 0.02)
-			knee.add_child(lower)
-
-			var ankle_collar: MeshInstance3D = _make_socket_collar(limb_rad * 1.05, Vector3(1.10, 0.85, 1.15), Vector3(0.0, -lower_len * 0.88, 0.03), skin_mat)
-			knee.add_child(ankle_collar)
-
-			if recipe == "leg_hoof":
-				var hoof: MeshInstance3D = _cylinder(limb_rad * 1.15, 0.12, dark_mat)
-				hoof.position = Vector3(0.0, -lower_len * 0.95, 0.04)
-				knee.add_child(hoof)
-			elif recipe == "leg_webbed":
-				var web: MeshInstance3D = _box(Vector3(0.24, 0.04, 0.28), accent_mat)
-				web.position = Vector3(0.0, -lower_len * 0.96, 0.10)
-				knee.add_child(web)
-			else:
-				var foot: MeshInstance3D = _sphere(limb_rad * 1.30, accent_mat)
-				foot.scale = Vector3(1.15, 0.52, 1.50)
-				foot.position = Vector3(0.0, -lower_len * 0.95, 0.09)
-				knee.add_child(foot)
-
-		# === ARTICULATED 2-SEGMENT ARMS ===
-		"arm_grasper", "arm_claw", "arm_percussion", "arm_pincer", "arm_hammer":
-			var shoulder_collar: MeshInstance3D = _make_socket_collar(0.13, Vector3(1.16, 1.18, 1.20), Vector3(-0.03, 0.02, -0.02), skin_mat)
-			root.add_child(shoulder_collar)
-			var shoulder: MeshInstance3D = _sphere(0.095, skin_mat)
-			root.add_child(shoulder)
-
-			var upper_a: MeshInstance3D = _capsule(0.075, 0.30, skin_mat)
-			upper_a.name = "UpperArm"
-			upper_a.position = Vector3(0.11, -0.08, 0.04)
-			upper_a.rotation = Vector3(0.22, 0.0, 0.62)
-			root.add_child(upper_a)
-
-			var elbow: Node3D = Node3D.new()
-			elbow.name = "ElbowJoint"
-			elbow.position = Vector3(0.22, -0.15, 0.08)
-			elbow.set_meta("rest_rot", Vector3.ZERO)
-			root.add_child(elbow)
-
-			var forearm: MeshInstance3D = _capsule(0.065, 0.28, skin_mat)
-			forearm.position = Vector3(0.08, -0.05, 0.11)
-			forearm.rotation = Vector3(0.75, 0.0, 0.35)
-			elbow.add_child(forearm)
-
-			var hand_pivot: Node3D = Node3D.new()
-			hand_pivot.name = "HandPivot"
-			hand_pivot.position = Vector3(0.14, -0.09, 0.22)
-			elbow.add_child(hand_pivot)
-
-			var wrist_collar: MeshInstance3D = _make_socket_collar(0.068, Vector3(1.05, 0.88, 1.05), Vector3(0.0, 0.0, -0.01), skin_mat)
-			hand_pivot.add_child(wrist_collar)
-
-			if recipe == "arm_claw":
-				for cx: float in [-0.045, 0.0, 0.045]:
-					var claw: MeshInstance3D = _cone(0.028, 0.20, horn_mat)
-					claw.position = Vector3(cx, -0.02, 0.08)
-					claw.rotation_degrees = Vector3(72.0, 0.0, 0.0)
-					hand_pivot.add_child(claw)
-			elif recipe == "arm_pincer":
-				for px: float in [-1.0, 1.0]:
-					var p_jaw: MeshInstance3D = _cone(0.045, 0.24, coat_mat)
-					p_jaw.position = Vector3(px * 0.05, 0.0, 0.09)
-					p_jaw.rotation_degrees = Vector3(82.0, -px * 22.0, 0.0)
-					hand_pivot.add_child(p_jaw)
-			elif recipe == "arm_hammer":
-				var fist: MeshInstance3D = _sphere(0.14, horn_mat)
-				fist.scale = Vector3(1.1, 1.0, 1.2)
-				hand_pivot.add_child(fist)
-			else:
-				var hand: MeshInstance3D = _sphere(0.095, accent_mat if recipe == "arm_percussion" else skin_mat)
-				hand_pivot.add_child(hand)
-				for fx: float in [-0.04, 0.04]:
-					var finger: MeshInstance3D = _capsule(0.022, 0.10, accent_mat)
-					finger.position = Vector3(fx, -0.02, 0.07)
-					finger.rotation_degrees = Vector3(75.0, 0.0, 0.0)
-					hand_pivot.add_child(finger)
+		# === LIMBS & ORNAMENTS ===
+		"leg_stubby", "leg_runner", "leg_hopper", "leg_insect", "leg_hoof", "leg_webbed", \
+		"arm_grasper", "arm_claw", "arm_percussion", "arm_pincer", "arm_hammer", \
+		"horn", "spike", "crest_plume", "tail_club", "detail_shell", "detail_antler", "detail_frill", "detail_biolum", \
+		"electric_node", "cell_flagellum", "cell_cilia":
+			DetailKit.build(recipe, root, skin_mat, coat_mat, accent_mat, horn_mat, dark_mat, glow_cyan)
+		"cell_jet":
+			DetailKit.build(recipe, root, skin_mat, coat_mat, accent_mat, horn_mat, dark_mat, thruster_cyan)
+		"poison_gland":
+			DetailKit.build(recipe, root, skin_mat, coat_mat, accent_mat, horn_mat, dark_mat, glow_green)
 
 		# === WINGS ===
 		"wing_bat":
@@ -565,24 +466,16 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 			var lower_w: MeshInstance3D = _make_swept_blade_mesh(0.56, 0.25, 0.016, -0.22, 0.04, w_mat_hind)
 			lower_w.position = Vector3(0.02, -0.01, -0.08)
 			lower_w.rotation = Vector3(0.08, -0.26, 0.10)
-			var costal_vein: MeshInstance3D = _capsule(0.016, 0.66, coat_mat)
-			costal_vein.position = Vector3(0.34, 0.11, 0.06)
-			costal_vein.rotation = Vector3(0.06, -0.12, 1.32)
-			var mid_vein: MeshInstance3D = _capsule(0.010, 0.52, accent_mat)
-			mid_vein.position = Vector3(0.30, 0.08, -0.04)
-			mid_vein.rotation = Vector3(0.08, 0.10, 1.38)
+			_add_veins(upper_w, 0.82, 0.34, -0.14, 0.06, [0.86, 0.15, -0.50], 0.013, coat_mat)
+			_add_veins(lower_w, 0.56, 0.25, -0.22, 0.04, [0.84, -0.10], 0.010, coat_mat)
 			root.add_child(w_collar)
 			root.add_child(w_joint)
 			root.add_child(upper_w)
 			root.add_child(lower_w)
-			root.add_child(costal_vein)
-			root.add_child(mid_vein)
 
 		"wing_feathered":
 			var fwing_collar: MeshInstance3D = _make_socket_collar(0.125, Vector3(1.22, 0.94, 1.40), Vector3(-0.03, 0.02, -0.02), skin_mat)
-			var spine_w: MeshInstance3D = _capsule(0.045, 0.68, skin_mat)
-			spine_w.position = Vector3(0.32, 0.10, 0.02)
-			spine_w.rotation_degrees = Vector3(0.0, 0.0, 78.0)
+			var spine_w: MeshInstance3D = Sculpt.tube([Vector3(-0.03, 0.0, 0.0), Vector3(0.22, 0.09, 0.05), Vector3(0.45, 0.15, 0.04), Vector3(0.66, 0.16, -0.03)], [0.085, 0.055, 0.042, 0.012], skin_mat)
 			root.add_child(fwing_collar)
 			root.add_child(spine_w)
 			# Long flight feathers fan out from the arm, a shorter row covers their roots.
@@ -600,39 +493,6 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 				root.add_child(cover)
 
 		# === CELL LOCOMOTION & DETAILS ===
-		"cell_flagellum":
-			var flag_collar: MeshInstance3D = _make_socket_collar(0.098, Vector3(1.18, 1.08, 1.35), Vector3(0.0, 0.0, -0.035), skin_mat)
-			var tail: MeshInstance3D = _capsule(0.052, 0.72, glow_cyan)
-			tail.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			tail.position = Vector3(0.0, 0.0, -0.30)
-			var tip_t: MeshInstance3D = _cone(0.045, 0.24, glow_cyan)
-			tip_t.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-			tip_t.position = Vector3(0.0, 0.0, -0.68)
-			root.add_child(flag_collar)
-			root.add_child(tail)
-			root.add_child(tip_t)
-
-		"cell_cilia":
-			var cilia_collar: MeshInstance3D = _make_socket_collar(0.082, Vector3(0.95, 0.72, 2.35), Vector3(-0.02, 0.0, -0.01), skin_mat)
-			root.add_child(cilia_collar)
-			for ci: int in range(4):
-				var cil: MeshInstance3D = _capsule(0.026, 0.26, glow_cyan)
-				cil.position = Vector3(0.14, 0.0, -0.14 + float(ci) * 0.10)
-				cil.rotation.z = -1.25
-				root.add_child(cil)
-
-		"cell_jet":
-			var jet_collar: MeshInstance3D = _make_socket_collar(0.165, Vector3(1.12, 1.12, 0.78), Vector3(0.0, 0.0, -0.03), skin_mat)
-			var nozzle: MeshInstance3D = _cylinder(0.13, 0.28, coat_mat)
-			nozzle.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			nozzle.position = Vector3(0.0, 0.0, -0.12)
-			var plume: MeshInstance3D = _cone(0.11, 0.30, thruster_cyan)
-			plume.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-			plume.position = Vector3(0.0, 0.0, -0.34)
-			root.add_child(jet_collar)
-			root.add_child(nozzle)
-			root.add_child(plume)
-
 		"cell_fin":
 			var fin_collar: MeshInstance3D = _make_socket_collar(0.115, Vector3(1.18, 0.78, 1.55), Vector3(-0.03, 0.0, -0.02), skin_mat)
 			var fin_root: MeshInstance3D = _sphere(0.085, skin_mat)
@@ -645,44 +505,9 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 			root.add_child(fin_collar)
 			root.add_child(fin_root)
 			root.add_child(fin)
-			for ri: int in range(3):
-				var ray_rib: MeshInstance3D = _capsule(0.012, 0.38 - float(ri) * 0.05, glow_cyan)
-				ray_rib.position = Vector3(0.22, 0.012, 0.04 - float(ri) * 0.08)
-				ray_rib.rotation = Vector3(0.0, 0.22 + float(ri) * 0.24, 1.50)
-				root.add_child(ray_rib)
+			_add_veins(fin, 0.62, 0.34, -0.24, 0.03, [0.70, 0.15, -0.40], 0.013, glow_cyan)
 
-		# === WEAPONS & DETAILS ===
-		"horn", "spike":
-			var horn_collar: MeshInstance3D = _make_socket_collar(0.125, Vector3(1.18, 0.72, 1.18), Vector3(0.0, -0.015, 0.0), skin_mat)
-			var h: MeshInstance3D = _cone(0.09, 0.38, horn_mat)
-			h.position = Vector3(0.0, 0.16, 0.0)
-			var base_ring: MeshInstance3D = _cylinder(0.10, 0.06, coat_mat)
-			base_ring.position = Vector3(0.0, 0.02, 0.0)
-			root.add_child(horn_collar)
-			root.add_child(base_ring)
-			root.add_child(h)
-
-		"poison_gland":
-			var poison_collar: MeshInstance3D = _make_socket_collar(0.145, Vector3(1.15, 0.76, 1.15), Vector3(0.0, -0.015, -0.015), skin_mat)
-			var sac: MeshInstance3D = _sphere(0.15, glow_green)
-			sac.position = Vector3(0.0, 0.07, 0.0)
-			var nozzle_p: MeshInstance3D = _cylinder(0.045, 0.12, dark_mat)
-			nozzle_p.position = Vector3(0.0, 0.18, 0.04)
-			nozzle_p.rotation_degrees = Vector3(25.0, 0.0, 0.0)
-			root.add_child(poison_collar)
-			root.add_child(sac)
-			root.add_child(nozzle_p)
-
-		"electric_node":
-			var elec_collar: MeshInstance3D = _make_socket_collar(0.13, Vector3(1.16, 0.72, 1.16), Vector3(0.0, -0.02, 0.0), skin_mat)
-			var base_e: MeshInstance3D = _cylinder(0.10, 0.08, metal_mat)
-			var orb: MeshInstance3D = _sphere(0.14, glow_cyan)
-			orb.position = Vector3(0.0, 0.10, 0.0)
-			root.add_child(elec_collar)
-			root.add_child(base_e)
-			root.add_child(orb)
-
-		"crest_plume", "feather_crown":
+		"feather_crown":
 			var crest_collar: MeshInstance3D = _make_socket_collar(0.145, Vector3(1.45, 0.65, 0.85), Vector3(0.0, -0.01, -0.025), skin_mat)
 			root.add_child(crest_collar)
 			var band_mi: MeshInstance3D = MeshInstance3D.new()
@@ -719,65 +544,6 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 				tip_f.position = base_p + up_dir * (plume_h * 0.96)
 				tip_f.rotation = Vector3(-0.24, 0.0, -fan_ang)
 				root.add_child(tip_f)
-
-		"tail_club":
-			var club_collar: MeshInstance3D = _make_socket_collar(0.145, Vector3(1.12, 1.08, 1.25), Vector3(0.0, 0.0, -0.035), skin_mat)
-			var club: MeshInstance3D = _sphere(0.22, horn_mat)
-			club.position = Vector3(0.0, 0.0, -0.15)
-			root.add_child(club_collar)
-			root.add_child(club)
-			for ang_i: int in range(4):
-				var a: float = float(ang_i) * (PI * 0.5)
-				var spk: MeshInstance3D = _cone(0.05, 0.16, accent_mat)
-				spk.position = Vector3(cos(a) * 0.20, sin(a) * 0.20, -0.15)
-				spk.rotation.z = a - PI * 0.5
-				root.add_child(spk)
-
-		"detail_shell":
-			var shell: MeshInstance3D = _sphere(0.42, coat_mat)
-			shell.scale = Vector3(1.05, 0.55, 1.25)
-			shell.position = Vector3(0.0, 0.08, 0.0)
-			var rim_s: MeshInstance3D = _cylinder(0.42, 0.08, horn_mat)
-			rim_s.position = Vector3(0.0, -0.02, 0.0)
-			root.add_child(shell)
-			root.add_child(rim_s)
-
-		"detail_antler":
-			var antler_collar: MeshInstance3D = _make_socket_collar(0.095, Vector3(1.18, 0.78, 1.18), Vector3(0.0, -0.01, -0.01), skin_mat)
-			var main_b: MeshInstance3D = _capsule(0.04, 0.42, horn_mat)
-			main_b.position = Vector3(0.08, 0.20, 0.0)
-			main_b.rotation.z = -0.45
-			var prong1: MeshInstance3D = _cone(0.032, 0.22, horn_mat)
-			prong1.position = Vector3(0.16, 0.36, 0.06)
-			prong1.rotation.z = -0.20
-			var prong2: MeshInstance3D = _cone(0.03, 0.18, horn_mat)
-			prong2.position = Vector3(0.24, 0.28, -0.04)
-			prong2.rotation.z = -0.78
-			root.add_child(antler_collar)
-			root.add_child(main_b)
-			root.add_child(prong1)
-			root.add_child(prong2)
-
-		"detail_frill":
-			var frill_collar: MeshInstance3D = _make_socket_collar(0.185, Vector3(1.38, 1.05, 0.58), Vector3(0.0, 0.0, -0.04), skin_mat)
-			root.add_child(frill_collar)
-			for fi: int in range(5):
-				var ang: float = lerpf(-1.0, 1.0, float(fi) / 4.0)
-				var plate: MeshInstance3D = _box(Vector3(0.16, 0.28, 0.04), accent_mat if fi % 2 == 0 else coat_mat)
-				plate.position = Vector3(sin(ang) * 0.22, cos(ang) * 0.18, -0.05)
-				plate.rotation.z = -ang
-				root.add_child(plate)
-
-		"detail_biolum":
-			var biolum_collar: MeshInstance3D = _make_socket_collar(0.075, Vector3(1.22, 0.78, 1.22), Vector3(0.0, -0.01, -0.01), skin_mat)
-			var stem: MeshInstance3D = _capsule(0.025, 0.32, skin_mat)
-			stem.position = Vector3(0.0, 0.14, 0.08)
-			stem.rotation.x = 0.45
-			var bulb_l: MeshInstance3D = _sphere(0.10, glow_cyan)
-			bulb_l.position = Vector3(0.0, 0.26, 0.20)
-			root.add_child(biolum_collar)
-			root.add_child(stem)
-			root.add_child(bulb_l)
 
 		"detail_feathers":
 			var df_collar: MeshInstance3D = _make_socket_collar(0.13, Vector3(1.35, 0.72, 1.15), Vector3(0.0, 0.01, -0.03), skin_mat)
@@ -1556,6 +1322,28 @@ static func _make_winglet_mesh(mat: Material) -> MeshInstance3D:
 	return mi
 
 
+static func _blade_t(u: float) -> float:
+	return 1.0 - pow(1.0 - u, 1.5)
+
+
+static func _blade_env(t: float) -> float:
+	return sin(pow(clampf(0.10 + t * 0.90, 0.0, 1.0), 0.72) * PI * 0.94)
+
+
+## Half the depth of a blade at t; the tip closes in an arc.
+static func _blade_half_chord(t: float, chord: float) -> float:
+	return maxf(0.004, chord * 0.5 * (0.28 + 0.85 * _blade_env(t)) * sqrt(maxf(0.0, 1.0 - pow(t, 7.0))))
+
+
+## Veins that lie on a blade made with the same measures. Lanes run from -1 (rear) to 1 (front).
+static func _add_veins(blade: MeshInstance3D, span: float, chord: float, sweep: float, arch: float, lanes: Array, radius: float, mat: Material) -> void:
+	for lane: float in lanes:
+		var points: Array[Vector3] = []
+		for t: float in [0.0, 0.25, 0.55, 0.93]:
+			points.append(Vector3(t * span, arch * sin(t * PI) + 0.004, sweep * pow(t, 1.35) + _blade_half_chord(t, chord) * lane * minf(1.0, 0.35 + t * 2.0)))
+		blade.add_child(Sculpt.tube(points, [radius, radius * 0.9, radius * 0.7, radius * 0.25], mat, 7, 10))
+
+
 static func _make_swept_blade_mesh(span_x: float, max_chord: float, max_thick: float, sweep_z: float, arch_y: float, mat: Material) -> MeshInstance3D:
 	var safe_span: float = _safe_pos_float(span_x, 0.60, 0.001)
 	var safe_chord: float = _safe_pos_float(max_chord, 0.30, 0.001)
@@ -1564,13 +1352,13 @@ static func _make_swept_blade_mesh(span_x: float, max_chord: float, max_thick: f
 	var safe_arch: float = arch_y if is_finite(arch_y) else 0.0
 	var rings: Array[PackedVector3Array] = []
 	var ring_pts: int = 14
-	var stations: int = 9
+	var stations: int = 12
 	for si: int in range(stations):
-		var t: float = float(si) / float(stations - 1)
+		var t: float = _blade_t(float(si) / float(stations - 1))
 		var x: float = t * safe_span
 		# Organic teardrop airfoil chord along span
-		var chord_env: float = sin(pow(clampf(0.10 + t * 0.90, 0.0, 1.0), 0.72) * PI * 0.94)
-		var half_c: float = maxf(0.015, safe_chord * 0.5 * (0.28 + 0.85 * chord_env))
+		var chord_env: float = _blade_env(t)
+		var half_c: float = _blade_half_chord(t, safe_chord)
 		var half_th: float = maxf(0.004, safe_thick * 0.5 * (1.0 - t * 0.72) * (0.65 + 0.35 * chord_env))
 		var z_off: float = safe_sweep * pow(t, 1.35)
 		var y_off: float = safe_arch * sin(t * PI)

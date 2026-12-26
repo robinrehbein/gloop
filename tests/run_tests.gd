@@ -6934,6 +6934,25 @@ func _test_species_maker() -> void:
 		mouths_ok = mouths_ok and front > 0.3 and front < 0.8
 		actor.free()
 	_assert(mouths_ok, "R172-H: jedes Maul ragt sichtbar aus dem Kopf")
+	var fuse: Script = load("res://src/visual/mesh_fuse.gd")
+	for id: String in ["mouth_fang", "mouth_beak", "mouth_mandible", "cell_jaw_mouth"]:
+		var biter: Node3D = PartMeshFactory.build_creature_actor(CreatureDNA.sanitize({"mode": "creature", "parts": [{"id": id, "pos": [0.0, 1.0, 1.0], "scale": 1.0}]}))
+		fuse.call("fuse_creature", biter)
+		root.add_child(biter)
+		var anim: ProceduralAnimator = biter.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+		if anim == null:
+			anim = ProceduralAnimator.new()
+			biter.add_child(anim)
+		var jaw: Node3D = (biter.get_meta("mouths")[0] as Node3D).find_child("*JawJoint", true, false) as Node3D
+		var widest: float = 0.0
+		var at_end: float = 1.0
+		anim.trigger_emote("bite", 0.6)
+		for _step: int in range(34):
+			anim._process(1.0 / 60.0)
+			widest = maxf(widest, jaw.rotation.length())
+			at_end = jaw.rotation.length()
+		_assert(widest > 0.45 and at_end < 0.15, "R172-I: %s klappt beim Beißen auf und wieder zu (%.2f, %.2f)" % [id, widest, at_end])
+		biter.queue_free()
 	var cost: Array[int] = [0, 0]
 	for i: int in range(30):
 		for k: int in range(2):
