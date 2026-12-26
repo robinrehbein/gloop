@@ -121,6 +121,7 @@ Gilt für Insel und Stamm, die Zwischensequenzen nutzen Wasser- und Bodenshader 
 - `mouth_kit.gd` baut alle Münder: Kiefer mit Rachen, Zunge und Zähnen, Schnäbel, Zangen, Rüssel und Trichter. Sie sitzen am Ursprung, schauen nach +z und passen bei Größe 1 auf einen Kopf mit Radius 0,33.
 - Der Unterkiefer hängt an einem Knoten, dessen Name auf `Joint` endet, damit er beim Zusammenfassen beweglich bleibt. Er trägt `jaw_rest`, `jaw_shut` und `jaw_wide`, `procedural_animator.gd` öffnet ihn beim Beißen, Fressen, Spucken und Singen.
 - `detail_kit.gd` baut Beine, Arme und Schmuck, `sculpt.gd` die Schläuche und Häute dafür. Gelenkpunkte und Beinlängen sind fest.
+- `Sculpt.limb` kennzeichnet Arme und Beine per Vertexfarbe. Der Haut-Shader lässt dort Bauch, Rückenschatten und Leuchtpunkte weg, sonst bekäme jedes Beinstück einen Ring.
 
 ## Stammesphase: Tempo und Feuerfeste
 

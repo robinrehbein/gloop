@@ -45,6 +45,10 @@ static func build(recipe: String, root: Node3D, skin: Material, coat: StandardMa
 			kit._base(0.055)
 			root.add_child(Sculpt.tube([Vector3(0.0, -0.03, 0.0), Vector3(0.0, 0.14, -0.02), Vector3(0.0, 0.27, 0.05), Vector3(0.0, 0.27, 0.18)], [0.042, 0.026, 0.019, 0.015], skin, 8, 10))
 			root.add_child(Sculpt.ball(Vector3(0.0, 0.255, 0.215), Vector3(0.082, 0.082, 0.090), glow))
+		"wing_bat":
+			kit._bat_wing()
+		"wing_feathered":
+			kit._feather_wing()
 		"cell_flagellum":
 			root.add_child(Sculpt.tube([Vector3(0.0, 0.0, 0.08), Vector3(0.035, 0.0, -0.14), Vector3(-0.055, 0.0, -0.37), Vector3(0.05, 0.0, -0.60), Vector3(-0.02, 0.0, -0.84)], [0.085, 0.052, 0.038, 0.024, 0.003], glow, 9, 20))
 		"cell_cilia":
@@ -183,6 +187,73 @@ func _sparker(glow: Material) -> void:
 		_root.add_child(Sculpt.horn([out * 0.075 + Vector3(0.0, -0.03, 0.0), out * 0.13 + Vector3(0.0, 0.09, 0.0), out * 0.07 + Vector3(0.0, 0.23, 0.0)], 0.030, _coat))
 
 
+# --- Wings ---
+
+const WRIST: Vector3 = Vector3(0.36, 0.38, 0.12)
+## Where the skin ends: at the flank, then at the tip of each finger.
+const WING_EDGE: Array[Vector3] = [Vector3(-0.02, -0.04, -0.40), Vector3(0.36, 0.0, -0.58), Vector3(0.70, 0.10, -0.56), Vector3(0.93, 0.36, -0.30)]
+
+
+## The arm rises to the wrist, the fingers fan out and down from there. So the skin stands
+## upright and shows from the side as well as from above.
+func _bat_wing() -> void:
+	_root.add_child(Sculpt.ball(Vector3(-0.02, 0.0, 0.0), Vector3(0.13, 0.11, 0.15), _skin))
+	_root.add_child(Sculpt.tube([Vector3(-0.04, -0.02, 0.0), Vector3(0.13, 0.14, 0.02), Vector3(0.26, 0.27, 0.08), WRIST], [0.080, 0.056, 0.040, 0.032], _skin, 10, 12))
+	var rings: Array[PackedVector3Array] = []
+	for i: int in range(33):
+		var t: float = float(i) / 32.0 * 3.0
+		var field: int = mini(int(t), 2)
+		var k: float = t - float(field)
+		# Between body and wrist the skin hangs from the arm, further out from the wrist alone.
+		var front: Vector3 = Vector3(-0.02, 0.0, 0.0).lerp(WRIST, k) if field == 0 else WRIST
+		var rear: Vector3 = WING_EDGE[field].lerp(WING_EDGE[field + 1], k)
+		var slack: float = sin(k * PI)
+		rear = rear.lerp(front, 0.17 * slack)
+		var ring: PackedVector3Array = PackedVector3Array()
+		for j: int in range(14):
+			var ang: float = float(j) / 14.0 * TAU
+			var along: float = 0.5 - 0.5 * cos(ang)
+			ring.append(front.lerp(rear, along) + Vector3(0.0, 0.055 * slack * sin(along * PI) + sin(ang) * 0.007, 0.0))
+		rings.append(ring)
+	_root.add_child(Sculpt.loft(rings, _accent))
+	for i: int in range(1, 4):
+		var tip: Vector3 = WING_EDGE[i]
+		var bow: Vector3 = Vector3(0.0, 0.018, 0.0)
+		_root.add_child(Sculpt.tube([WRIST, WRIST.lerp(tip, 0.35) + bow, WRIST.lerp(tip, 0.7) + bow, tip + (tip - WRIST) * 0.05], [0.030, 0.021, 0.016, 0.004], _coat, 8, 10))
+	_root.add_child(Sculpt.horn([WRIST, WRIST + Vector3(0.0, 0.08, 0.03), WRIST + Vector3(0.02, 0.12, 0.10)], 0.030, _horn))
+
+
+## Flight feathers fan out from the wrist and hang from the arm, shorter rows cover their roots.
+func _feather_wing() -> void:
+	_root.add_child(Sculpt.ball(Vector3(-0.02, 0.0, 0.0), Vector3(0.13, 0.11, 0.15), _skin))
+	_root.add_child(Sculpt.tube([Vector3(-0.04, -0.02, 0.0), Vector3(0.13, 0.12, 0.03), Vector3(0.26, 0.25, 0.08), WRIST, Vector3(0.50, 0.42, 0.04)], [0.085, 0.062, 0.050, 0.042, 0.012], _skin, 10, 14))
+	var hand: Vector3 = Vector3(0.50, 0.42, 0.04)
+	var arm: Array[Vector3] = [Vector3(0.05, 0.04, -0.01), Vector3(0.14, 0.13, 0.02), Vector3(0.22, 0.22, 0.05), Vector3(0.30, 0.31, 0.08), Vector3(0.36, 0.37, 0.09)]
+	for i: int in range(5):
+		var k: float = float(i) / 4.0
+		_feather(arm[i], Vector3(0.10, -0.40, -0.80).lerp(Vector3(0.30, -0.36, -0.74), k), lerpf(0.36, 0.50, k), 0.17, i, _accent if i % 2 == 0 else _coat)
+	for i: int in range(6):
+		var k: float = float(i) / 5.0
+		_feather(WRIST.lerp(hand, k), Vector3(0.44, -0.30, -0.70).lerp(Vector3(1.0, 0.10, -0.22), k), lerpf(0.54, 0.60, k), 0.14, i + 5, _accent if i % 2 == 1 else _coat)
+	for i: int in range(5):
+		var k: float = float(i) / 4.0
+		_feather(arm[i] + Vector3(0.0, 0.0, 0.015), Vector3(0.14, -0.40, -0.80).lerp(Vector3(0.40, -0.32, -0.70), k), lerpf(0.21, 0.27, k), 0.16, i + 21, _skin)
+	for i: int in range(3):
+		var k: float = float(i) / 2.0
+		_feather(WRIST.lerp(hand, k * 0.8), Vector3(0.55, -0.26, -0.62).lerp(Vector3(1.0, 0.02, -0.30), k), 0.25, 0.14, i + 26, _skin)
+
+
+## One feather along way. Layers lie on top of each other across the wing.
+func _feather(from: Vector3, way: Vector3, length: float, wide: float, layer: int, mat: Material) -> void:
+	var x: Vector3 = way.normalized()
+	var face: Vector3 = Vector3(-0.55, 0.70, -0.45)
+	var y: Vector3 = (face - x * face.dot(x)).normalized()
+	var blade: MeshInstance3D = PartMeshFactory._make_swept_blade_mesh(length, wide, 0.018, -0.02, 0.03, mat)
+	blade.basis = Basis(x, y, x.cross(y))
+	blade.position = from + y * 0.0028 * float(layer)
+	_root.add_child(blade)
+
+
 # --- Limbs ----------------------------------------------------------------------------------
 
 func _leg(recipe: String) -> void:
@@ -193,28 +264,26 @@ func _leg(recipe: String) -> void:
 	var lower: float = length * 0.50
 	var knee_at: Vector3 = Vector3(0.08, -upper * 0.88, -0.04 if hopper else 0.03)
 
-	# The thigh starts broad inside the body and narrows towards the knee.
-	# Short legs stay slimmer up there, or the thigh would bulge like a ring.
-	var thick_at: Array[float] = [r * 1.30, r * 1.42, r * 1.12, r * 0.82]
-	if recipe == "leg_stubby":
-		thick_at = [r * 1.12, r * 1.12, r * 1.00, r * 0.88]
-	elif hopper:
-		thick_at = [r * 1.35, r * 1.48, r * 1.22, r * 0.84]
-	var thigh: MeshInstance3D = Sculpt.tube([Vector3(-0.05, 0.05, 0.0), Vector3(0.0, -upper * 0.22, 0.045 if hopper else 0.015), Vector3(0.05, -upper * 0.58, 0.025 if hopper else 0.03), knee_at], thick_at, _skin, 12, 12)
+	# One line from hip to ankle: thigh, knee and shin have the same width where they meet, and
+	# both ends run on inside the knee, so no edge shows.
+	var hip: float = r * (1.16 if recipe == "leg_stubby" else 1.30)
+	var mid: float = r * (1.12 if recipe == "leg_stubby" else (1.42 if hopper else 1.24))
+	var bend: float = r * (0.98 if recipe == "leg_stubby" else 0.84)
+	var calf: float = r * (0.94 if recipe == "leg_stubby" else 0.80)
+	var thin: float = r * (0.86 if recipe == "leg_stubby" else 0.60)
+	var thigh: MeshInstance3D = Sculpt.tube([Vector3(-0.05, 0.05, 0.0), Vector3(0.02, -upper * 0.25, 0.04 if hopper else 0.015), Vector3(0.07, -upper * 0.62, 0.0 if hopper else 0.03), knee_at, knee_at - Vector3(0.0, bend * 0.35, 0.0)], [hip, mid, (mid + bend) * 0.5, bend, bend * 0.80], _skin, 14, 16)
 	thigh.name = "UpperSeg"
-	_root.add_child(Sculpt.ball(Vector3(-0.045, 0.045, 0.0), Vector3.ONE * thick_at[0] * 1.01, _skin))
-	_root.add_child(thigh)
+	_root.add_child(Sculpt.limb(Sculpt.ball(Vector3(-0.045, 0.045, 0.0), Vector3.ONE * hip * 1.01, _skin)))
+	_root.add_child(Sculpt.limb(thigh))
 	var knee: Node3D = Node3D.new()
 	knee.name = "KneeJoint"
 	knee.position = knee_at
 	knee.set_meta("rest_rot", Vector3.ZERO)
 	_root.add_child(knee)
-	knee.add_child(Sculpt.ball(Vector3.ZERO, Vector3.ONE * r * 0.84, _skin))
-	knee.add_child(Sculpt.ball(Vector3(0.0, 0.01, r * 0.46), Vector3(0.62, 0.74, 0.52) * r, _coat))
-	var ankle: Vector3 = Vector3(0.0, -lower * 0.86, 0.02)
-	var shin: MeshInstance3D = Sculpt.tube([Vector3.ZERO, Vector3(0.0, -lower * 0.30, -0.012), ankle, Vector3(0.0, -lower * 0.95, 0.03)], [r * 0.80, r * 0.92, r * 0.58, r * 0.66], _skin, 11, 11)
+	knee.add_child(Sculpt.limb(Sculpt.ball(Vector3.ZERO, Vector3.ONE * bend * 0.99, _skin)))
+	var shin: MeshInstance3D = Sculpt.tube([Vector3(0.0, bend * 0.35, 0.0), Vector3.ZERO, Vector3(0.0, -lower * 0.38, -0.008), Vector3(0.0, -lower * 0.86, 0.02), Vector3(0.0, -lower * 0.95, 0.03)], [bend * 0.80, bend, calf, thin, thin * 1.08], _skin, 14, 16)
 	shin.name = "LowerSeg"
-	knee.add_child(shin)
+	knee.add_child(Sculpt.limb(shin))
 
 	match recipe:
 		"leg_hoof":
@@ -262,25 +331,25 @@ func _toe(from: Vector3, ang: float, far: float, thick: float, sole: float, mat:
 
 func _arm(recipe: String) -> void:
 	var elbow_at: Vector3 = Vector3(0.22, -0.15, 0.08)
-	var arm: MeshInstance3D = Sculpt.tube([Vector3(-0.05, 0.03, 0.0), Vector3(0.07, -0.02, 0.01), Vector3(0.16, -0.09, 0.04), elbow_at], [0.115, 0.098, 0.076, 0.056], _skin, 12, 11)
+	var arm: MeshInstance3D = Sculpt.tube([Vector3(-0.05, 0.03, 0.0), Vector3(0.07, -0.02, 0.01), Vector3(0.16, -0.09, 0.04), elbow_at, elbow_at + Vector3(0.01, -0.012, 0.012)], [0.115, 0.094, 0.074, 0.060, 0.048], _skin, 12, 14)
 	arm.name = "UpperArm"
-	_root.add_child(Sculpt.ball(Vector3(-0.045, 0.028, 0.0), Vector3.ONE * 0.116, _skin))
-	_root.add_child(arm)
+	_root.add_child(Sculpt.limb(Sculpt.ball(Vector3(-0.045, 0.028, 0.0), Vector3.ONE * 0.116, _skin)))
+	_root.add_child(Sculpt.limb(arm))
 	var elbow: Node3D = Node3D.new()
 	elbow.name = "ElbowJoint"
 	elbow.position = elbow_at
 	elbow.set_meta("rest_rot", Vector3.ZERO)
 	_root.add_child(elbow)
 	var wrist: Vector3 = Vector3(0.14, -0.09, 0.22)
-	elbow.add_child(Sculpt.ball(Vector3.ZERO, Vector3.ONE * 0.060, _skin))
-	elbow.add_child(Sculpt.tube([Vector3.ZERO, wrist * 0.35 + Vector3(0.0, -0.012, 0.0), wrist], [0.056, 0.072, 0.044], _skin, 11, 9))
+	elbow.add_child(Sculpt.limb(Sculpt.ball(Vector3.ZERO, Vector3.ONE * 0.060, _skin)))
+	elbow.add_child(Sculpt.limb(Sculpt.tube([Vector3.ZERO, wrist * 0.35 + Vector3(0.0, -0.008, 0.0), wrist], [0.059, 0.062, 0.044], _skin, 12, 9)))
 	var hand: Node3D = Node3D.new()
 	hand.name = "HandPivot"
 	hand.position = wrist
 	elbow.add_child(hand)
 	match recipe:
 		"arm_claw":
-			hand.add_child(Sculpt.ball(Vector3(0.0, 0.0, 0.02), Vector3(0.072, 0.050, 0.068), _skin))
+			hand.add_child(Sculpt.limb(Sculpt.ball(Vector3(0.0, 0.0, 0.02), Vector3(0.072, 0.050, 0.068), _skin)))
 			for x: float in [-1.0, 0.0, 1.0]:
 				hand.add_child(Sculpt.horn([Vector3(0.042 * x, 0.0, 0.04), Vector3(0.062 * x, 0.022, 0.13), Vector3(0.066 * x, -0.02, 0.21), Vector3(0.050 * x, -0.09, 0.235)], 0.030, _horn))
 		"arm_pincer":
@@ -293,9 +362,9 @@ func _arm(recipe: String) -> void:
 				hand.add_child(Sculpt.ball(spot, Vector3.ONE * 0.048, _horn))
 		_:
 			var broad: bool = recipe == "arm_percussion"
-			hand.add_child(Sculpt.ball(Vector3(0.0, 0.0, 0.04), Vector3(0.095, 0.060, 0.090) if broad else Vector3(0.068, 0.042, 0.070), _accent if broad else _skin))
+			hand.add_child(Sculpt.limb(Sculpt.ball(Vector3(0.0, 0.0, 0.04), Vector3(0.095, 0.060, 0.090) if broad else Vector3(0.068, 0.042, 0.070), _accent if broad else _skin)))
 			for x: float in [-1.0, 0.0, 1.0]:
-				hand.add_child(Sculpt.tube([Vector3(0.045 * x, 0.0, 0.06), Vector3(0.066 * x, 0.012, 0.13), Vector3(0.070 * x, -0.025, 0.185)], [0.026, 0.023, 0.026], _accent if broad else _skin, 8, 7))
+				hand.add_child(Sculpt.limb(Sculpt.tube([Vector3(0.045 * x, 0.0, 0.06), Vector3(0.066 * x, 0.012, 0.13), Vector3(0.070 * x, -0.025, 0.185)], [0.026, 0.023, 0.026], _accent if broad else _skin, 8, 7)))
 				if not broad:
 					hand.add_child(Sculpt.ball(Vector3(0.070 * x, -0.028, 0.190), Vector3.ONE * 0.027, _accent))
-			hand.add_child(Sculpt.tube([Vector3(-0.05, -0.01, 0.03), Vector3(-0.10, -0.03, 0.07), Vector3(-0.10, -0.05, 0.12)], [0.025, 0.023, 0.018], _accent if broad else _skin, 8, 6))
+			hand.add_child(Sculpt.limb(Sculpt.tube([Vector3(-0.05, -0.01, 0.03), Vector3(-0.10, -0.03, 0.07), Vector3(-0.10, -0.05, 0.12)], [0.025, 0.023, 0.018], _accent if broad else _skin, 8, 6)))
