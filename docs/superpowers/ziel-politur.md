@@ -28,7 +28,7 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Editor: Bilder der Teile in den Farben der Kreatur statt Textliste
 - [x] Zivilisation: Küsten mit Buchten, klare Wolken, sauberer Rand, größerer Planet
 - [x] Sonnensystem: Sonnenlicht, Staub, durchgehende Bahnen, Planeten nicht unter dem Werkzeugfeld
-- [ ] Steuerung: Tiere und Pflanzen auf der Insel lassen sich nicht antippen
+- [x] Steuerung: Boden, Futter und Tiere auf der Insel antippen, der Stick bleibt
 - [ ] Editor: gelbe Kegel als Griffe, leere untere Hälfte der rechten Leiste
 - [ ] Weltraum: Planeten- und Galaxieansicht ansehen
 - [ ] Fledermausflug im laufenden Spiel ansehen

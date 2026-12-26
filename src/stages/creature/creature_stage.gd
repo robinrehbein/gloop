@@ -45,6 +45,7 @@ var _hunter: DeepHunter = null
 var _wonders_found: Dictionary = {}
 var _last_shore: Vector3 = Vector3.INF
 var _map_view: WorldMapView = null
+var _tap: TapWalk = null
 
 # Environment & Day/Night
 var _env: Environment
@@ -206,6 +207,7 @@ func _ready() -> void:
 	TouchInput.set_gameplay_capture(true)
 	TouchInput.pinch_zoom.connect(_on_pinch)
 	TouchInput.orbit_drag.connect(_on_orbit)
+	TouchInput.world_tap.connect(_on_world_tap)
 
 	_rival_rng.seed = 2026 + maxi(0, GameState.creature_stay_tier) * 17
 	_rhythm = RhythmSocial.new()
@@ -213,6 +215,14 @@ func _ready() -> void:
 	_spawn_player_and_pack()
 	_spawn_ecosystem()
 	_build_ui()
+	_tap = TapWalk.new()
+	add_child(_tap)
+	_tap.setup(_canvas)
+	_tap.bite_wanted.connect(_on_bite_wanted)
+	_tap.sing_wanted.connect(func() -> void:
+		_wheel_mode = "social"
+		_refresh_wheel_buttons()
+	)
 	_restore_run()
 	add_to_group("stage_run")
 
@@ -905,6 +915,8 @@ func _process(delta: float) -> void:
 		_apply_sense_rhythm_assist()
 
 	_update_camera(delta)
+	if _tap != null:
+		_tap.show_state(_cam, _player.position, delta)
 	_update_hud()
 
 
@@ -976,6 +988,10 @@ func _update_player(delta: float) -> void:
 	var cam_fwd: Vector3 = Vector3(-sin(_cam_yaw), 0.0, -cos(_cam_yaw))
 	var cam_right: Vector3 = Vector3(cos(_cam_yaw), 0.0, -sin(_cam_yaw))
 	var wish: Vector3 = cam_right * mv.x - cam_fwd * mv.y
+	if _tap != null:
+		if mv.length_squared() > 0.0025:
+			_tap.stop()
+		wish += _tap.steer(_player.position, _solids_around(), delta)
 
 	var has_wings: bool = bool(_stats.get("has_wings", false)) or int(_stats.get("glide", 0)) > 0
 	var glide_raw: float = float(_stats.get("glide", 0))
@@ -1101,11 +1117,51 @@ static func _footing(ground: float) -> float:
 
 ## Trunks and boulders are solid. The player slides around them instead of getting stuck.
 func _push_out_of_obstacles() -> void:
-	for o: Vector4 in _obstacles:
+	for o: Vector4 in _solids_around():
 		_push_out_of(o)
+
+
+func _solids_around() -> Array[Vector4]:
+	var out: Array[Vector4] = []
+	var at: Vector3 = _player.position
+	for o: Vector4 in _obstacles:
+		if absf(o.x - at.x) < o.z + 6.0 and absf(o.y - at.z) < o.z + 6.0:
+			out.append(o)
 	if _world != null:
-		for o: Vector4 in _world.flora.solids_near(_player.position.x, _player.position.z):
-			_push_out_of(o)
+		out.append_array(_world.flora.solids_near(at.x, at.z))
+	return out
+
+
+func _on_world_tap(screen_pos: Vector2) -> void:
+	if _tap == null or _cam == null or _player == null or _map_view != null or _transitioning_to_tribal:
+		return
+	var foods: Array[Dictionary] = []
+	for b: Dictionary in _berries:
+		if is_instance_valid(b.get("node")) and float(b["cooldown"]) <= 0.0:
+			foods.append(b)
+	for group: Array[Dictionary] in [_meat_chunks, _bone_piles]:
+		for f: Dictionary in group:
+			if is_instance_valid(f.get("node")):
+				foods.append(f)
+	var hit: Dictionary = _tap.pick(_cam, screen_pos, _rivals, foods)
+	if hit.has("rival"):
+		_tap.select(hit["rival"])
+		AudioSynth.play_click()
+	elif hit.has("food"):
+		_tap.go_eat(hit["food"])
+	elif hit.has("at"):
+		_tap.go_to(hit["at"])
+	else:
+		_tap.deselect()
+
+
+## The creature has reached the animal it was sent to bite.
+func _on_bite_wanted(r: Dictionary) -> void:
+	var to: Vector3 = (r["node"] as Node3D).position - _player.position
+	_player.rotation.y = atan2(to.x, to.z)
+	_wheel_mode = "combat"
+	_refresh_wheel_buttons()
+	_trigger_wheel_action(0)
 
 
 func _push_out_of(o: Vector4) -> void:
@@ -1678,7 +1734,7 @@ func _update_rivals(delta: float) -> void:
 			anim.move_speed = 1.8 if step_v.length() > 0.01 else 0.0
 
 		if d_player < best_dist and not is_epic and not is_allied:
-			best_dist = d_player
+			best_dist = -1.0 if _tap != null and is_same(_tap.selected, r) else d_player
 			_active_social_target = r
 
 	if alpha_near and not _alpha_was_near and _alpha_warn_cd <= 0.0:
@@ -2536,6 +2592,9 @@ func _perform_attack(idx: int, anim: ProceduralAnimator, dash_cd_mult: float) ->
 		elif d < best_d:
 			best_d = d
 			hits = [r]
+			# The chosen animal is the one to hit, even if another stands closer.
+			if _tap != null and is_same(_tap.selected, r):
+				best_d = -1.0
 	if hits.is_empty():
 		return
 

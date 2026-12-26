@@ -74,6 +74,12 @@ Finale sind eigene Entwürfe. Das setzt den „Clean-Room“-Anspruch der README
 - **Steuerung:** Der Stick ist analog und folgt dem Daumen, ein zweiter Finger dreht die Kamera gleichzeitig. Kamera lässt sich neigen und schwenkt beim Laufen langsam hinter die Kreatur. Dauerlauf bringt bis zu 35 % mehr Tempo. Stämme und Felsen sind fest.
 - **Insel:** `WORLD_SCALE` in `island_world_builder.gd` streckt alle Orte (Radius 58 → 110). Elf statt sieben Begegnungen, neun Aufwinde, echte Lagune. Kleine Pflanzen werden bis 75 m gezeichnet, Kreaturen bis 80 m.
 
+## Kreaturenphase: Antippen und Hinlaufen
+
+- `tap_walk.gd` deutet einen Tipp: Boden → hinlaufen, Futter oder Fossil → hinlaufen und fressen, Tier → auswählen mit „Biss“ und „Singen“ daneben. Tiere und Futter gewinnen gegen den Boden dahinter.
+- Der Stick beendet jeden Weg sofort. Eine kurze Berührung auf der Stickseite ohne Schieben gilt als Tipp, in allen Phasen mit Stick.
+- Der Weg wird Bild für Bild gesucht (neun Richtungen, Stämme, Felsen und Steilwände kosten). Kommt die Kreatur vier Sekunden nicht näher, gibt sie auf.
+
 ## Zellphase: Tempo und Nahrungskette
 
 - Regeln und Zahlen stehen in `src/stages/cell/cell_ecology.gd`, die Wasserschichten in `cell_layers.gd`.

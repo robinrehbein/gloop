@@ -599,7 +599,7 @@ func _build_global_pause_ui() -> void:
 	cfg_hdr_row.add_child(cfg_hdr_ic)
 
 	var cfg_hdr: Label = Label.new()
-	cfg_hdr.text = "Steuerung: Ziehen/Stick · Kamera: 2-Finger · Zoom: Pinch"
+	cfg_hdr.text = "Links ziehen: laufen · Rechts ziehen: Kamera · Antippen: hingehen, auswählen · Zwei Finger: Zoom"
 	cfg_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cfg_hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	cfg_hdr.add_theme_font_size_override("font_size", 12)

@@ -618,17 +618,21 @@ func _test_mobile_ui_kit_and_layout(lm: Node, ti: Node, gs: Node) -> void:
 	ti.call("_unhandled_input", ev_ex_up)
 	_assert(int(tap_counter["count"]) == 0 and not bool(ti.get("drag_steering_active")), "M6 TouchInput: exclusion rect ignores radar touch")
 
-	# Touch on left-half stick area -> activates drag_steering_active and suppresses world_tap on release
+	# Push on left-half stick area -> activates drag_steering_active and suppresses world_tap on release
 	var ev_stick_down: InputEventScreenTouch = InputEventScreenTouch.new()
 	ev_stick_down.index = 1
 	ev_stick_down.pressed = true
 	ev_stick_down.position = Vector2(70.0, 420.0)
 	ti.call("_unhandled_input", ev_stick_down)
 	var stick_was_active: bool = bool(ti.get("drag_steering_active"))
+	var ev_stick_push: InputEventScreenDrag = InputEventScreenDrag.new()
+	ev_stick_push.index = 1
+	ev_stick_push.position = Vector2(70.0, 380.0)
+	ti.call("_unhandled_input", ev_stick_push)
 	var ev_stick_up: InputEventScreenTouch = InputEventScreenTouch.new()
 	ev_stick_up.index = 1
 	ev_stick_up.pressed = false
-	ev_stick_up.position = Vector2(70.0, 420.0)
+	ev_stick_up.position = Vector2(70.0, 380.0)
 	ti.call("_unhandled_input", ev_stick_up)
 	_assert(stick_was_active and int(tap_counter["count"]) == 0, "M6 TouchInput: stick touch activates steering & suppresses world_tap")
 
@@ -1455,6 +1459,19 @@ func test_mesh_fuse() -> void:
 	var vp174: Vector2 = root.get_node("LayoutManager").get("viewport_size")
 	var thumb: Vector2 = Vector2(vp174.x * 0.2, vp174.y * 0.6)
 	var other: Vector2 = Vector2(vp174.x * 0.8, vp174.y * 0.4)
+	# A quick touch on the stick side is a tap on the world, a push is not.
+	var taps: Array[Vector2] = []
+	var on_tap: Callable = func(p: Vector2) -> void: taps.append(p)
+	pad.connect("world_tap", on_tap)
+	_touch(pad, 0, thumb, true)
+	_touch(pad, 0, thumb, false)
+	_assert(taps.size() == 1, "R174-A: A quick touch on the stick side still taps the world")
+	_touch(pad, 0, thumb, true)
+	_drag(pad, 0, thumb + Vector2(0.0, -60.0))
+	_touch(pad, 0, thumb + Vector2(0.0, -60.0), false)
+	_assert(taps.size() == 1, "R174-B: Pushing the stick is no tap")
+	pad.disconnect("world_tap", on_tap)
+	_test_tap_walk()
 	_touch(pad, 0, thumb, true)
 	_drag(pad, 0, thumb + Vector2(0.0, -24.0))
 	var walk: float = (pad.get("move_vector") as Vector2).length()
@@ -1839,7 +1856,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 	var civ_r54: String = FileAccess.get_file_as_string("res://src/stages/civ/civ_stage.gd")
 	_assert(civ_r54.contains('"Allianz (55+)"') and civ_r54.contains('"Handel (10+)"'), "R54: CivStage diplomacy reflects real relation thresholds on Trade/Alliance buttons")
 	var main_r54: String = FileAccess.get_file_as_string("res://src/main.gd")
-	_assert(main_r54.contains("Steuerung: Ziehen/Stick · Kamera: 2-Finger · Zoom: Pinch") and not main_r54.contains("RMB"), "R54: Pause modal uses concise mobile-first control hint without RMB")
+	_assert(main_r54.contains("Links ziehen: laufen · Rechts ziehen: Kamera · Antippen: hingehen, auswählen · Zwei Finger: Zoom") and not main_r54.contains("RMB"), "R54: Pause modal uses concise mobile-first control hint without RMB")
 
 	var cell_r55: String = FileAccess.get_file_as_string("res://src/stages/cell/cell_stage.gd")
 	_assert(cell_r55.contains("Elektro-Impuls trifft 1 Zelle!") and cell_r55.contains("Elektro-Impuls trifft keine Zelle!"), "R55: CellStage electric shock uses natural German singular/zero phrasing")
@@ -7312,6 +7329,24 @@ func _test_cell_world_and_graphics(gs: Node) -> void:
 	root.add_child(panel)
 	_assert((panel.get("_main") as Button).text.begins_with("Grafik: "), "R169-I: Graphics panel shows the current choice")
 	panel.free()
+
+
+## Walks to a tapped place around a trunk in the way, and forgets it when told to.
+func _test_tap_walk() -> void:
+	var walk: Node3D = (load("res://src/stages/creature/tap_walk.gd") as GDScript).new()
+	var solids: Array[Vector4] = [Vector4(4.0, 0.0, 1.0, 90.0)]
+	var at: Vector3 = Vector3(0.0, 1.0, 0.0)
+	walk.call("go_to", Vector3(9.0, 1.0, 0.0))
+	var closest: float = INF
+	for i: int in range(400):
+		at += (walk.call("steer", at, solids, 0.05) as Vector3) * 0.35
+		closest = minf(closest, Vector2(at.x - 4.0, at.z).length())
+	_assert(str(walk.get("order")).is_empty() and absf(at.x - 9.0) < 0.8 and absf(at.z) < 0.8, "R174-C: A tapped place is reached")
+	_assert(closest > 1.2, "R174-D: The way leads around a trunk (%.2f)" % closest)
+	walk.call("go_to", Vector3(30.0, 1.0, 0.0))
+	walk.call("stop")
+	_assert((walk.call("steer", at, solids, 0.05) as Vector3) == Vector3.ZERO, "R174-E: The stick ends the walk")
+	walk.free()
 
 
 func _touch(pad: Node, index: int, at: Vector2, down: bool) -> void:
