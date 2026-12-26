@@ -10,7 +10,7 @@ const CityKit = preload("res://src/visual/city_kit.gd")
 const GLOBE_RADIUS: float = 10.5
 const SUPERWEAPON_UNLOCK_CITIES: int = 3
 const DOMAIN_COSTS: Dictionary = {"land": 450, "sea": 550, "air": 750}
-const DOMAIN_SPEEDS: Dictionary = {"land": 0.24, "sea": 0.22, "air": 0.36}
+const DOMAIN_SPEEDS: Dictionary = {"land": 0.11, "sea": 0.10, "air": 0.16}
 
 # Order panel: id, label, icon, accent
 const DOMAINS: Array[Array] = [
@@ -23,13 +23,13 @@ const APPROACHES: Array[Array] = [
 	["economic", "Handel", "gold", UITheme.ACCENT_AMBER],
 	["religious", "Religion", "charm", UITheme.ACCENT_GREEN],
 ]
-const POWER_COSTS: Dictionary = {"military": 1800, "economic": 3200, "religious": 2400}
-const CITY_STATE_KEYS: Array[String] = ["hp", "trade", "convert", "relation", "diplomacy_status", "raid_timer"]
+const POWER_COSTS: Dictionary = {"military": 2600, "economic": 3600, "religious": 3000}
+const CITY_STATE_KEYS: Array[String] = ["hp", "trade", "convert", "relation", "diplomacy_status", "raid_timer", "gifts", "ally_time"]
 # id, label, icon, effect, accent
 const SUPERPOWERS: Array[Array] = [
-	["military", "Orbital-Schlag", "laser", "105 Schaden · 1800 LM", UITheme.ACCENT_RED],
-	["economic", "Welt-Übernahme", "star", "+50 % Handel · 3200 LM", UITheme.ACCENT_AMBER],
-	["religious", "Fanatische Welle", "sing", "+55 % Glaube · 2400 LM", UITheme.ACCENT_GREEN],
+	["military", "Orbital-Schlag", "laser", "260 Schaden · 2600 LM", UITheme.ACCENT_RED],
+	["economic", "Welt-Übernahme", "star", "+18 % Handel · 3600 LM", UITheme.ACCENT_AMBER],
+	["religious", "Fanatische Welle", "sing", "+20 % Glaube · 3000 LM", UITheme.ACCENT_GREEN],
 ]
 const REST_GEL: Color = Color(0.20, 0.56, 0.62)
 const INK_TEXT: Color = Color(0.02, 0.09, 0.11)
@@ -65,8 +65,10 @@ var _popup_accum: float = 0.0
 var _military_score: int = 0
 var _economic_score: int = 0
 var _religious_score: int = 0
+var _laws: Array[String] = []
 var _income_accum: float = 0.0
 var _diplo_accum: float = 0.0
+var _border_raid_timer: float = 40.0
 var _last_income_per_sec: float = 0.0
 
 # Superweapon cooldowns
@@ -146,6 +148,10 @@ var _diplo_overlay: Control = null
 var _diplo_card: PanelContainer = null
 var _diplo_scroll: ScrollContainer = null
 var _diplo_list_box: VBoxContainer = null
+var _council_overlay: Control = null
+var _council_card: PanelContainer = null
+var _council_info_lbl: Label = null
+var _council_option_btns: Array[Button] = []
 var _transition_banner_wrap: CenterContainer = null
 var _transition_banner: PanelContainer = null
 
@@ -269,12 +275,13 @@ func store_run() -> void:
 	var refund: int = 0
 	for v: Dictionary in _vehicles:
 		if str(v.get("faction", "")) == "player":
-			refund += int(DOMAIN_COSTS.get(str(v.get("domain", "")), 0))
+			refund += maxi(0, int(v.get("paid", _unit_cost(str(v.get("domain", ""))))))
 	GameState.set_stage_run(GameState.Stage.CIV, {
 		"cities": cities,
 		"vents": vents,
 		"scores": [_military_score, _economic_score, _religious_score],
 		"cooldowns": [_cd_orbital, _cd_buyout, _cd_wave],
+		"councils": _laws.duplicate(),
 		"refund": refund,
 	})
 
@@ -283,6 +290,7 @@ func _restore_run() -> void:
 	var run: Dictionary = GameState.get_stage_run(GameState.Stage.CIV)
 	if run.is_empty():
 		return
+	var saved_hps: Dictionary = {}
 	var cities: Variant = run.get("cities", [])
 	if cities is Array:
 		for i: int in range(mini((cities as Array).size(), _cities.size())):
@@ -308,6 +316,13 @@ func _restore_run() -> void:
 				if saved.has(key):
 					plain[key] = saved[key]
 			GameState.merge_run(c, plain)
+			c["gifts"] = maxi(0, int(c.get("gifts", 0)))
+			c["ally_time"] = maxf(0.0, _sanitize_finite(c.get("ally_time", 0.0), 0.0))
+			c["trade"] = clampf(_sanitize_finite(c.get("trade", 0.0), 0.0), 0.0, 100.0)
+			c["convert"] = clampf(_sanitize_finite(c.get("convert", 0.0), 0.0), 0.0, 100.0)
+			c["relation"] = clampf(_sanitize_finite(c.get("relation", 0.0), 0.0), -100.0, 100.0)
+			if saved.has("hp"):
+				saved_hps[i] = saved["hp"]
 	var vents: Variant = run.get("vents", [])
 	if vents is Array:
 		for gi: int in range(mini((vents as Array).size(), _geysers.size())):
@@ -325,15 +340,49 @@ func _restore_run() -> void:
 		_religious_score = maxi(0, int((scores as Array)[2]))
 	var cds: Variant = run.get("cooldowns", [])
 	if cds is Array and (cds as Array).size() == 3:
-		_cd_orbital = clampf(float((cds as Array)[0]), 0.0, 60.0)
-		_cd_buyout = clampf(float((cds as Array)[1]), 0.0, 60.0)
-		_cd_wave = clampf(float((cds as Array)[2]), 0.0, 60.0)
+		_cd_orbital = clampf(float((cds as Array)[0]), 0.0, 90.0)
+		_cd_buyout = clampf(float((cds as Array)[1]), 0.0, 90.0)
+		_cd_wave = clampf(float((cds as Array)[2]), 0.0, 90.0)
+	_laws.clear()
+	var has_councils: bool = run.has("councils")
+	if has_councils:
+		var saved_councils: Variant = run.get("councils", [])
+		if saved_councils is Array:
+			for cv: Variant in (saved_councils as Array):
+				var lid: String = str(cv)
+				if CivRules.LAWS.has(lid) and not _laws.has(lid) and _laws.size() < CivRules.COUNCILS:
+					_laws.append(lid)
+	else:
+		# Saves without "councils" predate world councils; grant the first law of each owed pair.
+		var owed: int = mini(_won_cities(), CivRules.COUNCILS)
+		for ci_law: int in range(owed):
+			if ci_law < CivRules.LAW_PAIRS.size() and not CivRules.LAW_PAIRS[ci_law].is_empty():
+				_laws.append(str(CivRules.LAW_PAIRS[ci_law][0]))
 	var refund: int = clampi(int(run.get("refund", 0)), 0, 20000)
 	if refund > 0:
 		GameState.add_sporebucks(refund)
 	run["refund"] = 0
 	GameState.set_stage_run(GameState.Stage.CIV, run)
+	# Align each city's hp with the scale it was saved in before fortifying and rescaling walls.
+	var won: int = _won_cities()
+	var diff_hp: float = _difficulty_health_mult()
+	for i: int in range(_cities.size()):
+		var c: Dictionary = _cities[i]
+		var slots_v: Variant = c.get("slots", [])
+		var slots: Array = slots_v as Array if slots_v is Array else []
+		var st_base: Dictionary = CivCityPlanner.compute_city_stats(slots, 0, 1.0, Callable())
+		var base_max: float = maxf(1.0, _sanitize_finite(st_base.get("max_hp", 140.0), 140.0))
+		var is_p: bool = (str(c.get("owner", "")) == "player")
+		var pre_max: float = base_max
+		if has_councils:
+			pre_max = base_max * (1.4 if _has_law("walls") else 1.0) if is_p else base_max * CivRules.wall_factor(won) * diff_hp
+		c["max_hp"] = pre_max
+		if saved_hps.has(i):
+			c["hp"] = clampf(_sanitize_finite(saved_hps[i], pre_max), 0.0, pre_max)
+		else:
+			c["hp"] = pre_max
 	_unification_announced = _count_player_cities() >= _cities.size()
+	_fortify_rival_cities()
 	_recompute_all_city_stats()
 
 
@@ -679,6 +728,9 @@ func _spawn_cities_and_geysers() -> void:
 			"relation": 100.0 if is_player else float(dip["relation"]),
 			"diplomacy_status": "captured" if is_player else str(dip["diplomacy_status"]),
 			"raid_timer": float(dip["raid_timer"]),
+			"gifts": 0,
+			"ally_time": 0.0,
+			"last_hit": CivRules.REPAIR_DELAY,
 		}
 		CivCityPlanner.rebuild_city_slot_meshes(city_dict)
 		_cities.append(city_dict)
@@ -1059,6 +1111,139 @@ func _spawn_world_floating_text(world_pos: Vector3, text: String, col: Color = C
 	GloopHUD.spawn_floating_text(_hud_canvas, screen_pos, text, col, font_size)
 
 
+func _won_cities() -> int:
+	return clampi(_count_player_cities() - 1, 0, 6)
+
+
+func _difficulty_health_mult() -> float:
+	if GameState.has_method("get_difficulty_health_mult"):
+		return maxf(0.1, _sanitize_finite(GameState.get_difficulty_health_mult(), 1.0))
+	return 1.0
+
+
+func _has_law(id: String) -> bool:
+	return _laws.has(id)
+
+
+func _unit_cost(domain: String) -> int:
+	var base: int = maxi(0, int(DOMAIN_COSTS.get(domain, 450)))
+	var cost: int = CivRules.unit_cost(base, _won_cities())
+	if _has_law("yards"):
+		cost = int(round(float(cost) * 0.8 / 10.0)) * 10
+	return maxi(0, cost)
+
+
+func _city_wants(ci: int) -> String:
+	if ci < 0 or ci >= _cities.size():
+		return ""
+	var c: Dictionary = _cities[ci]
+	if str(c.get("owner", "")) == "player":
+		return ""
+	return CivRules.best_approach(str(c.get("style", "")))
+
+
+func _player_vehicles_active() -> int:
+	var count: int = 0
+	for v: Dictionary in _vehicles:
+		if str(v.get("faction", "")) == "player":
+			count += 1
+	return count
+
+
+func _average_happiness() -> float:
+	var total: float = 0.0
+	var count: int = 0
+	for c: Dictionary in _cities:
+		if str(c.get("owner", "")) == "player":
+			total += clampf(_sanitize_finite(c.get("happiness", 0.5), 0.5), 0.0, 1.0)
+			count += 1
+	return total / float(count) if count > 0 else 0.0
+
+
+func _council_due() -> bool:
+	return CivRules.council_due(_won_cities(), _laws.size())
+
+
+func _council_options() -> Array[String]:
+	var out: Array[String] = []
+	if not _council_due():
+		return out
+	var idx: int = _laws.size()
+	if idx < 0 or idx >= CivRules.LAW_PAIRS.size():
+		return out
+	for id_v: Variant in CivRules.LAW_PAIRS[idx]:
+		out.append(str(id_v))
+	return out
+
+
+func _show_council_gate_status() -> void:
+	var held: int = _laws.size()
+	_set_status("Erst der Weltrat: %d Lumen und %d %% Glück." % [
+		CivRules.council_cost(held),
+		int(round(CivRules.council_happiness(held) * 100.0)),
+	])
+
+
+func _hold_council(id: String) -> bool:
+	if _transitioning_to_space or not _council_due():
+		return false
+	var options: Array[String] = _council_options()
+	if not options.has(id):
+		return false
+	var held: int = _laws.size()
+	var cost: int = CivRules.council_cost(held)
+	var need_happy: float = CivRules.council_happiness(held)
+	var cur_happy: float = _average_happiness()
+	var need_pct: int = int(round(need_happy * 100.0))
+	var cur_pct: int = int(round(cur_happy * 100.0))
+	var lack_money: bool = GameState.sporebucks < cost
+	var lack_happy: bool = cur_happy + 0.0001 < need_happy
+	if lack_money and lack_happy:
+		_set_status("Für den Weltrat fehlen %d Lumen und %d %% Glück (aktuell %d %%). Baue Parks neben Häuser." % [cost - GameState.sporebucks, need_pct, cur_pct])
+		return false
+	if lack_happy:
+		_set_status("Für den Weltrat brauchst du %d %% Glück (aktuell %d %%). Baue Parks neben Häuser." % [need_pct, cur_pct])
+		return false
+	if lack_money:
+		_set_status("Für den Weltrat fehlen dir %d Lumen (%d benötigt)." % [cost - GameState.sporebucks, cost])
+		return false
+	GameState.add_sporebucks(-cost)
+	_laws.append(id)
+	_recompute_all_city_stats()
+	_set_council_panel_open(false)
+	var info: Dictionary = CivRules.LAWS.get(id, {}) as Dictionary
+	var law_name: String = str(info.get("name", id))
+	var law_text: String = str(info.get("text", ""))
+	_set_status("Weltrat beschlossen! %s (%s)" % [law_name, law_text])
+	AudioSynth.play_evolve()
+	return true
+
+
+func _fortify_rival_cities() -> void:
+	var target_turrets: int = 1 + CivRules.extra_turrets(_won_cities())
+	for c: Dictionary in _cities:
+		if str(c.get("owner", "")) == "player":
+			continue
+		var slots_v: Variant = c.get("slots", [])
+		if not (slots_v is Array):
+			continue
+		var slots: Array = slots_v as Array
+		var turrets: int = 0
+		for s: Variant in slots:
+			if str(s) == "turret":
+				turrets += 1
+		var changed: bool = false
+		for si: int in range(slots.size()):
+			if turrets >= target_turrets:
+				break
+			if str(slots[si]) == "empty":
+				slots[si] = "turret"
+				turrets += 1
+				changed = true
+		if changed:
+			CivCityPlanner.rebuild_city_slot_meshes(c)
+
+
 func _recompute_all_city_stats() -> void:
 	var trait_b: Dictionary = GameState.get_consequence_passive_bonuses()
 	var ur_b: Dictionary = GameState.get_ur_mutation_bonuses()
@@ -1067,40 +1252,67 @@ func _recompute_all_city_stats() -> void:
 	_last_ur_income_mult = ur_inc_mult
 	var trait_mult: float = maxf(0.0, _sanitize_finite(trait_b.get("income_mult", 1.0), 1.0)) * ur_inc_mult
 	var g_owned: int = _count_player_geysers()
+	var won: int = _won_cities()
+	var diff_hp: float = _difficulty_health_mult()
+	var wall_mult: float = CivRules.wall_factor(won) * diff_hp
+	var own_wall_mult: float = 1.4 if _has_law("walls") else 1.0
+	var stores_mult: float = 1.12 if _has_law("stores") else 1.0
+	var has_festivals: bool = _has_law("festivals")
 	var total_inc: float = 0.0
 
-	for c: Dictionary in _cities:
+	for i: int in range(_cities.size()):
+		var c: Dictionary = _cities[i]
 		var slots_v: Variant = c.get("slots", [])
 		var slots: Array = slots_v as Array if slots_v is Array else []
 		var is_p: bool = (str(c.get("owner", "")) == "player")
+		# Vents feed only the capital so income scales steadily instead of exploding per city.
+		var vent_count: int = g_owned if (is_p and i == 0) else 0
 		var st: Dictionary = CivCityPlanner.compute_city_stats(
 			slots,
-			g_owned if is_p else 0,
+			vent_count,
 			trait_mult if is_p else 1.0,
 			Callable(self, "compute_city_income")
 		)
-		var max_hp: float = maxf(1.0, _sanitize_finite(st.get("max_hp", 140.0), 140.0))
-		var cur_hp: float = clampf(_sanitize_finite(c.get("hp", max_hp), max_hp), 0.0, max_hp)
+		var base_max_hp: float = maxf(1.0, _sanitize_finite(st.get("max_hp", 140.0), 140.0))
+		var target_max_hp: float = base_max_hp * own_wall_mult if is_p else base_max_hp * wall_mult
+		var old_max_hp: float = maxf(1.0, _sanitize_finite(c.get("max_hp", target_max_hp), target_max_hp))
+		var old_hp: float = clampf(_sanitize_finite(c.get("hp", old_max_hp), old_max_hp), 0.0, old_max_hp)
+		var cur_hp: float = old_hp
+		if not is_equal_approx(old_max_hp, target_max_hp):
+			cur_hp = clampf(old_hp / old_max_hp, 0.0, 1.0) * target_max_hp
+		else:
+			cur_hp = clampf(old_hp, 0.0, target_max_hp)
+		var happy: float = clampf(_sanitize_finite(st.get("happiness", 0.5), 0.5), 0.0, 1.0)
 		var city_inc: float = maxf(0.0, _sanitize_finite(st.get("income_per_sec", 0.0), 0.0))
+		if is_p and has_festivals:
+			happy = clampf(happy + 0.10, 0.0, 1.0)
+			var boosted_base: float = compute_city_income(maxi(0, int(st.get("factories", 0))), vent_count, happy, trait_mult)
+			var syn_inc: float = maxf(0.0, _sanitize_finite(st.get("synergy_income", 0.0), 0.0))
+			city_inc = boosted_base + syn_inc
+		if is_p:
+			city_inc = city_inc * CivRules.INCOME_SCALE * stores_mult
 		c["houses"] = maxi(0, int(st.get("houses", 0)))
 		c["factories"] = maxi(0, int(st.get("factories", 0)))
 		c["entertainment"] = maxi(0, int(st.get("entertainment", 0)))
 		c["turrets"] = maxi(0, int(st.get("turrets", 0)))
-		c["happiness"] = clampf(_sanitize_finite(st.get("happiness", 0.5), 0.5), 0.0, 1.0)
+		c["happiness"] = happy
 		c["income_per_sec"] = city_inc
-		c["max_hp"] = max_hp
+		c["max_hp"] = target_max_hp
 		c["hp"] = cur_hp
 		c["he_pairs"] = maxi(0, int(st.get("he_pairs", 0)))
 		c["fh_pairs"] = maxi(0, int(st.get("fh_pairs", 0)))
-		c["synergy_text"] = str(st.get("synergy_text", ""))
+		# The planner speaks of raw income, the player should read what really arrives.
+		var raw_syn: float = maxf(0.0, _sanitize_finite(st.get("synergy_income", 0.0), 0.0))
+		var real_syn: float = raw_syn * CivRules.INCOME_SCALE * (stores_mult if is_p else 1.0)
+		c["synergy_text"] = str(st.get("synergy_text", "")).replace("(+%d LM/s" % int(round(raw_syn)), "(+%d LM/s" % int(round(real_syn)))
 		if is_p:
 			total_inc += city_inc
 		else:
 			var d_st: String = str(c.get("diplomacy_status", "neutral"))
 			if d_st == "trade":
-				total_inc += 12.0 * trait_mult
+				total_inc += CivRules.PACT_INCOME * trait_mult * stores_mult
 			elif d_st == "allied":
-				total_inc += 18.0 * trait_mult
+				total_inc += CivRules.ALLY_INCOME * trait_mult * stores_mult
 
 	_last_income_per_sec = total_inc if (is_finite(total_inc) and total_inc >= 0.0) else 0.0
 
@@ -1185,6 +1397,19 @@ func _process(delta: float) -> void:
 				_spawn_world_floating_text(gp_pos, "+Glimmersalz", Color(1.0, 0.78, 0.22), 15)
 				break
 
+	# Rival cities mend their walls once attacks pause long enough.
+	for c_rep: Dictionary in _cities:
+		if str(c_rep.get("owner", "")) == "player":
+			continue
+		var lh: float = maxf(0.0, _sanitize_finite(c_rep.get("last_hit", CivRules.REPAIR_DELAY), CivRules.REPAIR_DELAY)) + delta
+		c_rep["last_hit"] = lh
+		if lh >= CivRules.REPAIR_DELAY:
+			var r_max: float = maxf(1.0, _sanitize_finite(c_rep.get("max_hp", 140.0), 140.0))
+			var r_hp: float = clampf(_sanitize_finite(c_rep.get("hp", r_max), r_max), 0.0, r_max)
+			if r_hp < r_max:
+				var rep_dt: float = minf(delta, lh - CivRules.REPAIR_DELAY)
+				c_rep["hp"] = minf(r_max, r_hp + CivRules.RIVAL_REPAIR * rep_dt)
+
 	# Diplomacy & Rival AI tick (every 3s)
 	_diplo_accum += delta
 	if _diplo_accum >= 3.0:
@@ -1209,7 +1434,9 @@ func _process(delta: float) -> void:
 			vn.queue_free()
 			continue
 		var domain: String = str(v.get("domain", "land"))
-		var speed: float = maxf(0.0, _sanitize_finite(DOMAIN_SPEEDS.get(domain, 0.25), 0.25))
+		var speed: float = maxf(0.0, _sanitize_finite(DOMAIN_SPEEDS.get(domain, 0.11), 0.11))
+		if str(v.get("faction", "")) == "player" and _has_law("roads"):
+			speed *= 1.25
 		var t: float = clampf(_sanitize_finite(v.get("t", 0.0), 0.0) + delta * speed, 0.0, 1.0)
 		v["t"] = t
 		var st: Dictionary = CivGlobeNav.sample_path_state(path, t, domain)
@@ -1246,34 +1473,63 @@ func _process(delta: float) -> void:
 		if GameState.unlock_milestone("civ_complete"):
 			AudioSynth.play_milestone()
 		AudioSynth.play_evolve()
-		_set_status("PLANET VEREINT! Alle %d Städte gehören dir – starte dein Raumschiff in Phase 5!" % _cities.size())
+		_set_status("PLANET VEREINT! Alle %d Städte gehören dir – starte dein Raumschiff (%d Lumen)!" % [_cities.size(), CivRules.LAUNCH_COST])
 
 	_update_hud()
+
+
+func _pick_border_raider() -> int:
+	var best_ci: int = -1
+	var lowest_rel: float = INF
+	for i: int in range(1, _cities.size()):
+		var c: Dictionary = _cities[i]
+		if str(c.get("owner", "")) == "player":
+			continue
+		var st: String = str(c.get("diplomacy_status", "neutral"))
+		if st == "war" or st == "trade" or st == "allied":
+			continue
+		var rel: float = _sanitize_finite(c.get("relation", 0.0), 0.0)
+		if rel < lowest_rel:
+			lowest_rel = rel
+			best_ci = i
+	return best_ci
 
 
 func _tick_diplomacy_and_rivals(dt: float) -> void:
 	if not is_finite(dt) or dt <= 0.0:
 		return
+	var won: int = _won_cities()
 	for i: int in range(1, _cities.size()):
 		var c: Dictionary = _cities[i]
 		if str(c.get("owner", "")) == "player":
 			continue
 		var st: String = str(c.get("diplomacy_status", "neutral"))
 		if st == "trade":
-			var new_trade: float = clampf(_sanitize_finite(c.get("trade", 0.0), 0.0) + 3.0, 0.0, 100.0)
-			c["trade"] = new_trade
-			if new_trade >= 100.0:
-				_capture_city(i, "economic")
+			var cur_trade: float = clampf(_sanitize_finite(c.get("trade", 0.0), 0.0), 0.0, 100.0)
+			if cur_trade < CivRules.PACT_TRADE_CAP:
+				c["trade"] = minf(CivRules.PACT_TRADE_CAP, cur_trade + CivRules.PACT_TRADE_STEP)
+		elif st == "allied":
+			c["ally_time"] = maxf(0.0, _sanitize_finite(c.get("ally_time", 0.0), 0.0)) + dt
 		elif st == "war":
-			var rt: float = _sanitize_finite(c.get("raid_timer", 18.0), 18.0) - dt
+			var pause: float = CivRules.raid_pause(won)
+			var rt: float = _sanitize_finite(c.get("raid_timer", pause), pause) - dt
 			if rt <= 0.0:
-				c["raid_timer"] = 18.0
+				c["raid_timer"] = pause
 				_launch_rival_raid(i)
 			else:
 				c["raid_timer"] = rt
+	# Unprotected neutral rivals probe player borders once expansion picks up.
+	# The countdown only starts with the second won city, so its celebration is not cut short.
+	_border_raid_timer = maxf(0.0, _border_raid_timer - dt) if won >= CivRules.BORDER_RAID_FROM else 40.0
+	if won >= CivRules.BORDER_RAID_FROM and _border_raid_timer <= 0.0:
+		var raider_ci: int = _pick_border_raider()
+		_border_raid_timer = CivRules.border_raid_pause(won)
+		if raider_ci >= 0:
+			var r_name: String = str(_cities[raider_ci].get("name", "Rivale"))
+			_launch_rival_raid(raider_ci, "Grenzstreit: %s schickt eine Einheit. Ein Handelspakt schützt dich." % r_name)
 
 
-func _launch_rival_raid(rival_ci: int) -> void:
+func _launch_rival_raid(rival_ci: int, custom_status: String = "") -> void:
 	if rival_ci < 0 or rival_ci >= _cities.size() or not is_instance_valid(_globe_root):
 		return
 	var rival_c: Dictionary = _cities[rival_ci]
@@ -1313,7 +1569,10 @@ func _launch_rival_raid(rival_ci: int) -> void:
 		"target_idx": target_ci,
 		"beam_fired": false,
 	})
-	_set_status("Warnung: %s sendet %s-Angriff auf %s!" % [str(rival_c.get("name", "Unbekannt")), _domain_label(dom), str(_cities[target_ci].get("name", "Unbekannt"))])
+	if not custom_status.is_empty():
+		_set_status(custom_status)
+	else:
+		_set_status("Warnung: %s sendet %s-Angriff auf %s!" % [str(rival_c.get("name", "Unbekannt")), _domain_label(dom), str(_cities[target_ci].get("name", "Unbekannt"))])
 
 
 func _get_vehicle_target_pos(v: Dictionary) -> Vector3:
@@ -1343,7 +1602,7 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 			if str(pc.get("owner", "")) != "player":
 				return
 			var turrets: int = maxi(0, int(pc.get("turrets", 0)))
-			var dmg: float = maxf(8.0, 58.0 - float(turrets) * 14.0) * GameState.get_difficulty_damage_mult()
+			var dmg: float = maxf(8.0, CivRules.raid_damage(_won_cities()) - float(turrets) * 14.0) * GameState.get_difficulty_damage_mult()
 			var pc_max_hp: float = maxf(25.0, _sanitize_finite(pc.get("max_hp", 140.0), 140.0))
 			var pc_hp: float = clampf(_sanitize_finite(pc.get("hp", pc_max_hp), pc_max_hp), 0.0, pc_max_hp)
 			# The capital always holds out, so a run can never be lost for good.
@@ -1368,19 +1627,30 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 	var c: Dictionary = _cities[idx]
 	if str(c.get("owner", "")) == "player":
 		return
+	if _council_due():
+		var paid: int = maxi(0, int(v.get("paid", _unit_cost(str(v.get("domain", ""))))))
+		if paid > 0:
+			GameState.add_sporebucks(paid)
+		_show_council_gate_status()
+		return
 
 	var trait_b: Dictionary = GameState.get_consequence_passive_bonuses()
 	var w_mult: float = maxf(0.0, _sanitize_finite(trait_b.get("weapon_mult", 1.0), 1.0))
 	var s_mult: float = maxf(0.0, _sanitize_finite(trait_b.get("social_mult", 1.0), 1.0))
 	var war_bonus: float = 1.25 if str(c.get("diplomacy_status", "neutral")) == "war" else 1.0
+	var won: int = _won_cities()
+	var open_mult: float = CivRules.openness(str(c.get("style", "")), kind)
+	var open_note: String = " (besonders offen)" if open_mult > 1.05 else (" (wenig beeindruckt)" if open_mult < 0.95 else "")
 	var c_n: Vector3 = c["normal"] as Vector3
 	var c_top: Vector3 = c_n * (CivGlobeNav.surface_radius_at(c_n) + 1.45)
 
 	if kind == "military":
-		var dmg: float = 48.0 * w_mult * war_bonus
+		var blades_mult: float = 1.20 if _has_law("blades") else 1.0
+		var dmg: float = CivRules.UNIT_DAMAGE * w_mult * war_bonus * open_mult * blades_mult
 		var c_max_hp: float = maxf(1.0, _sanitize_finite(c.get("max_hp", 140.0), 140.0))
 		var new_hp: float = maxf(0.0, _sanitize_finite(c.get("hp", c_max_hp), c_max_hp) - dmg)
 		c["hp"] = new_hp
+		c["last_hit"] = 0.0
 		c["relation"] = clampf(_sanitize_finite(c.get("relation", 0.0), 0.0) - 22.0, -100.0, 100.0)
 		if float(c["relation"]) <= -40.0:
 			c["diplomacy_status"] = "war"
@@ -1390,13 +1660,14 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 		if new_hp <= 0.0:
 			_capture_city(idx, "military")
 		else:
-			_set_status("Treffer auf %s! Verbleibende HP: %d" % [str(c.get("name", "Stadt")), int(round(new_hp))])
+			_set_status("Treffer auf %s! Verbleibende HP: %d%s" % [str(c.get("name", "Stadt")), int(round(new_hp)), open_note])
 	elif kind == "economic":
-		var gain: float = 42.0 * s_mult
+		var markets_mult: float = 1.20 if _has_law("markets") else 1.0
+		var gain: float = CivRules.trade_gain(won) * s_mult * open_mult * markets_mult
 		var new_trade: float = clampf(_sanitize_finite(c.get("trade", 0.0), 0.0) + gain, 0.0, 100.0)
 		c["trade"] = new_trade
 		c["relation"] = clampf(_sanitize_finite(c.get("relation", 0.0), 0.0) + 10.0, -100.0, 100.0)
-		GameState.add_sporebucks(350)
+		GameState.add_sporebucks(CivRules.CONVOY_PAY)
 		if is_instance_valid(_globe_root):
 			_vfx.spawn_spark_burst(_globe_root, c_n, Color(1.0, 0.86, 0.24), 10)
 		_spawn_world_floating_text(c_top, "+Lumen", Color(1.0, 0.94, 0.42), 20, true)
@@ -1404,9 +1675,10 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 		if new_trade >= 100.0:
 			_capture_city(idx, "economic")
 		else:
-			_set_status("Handelskonvoi in %s (+350 LM, Handel %d%%)" % [str(c.get("name", "Stadt")), int(round(new_trade))])
+			_set_status("Handelskonvoi in %s (+%d LM, Handel %d%%)%s" % [str(c.get("name", "Stadt")), CivRules.CONVOY_PAY, int(round(new_trade)), open_note])
 	elif kind == "religious":
-		var conv: float = 46.0 * s_mult
+		var markets_mult: float = 1.20 if _has_law("markets") else 1.0
+		var conv: float = CivRules.faith_gain(won) * s_mult * open_mult * markets_mult
 		var new_conv: float = clampf(_sanitize_finite(c.get("convert", 0.0), 0.0) + conv, 0.0, 100.0)
 		c["convert"] = new_conv
 		if is_instance_valid(_globe_root):
@@ -1415,7 +1687,7 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 		if new_conv >= 100.0:
 			_capture_city(idx, "religious")
 		else:
-			_set_status("Bekehrungswelle in %s (Bekehrung %d%%)" % [str(c.get("name", "Stadt")), int(round(new_conv))])
+			_set_status("Bekehrungswelle in %s (Bekehrung %d%%)%s" % [str(c.get("name", "Stadt")), int(round(new_conv)), open_note])
 
 	if _diplo_overlay != null and is_instance_valid(_diplo_overlay) and _diplo_overlay.visible:
 		_refresh_diplomacy_list()
@@ -1444,7 +1716,8 @@ func _resolve_geyser_battle(gi: int, kind: String) -> void:
 		_spawn_world_floating_text(gn * (CivGlobeNav.surface_radius_at(gn) + 1.65), "+Glimmersalz", Color(1.0, 0.82, 0.24), 21, true)
 		_recompute_all_city_stats()
 		AudioSynth.play_dna()
-		_set_status("%s erobert! +35 LM/s pro Stadt-Basis!" % str(g.get("name", "Glimmersalz-Schlot")))
+		var vent_inc: int = int(round(35.0 * CivRules.INCOME_SCALE))
+		_set_status("%s erobert! +%d LM/s Basis!" % [str(g.get("name", "Glimmersalz-Schlot")), vent_inc])
 	else:
 		_set_status("Gefecht um %s! Verteidigung: %d HP" % [str(g.get("name", "Glimmersalz-Schlot")), int(round(new_hp))])
 
@@ -1491,7 +1764,9 @@ func _lose_city(ci: int) -> void:
 	c["relation"] = -60.0
 	c["trade"] = 0.0
 	c["convert"] = 0.0
-	c["raid_timer"] = 24.0
+	c["ally_time"] = 0.0
+	c["last_hit"] = CivRules.REPAIR_DELAY
+	c["raid_timer"] = CivRules.raid_pause(_won_cities())
 	c["hp"] = float(c["max_hp"]) * 0.6
 	_paint_city(c)
 	_recompute_all_city_stats()
@@ -1515,9 +1790,8 @@ func _capture_city(ci: int, path_used: String) -> void:
 	SharedWorldManager.report_encounter(str(c.get("player_id", "")), "defeated" if path_used == "military" else "befriended")
 	c["diplomacy_status"] = "captured"
 	c["relation"] = 100.0
-	var max_hp: float = maxf(1.0, _sanitize_finite(c.get("max_hp", 140.0), 140.0))
-	c["max_hp"] = max_hp
-	c["hp"] = max_hp
+	c["ally_time"] = 0.0
+	c["last_hit"] = CivRules.REPAIR_DELAY
 	_paint_city(c)
 	var cn: Vector3 = c["normal"] as Vector3
 	if is_instance_valid(_globe_root):
@@ -1529,7 +1803,9 @@ func _capture_city(ci: int, path_used: String) -> void:
 		_economic_score += 1
 	else:
 		_religious_score += 1
+	_fortify_rival_cities()
 	_recompute_all_city_stats()
+	c["hp"] = float(c["max_hp"])
 	var ch_done_cap: bool = GameState.record_challenge_progress("civ_trade_empire", 1)
 	if ch_done_cap:
 		AudioSynth.play_milestone()
@@ -1585,7 +1861,14 @@ func _launch_vehicle(kind: String) -> void:
 	if target_idx < 0:
 		_set_status("Alle Städte gehören bereits dir! Starte das Raumschiff!")
 		return
-	var cost: int = maxi(0, int(DOMAIN_COSTS.get(_selected_domain, 450)))
+	if target_type == "city" and _council_due():
+		_show_council_gate_status()
+		return
+	var max_fleet: int = CivRules.fleet_limit(_count_player_cities())
+	if _player_vehicles_active() >= max_fleet:
+		_set_status("Alle %d Einheiten sind unterwegs. Mehr Städte erlauben mehr Einheiten." % max_fleet)
+		return
+	var cost: int = _unit_cost(_selected_domain)
 	if GameState.sporebucks < cost:
 		_set_status("%d Lumen für %s-Einheit benötigt!" % [cost, _domain_label(_selected_domain)])
 		return
@@ -1620,6 +1903,7 @@ func _launch_vehicle(kind: String) -> void:
 		"target_type": target_type,
 		"target_idx": target_idx,
 		"beam_fired": false,
+		"paid": cost,
 	})
 	AudioSynth.play_build()
 	_set_status("%s-%s von %s unterwegs nach %s!" % [_domain_label(_selected_domain), CivDiplomacy.style_label(kind), origin_name, target_name])
@@ -1669,6 +1953,9 @@ func _trigger_superweapon(path: String) -> void:
 	if owned < SUPERWEAPON_UNLOCK_CITIES:
 		_set_status("Superkräfte erst ab %d Städten (%d/%d)!" % [SUPERWEAPON_UNLOCK_CITIES, owned, SUPERWEAPON_UNLOCK_CITIES])
 		return
+	if _council_due():
+		_show_council_gate_status()
+		return
 
 	var power_cost: int = int(POWER_COSTS.get(path, 0))
 	if GameState.sporebucks < power_cost:
@@ -1685,26 +1972,27 @@ func _trigger_superweapon(path: String) -> void:
 		if target_ci < 0:
 			_set_status("Kein feindliches Ziel mehr vorhanden!")
 			return
-		_cd_orbital = 35.0
+		_cd_orbital = 60.0
 		GameState.add_sporebucks(-power_cost)
 		var c: Dictionary = _cities[target_ci]
 		_vfx.spawn_orbital_strike(_globe_root, c["normal"] as Vector3)
 		AudioSynth.play_superpower()
 		var c_max_hp: float = maxf(1.0, _sanitize_finite(c.get("max_hp", 140.0), 140.0))
-		var new_hp: float = maxf(0.0, _sanitize_finite(c.get("hp", c_max_hp), c_max_hp) - 105.0)
+		var new_hp: float = maxf(0.0, _sanitize_finite(c.get("hp", c_max_hp), c_max_hp) - CivRules.POWER_DAMAGE)
 		c["hp"] = new_hp
+		c["last_hit"] = 0.0
 		c["relation"] = -100.0
 		c["diplomacy_status"] = "war"
 		if new_hp <= 0.0:
 			_capture_city(target_ci, "military")
 		else:
-			_set_status("ORBITAL-SCHLAG auf %s! (-105 HP, Rest: %d)" % [str(c.get("name", "Stadt")), int(round(new_hp))])
+			_set_status("ORBITAL-SCHLAG auf %s! (-%d HP, Rest: %d)" % [str(c.get("name", "Stadt")), int(round(CivRules.POWER_DAMAGE)), int(round(new_hp))])
 
 	elif path == "economic":
 		if _cd_buyout > 0.0:
 			_set_status("Welt-Übernahme lädt nach (%ds)..." % maxi(1, int(ceil(_cd_buyout))))
 			return
-		_cd_buyout = 40.0
+		_cd_buyout = 75.0
 		GameState.add_sporebucks(-power_cost)
 		var rival_norms: Array[Vector3] = []
 		var captured_any: int = 0
@@ -1713,7 +2001,7 @@ func _trigger_superweapon(path: String) -> void:
 			if str(c.get("owner", "")) == "player":
 				continue
 			rival_norms.append(c["normal"] as Vector3)
-			var new_trade: float = clampf(_sanitize_finite(c.get("trade", 0.0), 0.0) + 50.0, 0.0, 100.0)
+			var new_trade: float = clampf(_sanitize_finite(c.get("trade", 0.0), 0.0) + CivRules.POWER_TRADE, 0.0, 100.0)
 			c["trade"] = new_trade
 			if new_trade >= 100.0:
 				_capture_city(i, "economic")
@@ -1721,13 +2009,13 @@ func _trigger_superweapon(path: String) -> void:
 		var cap_n_bo: Vector3 = _cities[0]["normal"] as Vector3
 		_vfx.spawn_global_buyout(_globe_root, cap_n_bo, rival_norms)
 		AudioSynth.play_superpower()
-		_set_status("WELT-ÜBERNAHME! +50%% Handel weltweit (%d übernommen)!" % captured_any)
+		_set_status("WELT-ÜBERNAHME! +%d%% Handel weltweit (%d übernommen)!" % [int(round(CivRules.POWER_TRADE)), captured_any])
 
 	elif path == "religious":
 		if _cd_wave > 0.0:
 			_set_status("Fanatische Welle lädt nach (%ds)..." % maxi(1, int(ceil(_cd_wave))))
 			return
-		_cd_wave = 45.0
+		_cd_wave = 75.0
 		GameState.add_sporebucks(-power_cost)
 		_vfx.spawn_fanatical_wave(_globe_root, _cities[0]["normal"] as Vector3)
 		AudioSynth.play_superpower()
@@ -1736,13 +2024,13 @@ func _trigger_superweapon(path: String) -> void:
 			var c: Dictionary = _cities[i]
 			if str(c.get("owner", "")) == "player":
 				continue
-			var new_conv: float = clampf(_sanitize_finite(c.get("convert", 0.0), 0.0) + 55.0, 0.0, 100.0)
+			var new_conv: float = clampf(_sanitize_finite(c.get("convert", 0.0), 0.0) + CivRules.POWER_FAITH, 0.0, 100.0)
 			c["convert"] = new_conv
 			if new_conv >= 100.0:
 				_capture_city(i, "religious")
 				captured_any += 1
 		var cap_lbl: String = "1 Stadt bekehrt" if captured_any == 1 else "%d Städte bekehrt" % captured_any
-		_set_status("FANATISCHE WELLE! +55%% Bekehrung weltweit (%s)!" % cap_lbl)
+		_set_status("FANATISCHE WELLE! +%d%% Bekehrung weltweit (%s)!" % [int(round(CivRules.POWER_FAITH)), cap_lbl])
 
 
 # ------------------------------------------------------------------------------
@@ -1752,6 +2040,8 @@ func _is_modal_open() -> bool:
 	if _planner_overlay != null and is_instance_valid(_planner_overlay) and _planner_overlay.visible:
 		return true
 	if _diplo_overlay != null and is_instance_valid(_diplo_overlay) and _diplo_overlay.visible:
+		return true
+	if _council_overlay != null and is_instance_valid(_council_overlay) and _council_overlay.visible:
 		return true
 	return false
 
@@ -1962,7 +2252,7 @@ func _build_ui() -> void:
 	_top_orbs.append(_bld_ed_orb)
 
 	_space_orb = UITheme.make_action_orb("ufo", "Start 1/7", UITheme.ACCENT_GREEN, top_orb_d)
-	_space_orb.pressed.connect(_finish_civ_stage)
+	_space_orb.pressed.connect(_on_space_orb_pressed)
 	top_bar.add_child(_space_orb)
 	_top_orbs.append(_space_orb)
 	_last_space_label = "Start 1/7"
@@ -2075,6 +2365,7 @@ func _build_ui() -> void:
 	add_child(_modal_layer)
 	_build_city_planner_modal()
 	_build_diplomacy_modal()
+	_build_council_modal()
 	_build_transition_banner()
 	_sync_touch_input_layout()
 
@@ -2203,7 +2494,7 @@ func _update_target_card() -> void:
 	var hp_col: Color = UITheme.ACCENT_CYAN if owner_str == "player" and hp > max_hp * 0.35 else UITheme.ACCENT_RED
 	_set_meter(0, "shield", "Abwehr", hp_txt, hp / max_hp, hp_col)
 	if is_geyser:
-		_set_meter(1, "gold", "Ertrag je Stadt", "+35/s", -1.0, UITheme.ACCENT_AMBER)
+		_set_meter(1, "gold", "Ertrag", "+%d/s" % int(round(35.0 * CivRules.INCOME_SCALE)), -1.0, UITheme.ACCENT_AMBER)
 		_set_meter(2, "", "", "", -1.0, UITheme.ACCENT_AMBER)
 	elif owner_str == "player":
 		_set_meter(1, "charm", "Glück", "%d %%" % int(round(happy * 100.0)), happy, UITheme.ACCENT_GREEN if happy >= 0.5 else UITheme.ACCENT_RED)
@@ -2459,26 +2750,40 @@ func _update_action_button() -> void:
 	if _action_btn == null or not is_instance_valid(_action_btn) or _cities.is_empty():
 		return
 	var plan: Dictionary = _get_launch_plan()
-	var cost: int = maxi(0, int(DOMAIN_COSTS.get(_selected_domain, 450)))
+	var target_type: String = str(plan["type"])
+	var target_idx: int = int(plan["idx"])
+	var cost: int = _unit_cost(_selected_domain)
 	var missing: int = maxi(0, cost - GameState.sporebucks)
-	var key: String = "%s|%s|%d" % [str(plan["key"]), _selected_approach, missing]
+	var fleet_full: bool = _player_vehicles_active() >= CivRules.fleet_limit(_count_player_cities())
+	var council_block: bool = target_type == "city" and _council_due()
+	var open_mult: float = 1.0
+	if target_type == "city" and target_idx >= 0 and target_idx < _cities.size():
+		open_mult = CivRules.openness(str(_cities[target_idx].get("style", "")), _selected_approach)
+	var open_tag: String = " · stark" if open_mult > 1.05 else (" · schwach" if open_mult < 0.95 else "")
+	var key: String = "%s|%s|%d|%d|%s|%s|%s" % [str(plan["key"]), _selected_approach, cost, missing, str(fleet_full), str(council_block), open_tag]
 	if key == _last_action_key:
 		return
 	_last_action_key = key
 
 	var target_name: String = str(plan["name"])
 	var title: String = "%s angreifen" % target_name
-	if str(plan["type"]) == "geyser":
+	if target_type == "geyser":
 		title = "%s erobern" % target_name.trim_prefix("Glimmersalz-")
 	elif _selected_approach == "economic":
 		title = "Handel mit %s" % target_name
 	elif _selected_approach == "religious":
 		title = "%s bekehren" % target_name
-	var sub: String = "%s-Einheit · %d Lumen" % [_domain_label(_selected_domain), cost]
+	var sub: String = "%s-Einheit · %d Lumen%s" % [_domain_label(_selected_domain), cost, open_tag]
 	var ready: bool = true
-	if int(plan["idx"]) < 0:
+	if target_idx < 0:
 		title = "Planet vereint"
 		sub = "Starte dein Raumschiff"
+		ready = false
+	elif council_block:
+		sub = "Erst der Weltrat"
+		ready = false
+	elif fleet_full:
+		sub = "Alle Einheiten unterwegs"
 		ready = false
 	elif (plan["path"] as Array).size() < 2:
 		sub = "Kein Landweg: See oder Luft" if _selected_domain == "land" else "Keine Route: nimm Luft"
@@ -2892,6 +3197,8 @@ func _open_city_planner(city_idx: int) -> void:
 		return
 	if _diplo_overlay != null and is_instance_valid(_diplo_overlay):
 		_diplo_overlay.visible = false
+	if _council_overlay != null and is_instance_valid(_council_overlay):
+		_council_overlay.visible = false
 	_planner_city_idx = city_idx
 	_planner_selected_slot = 0
 	_planner_overlay.visible = true
@@ -3171,6 +3478,8 @@ func _open_diplomacy_panel() -> void:
 		return
 	if _planner_overlay != null and is_instance_valid(_planner_overlay):
 		_planner_overlay.visible = false
+	if _council_overlay != null and is_instance_valid(_council_overlay):
+		_council_overlay.visible = false
 	_diplo_overlay.visible = true
 	TouchInput.set_gameplay_capture(false)
 	_update_diplo_modal_layout()
@@ -3318,7 +3627,8 @@ func _refresh_diplomacy_list() -> void:
 
 			var ci: int = i
 			var c_stat: String = str(c.get("diplomacy_status", "neutral"))
-			var b_gift: Button = UITheme.make_secondary_button("Geschenk (%d)" % CivDiplomacy.GIFT_COST, Vector2(0.0, 44.0), "charm")
+			var gift_price: int = CivRules.gift_cost(maxi(0, int(c.get("gifts", 0))))
+			var b_gift: Button = UITheme.make_secondary_button("Geschenk (%d)" % gift_price, Vector2(0.0, 44.0), "charm")
 			_style_compact_diplo_button(b_gift)
 			b_gift.pressed.connect(func() -> void: _on_diplo_action(ci, "gift"))
 			act_row.add_child(b_gift)
@@ -3367,13 +3677,17 @@ func _on_diplo_action(ci: int, action: String) -> void:
 	var c: Dictionary = _cities[ci]
 	var res: Dictionary = {}
 	if action == "gift":
-		if GameState.sporebucks < CivDiplomacy.GIFT_COST:
-			_set_status("%d Lumen für ein Geschenk benötigt!" % CivDiplomacy.GIFT_COST)
+		var given: int = maxi(0, int(c.get("gifts", 0)))
+		var gift_price: int = CivRules.gift_cost(given)
+		if GameState.sporebucks < gift_price:
+			_set_status("%d Lumen für ein Geschenk benötigt!" % gift_price)
 			return
 		var trait_b: Dictionary = GameState.get_consequence_passive_bonuses()
-		res = CivDiplomacy.apply_gift(c, _sanitize_finite(trait_b.get("diplomacy_bonus", 0.0), 0.0))
+		var envoy_mult: float = 1.5 if _has_law("envoys") else 1.0
+		res = CivDiplomacy.apply_gift(c, _sanitize_finite(trait_b.get("diplomacy_bonus", 0.0), 0.0), envoy_mult)
 		if bool(res.get("ok", false)):
-			GameState.add_sporebucks(-CivDiplomacy.GIFT_COST)
+			c["gifts"] = given + 1
+			GameState.add_sporebucks(-gift_price)
 			SharedWorldManager.report_encounter(str(c.get("player_id", "")), "gift")
 			AudioSynth.play_dna()
 	elif action == "trade":
@@ -3396,7 +3710,29 @@ func _on_diplo_action(ci: int, action: String) -> void:
 				_vfx.spawn_trade_route_fx(_globe_root, _cities[0]["normal"] as Vector3, c["normal"] as Vector3)
 			AudioSynth.play_evolve()
 	elif action == "surrender":
+		if _council_due():
+			_show_council_gate_status()
+			return
 		var before_owned: int = _count_player_cities()
+		var c_st: String = str(c.get("diplomacy_status", "neutral"))
+		var c_rel: float = clampf(_sanitize_finite(c.get("relation", 0.0), 0.0), -100.0, 100.0)
+		var c_max_hp: float = maxf(1.0, _sanitize_finite(c.get("max_hp", 140.0), 140.0))
+		var c_hp: float = maxf(0.0, _sanitize_finite(c.get("hp", c_max_hp), c_max_hp))
+		var c_trade: float = clampf(_sanitize_finite(c.get("trade", 0.0), 0.0), 0.0, 100.0)
+		var c_conv: float = clampf(_sanitize_finite(c.get("convert", 0.0), 0.0), 0.0, 100.0)
+		var by_pressure: bool = (c_hp <= maxf(60.0, c_max_hp * 0.20)) or (c_trade >= 85.0) or (c_conv >= 85.0)
+		# Peaceful surrender requires a lasting alliance, without punishing early asks.
+		if not by_pressure and before_owned >= 3 and c_st != "war" and (c_st == "allied" or c_rel >= 75.0):
+			var c_name: String = str(c.get("name", "Stadt"))
+			if c_st != "allied":
+				_set_status("%s schließt sich nur Verbündeten an." % c_name)
+				return
+			var need_sec: float = CivRules.friend_seconds(_won_cities())
+			var ally_t: float = maxf(0.0, _sanitize_finite(c.get("ally_time", 0.0), 0.0))
+			if ally_t < need_sec:
+				var rem: int = maxi(1, int(ceil(need_sec - ally_t)))
+				_set_status("%s will das Bündnis erst kennenlernen: noch %d Sekunden." % [c_name, rem])
+				return
 		res = CivDiplomacy.apply_demand_surrender(c, before_owned)
 		if bool(res.get("ok", false)) and bool(res.get("captured", false)):
 			_capture_city(ci, str(res.get("path", "economic")))
@@ -3412,6 +3748,193 @@ func _on_diplo_action(ci: int, action: String) -> void:
 		_set_status(msg)
 	_recompute_all_city_stats()
 	_refresh_diplomacy_list()
+
+
+# ------------------------------------------------------------------------------
+# WORLD COUNCIL MODAL (Law Choice after Cities 1..4)
+# ------------------------------------------------------------------------------
+func _build_council_modal() -> void:
+	var backdrop: ColorRect = ColorRect.new()
+	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	backdrop.color = Color(0.02, 0.05, 0.10, 0.74)
+	backdrop.visible = false
+	_modal_layer.add_child(backdrop)
+	_council_overlay = backdrop
+
+	var center: CenterContainer = CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	backdrop.add_child(center)
+
+	_council_card = PanelContainer.new()
+	_council_card.name = "CouncilPanel"
+	_council_card.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_council_card.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var council_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.099, 0.119, 0.92), Color(0.95, 0.72, 0.22, 0.62), 18, 2)
+	council_sb.bg_color = Color(0.032, 0.099, 0.119, 0.92)
+	council_sb.border_color = Color(0.95, 0.72, 0.22, 0.62)
+	council_sb.set_border_width_all(2)
+	council_sb.border_blend = true
+	UITheme._apply_drop_shape(council_sb, 18)
+	council_sb.corner_detail = 12
+	council_sb.anti_aliasing = true
+	council_sb.anti_aliasing_size = 1.2
+	council_sb.shadow_color = Color(0.008, 0.066, 0.079, 0.56)
+	council_sb.shadow_size = 16
+	council_sb.shadow_offset = Vector2(0.0, 6.0)
+	council_sb.content_margin_left = 12
+	council_sb.content_margin_right = 12
+	council_sb.content_margin_top = 8
+	council_sb.content_margin_bottom = 8
+	_council_card.add_theme_stylebox_override("panel", council_sb)
+	_attach_glass_sheen(_council_card, 18.0, 0.055, 0.28)
+	center.add_child(_council_card)
+
+	var council_v: VBoxContainer = VBoxContainer.new()
+	council_v.add_theme_constant_override("separation", 6)
+	_council_card.add_child(council_v)
+
+	var council_hdr: HBoxContainer = HBoxContainer.new()
+	council_hdr.alignment = BoxContainer.ALIGNMENT_CENTER
+	council_hdr.add_theme_constant_override("separation", 8)
+	council_v.add_child(council_hdr)
+
+	var council_ic_tex: Texture2D = AssetLib.icon("star", 18)
+	if council_ic_tex != null:
+		var council_ic: TextureRect = TextureRect.new()
+		council_ic.name = "CouncilHeaderIcon"
+		council_ic.texture = council_ic_tex
+		council_ic.custom_minimum_size = Vector2(18.0, 18.0)
+		council_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		council_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		council_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		council_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		council_hdr.add_child(council_ic)
+
+	var council_title: Label = Label.new()
+	council_title.text = "Weltrat"
+	council_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	council_title.add_theme_font_override("font", UITheme.get_display_font(650))
+	council_title.add_theme_color_override("font_color", UITheme.ACCENT_AMBER)
+	council_title.add_theme_color_override("font_outline_color", Color(0.016, 0.066, 0.079, 0.65))
+	council_title.add_theme_constant_override("outline_size", 2)
+	council_title.add_theme_font_size_override("font_size", 15)
+	council_hdr.add_child(council_title)
+
+	var council_close: Button = UITheme.make_round_button("", UITheme.ACCENT_RED, 28.0, "close")
+	council_close.pressed.connect(func() -> void: _set_council_panel_open(false))
+	council_hdr.add_child(council_close)
+
+	var council_div: ColorRect = ColorRect.new()
+	council_div.custom_minimum_size = Vector2(0.0, 2.0)
+	council_div.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	council_div.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	council_div.color = Color(0.95, 0.72, 0.22, 0.34)
+	council_v.add_child(council_div)
+
+	_council_info_lbl = Label.new()
+	_council_info_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_council_info_lbl.add_theme_font_override("font", UITheme.get_ui_font(600))
+	_council_info_lbl.add_theme_color_override("font_color", Color(0.86, 0.96, 0.99, 0.96))
+	_council_info_lbl.add_theme_color_override("font_outline_color", Color(0.016, 0.066, 0.079, 0.55))
+	_council_info_lbl.add_theme_constant_override("outline_size", 1)
+	_council_info_lbl.add_theme_font_size_override("font_size", 12)
+	council_v.add_child(_council_info_lbl)
+
+	_council_option_btns.clear()
+	for oi: int in range(2):
+		var accent_col: Color = UITheme.ACCENT_AMBER if oi == 0 else UITheme.ACCENT_CYAN
+		var opt_btn: Button = UITheme.make_button("", accent_col, Vector2(264.0, 48.0), "star")
+		opt_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opt_btn.clip_text = true
+		opt_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		UITheme._set_bare_styles(opt_btn, 10.0, 5.0)
+		opt_btn.add_theme_font_override("font", UITheme.get_ui_font(600))
+		opt_btn.add_theme_font_size_override("font_size", 12)
+		opt_btn.pressed.connect(func() -> void:
+			var lid: String = str(opt_btn.get_meta("law_id", ""))
+			if not lid.is_empty():
+				_hold_council(lid)
+		)
+		council_v.add_child(opt_btn)
+		_council_option_btns.append(opt_btn)
+
+	_update_council_modal_layout()
+
+
+func _update_council_modal_layout() -> void:
+	if _council_card != null and is_instance_valid(_council_card):
+		UITheme.clamp_modal_card(_council_card, Vector2(296.0, 0.0), 12.0)
+
+
+func _is_council_open() -> bool:
+	return _council_overlay != null and is_instance_valid(_council_overlay) and _council_overlay.visible
+
+
+func _on_space_orb_pressed() -> void:
+	if _transitioning_to_space:
+		return
+	if _council_due():
+		_set_council_panel_open(not _is_council_open())
+		return
+	_finish_civ_stage()
+
+
+func _set_council_panel_open(open: bool) -> void:
+	var show: bool = open and _council_due() and not _transitioning_to_space
+	if _council_overlay != null and is_instance_valid(_council_overlay):
+		if show:
+			if _planner_overlay != null and is_instance_valid(_planner_overlay):
+				_planner_overlay.visible = false
+			if _diplo_overlay != null and is_instance_valid(_diplo_overlay):
+				_diplo_overlay.visible = false
+			_update_council_modal_layout()
+			_refresh_council_panel()
+		_council_overlay.visible = show
+	if show:
+		TouchInput.set_gameplay_capture(false)
+	elif not _is_modal_open() and not _transitioning_to_space:
+		TouchInput.set_gameplay_capture(true)
+		_sync_touch_input_layout()
+
+
+func _refresh_council_panel() -> void:
+	if _council_card == null or not is_instance_valid(_council_card):
+		return
+	var held: int = _laws.size()
+	var cost: int = CivRules.council_cost(held)
+	var need_pct: int = int(round(CivRules.council_happiness(held) * 100.0))
+	var cur_pct: int = int(round(_average_happiness() * 100.0))
+	if _council_info_lbl != null and is_instance_valid(_council_info_lbl):
+		_council_info_lbl.text = "%d Lumen · Glück %d %% (nötig %d %%)" % [cost, cur_pct, need_pct]
+		# The status line lies behind the panel, so a missing condition has to show here.
+		var ready: bool = GameState.sporebucks >= cost and _average_happiness() + 0.0001 >= CivRules.council_happiness(held)
+		_council_info_lbl.add_theme_color_override("font_color", Color(0.86, 0.96, 0.99, 0.96) if ready else UITheme.ACCENT_AMBER)
+	var options: Array[String] = _council_options()
+	var law_icons: Dictionary = {
+		"roads": "vehicle",
+		"stores": "gold",
+		"blades": "combat",
+		"markets": "diplomacy",
+		"walls": "shield",
+		"envoys": "charm",
+		"yards": "build",
+		"festivals": "star",
+	}
+	for i: int in range(_council_option_btns.size()):
+		var btn: Button = _council_option_btns[i]
+		if btn == null or not is_instance_valid(btn):
+			continue
+		if i < options.size():
+			var lid: String = options[i]
+			var info: Dictionary = CivRules.LAWS.get(lid, {}) as Dictionary
+			btn.text = "%s\n%s" % [str(info.get("name", lid)), str(info.get("text", ""))]
+			btn.set_meta("law_id", lid)
+			var ic_tex: Texture2D = AssetLib.icon(str(law_icons.get(lid, "star")), 20)
+			if ic_tex != null:
+				btn.icon = ic_tex
+			btn.visible = true
+		else:
+			btn.visible = false
 
 
 # ------------------------------------------------------------------------------
@@ -3491,10 +4014,17 @@ func _finish_civ_stage() -> void:
 		AudioSynth.play_click()
 		_set_status("Das Raumschiff braucht einen vereinten Planeten: Noch %s." % ("1 Stadt" if missing == 1 else "%d Städte" % missing))
 		return
+	if GameState.sporebucks < CivRules.LAUNCH_COST:
+		AudioSynth.play_click()
+		_set_status("Der Start kostet %d Lumen. Dir fehlen noch %d." % [CivRules.LAUNCH_COST, CivRules.LAUNCH_COST - GameState.sporebucks])
+		return
+	GameState.add_sporebucks(-CivRules.LAUNCH_COST)
 	if _planner_overlay != null and is_instance_valid(_planner_overlay):
 		_planner_overlay.visible = false
 	if _diplo_overlay != null and is_instance_valid(_diplo_overlay):
 		_diplo_overlay.visible = false
+	if _council_overlay != null and is_instance_valid(_council_overlay):
+		_council_overlay.visible = false
 	if _info_pill != null and is_instance_valid(_info_pill):
 		_info_pill.visible = false
 
@@ -3571,12 +4101,28 @@ func _refresh_goal() -> void:
 func _next_goal() -> String:
 	var owned: int = _count_player_cities()
 	if owned >= _cities.size():
-		return "Ziel: Der Planet ist vereint. Starte das Raumschiff!"
-	if GameState.sporebucks < int(DOMAIN_COSTS["land"]):
-		return "Ziel: Sammle Lumen für die nächste Einheit."
+		if GameState.sporebucks < CivRules.LAUNCH_COST:
+			return "Ziel: Sammle %d Lumen für den Raumschiff-Start." % CivRules.LAUNCH_COST
+		return "Ziel: Starte das Raumschiff (%d Lumen)!" % CivRules.LAUNCH_COST
+	if _council_due():
+		var held: int = _laws.size()
+		return "Ziel: Halte den Weltrat (%d Lumen, %d %% Glück)." % [
+			CivRules.council_cost(held),
+			int(round(CivRules.council_happiness(held) * 100.0)),
+		]
+	var min_unit: int = _unit_cost("land")
+	if GameState.sporebucks < min_unit:
+		return "Ziel: Sammle %d Lumen für die nächste Einheit." % min_unit
 	if _count_player_geysers() <= 1:
-		return "Ziel: Sichere einen Glimmersalz-Schlot für mehr Einkommen."
-	return "Ziel: Vereine alle Städte (%d/%d) mit Militär, Handel oder Glauben." % [owned, _cities.size()]
+		return "Ziel: Erobere einen Glimmersalz-Schlot für mehr Einkommen."
+	var ci: int = _selected_city_idx
+	if ci < 0 or ci >= _cities.size() or str(_cities[ci].get("owner", "")) == "player":
+		ci = _find_next_rival_city()
+	if ci >= 0:
+		var wants: String = _city_wants(ci)
+		var wants_lbl: String = CivDiplomacy.style_label(wants) if not wants.is_empty() else "Militär, Handel oder Religion"
+		return "Ziel: %s ist offen für %s (%d/%d)." % [str(_cities[ci].get("name", "Stadt")), wants_lbl, owned, _cities.size()]
+	return "Ziel: Vereine alle Städte (%d/%d)." % [owned, _cities.size()]
 
 
 func _on_world_event_received(event_text: String) -> void:
@@ -3626,11 +4172,15 @@ func _update_hud() -> void:
 		if cp != null and is_instance_valid(cp):
 			cp.tooltip_text = cities_tip
 
-	var next_space_lbl: String = "START!" if (not _cities.is_empty() and owned >= _cities.size()) else "Start %d/%d" % [owned, _cities.size()]
+	var council_now: bool = _council_due()
+	if _is_council_open() and not council_now:
+		_set_council_panel_open(false)
+	var next_space_lbl: String = "Weltrat" if council_now else ("START!" if (not _cities.is_empty() and owned >= _cities.size()) else "Start %d/%d" % [owned, _cities.size()])
 	if next_space_lbl != _last_space_label:
 		_last_space_label = next_space_lbl
 		if _space_orb != null and is_instance_valid(_space_orb):
 			_set_orb_label_text(_space_orb, next_space_lbl)
+			UITheme.set_orb_active(_space_orb, council_now, UITheme.ACCENT_AMBER)
 
 	if _radar != null and is_instance_valid(_radar):
 		var cblips: Array[Dictionary] = []
@@ -3679,5 +4229,6 @@ func _on_layout_changed(_info: Dictionary) -> void:
 	_update_info_pill_layout()
 	_update_planner_modal_layout()
 	_update_diplo_modal_layout()
+	_update_council_modal_layout()
 	_update_transition_banner_layout()
 	_sync_touch_input_layout()

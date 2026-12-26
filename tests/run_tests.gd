@@ -61,6 +61,7 @@ func _run_all() -> void:
 	_test_goal_core_loop_pollen_and_icon(gs)
 	_test_cell_ecology(gs)
 	_test_tribal_rules()
+	_test_civ_rules()
 	_test_cell_world_and_graphics(gs)
 	_test_species_maker()
 	_test_goals_and_kept_progress(gs, sm)
@@ -6601,6 +6602,437 @@ func _test_tribal_rules() -> void:
 		"R176-I: _begin_city_hall_transition refuses below HALL_COST and pays exact HALL_COST"
 	)
 	_close_stage(tr)
+	gs.call("deserialize_state", backup)
+
+
+func _test_civ_rules() -> void:
+	var gs: Node = root.get_node("GameState")
+	var backup: Dictionary = (gs.call("serialize_state") as Dictionary).duplicate(true)
+	gs.call("reset_new_game")
+
+	# A: CivRules curves, clamping, law pairs and openness triangle
+	var rise_ok: bool = true
+	var fall_ok: bool = true
+	for i: int in range(1, 6):
+		rise_ok = rise_ok and CivRules.wall_factor(i) > CivRules.wall_factor(i - 1)
+		rise_ok = rise_ok and CivRules.unit_cost(450, i) > CivRules.unit_cost(450, i - 1)
+		rise_ok = rise_ok and CivRules.raid_damage(i) > CivRules.raid_damage(i - 1)
+		fall_ok = fall_ok and CivRules.trade_gain(i) < CivRules.trade_gain(i - 1)
+		fall_ok = fall_ok and CivRules.faith_gain(i) < CivRules.faith_gain(i - 1)
+	for ci: int in range(1, CivRules.COUNCILS):
+		rise_ok = rise_ok and CivRules.council_cost(ci) > CivRules.council_cost(ci - 1)
+		rise_ok = rise_ok and CivRules.council_happiness(ci) > CivRules.council_happiness(ci - 1)
+	var clamp_ok: bool = (
+		is_finite(CivRules.wall_factor(-5))
+		and is_finite(CivRules.wall_factor(99))
+		and is_equal_approx(CivRules.wall_factor(-5), CivRules.wall_factor(0))
+		and is_equal_approx(CivRules.wall_factor(99), CivRules.wall_factor(5))
+		and is_finite(CivRules.trade_gain(-5))
+		and is_finite(CivRules.trade_gain(99))
+		and is_equal_approx(CivRules.trade_gain(-5), CivRules.trade_gain(0))
+		and is_equal_approx(CivRules.trade_gain(99), CivRules.trade_gain(5))
+		and is_finite(CivRules.faith_gain(-5))
+		and is_finite(CivRules.faith_gain(99))
+		and is_equal_approx(CivRules.faith_gain(-5), CivRules.faith_gain(0))
+		and is_equal_approx(CivRules.faith_gain(99), CivRules.faith_gain(5))
+		and is_finite(float(CivRules.unit_cost(450, -5)))
+		and is_finite(float(CivRules.unit_cost(450, 99)))
+		and CivRules.unit_cost(450, -5) == CivRules.unit_cost(450, 0)
+		and CivRules.unit_cost(450, 99) == CivRules.unit_cost(450, 6)
+		and CivRules.unit_cost(-5, 0) == CivRules.unit_cost(0, 0)
+		and is_finite(float(CivRules.fleet_limit(-5)))
+		and is_finite(float(CivRules.fleet_limit(99)))
+		and CivRules.fleet_limit(-5) == CivRules.fleet_limit(0)
+		and CivRules.fleet_limit(99) >= CivRules.fleet_limit(0)
+		and CivRules.fleet_limit(999) == CivRules.fleet_limit(100)
+		and is_finite(float(CivRules.gift_cost(-5)))
+		and is_finite(float(CivRules.gift_cost(99)))
+		and CivRules.gift_cost(-5) == CivRules.gift_cost(0)
+		and CivRules.gift_cost(99) > CivRules.gift_cost(0)
+		and CivRules.gift_cost(9999) == CivRules.gift_cost(1000)
+		and is_finite(CivRules.friend_seconds(-5))
+		and is_finite(CivRules.friend_seconds(99))
+		and is_equal_approx(CivRules.friend_seconds(-5), CivRules.friend_seconds(0))
+		and is_equal_approx(CivRules.friend_seconds(99), CivRules.friend_seconds(5))
+		and is_finite(CivRules.raid_damage(-5))
+		and is_finite(CivRules.raid_damage(99))
+		and is_equal_approx(CivRules.raid_damage(-5), CivRules.raid_damage(0))
+		and is_equal_approx(CivRules.raid_damage(99), CivRules.raid_damage(5))
+		and is_finite(CivRules.raid_pause(-5))
+		and is_finite(CivRules.raid_pause(99))
+		and is_equal_approx(CivRules.raid_pause(-5), CivRules.raid_pause(0))
+		and is_equal_approx(CivRules.raid_pause(99), CivRules.raid_pause(5))
+		and is_finite(CivRules.border_raid_pause(-5))
+		and is_finite(CivRules.border_raid_pause(99))
+		and is_equal_approx(CivRules.border_raid_pause(-5), CivRules.border_raid_pause(0))
+		and is_equal_approx(CivRules.border_raid_pause(99), CivRules.border_raid_pause(5))
+		and is_finite(float(CivRules.extra_turrets(-5)))
+		and is_finite(float(CivRules.extra_turrets(99)))
+		and CivRules.extra_turrets(-5) == CivRules.extra_turrets(0)
+		and CivRules.extra_turrets(99) == CivRules.extra_turrets(5)
+		and is_finite(float(CivRules.council_cost(-5)))
+		and is_finite(float(CivRules.council_cost(99)))
+		and CivRules.council_cost(-5) == CivRules.council_cost(0)
+		and CivRules.council_cost(99) == CivRules.council_cost(CivRules.COUNCILS - 1)
+		and is_finite(CivRules.council_happiness(-5))
+		and is_finite(CivRules.council_happiness(99))
+		and is_equal_approx(CivRules.council_happiness(-5), CivRules.council_happiness(0))
+		and is_equal_approx(CivRules.council_happiness(99), CivRules.council_happiness(CivRules.COUNCILS - 1))
+		and CivRules.council_due(-5, -5) == CivRules.council_due(0, 0)
+		and CivRules.council_due(99, 99) == CivRules.council_due(6, CivRules.COUNCILS)
+	)
+	var laws_ok: bool = not CivRules.LAW_PAIRS.is_empty()
+	for pair: Array in CivRules.LAW_PAIRS:
+		for lid_v: Variant in pair:
+			laws_ok = laws_ok and CivRules.LAWS.has(str(lid_v))
+	var styles: Array[String] = ["military", "economic", "religious"]
+	var open_ok: bool = true
+	for s: String in styles:
+		var above: Array[String] = []
+		var below: int = 0
+		for a: String in styles:
+			var mult: float = CivRules.openness(s, a)
+			if mult > 1.0:
+				above.append(a)
+			elif mult < 1.0:
+				below += 1
+		open_ok = open_ok and above.size() == 1 and below == 1 and CivRules.best_approach(s) == above[0]
+	_assert(
+		rise_ok and fall_ok and clamp_ok and laws_ok and open_ok,
+		"R177-A: CivRules curves, clamping, law pairs and openness triangle are consistent"
+	)
+
+	# B: after one won city rival walls rise, damaged rival keeps hp ratio, captured city is full hp
+	var civ: Node = _open_stage(_civ_script)
+	var cities: Array = civ.get("_cities") as Array
+	var c1: Dictionary = cities[1] as Dictionary
+	var c2: Dictionary = cities[2] as Dictionary
+	var old_c2_max: float = float(c2["max_hp"])
+	c2["hp"] = old_c2_max * 0.5
+	var old_c2_ratio: float = float(c2["hp"]) / maxf(1.0, old_c2_max)
+	civ.call("_capture_city", 1, "military")
+	var new_c2_max: float = float(c2["max_hp"])
+	var new_c2_ratio: float = float(c2["hp"]) / maxf(1.0, new_c2_max)
+	_assert(
+		new_c2_max > old_c2_max
+		and absf(new_c2_ratio - old_c2_ratio) < 0.001
+		and is_equal_approx(float(c1["hp"]), float(c1["max_hp"])),
+		"R177-B: Capturing a city raises rival walls, keeps damaged ratio and heals captured city"
+	)
+
+	# C: council gate blocks city launches, allows vent launches, and _hold_council checks requirements
+	var council_due_after_one: bool = bool(civ.call("_council_due"))
+	civ.set("_selected_city_idx", 2)
+	civ.set("_selected_geyser_idx", -1)
+	civ.set("_selected_domain", "air")
+	gs.set("sporebucks", 5000)
+	var v_before: int = (civ.get("_vehicles") as Array).size()
+	civ.call("_launch_vehicle", "military")
+	var city_blocked: bool = (civ.get("_vehicles") as Array).size() == v_before and int(gs.get("sporebucks")) == 5000
+
+	civ.set("_selected_geyser_idx", 1)
+	var g_cost: int = int(civ.call("_unit_cost", "air"))
+	civ.call("_launch_vehicle", "military")
+	var vent_launched: bool = (civ.get("_vehicles") as Array).size() == v_before + 1 and int(gs.get("sporebucks")) == 5000 - g_cost
+
+	var c_opts: Array[String] = civ.call("_council_options") as Array[String]
+	var pick: String = c_opts[0]
+	var bad_id: String = str(CivRules.LAW_PAIRS[1][0])
+	var c_cost: int = CivRules.council_cost(0)
+	gs.set("sporebucks", c_cost - 1)
+	var refused_no_money: bool = not bool(civ.call("_hold_council", pick)) and int(gs.get("sporebucks")) == c_cost - 1
+
+	var c0: Dictionary = cities[0] as Dictionary
+	var saved_slots0: Array = (c0["slots"] as Array).duplicate()
+	var saved_slots1: Array = (c1["slots"] as Array).duplicate()
+	for si: int in range((c0["slots"] as Array).size()):
+		(c0["slots"] as Array)[si] = "factory"
+	for si: int in range((c1["slots"] as Array).size()):
+		(c1["slots"] as Array)[si] = "factory"
+	civ.call("_recompute_all_city_stats")
+	gs.set("sporebucks", c_cost + 500)
+	var refused_low_happy: bool = not bool(civ.call("_hold_council", pick)) and int(gs.get("sporebucks")) == c_cost + 500
+	for si: int in range(saved_slots0.size()):
+		(c0["slots"] as Array)[si] = saved_slots0[si]
+	for si: int in range(saved_slots1.size()):
+		(c1["slots"] as Array)[si] = saved_slots1[si]
+	civ.call("_recompute_all_city_stats")
+
+	var refused_bad_id: bool = not bool(civ.call("_hold_council", bad_id)) and int(gs.get("sporebucks")) == c_cost + 500
+	var held_ok: bool = bool(civ.call("_hold_council", pick))
+	_assert(
+		council_due_after_one
+		and city_blocked
+		and vent_launched
+		and refused_no_money
+		and refused_low_happy
+		and refused_bad_id
+		and held_ok
+		and int(gs.get("sporebucks")) == 500
+		and (civ.get("_laws") as Array).has(pick)
+		and not bool(civ.call("_council_due")),
+		"R177-C: Council gate blocks cities, allows vents, enforces money/happiness/option and costs council_cost(0)"
+	)
+	_close_stage(civ)
+
+	# D: player unit arriving at a rival city while a council is due changes nothing and refunds paid price
+	gs.call("reset_new_game")
+	civ = _open_stage(_civ_script)
+	civ.call("_capture_city", 1, "military")
+	var d_c2: Dictionary = (civ.get("_cities") as Array)[2] as Dictionary
+	var d_hp: float = float(d_c2["hp"])
+	var d_trade: float = float(d_c2["trade"])
+	var d_conv: float = float(d_c2["convert"])
+	var d_rel: float = float(d_c2["relation"])
+	var d_status: String = str(d_c2["diplomacy_status"])
+	var paid_price: int = int(civ.call("_unit_cost", "air"))
+	gs.set("sporebucks", 1000)
+	civ.call("_resolve_vehicle_arrival", {
+		"faction": "player",
+		"kind": "military",
+		"domain": "air",
+		"target_type": "city",
+		"target_idx": 2,
+		"paid": paid_price,
+	})
+	_assert(
+		bool(civ.call("_council_due"))
+		and int(gs.get("sporebucks")) == 1000 + paid_price
+		and is_equal_approx(float(d_c2["hp"]), d_hp)
+		and is_equal_approx(float(d_c2["trade"]), d_trade)
+		and is_equal_approx(float(d_c2["convert"]), d_conv)
+		and is_equal_approx(float(d_c2["relation"]), d_rel)
+		and str(d_c2["diplomacy_status"]) == d_status
+		and str(d_c2["owner"]) == "rival",
+		"R177-D: Unit arriving at rival city during owed council changes nothing and refunds exact paid price"
+	)
+	_close_stage(civ)
+
+	# E: trade pact alone caps at PACT_TRADE_CAP, never captures, and does not lower higher values
+	gs.call("reset_new_game")
+	civ = _open_stage(_civ_script)
+	var e_cities: Array = civ.get("_cities") as Array
+	var e_c1: Dictionary = e_cities[1] as Dictionary
+	var e_c2: Dictionary = e_cities[2] as Dictionary
+	var above_cap: float = minf(100.0, CivRules.PACT_TRADE_CAP + 20.0)
+	e_c1["diplomacy_status"] = "trade"
+	e_c1["trade"] = 0.0
+	e_c2["diplomacy_status"] = "trade"
+	e_c2["trade"] = above_cap
+	for _i: int in range(300):
+		civ.call("_tick_diplomacy_and_rivals", 3.0)
+	_assert(
+		float(e_c1["trade"]) > 0.0
+		and float(e_c1["trade"]) <= CivRules.PACT_TRADE_CAP + 0.001
+		and str(e_c1["owner"]) == "rival"
+		and is_equal_approx(float(e_c2["trade"]), above_cap)
+		and str(e_c2["owner"]) == "rival",
+		"R177-E: Trade pact caps at PACT_TRADE_CAP, never captures and keeps values already above cap"
+	)
+	_close_stage(civ)
+
+	# F: surrender by friendship with 3 own cities and laws up to date
+	gs.call("reset_new_game")
+	civ = _open_stage(_civ_script)
+	civ.call("_capture_city", 1, "military")
+	civ.call("_capture_city", 2, "military")
+	gs.set("sporebucks", CivRules.council_cost(0) + CivRules.council_cost(1) + 100)
+	var laws_held_0: bool = bool(civ.call("_hold_council", str((civ.call("_council_options") as Array)[0])))
+	var laws_held_1: bool = bool(civ.call("_hold_council", str((civ.call("_council_options") as Array)[0])))
+	# Asked before the city joins: its joining makes the next council due.
+	var laws_current: bool = not bool(civ.call("_council_due"))
+	var f_c3: Dictionary = (civ.get("_cities") as Array)[3] as Dictionary
+	f_c3["owner"] = "rival"
+	f_c3["hp"] = float(f_c3["max_hp"])
+	f_c3["trade"] = 0.0
+	f_c3["convert"] = 0.0
+	f_c3["diplomacy_status"] = "allied"
+	f_c3["relation"] = 80.0
+	var need_sec: float = CivRules.friend_seconds(int(civ.call("_won_cities")))
+	f_c3["ally_time"] = maxf(0.0, need_sec - 1.0)
+	civ.call("_on_diplo_action", 3, "surrender")
+	var refused_early: bool = str(f_c3["owner"]) == "rival"
+	var rel_kept: bool = is_equal_approx(float(f_c3["relation"]), 80.0)
+	f_c3["ally_time"] = need_sec
+	civ.call("_on_diplo_action", 3, "surrender")
+	var joined_after: bool = str(f_c3["owner"]) == "player"
+	_assert(
+		laws_held_0
+		and laws_held_1
+		and laws_current
+		and refused_early
+		and rel_kept
+		and joined_after,
+		"R177-F: Allied city refuses surrender before friend_seconds without relation loss and joins afterwards"
+	)
+	_close_stage(civ)
+
+	# G: fleet limit stops launches past fleet_limit(owned)
+	gs.call("reset_new_game")
+	civ = _open_stage(_civ_script)
+	civ.set("_selected_city_idx", 1)
+	civ.set("_selected_geyser_idx", -1)
+	civ.set("_selected_domain", "air")
+	var limit: int = CivRules.fleet_limit(int(civ.call("_count_player_cities")))
+	var unit_price: int = int(civ.call("_unit_cost", "air"))
+	gs.set("sporebucks", 50000)
+	for _i: int in range(limit + 3):
+		civ.call("_launch_vehicle", "military")
+	_assert(
+		int(civ.call("_player_vehicles_active")) == limit
+		and int(gs.get("sporebucks")) == 50000 - limit * unit_price,
+		"R177-G: No more than fleet_limit(owned) own units are under way"
+	)
+	_close_stage(civ)
+
+	# H: openness triangle makes the same unit stronger against an open city than its own style
+	gs.call("reset_new_game")
+	civ = _open_stage(_civ_script)
+	var h_cities: Array = civ.get("_cities") as Array
+	var h_rel: Dictionary = h_cities[1] as Dictionary
+	var h_eco: Dictionary = h_cities[2] as Dictionary
+	for h_c: Dictionary in [h_rel, h_eco]:
+		h_c["owner"] = "rival"
+		h_c["trade"] = 0.0
+		h_c["convert"] = 0.0
+		h_c["diplomacy_status"] = "neutral"
+		h_c["relation"] = 0.0
+	h_rel["style"] = "religious"
+	h_eco["style"] = "economic"
+	civ.call("_resolve_vehicle_arrival", {"faction": "player", "kind": "economic", "domain": "air", "target_type": "city", "target_idx": 1, "paid": 0})
+	civ.call("_resolve_vehicle_arrival", {"faction": "player", "kind": "economic", "domain": "air", "target_type": "city", "target_idx": 2, "paid": 0})
+	var rel_gain: float = float(h_rel["trade"])
+	var eco_gain: float = float(h_eco["trade"])
+	var expected_ratio: float = CivRules.openness("religious", "economic") / CivRules.openness("economic", "economic")
+	_assert(
+		eco_gain > 0.0
+		and rel_gain > eco_gain
+		and absf((rel_gain / eco_gain) - expected_ratio) < 0.01,
+		"R177-H: Economic unit gains more trade against religious city than economic city"
+	)
+	_close_stage(civ)
+
+	# I: store_run restores laws, gifts, ally_time and hp ratio; missing "councils" fills owed councils
+	gs.call("reset_new_game")
+	civ = _open_stage(_civ_script)
+	civ.call("_capture_city", 1, "military")
+	gs.set("sporebucks", CivRules.council_cost(0) + 100)
+	civ.call("_hold_council", str((civ.call("_council_options") as Array)[0]))
+	var i_c2: Dictionary = (civ.get("_cities") as Array)[2] as Dictionary
+	i_c2["gifts"] = 3
+	i_c2["diplomacy_status"] = "allied"
+	i_c2["ally_time"] = 17.5
+	i_c2["hp"] = float(i_c2["max_hp"]) * 0.42
+	var saved_hp_ratio: float = float(i_c2["hp"]) / maxf(1.0, float(i_c2["max_hp"]))
+	var saved_laws: Array = (civ.get("_laws") as Array).duplicate()
+	civ.call("store_run")
+	_close_stage(civ)
+
+	civ = _open_stage(_civ_script)
+	var r_c2: Dictionary = (civ.get("_cities") as Array)[2] as Dictionary
+	var restored_ok: bool = (
+		(civ.get("_laws") as Array) == saved_laws
+		and int(r_c2["gifts"]) == 3
+		and is_equal_approx(float(r_c2["ally_time"]), 17.5)
+		and absf((float(r_c2["hp"]) / maxf(1.0, float(r_c2["max_hp"]))) - saved_hp_ratio) < 0.005
+	)
+	civ.call("_capture_city", 2, "military")
+	civ.call("store_run")
+	var legacy_run: Dictionary = (gs.call("get_stage_run", _gs_script.Stage.CIV) as Dictionary).duplicate(true)
+	legacy_run.erase("councils")
+	gs.call("set_stage_run", _gs_script.Stage.CIV, legacy_run)
+	_close_stage(civ)
+
+	civ = _open_stage(_civ_script)
+	var owed: int = mini(int(civ.call("_won_cities")), CivRules.COUNCILS)
+	var legacy_laws: Array = civ.get("_laws") as Array
+	var legacy_ok: bool = legacy_laws.size() == owed and not bool(civ.call("_council_due"))
+	for li: int in range(owed):
+		legacy_ok = legacy_ok and legacy_laws.has(str(CivRules.LAW_PAIRS[li][0]))
+	_assert(
+		restored_ok and legacy_ok,
+		"R177-I: store_run restores laws/gifts/ally_time/hp ratio and missing councils fills owed laws"
+	)
+	_close_stage(civ)
+
+	# J: _finish_civ_stage requires LAUNCH_COST once all cities are won
+	gs.call("reset_new_game")
+	civ = _open_stage(_civ_script)
+	var j_cities: Array = civ.get("_cities") as Array
+	for ci: int in range(1, j_cities.size()):
+		civ.call("_capture_city", ci, "military")
+	gs.set("sporebucks", CivRules.LAUNCH_COST - 1)
+	civ.call("_finish_civ_stage")
+	var refused_ship: bool = not bool(civ.get("_transitioning_to_space")) and int(gs.get("sporebucks")) == CivRules.LAUNCH_COST - 1
+	gs.set("sporebucks", CivRules.LAUNCH_COST + 123)
+	civ.call("_finish_civ_stage")
+	var started_ship: bool = bool(civ.get("_transitioning_to_space")) and int(gs.get("sporebucks")) == 123
+	_assert(
+		refused_ship and started_ship,
+		"R177-J: _finish_civ_stage refuses below LAUNCH_COST and pays LAUNCH_COST otherwise"
+	)
+	_close_stage(civ)
+
+	# K: border raids trigger from BORDER_RAID_FROM won cities on neutral rivals, not on pact rivals
+	var need_won: int = CivRules.BORDER_RAID_FROM
+	gs.call("reset_new_game")
+	civ = _open_stage(_civ_script)
+	var k_cities: Array = civ.get("_cities") as Array
+	for ci: int in range(1, mini(1 + need_won, k_cities.size())):
+		civ.call("_capture_city", ci, "military")
+	for ci: int in range(1, k_cities.size()):
+		var kc: Dictionary = k_cities[ci] as Dictionary
+		if str(kc["owner"]) != "player":
+			kc["diplomacy_status"] = "neutral"
+	var k_ticks: int = int(ceil(maxf(float(civ.get("_border_raid_timer")), CivRules.border_raid_pause(need_won)) / 3.0)) + 2
+	var neutral_raided: bool = false
+	for _i: int in range(k_ticks):
+		civ.call("_tick_diplomacy_and_rivals", 3.0)
+		for v: Dictionary in civ.get("_vehicles") as Array:
+			if str(v.get("faction", "")) == "rival":
+				neutral_raided = true
+		if neutral_raided:
+			break
+	_close_stage(civ)
+
+	gs.call("reset_new_game")
+	civ = _open_stage(_civ_script)
+	var k_cities_p: Array = civ.get("_cities") as Array
+	for ci: int in range(1, mini(1 + need_won, k_cities_p.size())):
+		civ.call("_capture_city", ci, "military")
+	for ci: int in range(1, k_cities_p.size()):
+		var kc: Dictionary = k_cities_p[ci] as Dictionary
+		if str(kc["owner"]) != "player":
+			kc["diplomacy_status"] = "trade" if (ci % 2 == 0) else "allied"
+	var pact_safe: bool = true
+	for _i: int in range(k_ticks):
+		civ.call("_tick_diplomacy_and_rivals", 3.0)
+		for v: Dictionary in civ.get("_vehicles") as Array:
+			if str(v.get("faction", "")) == "rival":
+				pact_safe = false
+	_close_stage(civ)
+
+	gs.call("reset_new_game")
+	civ = _open_stage(_civ_script)
+	var k_cities_b: Array = civ.get("_cities") as Array
+	for ci: int in range(1, mini(need_won, k_cities_b.size())):
+		civ.call("_capture_city", ci, "military")
+	for ci: int in range(1, k_cities_b.size()):
+		var kc: Dictionary = k_cities_b[ci] as Dictionary
+		if str(kc["owner"]) != "player":
+			kc["diplomacy_status"] = "neutral"
+	var below_safe: bool = true
+	for _i: int in range(k_ticks):
+		civ.call("_tick_diplomacy_and_rivals", 3.0)
+		for v: Dictionary in civ.get("_vehicles") as Array:
+			if str(v.get("faction", "")) == "rival":
+				below_safe = false
+	_close_stage(civ)
+	_assert(
+		neutral_raided and pact_safe and below_safe,
+		"R177-K: Border raids launch from BORDER_RAID_FROM won cities on neutral rivals only"
+	)
+
 	gs.call("deserialize_state", backup)
 
 

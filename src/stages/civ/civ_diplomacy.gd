@@ -19,7 +19,8 @@ const _TRADE_KEEP_MIN_RELATION: float = 0.0
 const _SURRENDER_MIN_CITIES: int = 3
 const _SURRENDER_MIN_RELATION: float = 75.0
 const _SURRENDER_MAX_HP: float = 60.0
-const _SURRENDER_MIN_PROGRESS: float = 65.0
+const _SURRENDER_HP_RATIO: float = 0.20
+const _SURRENDER_MIN_PROGRESS: float = 85.0
 const _SURRENDER_REJECT_PENALTY: float = 28.0
 const _SURRENDER_WAR_THRESHOLD: float = -45.0
 const _WAR_MAX_RELATION: float = -80.0
@@ -132,7 +133,7 @@ static func relation_color(rel: float) -> Color:
 	return UITheme.ACCENT_RED
 
 
-static func apply_gift(city: Dictionary, diplomacy_bonus: float) -> Dictionary:
+static func apply_gift(city: Dictionary, diplomacy_bonus: float, mult: float = 1.0) -> Dictionary:
 	if city.is_empty():
 		return {"ok": false, "msg": "Ungültige Stadt."}
 	if _is_player_or_captured(city):
@@ -143,7 +144,8 @@ static func apply_gift(city: Dictionary, diplomacy_bonus: float) -> Dictionary:
 	if old_rel >= _RELATION_MAX and st != "war":
 		return {"ok": false, "msg": "Die Beziehung zu %s ist bereits maximal!" % name}
 	var bonus: float = maxf(0.0, _sanitize_finite(diplomacy_bonus, 0.0))
-	var gain: float = _GIFT_BASE_GAIN + bonus * _GIFT_BONUS_SCALE
+	var safe_mult: float = clampf(_sanitize_finite(mult, 1.0), 0.1, 10.0)
+	var gain: float = (_GIFT_BASE_GAIN + bonus * _GIFT_BONUS_SCALE) * safe_mult
 	var new_rel: float = _clamp_relation(old_rel + gain)
 	var applied_gain: int = int(round(new_rel - old_rel))
 	city["relation"] = new_rel
@@ -176,7 +178,7 @@ static func apply_trade_pact(city: Dictionary) -> Dictionary:
 	city["diplomacy_status"] = "trade"
 	city["relation"] = _clamp_relation(rel + _TRADE_RELATION_GAIN)
 	city["raid_timer"] = _DEFAULT_RAID_TIMER
-	return {"ok": true, "msg": "Handelspakt mit %s geschlossen (+12 LM/s & Handelsfortschritt)!" % name}
+	return {"ok": true, "msg": "Handelspakt mit %s geschlossen (+%d LM/s & Handelsfortschritt)!" % [name, int(round(CivRules.PACT_INCOME))]}
 
 
 static func apply_alliance(city: Dictionary) -> Dictionary:
@@ -196,7 +198,8 @@ static func apply_alliance(city: Dictionary) -> Dictionary:
 	city["diplomacy_status"] = "allied"
 	city["relation"] = _clamp_relation(rel + _ALLIANCE_RELATION_GAIN)
 	city["raid_timer"] = _DEFAULT_RAID_TIMER
-	return {"ok": true, "msg": "Allianz mit %s geschmiedet (+18 LM/s)!" % name}
+	city["ally_time"] = 0.0
+	return {"ok": true, "msg": "Allianz mit %s geschmiedet (+%d LM/s)!" % [name, int(round(CivRules.ALLY_INCOME))]}
 
 
 static func apply_demand_surrender(city: Dictionary, player_city_count: int) -> Dictionary:
@@ -218,11 +221,12 @@ static func apply_demand_surrender(city: Dictionary, player_city_count: int) -> 
 
 	var can_surrender: bool = false
 	var path: String = "economic"
+	var hp_threshold: float = maxf(_SURRENDER_MAX_HP, max_hp * _SURRENDER_HP_RATIO)
 	if city_count >= _SURRENDER_MIN_CITIES:
 		if st != "war" and (st == "allied" or rel >= _SURRENDER_MIN_RELATION):
 			can_surrender = true
 			path = "religious" if style == "religious" else "economic"
-		elif hp <= _SURRENDER_MAX_HP:
+		elif hp <= hp_threshold:
 			can_surrender = true
 			path = "military"
 		elif trade_p >= _SURRENDER_MIN_PROGRESS:
@@ -246,6 +250,7 @@ static func apply_demand_surrender(city: Dictionary, player_city_count: int) -> 
 	if new_rel <= _SURRENDER_WAR_THRESHOLD:
 		var was_war: bool = (st == "war")
 		city["diplomacy_status"] = "war"
+		city["ally_time"] = 0.0
 		if not was_war:
 			city["raid_timer"] = _WAR_RAID_TIMER
 			return {
@@ -261,6 +266,7 @@ static func apply_demand_surrender(city: Dictionary, player_city_count: int) -> 
 		}
 	if st == "allied" and new_rel < _ALLIANCE_KEEP_MIN_RELATION:
 		city["diplomacy_status"] = "trade" if new_rel >= _TRADE_MIN_RELATION else "neutral"
+		city["ally_time"] = 0.0
 		return {
 			"ok": false,
 			"captured": false,
@@ -294,4 +300,5 @@ static func apply_declare_war(city: Dictionary) -> Dictionary:
 	city["diplomacy_status"] = "war"
 	city["relation"] = _clamp_relation(minf(old_rel, _WAR_MAX_RELATION))
 	city["raid_timer"] = _WAR_RAID_TIMER
+	city["ally_time"] = 0.0
 	return {"ok": true, "msg": "KRIEG gegen %s erklärt! Militärangriffe +25%% Schaden." % name}
