@@ -245,15 +245,9 @@ static func tint_material_by_name(node: Node, mat_substr: String, tint: Color) -
 		tint_material_by_name(ch, needle, safe_tint)
 
 
-static func make_clouds_material() -> StandardMaterial3D:
-	var m: StandardMaterial3D = StandardMaterial3D.new()
-	var alb: Texture2D = texture("res://assets/textures/planet_clouds.png")
-	if alb != null:
-		m.albedo_texture = alb
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_color = Color(1.0, 1.0, 1.0, 0.38)
-	m.roughness = 0.9
-	m.cull_mode = BaseMaterial3D.CULL_BACK
+static func make_clouds_material() -> ShaderMaterial:
+	var m: ShaderMaterial = ShaderMaterial.new()
+	m.shader = load("res://src/shaders/planet_clouds.gdshader")
 	return m
 
 

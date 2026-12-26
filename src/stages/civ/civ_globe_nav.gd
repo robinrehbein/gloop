@@ -79,6 +79,11 @@ static func _safe_slerp_dir(a_raw: Vector3, b_raw: Vector3, t: float) -> Vector3
 
 static func sample_height(dir_raw: Vector3) -> float:
 	var n: Vector3 = _safe_unit_dir(dir_raw, Vector3.UP)
+	# Pushing the lookup around turns the round lobes into bays, capes and peninsulas.
+	var bent: Vector3 = _safe_unit_dir(n + Vector3(
+		sin(n.y * 4.7 + n.z * 2.1 + 1.3) * 0.13 + sin(n.z * 11.3 - n.y * 6.1) * 0.055,
+		sin(n.z * 5.3 - n.x * 3.4 + 0.6) * 0.15 + sin(n.x * 12.7 + n.z * 5.2) * 0.060,
+		sin(n.x * 4.9 + n.y * 2.8 + 2.9) * 0.13 + sin(n.y * 10.9 - n.x * 7.3) * 0.055), n)
 	var h: float = -0.34
 	for lobe_v: Variant in CONTINENT_LOBES:
 		var lobe: Dictionary = lobe_v as Dictionary
@@ -87,7 +92,7 @@ static func sample_height(dir_raw: Vector3) -> float:
 		var peak: float = float(lobe["peak"])
 		if not is_finite(rad) or rad <= 0.0 or not is_finite(peak):
 			continue
-		var ang: float = acos(clampf(n.dot(c), -1.0, 1.0))
+		var ang: float = acos(clampf(bent.dot(c), -1.0, 1.0))
 		if ang < rad:
 			var f: float = 1.0 - (ang / rad)
 			var smooth_f: float = f * f * (3.0 - 2.0 * f)
@@ -95,7 +100,8 @@ static func sample_height(dir_raw: Vector3) -> float:
 	# Deterministic multi-frequency coastline detail
 	var n1: float = sin(n.x * 5.2 + n.z * 4.1) * cos(n.y * 5.7 - n.x * 2.3) * 0.10
 	var n2: float = sin(n.z * 10.3 - n.y * 8.4) * 0.045
-	var total: float = h + n1 + n2
+	var n3: float = sin(n.x * 21.0 + n.y * 13.0) * sin(n.z * 19.0 - n.y * 15.0) * 0.040
+	var total: float = h + n1 + n2 + n3
 	return total if is_finite(total) else -0.34
 
 
@@ -431,7 +437,7 @@ static func build_planet_visuals(globe_root: Node3D) -> void:
 	globe_root.add_child(ocean)
 
 	# 2. Displaced procedural terrain sphere matching sample_height() 1:1 with hand-painted PBR grass detail
-	var terrain_mesh: ArrayMesh = _build_displaced_terrain_mesh(168, 96)
+	var terrain_mesh: ArrayMesh = _build_displaced_terrain_mesh(216, 120)
 	var terrain_mi: MeshInstance3D = MeshInstance3D.new()
 	terrain_mi.name = "ContinentTerrain"
 	terrain_mi.mesh = terrain_mesh
@@ -442,12 +448,13 @@ static func build_planet_visuals(globe_root: Node3D) -> void:
 	var clouds: MeshInstance3D = MeshInstance3D.new()
 	clouds.name = "PlanetClouds"
 	var csph: SphereMesh = SphereMesh.new()
-	csph.radius = GLOBE_RADIUS + 0.78
-	csph.height = (GLOBE_RADIUS + 0.78) * 2.0
-	csph.radial_segments = 32
-	csph.rings = 18
+	csph.radius = GLOBE_RADIUS + 0.55
+	csph.height = (GLOBE_RADIUS + 0.55) * 2.0
+	csph.radial_segments = 64
+	csph.rings = 36
 	clouds.mesh = csph
 	clouds.material_override = AssetLib.make_clouds_material()
+	clouds.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	globe_root.add_child(clouds)
 
 	# 3. Atmospheric Fresnel halo
@@ -461,6 +468,7 @@ static func build_planet_visuals(globe_root: Node3D) -> void:
 		atmo.mesh = asph
 		var am: ShaderMaterial = ShaderMaterial.new()
 		am.shader = atmo_shader
+		am.set_shader_parameter("body_share", GLOBE_RADIUS / (GLOBE_RADIUS + 1.12))
 		atmo.material_override = am
 		globe_root.add_child(atmo)
 
