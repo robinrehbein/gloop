@@ -14,8 +14,6 @@ const RIDGE_RADIUS: float = 18.0 * WORLD_SCALE
 const PATCH: float = 36.0
 const SMALL_PLANT_RANGE: float = 75.0
 const SAND_TOP: float = 0.88
-## Half the edge of the baked shore and ground maps.
-const MAP_HALF: float = 170.0
 
 enum Biome {
 	BEACH,
@@ -23,59 +21,27 @@ enum Biome {
 	FOREST,
 	MUSHROOM_GROVE,
 	ROCKY_RIDGE,
+	STEPPE,
+	JUNGLE,
+	CANYON,
+	SNOW,
+	ASH,
+	SWAMP,
+	CRYSTAL,
 }
 
 
+## One baked map holds the whole land, see Continent.
 static func sample_height(x: float, z: float) -> float:
 	if not is_finite(x) or not is_finite(z):
 		return 0.0
-	var r: float = sqrt(x * x + z * z)
-	if not is_finite(r):
-		return 0.0
-	var falloff: float = clampf(1.0 - (r / ISLAND_RADIUS), -0.45, 1.0)
-	var base_elev: float = falloff * 3.85
-
-	# Gentle rolling hills
-	var u: float = x / WORLD_SCALE
-	var v: float = z / WORLD_SCALE
-	var hills: float = sin(u * 0.085) * cos(v * 0.075) * 1.9 + sin((u + v) * 0.055) * 1.15
-	var h: float = base_elev + hills * clampf(falloff + 0.18, 0.0, 1.0)
-
-	# Rocky ridge highland uplift (SW/S sector)
-	var d_ridge: float = Vector2(x, z).distance_to(RIDGE_CENTER)
-	if d_ridge < RIDGE_RADIUS:
-		var rt: float = 1.0 - (d_ridge / RIDGE_RADIUS)
-		var ridge_shape: float = rt * rt * (5.4 + 1.3 * absf(sin(x * 0.17 - z * 0.14)))
-		h += ridge_shape * clampf(falloff + 0.1, 0.0, 1.0)
-
-	# Glowing mushroom grove soft terraced basin (NW sector)
-	var d_grove: float = Vector2(x, z).distance_to(GROVE_CENTER)
-	if d_grove < GROVE_RADIUS:
-		var gt: float = 1.0 - (d_grove / GROVE_RADIUS)
-		h = lerpf(h, 2.35 + sin(x * 0.16) * cos(z * 0.16) * 0.55, gt * 0.55)
-
-	# Inland lagoon depression (SE sector)
-	var d_lagoon: float = Vector2(x, z).distance_to(LAGOON_CENTER)
-	if d_lagoon < LAGOON_RADIUS:
-		var lt: float = 1.0 - (d_lagoon / LAGOON_RADIUS)
-		h -= lt * (2.0 - lt) * 4.6
-
-	# Small knolls and hollows, only on dry land so that shores and ponds keep their shape
-	h += (sin(x * 0.19 + 1.3) * cos(z * 0.17) * 0.55 + sin((x - z) * 0.10) * 0.45) * smoothstep(1.0, 2.4, h)
-
-	# Keep center nest plateau welcoming and clearly above 2.0 (backward-compatible)
-	var d_center: float = r
-	if d_center < 6.5:
-		var ct: float = 1.0 - (d_center / 6.5)
-		h = lerpf(h, 3.6, ct * 0.65)
-
-	return h if is_finite(h) else 0.0
+	return Continent.height(x, z)
 
 
 static func sample_normal(x: float, z: float) -> Vector3:
 	if not is_finite(x) or not is_finite(z):
 		return Vector3.UP
-	var eps: float = 0.65
+	var eps: float = 1.25
 	var h_l: float = sample_height(x - eps, z)
 	var h_r: float = sample_height(x + eps, z)
 	var h_d: float = sample_height(x, z - eps)
@@ -89,18 +55,7 @@ static func sample_normal(x: float, z: float) -> Vector3:
 static func sample_biome(x: float, z: float, h: float) -> int:
 	if not is_finite(x) or not is_finite(z) or not is_finite(h):
 		return Biome.BEACH
-	var d_lagoon: float = Vector2(x, z).distance_to(LAGOON_CENTER)
-	if d_lagoon < LAGOON_RADIUS * 0.86 and h < 0.78:
-		return Biome.LAGOON
-	if h < 0.78:
-		return Biome.BEACH
-	var d_grove: float = Vector2(x, z).distance_to(GROVE_CENTER)
-	if d_grove < GROVE_RADIUS * 0.92:
-		return Biome.MUSHROOM_GROVE
-	var d_ridge: float = Vector2(x, z).distance_to(RIDGE_CENTER)
-	if h > 4.25 or (d_ridge < RIDGE_RADIUS * 0.78 and h > 3.1):
-		return Biome.ROCKY_RIDGE
-	return Biome.FOREST
+	return Continent.biome(x, z)
 
 
 static func get_biome_name(biome: int) -> String:
@@ -113,6 +68,20 @@ static func get_biome_name(biome: int) -> String:
 			return "Leuchtpilz-Hain"
 		Biome.ROCKY_RIDGE:
 			return "Felsgrat"
+		Biome.STEPPE:
+			return "Goldsteppe"
+		Biome.JUNGLE:
+			return "Nebeldschungel"
+		Biome.CANYON:
+			return "Rote Canyons"
+		Biome.SNOW:
+			return "Eisgipfel"
+		Biome.ASH:
+			return "Aschefelder"
+		Biome.SWAMP:
+			return "Glimmersumpf"
+		Biome.CRYSTAL:
+			return "Kristallhochland"
 		_:
 			return "Urwald"
 
@@ -176,14 +145,15 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 	result["moon"] = moon
 
 	# Sea bed, shore, soil and meadow all read the same baked maps.
-	var maps: Dictionary = ShoreKit.bake(visual_height, _ground_cover, MAP_HALF, WATER_LEVEL)
+	var maps: Dictionary = Continent.maps()
 	FloraKit.set_water_level(WATER_LEVEL)
-	parent.add_child(_build_terrain(maps))
-	var water: MeshInstance3D = ShoreKit.build_sea(maps, ISLAND_RADIUS)
+	var water: MeshInstance3D = ShoreKit.build_sea(maps, ISLAND_RADIUS, 4200.0)
 	water.name = "OceanWater"
-	parent.add_child(water)
 	result["water_mat"] = water.material_override
-	ShoreKit.build_meadow(parent, maps, ISLAND_RADIUS * 0.95, SAND_TOP)
+	var world: WildWorld = WildWorld.new()
+	parent.add_child(world)
+	world.setup(LookKit.make_terrain_material(WATER_LEVEL, SAND_TOP, maps), ShoreKit.meadow_material(maps, SAND_TOP), water, Wonders.clearings())
+	result["world"] = world
 
 	# Lovingly placed instanced 3D wildflowers & grass tufts across sunlit meadow (MultiMeshInstance3D)
 	var f_rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -215,7 +185,8 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 	_populate_biomes(parent, glow_mats, berries, obstacles, keep_clear)
 	_grow_groves(parent, obstacles, keep_clear)
 	_scatter_surf_rocks(parent, obstacles)
-	ShoreKit.build_islets(parent, WATER_LEVEL)
+	Wonders.build(parent, obstacles)
+	ShoreKit.build_islets(parent, WATER_LEVEL, Vector3(Continent.CENTER.x, 0.0, Continent.CENTER.y), 1500.0)
 	for plant: Node in parent.find_children("Gloop*", "MeshInstance3D", true, false):
 		for low: String in ["GloopFern", "GloopFlowers", "GloopReeds", "GloopDewBush"]:
 			if str(plant.name).begins_with(low):
@@ -227,51 +198,6 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 	result["berries"] = berries
 
 	return result
-
-
-## Ground as it is drawn. On land it is sample_height(); under water, where nobody walks, the
-## flat shelf gets a real slope with sand bars and falls off to deep sea.
-static func visual_height(x: float, z: float) -> float:
-	var h: float = sample_height(x, z)
-	var under: float = WATER_LEVEL - h
-	if under <= 0.0:
-		return h
-	var r: float = sqrt(x * x + z * z)
-	var bars: float = sin(r * 0.21 + sin(atan2(z, x) * 5.0) * 1.6) * 0.16 * smoothstep(0.25, 0.8, under)
-	var shelf: float = smoothstep(ISLAND_RADIUS * 1.12, ISLAND_RADIUS * 1.55, r + sin(atan2(z, x) * 3.0 + 0.8) * 9.0)
-	return WATER_LEVEL - under * (1.0 + under * 0.9) - bars - shelf * 9.0
-
-
-static func _build_terrain(maps: Dictionary) -> MeshInstance3D:
-	# Even cells on the island, growing ones for the sea bed around it.
-	var line: PackedFloat32Array = PackedFloat32Array()
-	var fine: float = ISLAND_RADIUS * 1.12
-	var steps: int = 82
-	for i: int in range(-steps, steps + 1):
-		line.append(fine * float(i) / float(steps))
-	for i: int in range(1, 9):
-		var far: float = fine + 3.0 * float(i) + 1.05 * float(i * i)
-		line.append(far)
-		line.insert(0, -far)
-	var n: int = line.size()
-	var st: SurfaceTool = SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for iz: int in range(n):
-		for ix: int in range(n):
-			st.set_color(Color.WHITE)
-			st.add_vertex(Vector3(line[ix], visual_height(line[ix], line[iz]), line[iz]))
-	for iz: int in range(n - 1):
-		for ix: int in range(n - 1):
-			var i00: int = iz * n + ix
-			var i01: int = i00 + n
-			for idx: int in [i00, i00 + 1, i01 + 1, i00, i01 + 1, i01]:
-				st.add_index(idx)
-	st.generate_normals()
-	var terrain: MeshInstance3D = MeshInstance3D.new()
-	terrain.name = "IslandTerrain"
-	terrain.mesh = st.commit()
-	terrain.material_override = LookKit.make_terrain_material(WATER_LEVEL, SAND_TOP, maps)
-	return terrain
 
 
 ## Spreads instances over square patches, so whatever is behind the camera or far away costs nothing.
@@ -375,20 +301,6 @@ static func _build_coastal_pebbles(parent: Node3D) -> void:
 
 
 ## Meadow colour of a place and, as alpha, how thick the grass stands.
-static func _ground_cover(x: float, z: float, h: float) -> Color:
-	var col: Color = Color(0.36, 0.55, 0.20).lerp(Color(0.30, 0.49, 0.23), clampf((h - 0.8) / 3.2, 0.0, 1.0))
-	var p: Vector2 = Vector2(x, z)
-	var grove: float = 1.0 - smoothstep(GROVE_RADIUS * 0.55, GROVE_RADIUS * 1.05, p.distance_to(GROVE_CENTER))
-	col = col.lerp(Color(0.27, 0.49, 0.25), grove)
-	var ridge: float = 1.0 - smoothstep(RIDGE_RADIUS * 0.45, RIDGE_RADIUS * 0.95, p.distance_to(RIDGE_CENTER))
-	col = col.lerp(Color(0.46, 0.50, 0.32), ridge * 0.8)
-	var steep: float = smoothstep(0.90, 0.80, sample_normal(x, z).y)
-	col.a = (1.0 - ridge * 0.45) * (1.0 - steep) if h > 0.5 else 0.0
-	# The nest is trodden ground.
-	col.a *= smoothstep(1.6, 4.2, p.length())
-	return col
-
-
 static func _is_kept_clear(x: float, z: float, spots: Array[Vector2]) -> bool:
 	for spot: Vector2 in spots:
 		if spot.distance_squared_to(Vector2(x, z)) < 20.0:
@@ -743,7 +655,7 @@ static func _scatter_surf_rocks(parent: Node3D, obstacles: Array[Vector4]) -> vo
 			r -= 0.5
 		for i: int in range(rng.randi_range(2, 5)):
 			var p: Vector2 = dir * r + Vector2(rng.randfn(0.0, 1.0), rng.randfn(0.0, 1.0)) * 3.2
-			var h: float = visual_height(p.x, p.y)
+			var h: float = sample_height(p.x, p.y)
 			var s: float = rng.randf_range(0.35, 1.25)
 			var rock: MeshInstance3D = FloraKit.make_rock(rng.randi_range(0, 3), s)
 			rock.position = Vector3(p.x, h - 0.05 * s, p.y)

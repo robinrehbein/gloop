@@ -65,6 +65,11 @@ static func apply_maps(mat: ShaderMaterial, maps: Dictionary) -> void:
 	mat.set_shader_parameter("shore_map", maps["shore"])
 	mat.set_shader_parameter("ground_map", maps["ground"])
 	mat.set_shader_parameter("map_half", maps["half"])
+	mat.set_shader_parameter("map_center", maps.get("center", Vector2.ZERO))
+	if maps.has("light"):
+		mat.set_shader_parameter("surf_map", 1.0)
+		mat.set_shader_parameter("light_map", maps["light"])
+		mat.set_shader_parameter("kinds_map", maps["kinds"])
 
 
 static func water_material(maps: Dictionary = {}) -> ShaderMaterial:
@@ -116,12 +121,7 @@ static func build_sea(maps: Dictionary, shore_radius: float, reach: float = 2600
 	return sea
 
 
-## Covers a square around the origin with grass. All patches share a few layouts, the shader
-## reads height, colour and density from the maps, so this costs next to nothing to build.
-static func build_meadow(parent: Node3D, maps: Dictionary, reach: float, sand_top: float, tallness: float = 1.0) -> Node3D:
-	var root: Node3D = Node3D.new()
-	root.name = "Meadow"
-	parent.add_child(root)
+static func meadow_material(maps: Dictionary, sand_top: float, tallness: float = 1.0) -> ShaderMaterial:
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = load("res://src/shaders/gloop_meadow.gdshader") as Shader
 	apply_maps(mat, maps)
@@ -129,6 +129,16 @@ static func build_meadow(parent: Node3D, maps: Dictionary, reach: float, sand_to
 	mat.set_shader_parameter("sand_top", sand_top)
 	mat.set_shader_parameter("far_end", MEADOW_RANGE)
 	mat.set_shader_parameter("tallness", tallness)
+	return mat
+
+
+## Covers a square around the origin with grass. All patches share a few layouts, the shader
+## reads height, colour and density from the maps, so this costs next to nothing to build.
+static func build_meadow(parent: Node3D, maps: Dictionary, reach: float, sand_top: float, tallness: float = 1.0) -> Node3D:
+	var root: Node3D = Node3D.new()
+	root.name = "Meadow"
+	parent.add_child(root)
+	var mat: ShaderMaterial = meadow_material(maps, sand_top, tallness)
 	var ground: Image = (maps["ground"] as ImageTexture).get_image()
 	var half: float = float(maps["half"])
 	var tiles: int = ceili(reach / PATCH)
@@ -184,7 +194,8 @@ static func _layout(variant: int, plain: bool) -> MultiMesh:
 
 
 ## Hazy islands on the horizon. Pure backdrop: one mesh and one palm MultiMesh per island.
-static func build_islets(parent: Node3D, water_level: float) -> void:
+## around moves the ring of islands, room pushes it outwards.
+static func build_islets(parent: Node3D, water_level: float, around: Vector3 = Vector3.ZERO, room: float = 0.0) -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 404
 	var noise: FastNoiseLite = FastNoiseLite.new()
@@ -203,7 +214,7 @@ static func build_islets(parent: Node3D, water_level: float) -> void:
 		var bearing: float = deg_to_rad(float(spec[0]))
 		var half: float = float(spec[2])
 		var tall: float = float(spec[3])
-		var at: Vector3 = Vector3(cos(bearing), 0.0, sin(bearing)) * float(spec[1])
+		var at: Vector3 = around + Vector3(cos(bearing), 0.0, sin(bearing)) * (float(spec[1]) + room)
 		var shift: Vector2 = Vector2(rng.randf_range(-900.0, 900.0), rng.randf_range(-900.0, 900.0))
 		var height: Callable = func(u: float, a: float) -> float:
 			var q: Vector2 = Vector2(cos(a), sin(a) * 0.6) * u

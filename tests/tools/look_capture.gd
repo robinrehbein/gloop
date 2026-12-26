@@ -55,7 +55,7 @@ func _run() -> void:
 		else:
 			cam.make_current()
 			cam.fov = float(part[3]) if part.size() > 3 else 60.0
-			cam.far = 1200.0
+			cam.far = 5200.0
 			cam.look_at_from_position(_vec(part[1], stage), _vec(part[2], stage))
 		for _i: int in range(int(_opt("settle", "4"))):
 			await process_frame

@@ -18,8 +18,10 @@ const UR_MUTATION_LABELS: Dictionary = {
 	"ur_crystal_coat": "Kristallpanzer",
 	"ur_apex_roar": "Apex-Brüllen",
 }
-const ALL_BIOME_COUNT: int = 5
+const ALL_BIOME_COUNT: int = 12
 const UPGRADE_READY_DNA: int = 25
+## Half the edge of the sea around the lands.
+const EDGE: float = 1580.0
 
 var _cam: Camera3D
 var _cam_yaw: float = 0.0
@@ -32,6 +34,14 @@ var _look_idle: float = 10.0
 var _run_time: float = 0.0
 var _jump_buffer: float = 0.0
 var _obstacles: Array[Vector4] = []
+
+# The wide world
+var _world: WildWorld = null
+var _life: WildLife = WildLife.new()
+var _hunter: DeepHunter = null
+var _wonders_found: Dictionary = {}
+var _last_shore: Vector3 = Vector3.INF
+var _map_view: WorldMapView = null
 
 # Environment & Day/Night
 var _env: Environment
@@ -258,6 +268,9 @@ func store_run() -> void:
 		"own_mates": own_mates,
 		"rivals": rivals,
 		"bones": bones,
+		"wonders": _wonders_found.keys(),
+		"herds": _life.fates.duplicate(),
+		"biomes": _discovered_biomes.keys(),
 	})
 
 
@@ -317,10 +330,27 @@ func _restore_run() -> void:
 				(bp["node"] as Node3D).queue_free()
 		_bone_piles = keep
 
+	var seen_wonders: Variant = run.get("wonders", [])
+	if seen_wonders is Array:
+		for w: Dictionary in Wonders.LIST:
+			if (seen_wonders as Array).has(w["id"]):
+				_wonders_found[w["id"]] = true
+	var herds: Variant = run.get("herds", {})
+	if herds is Dictionary:
+		for key: Variant in herds as Dictionary:
+			_life.fates[str(key)] = clampi(int((herds as Dictionary)[key]), 0, 2)
+	var seen_biomes: Variant = run.get("biomes", [])
+	if seen_biomes is Array:
+		for b: Variant in seen_biomes as Array:
+			_discovered_biomes[int(b)] = true
+
 	var pos: Variant = run.get("pos", null)
 	if pos is Array and (pos as Array).size() == 2:
-		var px: float = clampf(float((pos as Array)[0]), -40.0 * WORLD_SCALE, 40.0 * WORLD_SCALE)
-		var pz: float = clampf(float((pos as Array)[1]), -40.0 * WORLD_SCALE, 40.0 * WORLD_SCALE)
+		var px: float = clampf(float((pos as Array)[0]), Continent.CENTER.x - EDGE, Continent.CENTER.x + EDGE)
+		var pz: float = clampf(float((pos as Array)[1]), Continent.CENTER.y - EDGE, Continent.CENTER.y + EDGE)
+		if not is_finite(px) or not is_finite(pz) or island_height(px, pz) < DeepHunter.DEEP:
+			px = _nest_pos.x
+			pz = _nest_pos.z + 2.4
 		_player.position = Vector3(px, maxf(IslandBuilder.WATER_LEVEL, island_height(px, pz)), pz)
 		_cam.look_at_from_position(_player.position + Vector3(0.0, 6.0, 10.5), _player.position + Vector3(0.0, 1.0, 0.0))
 		for pd: Dictionary in _packmates:
@@ -332,6 +362,7 @@ func _restore_run() -> void:
 
 
 func _exit_tree() -> void:
+	Continent.release_maps()
 	GameFeel.set_view_line(Vector3.ZERO, Vector3.ZERO, 0.0)
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
 	if swm != null and swm.has_signal("world_event_received") and swm.is_connected("world_event_received", _on_world_event):
@@ -357,6 +388,7 @@ func _build_island_world() -> void:
 		keep_clear.append(spot * WORLD_SCALE)
 	var world_data: Dictionary = IslandBuilder.build_world(self, keep_clear)
 	_env = world_data.get("env", null) as Environment
+	_world = world_data.get("world", null) as WildWorld
 	_sun = world_data.get("sun", null) as DirectionalLight3D
 	_moon = world_data.get("moon", null) as DirectionalLight3D
 	_water_mat = world_data.get("water_mat", null) as Material
@@ -375,7 +407,12 @@ func _build_island_world() -> void:
 
 	_obstacles.assign(world_data.get("obstacles", []))
 
+	_hunter = DeepHunter.new()
+	add_child(_hunter)
+
 	_cam = Camera3D.new()
+	_cam.far = 5200.0
+	_cam.near = 0.15
 	add_child(_cam)
 
 	# Initial home nest at center plateau
@@ -834,9 +871,13 @@ func _process(delta: float) -> void:
 	# Smooth Day/Night cycle (~110s per full cycle)
 	_time_of_day = fmod(_time_of_day + delta / 110.0, 1.0)
 	_day_phase_name = IslandBuilder.update_day_night(_time_of_day, _env, _sun, _moon, _water_mat, _glow_mats)
+	if _env != null and _world != null:
+		_env.fog_density = _world.density
+		_env.fog_light_color *= _world.tint
 
 	_update_player(delta)
 	_check_biome_discovery(false)
+	_update_wide_world(delta)
 	_update_hunger_and_survival(delta)
 	_update_pack(delta)
 	_update_rivals(delta)
@@ -960,16 +1001,22 @@ func _update_player(delta: float) -> void:
 		_run_time = 0.0
 		_player_vel = _player_vel.lerp(Vector3.ZERO, 1.0 - exp(-delta * (15.0 if _is_grounded else 2.5)))
 
-	# Horizontal move & island boundary clamp
-	_player.position.x += _player_vel.x * delta
-	_player.position.z += _player_vel.z * delta
-	var horiz: Vector2 = Vector2(_player.position.x, _player.position.z)
-	var horiz_len: float = horiz.length()
-	var max_rad: float = ISLAND_RADIUS * 0.90
-	if horiz_len > max_rad:
-		horiz = (horiz / horiz_len) * max_rad
-		_player.position.x = horiz.x
-		_player.position.z = horiz.y
+	# Climbing costs speed, and nobody runs up a cliff.
+	var step: Vector2 = Vector2(_player_vel.x, _player_vel.z) * delta
+	if _is_grounded and step.length_squared() > 1e-8:
+		var ahead: Vector2 = Vector2(_player.position.x, _player.position.z) + step.normalized() * 1.2
+		var rise: float = (island_height(ahead.x, ahead.y) - maxf(cur_raw_h, IslandBuilder.WATER_LEVEL)) / 1.2
+		step *= clampf(1.0 - (rise - 0.35) * 0.62, 0.0, 1.0)
+		if rise > 1.5:
+			# Slide along the foot of the wall.
+			var wall: Vector3 = IslandBuilder.sample_normal(ahead.x, ahead.y)
+			var out: Vector2 = Vector2(wall.x, wall.z).normalized()
+			var along: Vector2 = Vector2(_player_vel.x, _player_vel.z) * delta
+			step = (along - out * along.dot(out)) * 0.6
+	_player.position.x += step.x
+	_player.position.z += step.y
+	_player.position.x = clampf(_player.position.x, Continent.CENTER.x - EDGE, Continent.CENTER.x + EDGE)
+	_player.position.z = clampf(_player.position.z, Continent.CENTER.y - EDGE, Continent.CENTER.y + EDGE)
 	_push_out_of_obstacles()
 
 	# Vertical velocity, gravity & wing-glide lift
@@ -1041,19 +1088,26 @@ func _update_player(delta: float) -> void:
 ## Trunks and boulders are solid. The player slides around them instead of getting stuck.
 func _push_out_of_obstacles() -> void:
 	for o: Vector4 in _obstacles:
-		var dx: float = _player.position.x - o.x
-		var dz: float = _player.position.z - o.y
-		var reach: float = o.z + 0.45
-		var d2: float = dx * dx + dz * dz
-		if d2 >= reach * reach or _player.position.y > o.w:
-			continue
-		var d: float = sqrt(d2)
-		var out: Vector2 = Vector2(dx, dz) / d if d > 0.01 else Vector2.RIGHT
-		_player.position.x = o.x + out.x * reach
-		_player.position.z = o.y + out.y * reach
-		var into: float = _player_vel.x * out.x + _player_vel.z * out.y
-		if into < 0.0:
-			_player_vel -= Vector3(out.x, 0.0, out.y) * into
+		_push_out_of(o)
+	if _world != null:
+		for o: Vector4 in _world.flora.solids_near(_player.position.x, _player.position.z):
+			_push_out_of(o)
+
+
+func _push_out_of(o: Vector4) -> void:
+	var dx: float = _player.position.x - o.x
+	var dz: float = _player.position.z - o.y
+	var reach: float = o.z + 0.45
+	var d2: float = dx * dx + dz * dz
+	if d2 >= reach * reach or _player.position.y > o.w:
+		return
+	var d: float = sqrt(d2)
+	var out: Vector2 = Vector2(dx, dz) / d if d > 0.01 else Vector2.RIGHT
+	_player.position.x = o.x + out.x * reach
+	_player.position.z = o.y + out.y * reach
+	var into: float = _player_vel.x * out.x + _player_vel.z * out.y
+	if into < 0.0:
+		_player_vel -= Vector3(out.x, 0.0, out.y) * into
 
 
 func _apply_terrain_ik(actor: Node3D, delta: float, grounded: bool, vy: float, gliding: bool) -> void:
@@ -1176,7 +1230,7 @@ func _update_hunger_and_survival(delta: float) -> void:
 	if _player_hp <= 0.0:
 		_player_hp = _player_max_hp * 0.75
 		_hunger = 65.0
-		_player.position = _nest_pos + Vector3(0.0, 0.5, 2.2)
+		_player.position = _rest_place()
 		_player_vel = Vector3.ZERO
 		_player_vy = 0.0
 		for r: Dictionary in _rivals:
@@ -1185,7 +1239,7 @@ func _update_hunger_and_survival(delta: float) -> void:
 		_shake = 0.4
 		GameFeel.sound(["play_player_down", "play_splash"])
 		GameFeel.hit_stop(self, 0.16)
-		_set_status("Ohnmächtig! Dein Rudel hat dich ins Nest getragen. Dort bist du sicher.")
+		_set_status("Ohnmächtig! Dein Rudel hat dich an einen sicheren Ort getragen.")
 
 
 func _update_pack(delta: float) -> void:
@@ -1282,6 +1336,177 @@ func _get_floating_label_guard_state() -> Dictionary:
 	}
 
 
+## Sea hunter, landmarks and the animals of the far land.
+func _update_wide_world(delta: float) -> void:
+	if _player == null or not is_instance_valid(_player):
+		return
+	var here: Vector3 = _player.position
+	var ground: float = island_height(here.x, here.z)
+	if ground > 0.5:
+		_last_shore = here
+	if _hunter != null:
+		match _hunter.update(delta, here, _is_grounded, ground):
+			"warn":
+				AudioSynth.play_alpha_warning()
+				TouchInput.vibrate(30)
+				_set_status("Dunkles Wasser! Etwas Großes kreist unter dir. Zurück ins Türkise!")
+			"strike":
+				_shake = 0.7
+				GameFeel.sound(["play_player_down", "play_splash"])
+			"eaten":
+				_player.position = (_last_shore if _last_shore.is_finite() else _nest_pos) + Vector3(0.0, 0.6, 0.0)
+				_player_vel = Vector3.ZERO
+				_player_vy = 0.0
+				_player_hp = maxf(_player_max_hp * 0.25, _player_hp - _player_max_hp * 0.5)
+				_shake = 0.5
+				TouchInput.vibrate(60)
+				_set_status("Der Tiefenschlund hat dich verschluckt und wieder ausgespuckt. Bleib auf den Sandbänken!")
+	for i: int in range(Wonders.LIST.size()):
+		var w: Dictionary = Wonders.LIST[i]
+		var at: Vector3 = Wonders.spots()[i]
+		var d: float = Vector2(at.x - here.x, at.z - here.z).length()
+		if d > Wonders.FIND_RANGE:
+			continue
+		if _wonders_found.has(w["id"]):
+			_player_hp = minf(_player_max_hp, _player_hp + 10.0 * delta)
+			continue
+		_wonders_found[w["id"]] = true
+		var dna: int = _grant_dna(Wonders.DNA, false)
+		_add_brain_progress(0.06)
+		AudioSynth.play_milestone()
+		TouchInput.vibrate(30)
+		_spawn_world_float(here + Vector3(0.0, 2.7, 0.0), str(w["name"]), UITheme.ACCENT_AMBER, 24)
+		_set_status("Wunder entdeckt: %s! (+%d DNA, %d von %d)" % [w["name"], dna, _wonders_found.size(), Wonders.LIST.size()])
+	_life.update(delta, Vector2(here.x, here.z), _spawn_wild, _drop_wild)
+
+
+func _spawn_wild(at: Vector2, role: String, diet: String, seed_idx: int) -> Dictionary:
+	var lamps: int = _glow_mats.size()
+	var r: Dictionary = _spawn_rival_entry(at, role, diet, seed_idx)
+	# These come and go, so the day cycle must not keep hold of their materials.
+	_glow_mats.resize(lamps)
+	return r
+
+
+func _drop_wild(r: Dictionary) -> void:
+	_drop_kin(r)
+	_rivals.erase(r)
+	if is_same(_active_social_target, r):
+		_active_social_target = {}
+	if is_same(_pack_combat_target, r):
+		_pack_combat_target = {}
+	for key: String in ["node", "ring"]:
+		var n: Node3D = r.get(key, null) as Node3D
+		if n != null and is_instance_valid(n):
+			n.queue_free()
+
+
+## A nest is a family: a few relatives potter about it and leave when their leader falls.
+func _update_kin(r: Dictionary, rn: Node3D, delta: float) -> void:
+	if str(r["role"]) != "normal" and str(r["role"]) != "alpha":
+		return
+	var kin: Array = r.get("kin", [])
+	var home: Vector3 = r["home"] as Vector3
+	var d: float = home.distance_to(_player.position)
+	if d > WildLife.KIN_SLEEP:
+		_drop_kin(r)
+		return
+	if d < WildLife.KIN_WAKE and kin.size() < WildLife.KIN_PER_NEST and Engine.get_process_frames() % 7 == 0:
+		var actor: Node3D = PartMeshFactory.build_creature_actor(r["dna"] as Dictionary)
+		MeshFuse.fuse_creature(actor)
+		actor.scale = Vector3.ONE * (0.86 if kin.is_empty() else 0.55)
+		var a: float = float(kin.size()) * 2.6 + home.x
+		actor.position = home + Vector3(cos(a), 0.0, sin(a)) * 3.4
+		add_child(actor)
+		FloraKit.limit_range(actor, 80.0)
+		kin.append({"node": actor, "goal": actor.position, "wait": 1.0 + float(kin.size())})
+		r["kin"] = kin
+	var angry: bool = float(r.get("aggro_timer", 0.0)) > 0.0 and not bool(r["allied"])
+	for k: Dictionary in kin:
+		var n: Node3D = k["node"] as Node3D
+		k["wait"] = float(k["wait"]) - delta
+		if float(k["wait"]) <= 0.0:
+			k["wait"] = randf_range(2.0, 6.0)
+			var off: Vector2 = Vector2.from_angle(randf_range(0.0, TAU)) * randf_range(2.6, 7.5)
+			k["goal"] = home + Vector3(off.x, 0.0, off.y)
+		if angry:
+			# The young hide behind the leader.
+			k["goal"] = rn.position + (rn.position - _player.position).normalized() * 3.5
+		var to: Vector3 = (k["goal"] as Vector3) - n.position
+		to.y = 0.0
+		var walks: bool = to.length() > 0.5
+		if walks:
+			n.position += to.normalized() * minf(to.length(), delta * (5.0 if angry else 1.9))
+			n.rotation.y = lerp_angle(n.rotation.y, atan2(to.x, to.z), clampf(delta * 5.0, 0.0, 1.0))
+		n.position.y = maxf(IslandBuilder.WATER_LEVEL, island_height(n.position.x, n.position.z))
+		var anim: ProceduralAnimator = n.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+		if anim != null:
+			anim.move_speed = 1.8 if walks else 0.0
+
+
+func _drop_kin(r: Dictionary) -> void:
+	for k: Dictionary in r.get("kin", []):
+		var n: Node3D = k["node"] as Node3D
+		if n != null and is_instance_valid(n):
+			n.queue_free()
+	r["kin"] = []
+
+
+## The nearest place that is known and safe: the nest or a landmark.
+func _rest_place() -> Vector3:
+	var best: Vector3 = _nest_pos + Vector3(0.0, 0.5, 2.2)
+	for i: int in range(Wonders.LIST.size()):
+		if _wonders_found.has(Wonders.LIST[i]["id"]):
+			var at: Vector3 = _beside_wonder(i)
+			if at.distance_to(_player.position) < best.distance_to(_player.position):
+				best = at
+	return best
+
+
+func _beside_wonder(i: int) -> Vector3:
+	var at: Vector3 = Wonders.spots()[i] + Vector3(0.0, 0.0, 13.0)
+	at.y = maxf(IslandBuilder.WATER_LEVEL, island_height(at.x, at.z)) + 0.5
+	return at
+
+
+func _open_world_map() -> void:
+	if _map_view != null or _player == null:
+		return
+	AudioSynth.play_click()
+	_map_view = WorldMapView.new()
+	_map_view.nest = _nest_pos
+	_map_view.player = _player.position
+	_map_view.yaw = _player.rotation.y
+	_map_view.found = _wonders_found
+	for r: Dictionary in _rivals:
+		if not bool(r["extinct"]):
+			_map_view.marks.append({"at": r["home"], "color": UITheme.ACCENT_GREEN if bool(r["allied"]) else UITheme.ACCENT_AMBER})
+	_map_view.closed.connect(_close_world_map)
+	_map_view.travel.connect(_travel_to)
+	_canvas.add_child(_map_view)
+	TouchInput.set_gameplay_capture(false)
+
+
+func _close_world_map() -> void:
+	if _map_view != null:
+		_map_view.queue_free()
+		_map_view = null
+	TouchInput.set_gameplay_capture(true)
+
+
+func _travel_to(to: Vector3) -> void:
+	_close_world_map()
+	var goal: Vector3 = to + Vector3(0.0, 0.0, 2.4 if to.is_equal_approx(_nest_pos) else 13.0)
+	goal.y = maxf(IslandBuilder.WATER_LEVEL, island_height(goal.x, goal.z)) + 0.4
+	_player.position = goal
+	_player_vel = Vector3.ZERO
+	_player_vy = 0.0
+	_cam_focus = Vector3.INF
+	for pd: Dictionary in _packmates:
+		(pd["node"] as Node3D).position = goal + Vector3(randf_range(-2.4, 2.4), 0.0, -2.2)
+	AudioSynth.play_evolve()
+
+
 func _update_rivals(delta: float) -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
@@ -1305,6 +1530,12 @@ func _update_rivals(delta: float) -> void:
 		var rn: Node3D = r.get("node", null) as Node3D
 		if rn == null or not is_instance_valid(rn):
 			continue
+
+		var far_off: bool = absf(rn.position.x - _player.position.x) + absf(rn.position.z - _player.position.z) > 170.0
+		rn.visible = not far_off
+		if far_off:
+			continue
+		_update_kin(r, rn, delta)
 
 		r["attack_cd"] = maxf(0.0, float(r.get("attack_cd", 0.0)) - delta)
 		r["aggro_timer"] = maxf(0.0, float(r.get("aggro_timer", 0.0)) - delta)
@@ -1379,6 +1610,8 @@ func _update_rivals(delta: float) -> void:
 						e_anim.trigger_emote("charge", 0.8)
 			else:
 				target = Vector3(cos(ang) * 34.0 * WORLD_SCALE, 0.0, sin(ang) * 34.0 * WORLD_SCALE)
+				if bool(r.get("wild", false)):
+					target = (r["home"] as Vector3) + Vector3(cos(ang * 4.0), 0.0, sin(ang * 4.0)) * 26.0
 				move_spd = 1.8
 		elif float(r["aggro_timer"]) > 0.0 and not is_allied:
 			# Retaliates when attacked
@@ -2398,6 +2631,7 @@ func _apply_damage_to_rival(r: Dictionary, dmg: float, from_pack: bool, from_tho
 		_spawn_world_float(rn.position + Vector3(0.0, 1.8, 0.0), lbl, fcol, 15)
 	if float(r["hp"]) <= 0.0:
 		r["extinct"] = true
+		_drop_kin(r)
 		SharedWorldManager.report_encounter(str(r.get("player_id", "")), "defeated")
 		_shake = maxf(_shake, 0.22)
 		GameFeel.hit_stop(self, 0.11)
@@ -2570,6 +2804,12 @@ func _build_ui() -> void:
 	var radar_sz: Vector2 = LayoutManager.get_radar_size()
 	_radar = GloopHUD.RadarMinimap.new(radar_sz, UITheme.ACCENT_GREEN)
 	_radar_anchor.add_child(_radar)
+	var open_map: Button = Button.new()
+	open_map.flat = true
+	open_map.focus_mode = Control.FOCUS_NONE
+	open_map.tooltip_text = "Weltkarte"
+	open_map.pressed.connect(_open_world_map)
+	_radar_anchor.add_child(open_map)
 	TouchInput.set_joystick_bottom_clearance(radar_sz.y + 24.0)
 
 	# 2. Ultra-compact Ocean-Glass InfoPill (collapsible quest/status strip)
@@ -2952,7 +3192,7 @@ func _next_goal() -> String:
 		return "Ziel: Freunde dich mit einer Art an oder jage sie (orange Punkte)."
 	if not _bone_piles.is_empty():
 		return "Ziel: Gehirn auf 100 %% (jetzt %d %%). Fossilien und Begegnungen helfen." % brain_pct
-	return "Ziel: Gehirn auf 100 %% (jetzt %d %%). Suche weitere Arten." % brain_pct
+	return "Ziel: Gehirn auf 100 %% (jetzt %d %%). Tippe aufs Radar: Wunder %d von %d." % [brain_pct, _wonders_found.size(), Wonders.LIST.size()]
 
 
 func _update_hud() -> void:

@@ -11,6 +11,10 @@ global uniform vec4 gloop_focus;
 
 uniform sampler2D grass_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D caustics : filter_linear_mipmap, repeat_enable;
+// Large lands only: slopes, open sky and gullies per place, and how much of each harsh biome
+// lies there (R snow, G canyon, B ash, A crystal highland).
+uniform sampler2D light_map : filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D kinds_map : filter_linear, repeat_disable;
 uniform float grass_scale = 0.14;
 uniform float water_level = 0.0;
 uniform float sand_top = 0.80;
@@ -37,9 +41,24 @@ void fragment() {
 	float above = v_pos.y - water_level;
 	float eye = length(CAMERA_POSITION_WORLD - v_pos);
 
+	bool wide = surf_map > 0.5;
+	vec4 kind = vec4(0.0);
+	vec4 relief = vec4(0.5, 0.5, 0.8, 0.5);
+	vec3 nrm = normalize(v_nrm);
+	if (wide) {
+		kind = texture(kinds_map, map_uv(p + (n_mid.rg - 0.5) * 14.0));
+		relief = texture(light_map, map_uv(p));
+		// Far tiles are coarse, but their light still shows every gully.
+		vec2 flat_n = relief.rg * 2.0 - 1.0;
+		vec3 fine = vec3(flat_n.x, sqrt(max(1.0 - dot(flat_n, flat_n), 0.02)), flat_n.y);
+		nrm = normalize(mix(nrm, fine, smoothstep(30.0, 110.0, eye)));
+	}
+	float harsh = max(max(kind.r, kind.g), kind.b);
+
 	// --- Meadow
 	vec3 painted = mix(texture(grass_tex, p * grass_scale).rgb, texture(grass_tex, p.yx * grass_scale * 0.37).rgb, 0.42);
 	vec3 grass;
+	vec3 tint = earth_color;
 	float trodden = 0.0;
 	if (map_half > 0.0) {
 		vec4 g = texture(ground_map, map_uv(p));
@@ -49,11 +68,18 @@ void fragment() {
 		grass *= mix(0.66, 1.16, smoothstep(4.0, 34.0, eye));
 		// Where feet keep the grass down, soil shows.
 		trodden = smoothstep(0.42, 0.06, g.a + (n_mid.a - 0.5) * 0.35);
+		if (wide) {
+			// Woods seen from afar: crowns catch light, gaps between them fall dark.
+			float crowns = texture(ground_noise, p * 0.021).a;
+			float woods = smoothstep(150.0, 420.0, eye) * smoothstep(0.35, 0.8, g.a) * smoothstep(0.02, 0.16, g.g - g.r);
+			grass *= mix(1.0, mix(0.34, 0.92, crowns), woods);
+			tint = g.rgb;
+		}
 	} else {
 		grass = painted * COLOR.rgb * vec3(0.80, 0.84, 0.72) * mix(0.78, 1.12, n_near.r);
 	}
-	vec3 earth = earth_color * mix(0.80, 1.12, n_near.r) * mix(0.86, 1.14, n_near.g);
-	float bare = bare_spots(p) * (map_half > 0.0 ? 1.0 : 0.0);
+	vec3 earth = mix(earth_color, tint, smoothstep(0.15, 0.6, max(harsh, kind.a))) * mix(0.80, 1.12, n_near.r) * mix(0.86, 1.14, n_near.g);
+	float bare = bare_spots(p) * (map_half > 0.0 ? 1.0 : 0.0) * (1.0 - harsh);
 	vec3 col = mix(grass, earth, max(smoothstep(0.15, 0.95, bare + (n_near.r - 0.5) * 0.6) * 0.62, trodden * 0.90));
 
 	// --- Beach: pale dry sand, wind ripples, a line of dried weed at the high-water mark
@@ -65,6 +91,7 @@ void fragment() {
 	vec3 sand = sand_color * mix(0.90, 1.07, n_mid.r) * mix(1.0, mix(0.86, 1.12, grain), close);
 	sand *= mix(1.0, mix(0.90, 1.05, ripple), 0.75 * exp(-eye * 0.018));
 	sand = mix(sand, sand * vec3(0.94, 0.88, 0.78), smoothstep(0.45, 0.75, broad));
+	sand = mix(sand, vec3(0.055, 0.050, 0.052) * mix(0.7, 1.4, grain), kind.b);
 	float wrack = smoothstep(0.035, 0.0, abs(above - 0.30 - (n_mid.r - 0.5) * 0.16)) * smoothstep(0.55, 0.80, texture(ground_noise, p * 0.83).a * 0.75 + n_near.r * 0.45);
 	sand = mix(sand, vec3(0.17, 0.12, 0.07), wrack * 0.42);
 	// The first turf above the beach is thin and dry.
@@ -72,10 +99,27 @@ void fragment() {
 	col = mix(sand, col, meadow_w);
 
 	// --- Rock on slopes, with darker cracks
-	float slope = 1.0 - clamp(v_nrm.y, 0.0, 1.0);
+	float slope = 1.0 - clamp(nrm.y, 0.0, 1.0);
 	float rock_w = smoothstep(0.19, 0.36, slope + (n_near.a - 0.5) * 0.12) * meadow_w;
 	vec3 rock = rock_color * mix(0.62, 1.20, n_near.a) * mix(0.85, 1.12, n_mid.r);
+	if (wide) {
+		// Layers of old sea beds show in every steep face.
+		float bed = texture(ground_noise, vec2(v_pos.y * 0.055 + (n_mid.r - 0.5) * 0.10, broad * 0.35)).r;
+		rock *= mix(0.72, 1.22, bed);
+		rock = mix(rock, tint * mix(0.62, 1.25, bed) * mix(0.75, 1.15, n_near.a), kind.g);
+		rock = mix(rock, vec3(0.055, 0.050, 0.052) * mix(0.6, 1.7, n_near.a), kind.b);
+		rock = mix(rock, rock * vec3(0.70, 0.86, 1.10), kind.a);
+	}
 	col = mix(col, rock, rock_w);
+	float snow = 0.0;
+	if (wide) {
+		snow = smoothstep(0.30, 0.62, kind.r * 1.25 - slope * 1.15 + (n_mid.r - 0.5) * 0.45 + (relief.a - 0.5) * 0.5) * smoothstep(0.05, 0.3, kind.r);
+		vec3 white = vec3(0.70, 0.79, 0.90) * mix(0.90, 1.08, ripple) * mix(0.94, 1.05, n_near.g);
+		col = mix(col, white, snow);
+		// Gullies are damp and dark, places under cliffs see less sky.
+		col *= mix(1.0, mix(1.12, 0.72, smoothstep(0.40, 0.75, relief.a)), 0.75 * (1.0 - snow * 0.7));
+		col *= mix(0.50, 1.06, smoothstep(0.35, 0.82, relief.b));
+	}
 
 	// --- Wet sand: the last swells darken it and it dries slowly from above
 	float run_up = map_half > 0.0 ? max(max(swash(p, TIME), swash(p, TIME - 1.3) - 0.006), max(swash(p, TIME - 2.8) - 0.014, swash(p, TIME - 4.6) - 0.024)) : 0.0;
@@ -108,8 +152,17 @@ void fragment() {
 	float vein = (1.0 - smoothstep(0.0, 0.010, abs(vein_at - 0.5))) * smoothstep(0.42, 0.62, n_mid.a);
 	emit += glow_color * vein * meadow_w * (1.0 - rock_w) * glow_strength * (0.10 + 2.2 * gloop_night);
 
+	if (wide) {
+		// Glowing cracks around the volcano, crystal veins on the highland.
+		float crack = 1.0 - smoothstep(0.0, 0.028, abs(texture(ground_noise, p * 0.030).r + (n_near.r - 0.5) * 0.05 - 0.5));
+		float heat = smoothstep(18.0, 62.0, v_pos.y) * kind.b * smoothstep(0.35, 0.6, n_mid.a);
+		emit += vec3(2.6, 0.52, 0.06) * crack * heat * (0.75 + 0.25 * sin(TIME * 0.8 + broad * 30.0));
+		emit += glow_color * vein * kind.a * (0.25 + 1.4 * gloop_night) * 0.45;
+		NORMAL = normalize((VIEW_MATRIX * vec4(nrm, 0.0)).xyz);
+	}
 	ALBEDO = col;
 	EMISSION = emit;
 	ROUGHNESS = mix(0.94, mix(0.26, 0.46, gloop_night), wet * (1.0 - smoothstep(0.0, 0.1, under)));
+	ROUGHNESS = mix(ROUGHNESS, 0.62, snow);
 	SPECULAR = mix(0.12, mix(0.50, 0.22, gloop_night), wet);
 }
