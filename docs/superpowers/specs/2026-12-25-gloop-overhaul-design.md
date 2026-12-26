@@ -112,6 +112,13 @@ Gilt für Insel und Stamm, die Zwischensequenzen nutzen Wasser- und Bodenshader 
 - `gfx.gd` hält die Stufen Niedrig bis Ultra, `graphics.gd` wendet sie an. „Automatisch“ passt die Auflösung jede Sekunde an die Bildrate an. Werkzeuge mit `--script` laufen fest auf Hoch, `--gfx=0..3` ändert das.
 - **Ohne Einbußen:** `slim.gd` gibt im Code gebauten Modellen gröbere Stufen, die erst greifen, wenn der Unterschied unter einem Pixel liegt. `still_sky.gdshader` hängt nicht am Sonnenstand, daher wird die Spiegelung nicht in jedem Bild neu berechnet. Kreaturen hinter der Kamera ruhen, weit entfernte bewegen sich in jedem zweiten Bild.
 
+## Gewürfelte Arten
+
+- `species_maker.gd` würfelt zuerst einen Bauplan (an Land elf, etwa Raptor, Langhals, Watvogel, Drache; bei Zellen sieben), dann Wirbelsäule, Teile und Farben dazu. Neue Baupläne kommen in `LAND_PLANS` oder `CELL_PLANS` und bekommen einen Zweig in `_make_land` oder `_cell_plan`.
+- Beine werden so groß, dass die Füße den Boden berühren (`LEG_REACH`). Maul, Augen und Beine sind immer dabei, der Rest richtet sich nach dem DNA-Budget im Editor.
+- Der gleiche Startwert ergibt immer dieselbe Art. Gespeicherte Kreaturen bleiben unverändert.
+- Auf der Insel stammen rund zwei Drittel der Nester aus dem Generator, der Rest aus der Gloopedia (`POLLEN_SHARE`).
+
 ## Stammesphase: Tempo und Feuerfeste
 
 - **Bogen:** Mit jedem vereinten Dorf werden die übrigen zäher und anspruchsvoller. Alle Zahlen stehen in `tribal_rules.gd`.
