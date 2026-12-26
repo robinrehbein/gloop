@@ -185,7 +185,7 @@ const PARTS: Array[Dictionary] = [
 		"mode": "creature",
 		"dna_cost": 35,
 		"stats": {"diet": "herbivore", "sing": 4, "charm": 2, "health": 20},
-		"mesh_recipe": "mouth_beak",
+		"mesh_recipe": "mouth_songbird",
 	},
 	{
 		"id": "mouth_tusk",

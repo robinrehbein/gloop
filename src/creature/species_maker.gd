@@ -173,6 +173,9 @@ func _tail_end(options: Array) -> void:
 
 func _make_land(plan: String, diet: String) -> void:
 	var mouth: String = _pick(MOUTHS[diet])
+	# Sickle jaws belong to insects.
+	if diet == "carnivore" and (mouth == "mouth_mandible") != (plan == "crawler"):
+		mouth = "mouth_mandible" if plan == "crawler" else _pick(["mouth_fang", "mouth_tusk"])
 	var k: float = _r(0.90, 1.12)
 	match plan:
 		"stalker":
