@@ -114,7 +114,7 @@ Gilt für Insel und Stamm, die Zwischensequenzen nutzen Wasser- und Bodenshader 
 
 ## Gewürfelte Arten
 
-- `species_maker.gd` würfelt zuerst einen Bauplan (an Land zehn, etwa Raptor, Langhals, Watvogel, Drache; bei Zellen sieben), dann Wirbelsäule, Teile und Farben dazu. Neue Baupläne kommen in `LAND_PLANS` oder `CELL_PLANS` und bekommen einen Zweig in `_make_land` oder `_cell_plan`.
+- `species_maker.gd` würfelt zuerst einen Bauplan (an Land elf, etwa Raptor, Langhals, Watvogel, Drache; bei Zellen sieben), dann Wirbelsäule, Teile und Farben dazu. Neue Baupläne kommen in `LAND_PLANS` oder `CELL_PLANS` und bekommen einen Zweig in `_make_land` oder `_cell_plan`.
 - Beine werden so groß, dass die Füße den Boden berühren (`LEG_REACH`). Maul, Augen und Beine sind immer dabei, der Rest richtet sich nach dem DNA-Budget im Editor.
 - Der gleiche Startwert ergibt immer dieselbe Art. Gespeicherte Kreaturen bleiben unverändert.
 - Auf der Insel stammen rund zwei Drittel der Nester aus dem Generator, der Rest aus der Gloopedia (`POLLEN_SHARE`).
