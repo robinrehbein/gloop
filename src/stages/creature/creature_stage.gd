@@ -36,6 +36,8 @@ var _jump_buffer: float = 0.0
 var _obstacles: Array[Vector4] = []
 
 # The wide world
+## How deep a swimming creature lies in the water.
+const SWIM_DRAFT: float = 0.62
 var _world: WildWorld = null
 var _life: WildLife = WildLife.new()
 var _hunter: DeepHunter = null
@@ -601,7 +603,10 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 	var crown_node: Node3D = null
 	if is_alpha:
 		crown_node = IslandBuilder.make_alpha_crown()
-		crown_node.position = Vector3(0.0, 1.72, 0.25)
+		# On top of the head, wherever this body plan carries it.
+		var nose: Dictionary = (dna.get("spine_nodes", [{}]) as Array)[0]
+		var nose_at: Array = nose.get("pos", [0.0, 1.2, 0.25])
+		crown_node.position = Vector3(0.0, float(nose_at[1]) + float(nose.get("radius", 0.4)) + 0.22, float(nose_at[2]))
 		actor.add_child(crown_node)
 
 	# Nest / Aura ring
@@ -1022,7 +1027,7 @@ func _update_player(delta: float) -> void:
 
 	# Vertical velocity, gravity & wing-glide lift
 	var ground_raw: float = island_height(_player.position.x, _player.position.z)
-	var ground_y: float = maxf(IslandBuilder.WATER_LEVEL, ground_raw if is_finite(ground_raw) else IslandBuilder.WATER_LEVEL)
+	var ground_y: float = _footing(ground_raw)
 	if _is_grounded:
 		_coyote_timer = 0.14
 	else:
@@ -1084,6 +1089,12 @@ func _update_player(delta: float) -> void:
 		anim.is_gliding = _is_gliding
 		anim.is_jumping = has_wings and not _is_grounded and not _is_gliding
 		anim.is_swimming = _is_grounded and (raw_h < IslandBuilder.WATER_LEVEL + 0.05)
+
+
+## Where feet end up: on the ground, or hanging in the water with the back above it.
+static func _footing(ground: float) -> float:
+	var afloat: float = IslandBuilder.WATER_LEVEL - SWIM_DRAFT
+	return maxf(afloat, ground) if is_finite(ground) else afloat
 
 
 ## Trunks and boulders are solid. The player slides around them instead of getting stuck.
@@ -1293,12 +1304,12 @@ func _update_pack(delta: float) -> void:
 			var slot_x: float = -2.2 + float(i) * 2.2
 			target_pos = _player.position + Vector3(slot_x, 0.0, -2.3).rotated(Vector3.UP, _player.rotation.y)
 
-		target_pos.y = maxf(IslandBuilder.WATER_LEVEL, island_height(target_pos.x, target_pos.z))
+		target_pos.y = _footing(island_height(target_pos.x, target_pos.z))
 		var diff: Vector3 = target_pos - m.position
 		var anim: ProceduralAnimator = m.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
 		if diff.is_finite() and diff.length() > 0.55:
 			m.position = m.position.lerp(target_pos, clampf(delta * speed_lerp, 0.0, 1.0))
-			m.position.y = maxf(IslandBuilder.WATER_LEVEL, island_height(m.position.x, m.position.z))
+			m.position.y = _footing(island_height(m.position.x, m.position.z))
 			m.rotation.y = lerp_angle(m.rotation.y, atan2(diff.x, diff.z), clampf(delta * 6.5, 0.0, 1.0))
 			if anim != null:
 				anim.move_speed = 4.2
@@ -1354,6 +1365,9 @@ func _update_wide_world(delta: float) -> void:
 			"strike":
 				_shake = 0.7
 				GameFeel.sound(["play_player_down", "play_splash"])
+				for k: int in range(9):
+					var around: Vector2 = Vector2.from_angle(float(k) * TAU / 9.0) * 3.6
+					_spawn_splash_ring(Vector3(here.x + around.x, IslandBuilder.WATER_LEVEL + 0.3, here.z + around.y))
 			"eaten":
 				_player.position = (_last_shore if _last_shore.is_finite() else _nest_pos) + Vector3(0.0, 0.6, 0.0)
 				_player_vel = Vector3.ZERO
@@ -1439,7 +1453,7 @@ func _update_kin(r: Dictionary, rn: Node3D, delta: float) -> void:
 		if walks:
 			n.position += to.normalized() * minf(to.length(), delta * (5.0 if angry else 1.9))
 			n.rotation.y = lerp_angle(n.rotation.y, atan2(to.x, to.z), clampf(delta * 5.0, 0.0, 1.0))
-		n.position.y = maxf(IslandBuilder.WATER_LEVEL, island_height(n.position.x, n.position.z))
+		n.position.y = _footing(island_height(n.position.x, n.position.z))
 		var anim: ProceduralAnimator = n.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
 		if anim != null:
 			anim.move_speed = 1.8 if walks else 0.0
@@ -1637,7 +1651,7 @@ func _update_rivals(delta: float) -> void:
 			var home: Vector3 = r["home"] as Vector3
 			target = home + Vector3(cos(float(r["wander_ang"])) * 3.8, 0.0, sin(float(r["wander_ang"])) * 3.8)
 
-		target.y = maxf(IslandBuilder.WATER_LEVEL, island_height(target.x, target.z))
+		target.y = _footing(island_height(target.x, target.z))
 		var diff: Vector3 = target - rn.position
 		if not diff.is_finite():
 			diff = Vector3.ZERO
@@ -1645,7 +1659,7 @@ func _update_rivals(delta: float) -> void:
 		var max_step: float = move_spd * delta * 2.2
 		var step_v: Vector3 = (diff / diff_len) * minf(diff_len, max_step) if (diff_len > 0.001 and is_finite(max_step) and max_step > 0.0) else Vector3.ZERO
 		rn.position += step_v
-		rn.position.y = maxf(IslandBuilder.WATER_LEVEL, island_height(rn.position.x, rn.position.z))
+		rn.position.y = _footing(island_height(rn.position.x, rn.position.z))
 		if diff_len > 0.15:
 			rn.rotation.y = lerp_angle(rn.rotation.y, atan2(diff.x, diff.z), clampf(delta * 4.5, 0.0, 1.0))
 		_apply_terrain_ik(rn, delta, true, 0.0, false)

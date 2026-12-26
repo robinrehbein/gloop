@@ -644,15 +644,17 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 		# === WINGS ===
 		"wing_bat":
 			var bat_collar: MeshInstance3D = _make_socket_collar(0.125, Vector3(1.22, 0.96, 1.38), Vector3(-0.03, 0.02, -0.02), skin_mat)
-			var bone: MeshInstance3D = _capsule(0.04, 0.72, horn_mat)
-			bone.position = Vector3(0.34, 0.14, 0.04)
-			bone.rotation_degrees = Vector3(0.0, 0.0, 74.0)
-			var mem: MeshInstance3D = _box(Vector3(0.74, 0.03, 0.40), skin_mat)
-			mem.position = Vector3(0.38, 0.04, -0.08)
-			mem.rotation = Vector3(0.15, -0.22, 0.24)
 			root.add_child(bat_collar)
-			root.add_child(bone)
-			root.add_child(mem)
+			root.add_child(_make_bat_membrane(skin_mat))
+			# Arm bone along the front edge, then fingers that hold the skin open.
+			var wrist: Vector3 = Vector3(0.40, 0.21, 0.12)
+			root.add_child(_bone_between(Vector3.ZERO, wrist, 0.038, skin_mat))
+			for tip: Vector3 in [Vector3(0.90, 0.09, -0.10), Vector3(0.66, 0.10, -0.36), Vector3(0.36, 0.09, -0.40)]:
+				root.add_child(_bone_between(wrist, tip, 0.018, horn_mat))
+			var claw: MeshInstance3D = _cone(0.024, 0.13, horn_mat)
+			claw.position = wrist + Vector3(0.0, 0.05, 0.05)
+			claw.rotation_degrees = Vector3(50.0, 0.0, 0.0)
+			root.add_child(claw)
 
 		"wing_insect":
 			var w_collar: MeshInstance3D = _make_socket_collar(0.095, Vector3(1.18, 0.88, 1.30), Vector3(-0.025, 0.01, -0.02), skin_mat)
@@ -688,12 +690,19 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 			spine_w.rotation_degrees = Vector3(0.0, 0.0, 78.0)
 			root.add_child(fwing_collar)
 			root.add_child(spine_w)
-			for fi: int in range(5):
-				var f_len: float = 0.42 - float(fi) * 0.04
-				var feather: MeshInstance3D = _box(Vector3(0.16, 0.025, f_len), accent_mat if fi % 2 == 0 else coat_mat)
-				feather.position = Vector3(0.18 + float(fi) * 0.13, 0.06, -0.14 - float(fi) * 0.02)
-				feather.rotation = Vector3(0.08, -0.15 - float(fi) * 0.06, 0.18)
+			# Long flight feathers fan out from the arm, a shorter row covers their roots.
+			for fi: int in range(7):
+				var share: float = float(fi) / 6.0
+				var feather: MeshInstance3D = _make_swept_blade_mesh(lerpf(0.36, 0.56, share), 0.15, 0.022, -0.05, 0.03, accent_mat if fi % 2 == 0 else coat_mat)
+				feather.position = Vector3(0.08 + share * 0.50, 0.05 + share * 0.10 - 0.004 * float(fi), 0.0)
+				feather.rotation = Vector3(0.0, lerpf(1.60, 0.42, share), 0.06)
 				root.add_child(feather)
+			for fi: int in range(5):
+				var share: float = float(fi) / 4.0
+				var cover: MeshInstance3D = _make_swept_blade_mesh(lerpf(0.22, 0.30, share), 0.14, 0.026, -0.02, 0.02, skin_mat)
+				cover.position = Vector3(0.08 + share * 0.46, 0.085 + share * 0.10, 0.02)
+				cover.rotation = Vector3(0.0, lerpf(1.50, 0.55, share), 0.05)
+				root.add_child(cover)
 
 		# === CELL LOCOMOTION & DETAILS ===
 		"cell_flagellum":
@@ -880,10 +889,10 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 			root.add_child(df_collar)
 			for fi: int in range(5):
 				var ang: float = lerpf(-0.7, 0.7, float(fi) / 4.0)
-				var pl: MeshInstance3D = _box(Vector3(0.11, 0.03, 0.44), accent_mat if fi % 2 == 0 else coat_mat)
-				pl.position = Vector3(sin(ang) * 0.16, 0.08, -0.24)
-				pl.rotation.y = ang
-				pl.rotation.x = 0.22
+				# A blade grows along x, the tail points back along -z.
+				var pl: MeshInstance3D = _make_swept_blade_mesh(0.50 - absf(ang) * 0.12, 0.15, 0.024, 0.0, 0.05, accent_mat if fi % 2 == 0 else coat_mat)
+				pl.position = Vector3(sin(ang) * 0.05, 0.05 - 0.006 * absf(float(fi) - 2.0), -0.02)
+				pl.rotation = Vector3(0.0, PI * 0.5 + ang, 0.16)
 				root.add_child(pl)
 
 		# === OUTFITS ===
@@ -1766,6 +1775,36 @@ static func _make_swept_blade_mesh(span_x: float, max_chord: float, max_thick: f
 	mi.mesh = _build_lofted_mesh(rings)
 	mi.material_override = mat
 	return mi
+
+
+## Skin of a bat wing: straight in front, scalloped behind between the fingers.
+static func _make_bat_membrane(mat: Material) -> MeshInstance3D:
+	var rings: Array[PackedVector3Array] = []
+	for si: int in range(19):
+		var t: float = float(si) / 18.0
+		var front: Vector3 = Vector3(0.0, 0.0, 0.02).lerp(Vector3(0.40, 0.21, 0.12), t / 0.45) if t < 0.45 else Vector3(0.40, 0.21, 0.12).lerp(Vector3(0.90, 0.09, -0.10), (t - 0.45) / 0.55)
+		var rear: float = lerpf(-0.26, -0.44, smoothstep(0.0, 0.42, t)) if t < 0.42 else lerpf(-0.44, -0.12, pow((t - 0.42) / 0.58, 1.5))
+		rear += 0.075 * absf(sin(t * PI * 3.0))
+		var deep: float = maxf(0.012, front.z - rear)
+		var ring: PackedVector3Array = PackedVector3Array()
+		for j: int in range(12):
+			var ang: float = float(j) / 12.0 * TAU
+			var along: float = 0.5 - 0.5 * cos(ang)
+			# The skin sags towards the back.
+			ring.append(Vector3(front.x, front.y - along * front.y * 0.55 + sin(ang) * 0.008, front.z - along * deep))
+		rings.append(ring)
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = _build_lofted_mesh(rings)
+	mi.material_override = mat
+	return mi
+
+
+static func _bone_between(from: Vector3, to: Vector3, radius: float, mat: Material) -> MeshInstance3D:
+	var way: Vector3 = to - from
+	var bone: MeshInstance3D = _capsule(radius, way.length() + radius, mat)
+	bone.position = (from + to) * 0.5
+	bone.quaternion = Quaternion(Vector3.UP, way.normalized())
+	return bone
 
 
 static func _build_lofted_mesh(rings: Array[PackedVector3Array]) -> ArrayMesh:

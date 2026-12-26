@@ -2615,11 +2615,12 @@ func _build_ui() -> void:
 	_style_ocean_orb(_rand_btn, ORB_SAPPHIRE_ALT, ORB_RIM_ICE)
 	_rand_btn.tooltip_text = "Zufälliges Design"
 	_rand_btn.pressed.connect(func() -> void:
-		var rolled: Dictionary = CreatureDNA.generate_random_species(randi(), _mode)
+		var budget: int = -1 if _return_stage == GameState.Stage.MAIN_MENU else _purse_dna + _purse_cost
+		var rolled: Dictionary = CreatureDNA.generate_random_species(randi(), _mode, "random", budget)
 		for _try: int in range(24):
 			if _can_afford(rolled):
 				break
-			rolled = CreatureDNA.generate_random_species(randi(), _mode)
+			rolled = CreatureDNA.generate_random_species(randi(), _mode, "random", budget)
 		if not _can_afford(rolled):
 			AudioSynth.play_bite()
 			GloopHUD.spawn_floating_text(_ui_canvas, get_viewport().get_visible_rect().size * 0.5, "Zu wenig DNA für ein Zufallsdesign", Color(1.0, 0.62, 0.52), 18)

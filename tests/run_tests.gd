@@ -61,6 +61,7 @@ func _run_all() -> void:
 	_test_goal_core_loop_pollen_and_icon(gs)
 	_test_cell_ecology(gs)
 	_test_cell_world_and_graphics(gs)
+	_test_species_maker()
 	_test_goals_and_kept_progress(gs, sm)
 	await _test_responsive_bounds_portrait_and_tablet(lm, gs)
 	test_round42_adversarial_regressions()
@@ -6654,3 +6655,39 @@ func _drag(pad: Node, index: int, at: Vector2) -> void:
 	e.index = index
 	e.position = at
 	pad.call("_unhandled_input", e)
+
+
+## Rolled species: diet, budget, feet on the ground and real variety.
+func _test_species_maker() -> void:
+	var diets_ok: bool = true
+	var whole: bool = true
+	var feet_ok: bool = true
+	var shapes: Dictionary = {}
+	for i: int in range(90):
+		var diet: String = ["carnivore", "herbivore", "omnivore"][i % 3]
+		for mode: String in ["cell", "creature"]:
+			var dna: Dictionary = CreatureDNA.generate_random_species(7000 + i * 13, mode, diet)
+			diets_ok = diets_ok and str(CreatureDNA.compute_stats(dna)["diet"]) == diet
+			var kinds: Dictionary = {}
+			for p: Dictionary in dna["parts"]:
+				var kind: String = str(PartCatalog.get_part(p["id"])["category"])
+				kinds[kind] = true
+				if kind == "leg":
+					var sole: float = float(p["pos"][1]) - float(p["scale"]) * float(SpeciesMaker.LEG_REACH[p["id"]])
+					feet_ok = feet_ok and absf(sole) < 0.12
+			whole = whole and kinds.has("mouth") and kinds.has("eye") and (mode == "cell" or kinds.has("leg"))
+			shapes["%s%d%s" % [mode, (dna["spine_nodes"] as Array).size(), kinds.keys()]] = true
+	_assert(diets_ok, "R172-A: gewürfelte Arten fressen, was verlangt war")
+	_assert(whole, "R172-B: jede Art hat Maul, Augen und an Land Beine")
+	_assert(feet_ok, "R172-C: Füße gewürfelter Kreaturen stehen auf dem Boden")
+	_assert(shapes.size() >= 12, "R172-D: Würfel liefert viele Baupläne (%d)" % shapes.size())
+	var one: String = CreatureDNA.serialize(CreatureDNA.generate_random_species(4711, "creature", "omnivore"))
+	_assert(one == CreatureDNA.serialize(CreatureDNA.generate_random_species(4711, "creature", "omnivore")), "R172-E: gleicher Startwert ergibt dieselbe Art")
+	var cost: Array[int] = [0, 0]
+	for i: int in range(30):
+		for k: int in range(2):
+			for p: Dictionary in CreatureDNA.generate_random_species(i, "creature", "random", [-1, 60][k])["parts"]:
+				cost[k] += int(PartCatalog.get_part(p["id"]).get("dna_cost", 10))
+	_assert(cost[1] < cost[0], "R172-F: kleines Budget lässt teuren Schmuck weg (%d < %d)" % [cost[1], cost[0]])
+	var shore: Script = load("res://src/stages/creature/creature_stage.gd")
+	_assert(float(shore.call("_footing", -9.0)) < 0.0 and float(shore.call("_footing", 3.0)) == 3.0, "R172-G: Kreaturen liegen im Wasser und stehen an Land")

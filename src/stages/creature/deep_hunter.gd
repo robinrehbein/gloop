@@ -13,6 +13,9 @@ var danger: float = 0.0
 var _strike: float = -1.0
 var _angle: float = 0.0
 var _body: MeshInstance3D
+var _shade: MeshInstance3D
+var _shade_mat: StandardMaterial3D
+var _last_prey: Vector3 = Vector3.INF
 
 
 func _init() -> void:
@@ -20,13 +23,36 @@ func _init() -> void:
 	visible = false
 	_body = MeshInstance3D.new()
 	_body.mesh = _make_body()
-	_body.material_override = FloraKit.foliage_material()
+	var skin: ShaderMaterial = FloraKit.foliage_material().duplicate()
+	skin.set_shader_parameter("animal", 1.0)
+	_body.material_override = skin
 	_body.scale = Vector3.ONE * 3.4
 	add_child(_body)
+	# The water hides what swims below, so its shadow lies on the surface.
+	_shade = MeshInstance3D.new()
+	var card: PlaneMesh = PlaneMesh.new()
+	card.size = Vector2(11.0, 34.0)
+	_shade.mesh = card
+	var blot: GradientTexture2D = GradientTexture2D.new()
+	blot.fill = GradientTexture2D.FILL_RADIAL
+	blot.fill_from = Vector2(0.5, 0.5)
+	blot.fill_to = Vector2(1.0, 0.5)
+	blot.gradient = Gradient.new()
+	blot.gradient.set_color(0, Color.WHITE)
+	blot.gradient.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
+	_shade_mat = StandardMaterial3D.new()
+	_shade_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_shade_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_shade_mat.albedo_texture = blot
+	_shade_mat.render_priority = 5
+	_shade.material_override = _shade_mat
+	_shade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_shade)
 
 
 ## Returns "" or what just happened: "warn", "strike" (it breaks the surface) or "eaten".
 func update(delta: float, prey: Vector3, swims: bool, ground: float) -> String:
+	_shade.visible = _strike < 0.0
 	if _strike >= 0.0:
 		_strike += delta
 		var t: float = _strike / RISE
@@ -38,15 +64,23 @@ func update(delta: float, prey: Vector3, swims: bool, ground: float) -> String:
 			visible = false
 			return "eaten"
 		return ""
+	var heading: Vector3 = prey - _last_prey if _last_prey.is_finite() else Vector3.ZERO
+	_last_prey = prey
+	if not visible and heading.length_squared() > 1e-5:
+		# It crosses ahead of the swimmer first, where it is seen.
+		_angle = atan2(heading.z, heading.x) - 0.5
 	var before: float = danger
 	danger = danger + delta if swims and ground < DEEP else maxf(0.0, danger - delta * 2.5)
 	visible = danger > WARN_AT * 0.6
 	if visible:
 		var near: float = smoothstep(WARN_AT, STRIKE_AT, danger)
 		_angle += delta * lerpf(0.45, 1.5, near)
-		var r: float = lerpf(24.0, 9.0, near)
-		position = Vector3(prey.x + cos(_angle) * r, lerpf(-4.2, -1.1, near), prey.z + sin(_angle) * r)
+		var r: float = lerpf(17.0, 8.5, near)
+		position = Vector3(prey.x + cos(_angle) * r, lerpf(-4.4, -2.5, near), prey.z + sin(_angle) * r)
 		_body.rotation = Vector3(0.0, -_angle, 0.0)
+		_shade.position.y = 0.55 - position.y
+		_shade.rotation.y = -_angle
+		_shade_mat.albedo_color = Color(0.01, 0.04, 0.09, 0.80 * smoothstep(WARN_AT * 0.6, WARN_AT * 1.5, danger))
 	if before < WARN_AT and danger >= WARN_AT:
 		return "warn"
 	if danger >= STRIKE_AT:

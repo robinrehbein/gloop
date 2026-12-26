@@ -315,7 +315,8 @@ static func compute_stats(dna: Dictionary) -> Dictionary:
 	return stats
 
 
-static func generate_random_species(seed_val: int, mode: String = "creature", diet_hint: String = "random") -> Dictionary:
+## budget: what the parts of a cell or creature may cost, below zero means no limit.
+static func generate_random_species(seed_val: int, mode: String = "creature", diet_hint: String = "random", budget: int = -1) -> Dictionary:
 	var clean_mode: String = _sanitize_mode(mode)
 	var clean_diet: String = diet_hint.strip_edges().to_lower()
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -333,37 +334,11 @@ static func generate_random_species(seed_val: int, mode: String = "creature", di
 	]
 	var pal: Array = palette[rng.randi_range(0, palette.size() - 1)]
 
-	if clean_mode == "cell":
-		var mouth_id: String = "cell_filter_mouth"
-		if clean_diet == "carnivore" or (clean_diet == "random" and rng.randf() < 0.45):
-			mouth_id = "cell_jaw_mouth" if rng.randf() < 0.65 else "cell_pincer_mouth"
-		elif clean_diet == "omnivore":
-			mouth_id = "cell_proboscis"
-		elif rng.randf() < 0.35:
-			mouth_id = "cell_siphon"
-
-		var tail_choices: Array[String] = ["cell_flagellum", "cell_jet", "cell_fin"]
-		var tail_id: String = tail_choices[rng.randi_range(0, tail_choices.size() - 1)]
-		var parts: Array[Dictionary] = [
-			{"id": mouth_id, "pos": [0.0, 0.0, 0.98], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": false},
-			{"id": "cell_bulb_eye" if rng.randf() > 0.4 else "cell_eyespot", "pos": [0.26, 0.28, 0.46], "rot": [0.0, 0.25, 0.0], "scale": 1.0, "mirrored": true},
-			{"id": tail_id, "pos": [0.0, 0.0, -0.95], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": false},
-		]
-		if rng.randf() > 0.45:
-			var weap_choices: Array[String] = ["cell_spike", "cell_poison", "cell_electric", "cell_cilia"]
-			var weap_id: String = weap_choices[rng.randi_range(0, weap_choices.size() - 1)]
-			parts.append({"id": weap_id, "pos": [0.42, 0.0, 0.16], "rot": [0.0, 0.0, -1.1], "scale": 0.9, "mirrored": true})
-		return sanitize({
-			"mode": "cell",
-			"name": _random_name(rng),
-			"spine_nodes": [
-				{"pos": [0.0, 0.0, 0.68], "radius": rng.randf_range(0.35, 0.48)},
-				{"pos": [0.0, 0.0, 0.15], "radius": rng.randf_range(0.45, 0.62)},
-				{"pos": [0.0, 0.0, -0.45], "radius": rng.randf_range(0.32, 0.48)},
-			],
-			"parts": parts,
-			"colors": {"base": pal[0], "coat": pal[1], "detail": pal[2], "pattern": rng.randi_range(0, 3)},
-		})
+	if clean_mode == "cell" or clean_mode == "creature" or clean_mode == "outfit":
+		var grown: Dictionary = SpeciesMaker.roll(seed_val, clean_mode, clean_diet, budget)
+		grown["mode"] = clean_mode
+		grown["name"] = _random_name(rng)
+		return sanitize(grown)
 
 	if clean_mode == "vehicle":
 		var hull_choices: Array[String] = ["veh_hull_buggy", "veh_hull_speeder", "veh_hull_ship"]
@@ -424,48 +399,7 @@ static func generate_random_species(seed_val: int, mode: String = "creature", di
 			"colors": {"base": pal[0], "coat": pal[1], "detail": pal[2], "pattern": rng.randi_range(0, 3)},
 		})
 
-	# Creature / Outfit mode
-	var m_choices: Array[String] = ["mouth_beak", "mouth_fang", "mouth_omni", "mouth_songbird", "mouth_tusk", "mouth_mandible", "mouth_duckbill"]
-	var mouth: String = m_choices[rng.randi_range(0, m_choices.size() - 1)]
-	if clean_diet == "carnivore":
-		var cm: Array[String] = ["mouth_fang", "mouth_tusk", "mouth_mandible"]
-		mouth = cm[rng.randi_range(0, cm.size() - 1)]
-	elif clean_diet == "herbivore":
-		var hm: Array[String] = ["mouth_beak", "mouth_songbird", "mouth_duckbill"]
-		mouth = hm[rng.randi_range(0, hm.size() - 1)]
-
-	var leg_choices: Array[String] = ["leg_stubby", "leg_runner", "leg_hopper", "leg_insect", "leg_hoof", "leg_webbed"]
-	var leg_id: String = leg_choices[rng.randi_range(0, leg_choices.size() - 1)]
-	var eye_choices: Array[String] = ["eye_button", "eye_stalk", "eye_tri", "eye_fierce", "eye_compound", "eye_cyclops"]
-	var eye_id: String = eye_choices[rng.randi_range(0, eye_choices.size() - 1)]
-
-	var c_parts: Array[Dictionary] = [
-		{"id": mouth, "pos": [0.0, 0.96, 1.18], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": false},
-		{"id": eye_id, "pos": [0.22, 1.16, 0.92], "rot": [0.0, 0.22, 0.0], "scale": 1.0, "mirrored": eye_id != "eye_cyclops"},
-		{"id": leg_id, "pos": [0.35, 0.56, 0.25], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": true},
-	]
-	if rng.randf() > 0.35:
-		c_parts.append({"id": leg_id, "pos": [0.34, 0.54, -0.42], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": true})
-	if rng.randf() > 0.5:
-		var arm_choices: Array[String] = ["arm_grasper", "arm_claw", "arm_percussion", "arm_pincer", "arm_hammer"]
-		c_parts.append({"id": arm_choices[rng.randi_range(0, arm_choices.size() - 1)], "pos": [0.36, 0.92, 0.42], "rot": [0.0, 0.0, 0.0], "scale": 0.95, "mirrored": true})
-	if rng.randf() > 0.45:
-		var det_choices: Array[String] = ["detail_horn", "detail_spike", "detail_crest", "wing_bat", "wing_feathered", "detail_antler", "detail_frill", "detail_shell"]
-		var det_id: String = det_choices[rng.randi_range(0, det_choices.size() - 1)]
-		c_parts.append({"id": det_id, "pos": [0.26, 1.22, 0.20], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": det_id != "detail_shell"})
-
-	return sanitize({
-		"mode": clean_mode,
-		"name": _random_name(rng),
-		"spine_nodes": [
-			{"pos": [0.0, 0.98, 0.85], "radius": rng.randf_range(0.34, 0.46)},
-			{"pos": [0.0, 0.84, 0.25], "radius": rng.randf_range(0.45, 0.58)},
-			{"pos": [0.0, 0.78, -0.35], "radius": rng.randf_range(0.38, 0.50)},
-			{"pos": [0.0, 0.68, -0.92], "radius": rng.randf_range(0.18, 0.30)},
-		],
-		"parts": c_parts,
-		"colors": {"base": pal[0], "coat": pal[1], "detail": pal[2], "pattern": rng.randi_range(0, 3)},
-	})
+	return sanitize({"mode": clean_mode})
 
 
 static func _random_name(rng: RandomNumberGenerator) -> String:

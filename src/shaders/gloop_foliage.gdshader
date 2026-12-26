@@ -7,6 +7,8 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specula
 // UV2.x      sway weight, UV2.y surface kind (0 leaf, 1 bark, 2 cap, 3 droplet, 4 atlas card)
 uniform float wind_strength = 0.16;
 uniform float wind_speed = 1.15;
+// 1 for animals built from the same pieces: they never fade and keep their colour as they move.
+uniform float animal : hint_range(0.0, 1.0) = 0.0;
 uniform vec2 wind_dir = vec2(0.86, 0.51);
 // Atlas: R shade, G tint, B thinness, A shape
 uniform sampler2D atlas : filter_linear_mipmap_anisotropic, repeat_disable;
@@ -42,7 +44,7 @@ float vnoise(vec2 p) {
 
 void vertex() {
 	vec3 origin = MODEL_MATRIX[3].xyz;
-	v_seed = hash21(floor(origin.xz * 7.0));
+	v_seed = mix(hash21(floor(origin.xz * 7.0)), 0.5, animal);
 	v_kind = floor(UV2.y + 0.5);
 
 	// Slow gusts travel over the land, leaves add a small quick tremble.
@@ -68,7 +70,7 @@ void vertex() {
 		float reach = 2.3 * grown;
 		v_gap = (1.0 - smoothstep(reach * 0.75, reach * 1.35, length(off * vec3(1.0, 0.7, 1.0)))) * (1.0 - smoothstep(0.92, 1.05, along)) * gloop_focus.w;
 		// Flowers and grass hide nothing, so only tall plants fade.
-		v_gap *= smoothstep(0.9, 1.7, VERTEX.y - origin.y);
+		v_gap *= smoothstep(0.9, 1.7, VERTEX.y - origin.y) * (1.0 - animal);
 	}
 
 	v_at = VERTEX - origin;
