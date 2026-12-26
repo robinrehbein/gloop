@@ -544,9 +544,7 @@ func _make_stylized_water(w: float, d: float) -> MeshInstance3D:
 	pm.subdivide_width = 28
 	pm.subdivide_depth = 28
 	sea.mesh = pm
-	var wm: ShaderMaterial = ShaderMaterial.new()
-	wm.shader = load("res://src/shaders/stylized_water.gdshader")
-	sea.material_override = wm
+	sea.material_override = ShoreKit.water_material()
 	return sea
 
 
@@ -723,6 +721,7 @@ func _build_landfall_scene(env: Environment, sun: DirectionalLight3D) -> void:
 		"sun_dir": Vector3(-0.42, 0.13, -0.90), "top_color": Color(0.10, 0.36, 0.50), "mid_color": Color(0.42, 0.66, 0.68),
 		"low_color": Color(0.98, 0.74, 0.50), "cloud_shade": Color(0.52, 0.56, 0.62),
 	})
+	WorldSky.set_light(0.22, sun.transform.basis.z, Vector3.UP)
 	_set_shot(Vector3(-0.6, 2.5, 9.4), Vector3(0.9, 2.7, 8.0), Vector3(-0.6, 1.1, -0.5), Vector3(1.3, 1.6, -1.0), 54.0, -0.65)
 
 	var sea: MeshInstance3D = _make_stylized_water(240.0, 240.0)

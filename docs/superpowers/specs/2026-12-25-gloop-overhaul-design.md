@@ -82,3 +82,15 @@ Finale sind eigene Entwürfe. Das setzt den „Clean-Room“-Anspruch der README
 - Pflanzenmäuler gewinnen aus Beute wenig, Gift und Schock brauchen das passende Teil, Kapseln mit Teilen verteilen sich über die Schichten.
 - Wer gefressen wird, verliert 15 % einer Stufe, nie die Stufe selbst.
 - Messen: `godot --headless --path . -s tests/tools/cell_playthrough.gd -- --runs=2 --skill=0.6 --diet=herbivore`. Der Testspieler ist etwa 2,6-mal schneller als ein Mensch (alte Fassung: 0,6–0,9 min gegen 2 min). Stand: 7–11 min, also grob 17–30 min.
+
+## Welt-Grafik: Meer, Himmel, Strand, Wiese, Wald
+
+Gilt für Insel und Stamm, die Zwischensequenzen nutzen Wasser- und Bodenshader ohne Karten.
+
+- **Eine Wahrheit:** `ShoreKit.bake()` rastert die Höhenfunktion in zwei Karten (Höhe über Wasser und Uferabstand, Wiesenfarbe und Bewuchs). Meer, Brandung, nasser Sand, Boden und Gras lesen dieselben Karten.
+- **Himmel:** `WorldSky.set_light()` schreibt Nacht, Abend und Tag in globale Shader-Werte. Kuppel, Spiegelung, Dunst und Licht passen deshalb immer zusammen.
+- **Meer:** Die Farbe folgt der echten Tiefe über hellem Sand. Wellen laufen am Strand hoch, lassen Schaumnetze und nassen Sand zurück.
+- **Wiese:** Ein Grasteppich je 12-m-Feld, der Shader setzt jedes Büschel auf den Boden. Nah gebogene Halme, ab 17 m einfache Dreiecke, ab 46 m nur Bodenfarbe. Halme weichen der Kreatur aus. Wo viel gelaufen wird, zeigt sich Erde.
+- **Pflanzen:** Kronen, Farne und Palmwedel sind Karten mit gemaltem Atlas. Adern in Rinde, Fels und Boden leuchten nur nachts.
+- **Texturen:** `tools/world_art/make_world_art.py` erzeugt alles unter `assets/textures/world/` selbst, es gibt keine fremden Vorlagen im Repo.
+- **Ansehen:** `tests/tools/look_capture.gd` macht Standbilder und Bildfolgen, `tests/tools/film_capture.gd` rendert die Szenen des Weltfilms.

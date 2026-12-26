@@ -2995,10 +2995,9 @@ func test_round44_ui_and_retry_ramp() -> void:
 	var ts_src_r95: String = FileAccess.get_file_as_string("res://src/stages/tribal/tribal_stage.gd")
 	_assert(
 		ts_src_r95.contains("LookKit.apply_sun(sun, \"valley\")")
-		and ts_src_r95.contains('wmat.set_shader_parameter("shallow_color", Color(0.08, 0.48, 0.64, 0.88))')
-		and ts_src_r95.contains('wmat.set_shader_parameter("deep_color", Color(0.03, 0.24, 0.48, 0.95))')
-		and ts_src_r95.contains('wmat.set_shader_parameter("foam_color", Color(0.64, 0.84, 0.92, 0.80))'),
-		"R95: TribalStage softens sun & deepens lagoon water shader uniforms against washout"
+		and ts_src_r95.contains("TribalTerrain.build_water_plane(maps)")
+		and ts_src_r95.contains("WorldSky.set_light("),
+		"R95: TribalStage softens sun & shares sea and sky with the island"
 	)
 
 	var gm_src_r95: String = FileAccess.get_file_as_string("res://src/ui/gloopedia_modal.gd")
@@ -4794,7 +4793,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 		"R142-A: CivStage builds slate-sandstone CityStonePlaza & 70-bead CivRouteArcs MultiMesh"
 	)
 
-	# R142-B: TribalTerrain slope-aligned cobble stepping stones & soft crystal-aqua lagoon foam
+	# R142-B: TribalTerrain slope-aligned cobble stepping stones & baked shore maps
 	var tt_scr_r142: GDScript = load("res://src/stages/tribal/tribal_terrain.gd") as GDScript
 	var cobble_ok: bool = false
 	var foam_ok: bool = false
@@ -4817,23 +4816,20 @@ func test_round44_ui_and_retry_ramp() -> void:
 		root.remove_child(tmp_tt)
 		tmp_tt.free()
 
-		var peak_a: float = 0.0
-		var c_low: Color = tt_scr_r142.call("_foam_vertex_color", 0.0, 0.0, -0.6) as Color
-		var c_high: Color = tt_scr_r142.call("_foam_vertex_color", 0.0, 0.0, 0.2) as Color
-		var c_zero: Color = tt_scr_r142.call("_foam_vertex_color", 0.0, 0.0, 0.0) as Color
-		for h_val: float in [-0.6, -0.2, 0.0, 0.04, 0.2]:
-			var cf: Color = tt_scr_r142.call("_foam_vertex_color", 0.0, 0.0, h_val) as Color
-			peak_a = maxf(peak_a, cf.a)
+		# The surf is drawn by the sea shader from the baked shore map: sea bed below zero, land above.
+		var trails_r142: Array[Vector4] = [Vector4(0.0, 3.8, 4.0, 38.0)]
+		var maps_r142: Dictionary = tt_scr_r142.call("bake_maps", trails_r142) as Dictionary
+		var shore_r142: Image = (maps_r142["shore"] as ImageTexture).get_image()
+		var ground_r142: Image = (maps_r142["ground"] as ImageTexture).get_image()
+		var mid_r142: int = shore_r142.get_width() / 2
 		foam_ok = (
-			peak_a <= 0.36
-			and c_low.a <= 0.001
-			and c_high.a <= 0.001
-			and c_zero.a > 0.05
-			and c_zero.b > c_zero.r
+			shore_r142.get_pixel(1, mid_r142).r < -1.0 and shore_r142.get_pixel(1, mid_r142).g > 0.0
+			and shore_r142.get_pixel(mid_r142, mid_r142).r > 0.4 and shore_r142.get_pixel(mid_r142, mid_r142).g < 0.0
+			and ground_r142.get_pixel(ground_r142.get_width() / 2, ground_r142.get_width() / 2).a < 0.1
 		)
 	_assert(
 		cobble_ok and foam_ok,
-		"R142-B: TribalTerrain builds slope-aligned cobble stones (>=0.08h) & soft crystal-aqua lagoon foam (<=0.36a)"
+		"R142-B: TribalTerrain builds slope-aligned cobble stones (>=0.08h) & bakes shore and meadow maps"
 	)
 
 	# R143-A: CreatureStage warm golden fossil aura & BoneHaloRing ground halos

@@ -1,14 +1,15 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
-// Layered ink-slate stone with moss on top and thin Gloop seams in the cracks.
+// Weathered layered stone: streaks, lichen, moss on top and Gloop seams that glow at night.
 // COLOR.rgb is a baked tint with occlusion.
-uniform vec3 dark_stone : source_color = vec3(0.38, 0.45, 0.49);
-uniform vec3 light_stone : source_color = vec3(0.72, 0.72, 0.68);
-uniform vec3 warm_stone : source_color = vec3(0.68, 0.51, 0.40);
-uniform vec3 moss_dark : source_color = vec3(0.07, 0.28, 0.24);
-uniform vec3 moss_light : source_color = vec3(0.26, 0.46, 0.26);
+uniform vec3 dark_stone : source_color = vec3(0.36, 0.37, 0.37);
+uniform vec3 light_stone : source_color = vec3(0.70, 0.68, 0.62);
+uniform vec3 warm_stone : source_color = vec3(0.60, 0.48, 0.36);
+uniform vec3 moss_dark : source_color = vec3(0.12, 0.22, 0.07);
+uniform vec3 moss_light : source_color = vec3(0.38, 0.48, 0.16);
 uniform vec3 vein_color : source_color = vec3(0.16, 0.86, 0.76);
+uniform sampler2D ground_noise : filter_linear_mipmap, repeat_enable;
 uniform float moss_amount = 1.0;
 uniform float night : hint_range(0.0, 1.0) = 0.0;
 
@@ -37,35 +38,57 @@ void vertex() {
 	v_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 }
 
+// Broad and fine painted noise, projected from the sides and from above.
+vec4 stone_tex(vec3 p, vec3 w) {
+	return texture(ground_noise, p.zy) * w.x + texture(ground_noise, p.xz) * w.y + texture(ground_noise, p.xy) * w.z;
+}
+
+float relief(vec3 p, vec3 w) {
+	return stone_tex(p * 0.33 + 0.1, w).r * 0.75 + stone_tex(p * 0.80 + 0.6, w).r * 0.25;
+}
+
 void fragment() {
 	vec3 n = normalize(v_nrm);
+	vec3 w = pow(abs(n), vec3(4.0));
+	w /= w.x + w.y + w.z;
 	float broad = noise3(v_pos * 0.9);
-	vec3 gp = v_pos * 5.5;
-	float grain = noise3(gp);
-	float fine = noise3(v_pos * 17.0);
+	vec4 mid = stone_tex(v_pos * 0.23, w);
+	vec4 small = stone_tex(v_pos * 0.52 + 0.37, w);
+	float grain = small.a;
 
-	// Tilted sediment bands of uneven thickness.
-	float layer = (v_pos.y + v_pos.x * 0.22 - v_pos.z * 0.13) * 3.4 + (broad - 0.5) * 2.2;
-	float band = noise3(vec3(floor(layer) * 3.7, 1.0, 2.0));
-	float seam = smoothstep(0.80, 1.0, abs(fract(layer) * 2.0 - 1.0));
-	vec3 col = mix(dark_stone, light_stone, clamp(band * 0.45 + broad * 0.35 + grain * 0.30, 0.0, 1.0));
-	col *= mix(0.86, 1.12, fine);
-	col = mix(col, warm_stone, smoothstep(0.66, 0.90, band) * 0.45);
-	col *= mix(1.0, 0.72, seam * (1.0 - n.y * 0.6));
+	// Bedding: soft tilted layers, only here and there weathered out into a dark joint.
+	float layer = (v_pos.y + v_pos.x * 0.22 - v_pos.z * 0.13) * 2.6 + (broad - 0.5) * 2.6 + (mid.r - 0.5) * 1.6;
+	float bed = noise3(vec3(floor(layer) * 3.7, 1.0, 2.0));
+	float to_next = smoothstep(0.35, 1.0, fract(layer));
+	bed = mix(bed, noise3(vec3((floor(layer) + 1.0) * 3.7, 1.0, 2.0)), to_next);
+	float seam = smoothstep(0.86, 0.99, abs(fract(layer + 0.5) * 2.0 - 1.0)) * smoothstep(0.42, 0.62, mid.a);
+	vec3 col = mix(dark_stone, light_stone, clamp(bed * 0.40 + mid.r * 0.40 + (grain - 0.5) * 0.35 + 0.10, 0.0, 1.0));
+	col = mix(col, warm_stone, smoothstep(0.50, 0.80, mid.a * 0.6 + bed * 0.4) * 0.38);
+	col *= mix(0.80, 1.16, small.g);
+	// Rain leaves dark streaks on steep faces, lichen pale freckles.
+	float streak = texture(ground_noise, vec2((v_pos.x + v_pos.z) * 0.13, v_pos.y * 0.035)).a;
+	col *= 1.0 - smoothstep(0.52, 0.74, streak) * (1.0 - abs(n.y)) * 0.26;
+	float lichen = smoothstep(0.70, 0.78, small.r * 0.55 + mid.g * 0.45);
+	col = mix(col, vec3(0.62, 0.62, 0.42), lichen * 0.45);
+	col *= mix(1.0, 0.62, seam);
 
-	float moss = smoothstep(0.66, 0.80, n.y + (broad - 0.5) * 0.9 + (grain - 0.5) * 0.45 + (fine - 0.5) * 0.40) * moss_amount;
-	col = mix(col, mix(moss_dark, moss_light, grain * 0.4 + fine * 0.4 + max(n.y, 0.0) * 0.25), moss);
+	float cover = n.y + (broad - 0.5) * 0.7 + (mid.a - 0.5) * 0.9 + (small.a - 0.5) * 0.7;
+	float moss = smoothstep(0.62, 0.98, cover) * moss_amount;
+	vec3 moss_col = mix(moss_dark, moss_light, clamp(small.g * 0.7 + mid.r * 0.5 - 0.1, 0.0, 1.0)) * mix(0.70, 1.20, small.a);
+	col = mix(col, moss_col, smoothstep(0.15, 0.75, moss + (small.g - 0.5) * 0.5));
 	col *= COLOR.rgb;
 
+	// Gloop seams only wake up in the dark.
 	float crack = abs(noise3(v_pos * 1.3 + 19.0) - 0.5);
-	float vein = (1.0 - smoothstep(0.002, 0.013, crack)) * smoothstep(0.45, 0.65, broad) * (1.0 - moss);
+	float vein = (1.0 - smoothstep(0.001, 0.008, crack)) * smoothstep(0.45, 0.65, broad) * (1.0 - moss);
 
-	// Grain relief from the noise slope.
-	vec3 slope = vec3(noise3(gp + vec3(0.35, 0.0, 0.0)), noise3(gp + vec3(0.0, 0.35, 0.0)), noise3(gp + vec3(0.0, 0.0, 0.35))) - grain;
-	vec3 bumped = normalize(n - (slope - n * dot(slope, n)) * 0.55);
+	// Relief from the slope of the painted noise.
+	vec3 e = vec3(0.05, 0.0, 0.0);
+	vec3 slope = vec3(relief(v_pos + e.xyy, w), relief(v_pos + e.yxy, w), relief(v_pos + e.yyx, w)) - relief(v_pos, w);
+	vec3 bumped = normalize(n - (slope - n * dot(slope, n)) * 3.4);
 	NORMAL = normalize((VIEW_MATRIX * vec4(bumped, 0.0)).xyz);
 	ALBEDO = col;
-	EMISSION = vein_color * vein * mix(0.22, 1.0, night);
-	ROUGHNESS = mix(0.78, 0.94, moss);
-	SPECULAR = 0.26;
+	EMISSION = vein_color * vein * 0.9 * night * night;
+	ROUGHNESS = mix(0.80, 0.95, moss);
+	SPECULAR = 0.22;
 }

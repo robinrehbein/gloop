@@ -1,23 +1,22 @@
 shader_type spatial;
-render_mode unshaded, cull_disabled, blend_add, depth_draw_never, shadows_disabled;
+render_mode unshaded, cull_back, blend_add, depth_draw_never, shadows_disabled;
 
-// A warm column of air: thin streaks that wind upwards and fade at both ends.
+// Rising warm air: soft wisps that wind upwards at their own pace and dissolve.
+global uniform float gloop_night;
 uniform vec3 warm : source_color = vec3(1.0, 0.80, 0.46);
-uniform vec3 cool : source_color = vec3(0.42, 0.96, 0.86);
+uniform vec3 cool : source_color = vec3(0.60, 0.95, 0.90);
+uniform sampler2D ground_noise : filter_linear_mipmap, repeat_enable;
 
 void fragment() {
-	float h = 1.0 - UV.y * 2.0;
 	// The side of a cylinder only uses the upper half of the texture space.
-	h = clamp(h, 0.0, 1.0);
-	float turn = UV.x + h * 0.22;
-	float lane = floor(turn * 14.0);
-	float seed = fract(sin(lane * 91.7) * 4375.5);
-	float across = abs(fract(turn * 14.0) - 0.5) * 2.0;
-	float rise = fract(h * 1.4 - TIME * (0.16 + seed * 0.16) + seed);
-	float streak = smoothstep(0.0, 0.55, rise) * (1.0 - smoothstep(0.72, 1.0, rise));
-	streak *= 1.0 - smoothstep(0.10, 0.34, across);
-	float ends = smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.55, 1.0, h));
-	float rim = pow(1.0 - abs(dot(normalize(NORMAL), VIEW)), 2.0);
+	float h = clamp(1.0 - UV.y * 2.0, 0.0, 1.0);
+	float turn = UV.x + h * 0.30;
+	float a = texture(ground_noise, vec2(turn, h * 0.22 - TIME * 0.045)).r;
+	float b = texture(ground_noise, vec2(turn * 2.0 + 0.31, h * 0.34 - TIME * 0.085)).r;
+	float wisp = smoothstep(0.52, 0.80, a * 0.55 + b * 0.55);
+	float ends = smoothstep(0.0, 0.16, h) * (1.0 - smoothstep(0.35, 0.95, h));
+	// Fades where the tube is seen edge-on, so no outline gives it away.
+	float facing = abs(dot(normalize(NORMAL), VIEW));
 	ALBEDO = mix(warm, cool, h);
-	ALPHA = ends * (streak * 0.42 + rim * 0.05);
+	ALPHA = ends * wisp * smoothstep(0.05, 0.60, facing) * 0.20 * mix(1.0, 0.45, gloop_night);
 }

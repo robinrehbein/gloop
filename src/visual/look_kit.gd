@@ -12,18 +12,18 @@ const PRESETS: Dictionary = {
 		"sun": Color(1.0, 0.92, 0.78), "sun_energy": 0.92,
 	},
 	"island": {
-		"exposure": 1.0, "glow": 0.42, "bloom": 0.04, "threshold": 1.15,
+		"exposure": 0.74, "glow": 0.34, "bloom": 0.02, "threshold": 1.25,
 		"ambient": Color(0.46, 0.58, 0.78), "ambient_energy": 0.46,
-		"contrast": 1.10, "saturation": 1.06,
+		"contrast": 1.05, "saturation": 1.08,
 		"sun": Color(1.0, 0.88, 0.70), "sun_energy": 1.35,
-		"fog": Color(0.62, 0.76, 0.86), "fog_density": 0.0038, "fog_sun": 0.15,
+		"fog": Color(0.60, 0.79, 0.92), "fog_density": 0.0015, "fog_sun": 0.10,
 	},
 	"valley": {
-		"exposure": 1.0, "glow": 0.44, "bloom": 0.04, "threshold": 1.12,
-		"ambient": Color(0.50, 0.54, 0.74), "ambient_energy": 0.44,
-		"contrast": 1.10, "saturation": 1.06,
-		"sun": Color(1.0, 0.86, 0.68), "sun_energy": 1.20,
-		"fog": Color(0.56, 0.68, 0.80), "fog_density": 0.0026, "fog_sun": 0.12,
+		"exposure": 0.74, "glow": 0.34, "bloom": 0.02, "threshold": 1.25,
+		"ambient": Color(0.68, 0.78, 0.88), "ambient_energy": 0.92,
+		"contrast": 1.05, "saturation": 1.08,
+		"sun": Color(1.0, 0.92, 0.78), "sun_energy": 1.40,
+		"fog": Color(0.60, 0.79, 0.92), "fog_density": 0.0015, "fog_sun": 0.10,
 	},
 	"globe": {
 		"exposure": 1.0, "glow": 0.55, "bloom": 0.05, "threshold": 1.08,
@@ -93,11 +93,13 @@ static func add_rim_light(parent: Node3D, sun: DirectionalLight3D, color: Color,
 
 
 ## Blended grass, sand and rock ground. Expects biome tint in vertex colours.
-static func make_terrain_material(water_level: float, sand_top: float) -> ShaderMaterial:
+## maps from ShoreKit.bake() add shared meadow colour, wet sand and the sea bed.
+static func make_terrain_material(water_level: float, sand_top: float, maps: Dictionary = {}) -> ShaderMaterial:
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = load("res://src/shaders/gloop_terrain.gdshader") as Shader
 	mat.set_shader_parameter("grass_tex", AssetLib.texture("res://assets/textures/grass_albedo.png"))
-	mat.set_shader_parameter("sand_tex", AssetLib.texture("res://assets/textures/sand_albedo.png"))
+	mat.set_shader_parameter("caustics", AssetLib.texture(ShoreKit.CAUSTICS))
+	ShoreKit.apply_maps(mat, maps)
 	mat.set_shader_parameter("water_level", water_level)
 	mat.set_shader_parameter("sand_top", sand_top)
 	return mat

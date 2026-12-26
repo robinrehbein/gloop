@@ -273,15 +273,19 @@ func _build_valley() -> void:
 	add_child(sun)
 	LookKit.add_rim_light(self, sun, Color(0.46, 0.60, 1.0), 0.30)
 
-	# Sculpted 3D Island Valley Terrain + Water Plane (deep tropical turquoise-sapphire tint)
-	add_child(TribalTerrain.build_terrain_mesh())
-	var water_plane: MeshInstance3D = TribalTerrain.build_water_plane()
-	if water_plane.material_override is ShaderMaterial:
-		var wmat: ShaderMaterial = water_plane.material_override as ShaderMaterial
-		wmat.set_shader_parameter("shallow_color", Color(0.08, 0.48, 0.64, 0.88))
-		wmat.set_shader_parameter("deep_color", Color(0.03, 0.24, 0.48, 0.95))
-		wmat.set_shader_parameter("foam_color", Color(0.64, 0.84, 0.92, 0.80))
-	add_child(water_plane)
+	# Sculpted 3D Island Valley Terrain + Water Plane sharing one set of baked maps
+	var trails: Array[Vector4] = []
+	for to: Vector3 in [FOOD_PILE_POS, TOTEM_POS, PEN_CENTER, Vector3(4.0, 0.0, 38.0)]:
+		trails.append(Vector4(CAMPFIRE_POS.x, CAMPFIRE_POS.z, to.x, to.z))
+	trails.append(Vector4(PEN_CENTER.x - 1.8, PEN_CENTER.z + 2.5, -26.5, 27.5))
+	var maps: Dictionary = TribalTerrain.bake_maps(trails)
+	add_child(TribalTerrain.build_terrain_mesh(maps))
+	add_child(TribalTerrain.build_water_plane(maps))
+	ShoreKit.build_islets(self, TribalTerrain.WATER_LEVEL_Y)
+	WorldSky.build(self)
+	var light: Dictionary = WorldSky.set_light(0.75, sun.transform.basis.z, Vector3.UP)
+	env.ambient_light_color = light["ambient"] as Color
+	env.ambient_light_energy = float(light["ambient_energy"])
 
 	_vfx_root = Node3D.new()
 	_vfx_root.name = "TribalVFX"
@@ -289,9 +293,6 @@ func _build_valley() -> void:
 
 	var village_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	village_rng.seed = 4401
-
-	# Beaten-earth player village plaza
-	TribalTerrain.build_village_plaza_disc(self, CAMPFIRE_POS, 5.4)
 
 	# Player Main Hut
 	var hut_y: float = TribalTerrain.get_surface_height(0.0, 0.0)
@@ -796,7 +797,6 @@ func _spawn_rivals_and_food() -> void:
 		var side_vec: Vector3 = Vector3(-inward.z, 0.0, inward.x)
 
 		# Beaten-earth rival village clearing
-		TribalTerrain.build_village_plaza_disc(self, pos + inward * 1.4, 4.4)
 
 		var hut: Node3D = TribalProps.build_hut(rival_col, 2.05, "rival")
 		hut.position = pos

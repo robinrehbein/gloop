@@ -1,13 +1,16 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx, world_vertex_coords;
+render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx, world_vertex_coords, alpha_to_coverage;
 
 // One shader for every Gloop plant, so a whole plant is a single draw call.
 // COLOR.rgb  baked colour (sRGB) with occlusion, COLOR.a glow mask
 // UV         leaf: x across (-1..1), y from stalk to tip. Bark and caps: x around, y along
-// UV2.x      sway weight, UV2.y surface kind (0 leaf, 1 bark, 2 cap, 3 droplet)
+// UV2.x      sway weight, UV2.y surface kind (0 leaf, 1 bark, 2 cap, 3 droplet, 4 atlas card)
 uniform float wind_strength = 0.16;
 uniform float wind_speed = 1.15;
 uniform vec2 wind_dir = vec2(0.86, 0.51);
+// Atlas: R shade, G tint, B thinness, A shape
+uniform sampler2D atlas : filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D ground_noise : filter_linear_mipmap, repeat_enable;
 uniform float night : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 vein_color : source_color = vec3(0.16, 0.86, 0.76);
 
@@ -47,8 +50,8 @@ void vertex() {
 	float lean = sin(t - dot(origin.xz, wind_dir) * 0.31 + v_seed * 2.0) * 0.65 + 0.35;
 	float sway = UV2.x * wind_strength * gust;
 	VERTEX.xz += wind_dir * lean * sway;
-	float is_leaf = 1.0 - step(0.5, v_kind);
-	float tremble = sin(t * 3.7 + dot(VERTEX, vec3(2.3, 1.7, 2.9))) * 0.30 * is_leaf * clamp(UV.y, 0.0, 1.0);
+	float is_leaf = 1.0 - step(0.5, v_kind) + step(3.5, v_kind);
+	float tremble = sin(t * 3.7 + dot(VERTEX, vec3(2.3, 1.7, 2.9))) * 0.30 * is_leaf * mix(clamp(UV.y, 0.0, 1.0), 0.6, step(3.5, v_kind));
 	VERTEX += NORMAL * tremble * sway;
 
 	// Plants between camera and player open a round gap, so no crown hides a fight.
@@ -66,7 +69,7 @@ void vertex() {
 
 	v_base = pow(COLOR.rgb, vec3(2.2));
 	// Neighbouring plants share a mesh, so shift warmth and depth per plant.
-	vec3 shift = mix(vec3(1.16, 1.02, 0.80), vec3(0.82, 0.98, 1.14), v_seed);
+	vec3 shift = mix(vec3(1.18, 1.03, 0.80), vec3(0.84, 0.96, 1.10), v_seed) * mix(0.88, 1.10, fract(v_seed * 7.7));
 	v_base *= mix(vec3(1.0), shift, is_leaf);
 }
 
@@ -81,6 +84,7 @@ void fragment() {
 		NORMAL = -NORMAL;
 	}
 	vec3 col = v_base;
+	float shape = 1.0;
 	vec3 emit = vec3(0.0);
 	float glow = mix(0.55, 1.5, night);
 	float fres = pow(1.0 - clamp(abs(dot(normalize(NORMAL), VIEW)), 0.0, 1.0), 3.0);
@@ -97,15 +101,23 @@ void fragment() {
 		ROUGHNESS = 0.62;
 		SPECULAR = 0.28;
 	} else if (v_kind < 1.5) {
-		float grain = vnoise(vec2(UV.x * 11.0, UV.y * 2.6));
-		float fine = vnoise(vec2(UV.x * 26.0, UV.y * 9.0));
-		col *= mix(0.62, 1.22, grain) * mix(0.86, 1.10, fine);
+		// Long fissures between raised plates, broken up by broad weathering.
+		vec2 at = vec2(UV.x * 1.0, UV.y * 0.16);
+		float plate = texture(ground_noise, at * vec2(1.0, 0.55) + v_seed).a;
+		float fine = texture(ground_noise, at * vec2(3.0, 2.0) + 0.3).a;
+		float relief = plate * 0.62 + fine * 0.38;
+		float relief_x = texture(ground_noise, (at + vec2(0.012, 0.0)) * vec2(1.0, 0.55) + v_seed).a * 0.62 + texture(ground_noise, (at + vec2(0.012, 0.0)) * vec2(3.0, 2.0) + 0.3).a * 0.38;
+		// Pale stems are smooth, dark bark is rough.
+		float rough = 1.0 - smoothstep(0.06, 0.22, dot(v_base, vec3(0.30, 0.59, 0.11))) * 0.70;
+		col *= mix(1.0, mix(0.42, 1.55, smoothstep(0.32, 0.68, relief)), rough);
+		col = mix(col, col * vec3(0.86, 1.08, 0.72), smoothstep(0.5, 0.75, texture(ground_noise, at * vec2(1.0, 0.8) + 0.61).r));
+		NORMAL = normalize(NORMAL - normalize(cross(NORMAL, vec3(0.0, 1.0, 0.001))) * (relief_x - relief) * 2.4);
 		// A few teal veins climb out of the ground and fade with height.
 		float path = UV.x + (vnoise(vec2(UV.y * 1.7, v_seed * 9.0)) - 0.5) * 0.34 + UV.y * 0.05;
-		float vein = 1.0 - smoothstep(0.004, 0.022, abs(fract(path * 2.0) - 0.5) / 2.0);
+		float vein = 1.0 - smoothstep(0.002, 0.012, abs(fract(path * 2.0) - 0.5) / 2.0);
 		vein *= smoothstep(0.35, 0.65, vnoise(vec2(UV.x * 3.0 + v_seed * 5.0, UV.y * 1.4)));
-		emit = vein_color * vein * COLOR.a * glow * 0.55;
-		ROUGHNESS = 0.88;
+		emit = vein_color * vein * COLOR.a * night * night * 0.8;
+		ROUGHNESS = 0.90;
 		SPECULAR = 0.16;
 	} else if (v_kind < 2.5) {
 		float ribs = abs(fract(UV.x + (vnoise(vec2(UV.x * 1.0, UV.y * 5.0)) - 0.5) * 0.35) - 0.5);
@@ -118,6 +130,15 @@ void fragment() {
 		col += col * fres * 0.5;
 		ROUGHNESS = 0.52;
 		SPECULAR = 0.22;
+	} else if (v_kind > 3.5) {
+		vec4 card = texture(atlas, UV);
+		shape = card.a;
+		// Neighbouring leaves differ in shade, warmth and age.
+		col *= card.r * card.r * 2.35 + 0.10;
+		col *= mix(vec3(0.80, 0.96, 1.10), vec3(1.24, 1.06, 0.72), card.g);
+		BACKLIGHT = col * vec3(1.10, 1.0, 0.40) * (0.16 + 0.40 * card.b);
+		ROUGHNESS = 0.58;
+		SPECULAR = 0.24;
 	} else {
 		// Droplet: bright heart, deeper rim, wet highlight.
 		emit = v_base * COLOR.a * mix(0.45, 1.5, night) * mix(1.0, 0.80, fres);
@@ -127,4 +148,8 @@ void fragment() {
 	}
 	ALBEDO = col;
 	EMISSION = emit;
+	ALPHA = shape;
+	ALPHA_SCISSOR_THRESHOLD = 0.42;
+	ALPHA_ANTIALIASING_EDGE = 0.32;
+	ALPHA_TEXTURE_COORDINATE = UV * vec2(textureSize(atlas, 0));
 }
