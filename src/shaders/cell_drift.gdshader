@@ -50,7 +50,9 @@ void fragment() {
 		float ring = smoothstep(0.72, 0.95, r) * (1.0 - smoothstep(0.95, 1.0, r));
 		float glint = 1.0 - smoothstep(0.0, 0.20, length((p - vec2(-0.36, -0.42)) * vec2(1.0, 1.5)));
 		float low = smoothstep(0.35, 0.95, dot(p, vec2(0.55, 0.70))) * smoothstep(0.4, 0.9, r);
-		a = 0.05 + ring * 0.42 + glint * 0.85 + low * 0.24;
+		// Bubbles away from the swimming plane blur into pale discs.
+		float soft = (1.0 - smoothstep(0.55, 1.0, r)) * 0.20;
+		a = mix(0.07 + ring * 0.46 + glint * 0.85 + low * 0.28, soft + ring * 0.12 + glint * 0.15, info.y);
 		col = mix(col, vec3(1.0), glint);
 	} else {
 		a = (1.0 - smoothstep(mix(0.35, 0.0, info.y), 1.0, r)) * 0.62;

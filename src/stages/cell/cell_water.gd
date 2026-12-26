@@ -5,11 +5,13 @@ extends Node3D
 ## specks and bubbles, blurred giants below, and a lens of moving water in front of the camera.
 
 const SPECKS: int = 420
-const BUBBLES: int = 46
+const BUBBLES: int = 320
+## Bubbles hang together in bunches of up to this many.
+const BUNCH: int = 7
 const GIANTS: int = 5
 const WAVES: int = 14
 ## Distance swum between two waves of the wake.
-const WAKE_STEP: float = 1.1
+const WAKE_STEP: float = 0.75
 
 var _cam: Camera3D
 var _env: Environment
@@ -65,11 +67,26 @@ func _build_drift() -> void:
 	mm.use_custom_data = true
 	mm.mesh = quad
 	mm.instance_count = SPECKS + BUBBLES
+	var bunch: Vector3 = Vector3.ZERO
+	var phase: float = 0.0
+	var pace: float = 1.0
+	var left: int = 0
 	for i: int in range(SPECKS + BUBBLES):
-		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(_rng.randf() * 60.0, _rng.randf() * 17.0, _rng.randf() * 60.0)))
-		var bubble: bool = i >= SPECKS
-		var size: float = 0.10 + pow(_rng.randf(), 4.0) * 0.52 if bubble else 0.035 + pow(_rng.randf(), 3.0) * 0.075
-		mm.set_instance_custom_data(i, Color(size, 1.0 if bubble else 0.0, _rng.randf(), _rng.randf_range(0.5, 1.4)))
+		var at: Vector3 = Vector3(_rng.randf() * 60.0, _rng.randf() * 17.0, _rng.randf() * 60.0)
+		if i < SPECKS:
+			mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, at))
+			mm.set_instance_custom_data(i, Color(0.035 + pow(_rng.randf(), 3.0) * 0.075, 0.0, _rng.randf(), _rng.randf_range(0.5, 1.4)))
+			continue
+		if left == 0:
+			left = 1 + _rng.randi() % BUNCH
+			bunch = at
+			phase = _rng.randf()
+			pace = _rng.randf_range(0.4, 1.1)
+		left -= 1
+		# One bunch shares phase and pace, otherwise it would drift apart.
+		var off: Vector3 = Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(-0.4, 0.4), _rng.randf_range(-1.0, 1.0))
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, bunch + off))
+		mm.set_instance_custom_data(i, Color(0.12 + pow(_rng.randf(), 3.0) * 0.62, 1.0, phase, pace))
 	_drift_mat = ShaderMaterial.new()
 	_drift_mat.shader = load("res://src/shaders/cell_drift.gdshader")
 	_drift = MultiMeshInstance3D.new()
@@ -134,7 +151,7 @@ func update(delta: float, swimmer: Vector3, size: float, speed: float) -> void:
 	if _path > WAKE_STEP * size:
 		_path = 0.0
 		if speed > 1.4:
-			wave(swimmer, clampf(speed * 0.09, 0.2, 0.95), 2.3 * size, 1.0)
+			wave(swimmer, clampf(speed * 0.11, 0.25, 1.1), 2.6 * size, 1.15)
 	var high: float = maxf(4.0, _cam.global_position.y)
 	_env.fog_depth_begin = high + 1.0
 	_env.fog_depth_end = high + 21.0
