@@ -31,8 +31,9 @@ Arbeitsziel für die Optik von Zell- und Kreaturenphase. Es gilt so lange, bis a
 - [x] Federflügel von der Seite sichtbar
 - [x] Kauen und Flügelschlag im laufenden Spiel angesehen
 - [x] Insektenflügel von der Seite sichtbar
-- [ ] Flossen an Landtieren von der Seite
-- [ ] Knick am Knie weicher, wenn das Bein gestreckt ist
-- [ ] Schwanzfedern von der Seite
-- [ ] Laufen und Schwimmen als Bildfolge prüfen
+- [x] Flossen an Landtieren von der Seite
+- [x] Knick am Knie weicher, wenn das Bein gestreckt ist
+- [x] Schwanzfedern von der Seite
+- [x] Laufen und Schwimmen als Bildfolge geprüft
+- [ ] Laufen und Schwimmen im laufenden Spiel ansehen
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)

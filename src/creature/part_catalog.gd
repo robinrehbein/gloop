@@ -401,7 +401,7 @@ const PARTS: Array[Dictionary] = [
 		"mode": "creature",
 		"dna_cost": 35,
 		"stats": {"glide": 2, "speed": 2, "dance": 2},
-		"mesh_recipe": "cell_fin",
+		"mesh_recipe": "land_fin",
 	},
 	{
 		"id": "detail_horn",
