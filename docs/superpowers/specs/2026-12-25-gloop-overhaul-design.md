@@ -119,6 +119,8 @@ Gilt für Insel und Stamm, die Zwischensequenzen nutzen Wasser- und Bodenshader 
 - Der gleiche Startwert ergibt immer dieselbe Art. Gespeicherte Kreaturen bleiben unverändert.
 - Auf der Insel stammen rund zwei Drittel der Nester aus dem Generator, der Rest aus der Gloopedia (`POLLEN_SHARE`).
 - `mouth_kit.gd` baut alle Münder: Kiefer mit Rachen, Zunge und Zähnen, Schnäbel, Zangen, Rüssel und Trichter. Sie sitzen am Ursprung, schauen nach +z und passen bei Größe 1 auf einen Kopf mit Radius 0,33.
+- Der Unterkiefer hängt an einem Knoten, dessen Name auf `Joint` endet, damit er beim Zusammenfassen beweglich bleibt. Er trägt `jaw_rest`, `jaw_shut` und `jaw_wide`, `procedural_animator.gd` öffnet ihn beim Beißen, Fressen, Spucken und Singen.
+- `detail_kit.gd` baut Beine, Arme und Schmuck, `sculpt.gd` die Schläuche und Häute dafür. Gelenkpunkte und Beinlängen sind fest.
 
 ## Stammesphase: Tempo und Feuerfeste
 

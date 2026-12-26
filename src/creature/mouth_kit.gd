@@ -13,6 +13,7 @@ var _accent: Material
 var _horn: Material
 var _dark: Material
 var _gum: Material
+var _jaw: Node3D = null
 
 
 static func build(recipe: String, root: Node3D, skin: Material, coat: Material, accent: Material, horn: Material, dark: Material) -> void:
@@ -28,13 +29,13 @@ static func build(recipe: String, root: Node3D, skin: Material, coat: Material, 
 		"mouth_fang":
 			kit._jaws(skin, 0.23, 0.17, 0.40, 0.72, 0.30, 0.05)
 			kit._teeth(0.23, 0.40, 0.72, 0.05, [0.98, 0.86, 0.66, 0.50], [0.06, 0.13, 0.07, 0.06], 0.30)
-			kit._nostrils(0.075, 0.105, 0.36, 0.020)
+			kit._nostrils_on(0.23, 0.17, 0.40, 0.72, 0.05, 0.019)
 		"mouth_tusk":
 			kit._jaws(skin, 0.27, 0.16, 0.36, 0.86, 0.16, 0.03)
 			for side: float in [-1.0, 1.0]:
-				kit._horn_curve([Vector3(0.19 * side, -0.06, 0.18), Vector3(0.27 * side, -0.02, 0.36), Vector3(0.29 * side, 0.14, 0.44), Vector3(0.24 * side, 0.30, 0.42)], 0.052, horn)
+				root.add_child(Sculpt.horn([Vector3(0.19 * side, -0.06, 0.18), Vector3(0.27 * side, -0.02, 0.36), Vector3(0.29 * side, 0.14, 0.44), Vector3(0.24 * side, 0.30, 0.42)], 0.052, horn))
 			kit._teeth(0.27, 0.36, 0.86, 0.03, [0.97, 0.80], [0.05, 0.05], 0.16)
-			kit._nostrils(0.09, 0.115, 0.31, 0.028)
+			kit._nostrils_on(0.27, 0.16, 0.36, 0.86, 0.03, 0.026)
 		"mouth_omni":
 			kit._jaws(skin, 0.23, 0.17, 0.34, 0.74, 0.13, 0.10)
 			var nose: MeshInstance3D = PartMeshFactory._sphere(0.075, accent)
@@ -103,41 +104,11 @@ func _half(mat: Material, wide: float, high: float, length: float, tip: float, s
 
 
 func _loft(rings: Array[PackedVector3Array], mat: Material) -> MeshInstance3D:
-	var mi: MeshInstance3D = MeshInstance3D.new()
-	mi.mesh = PartMeshFactory._build_lofted_mesh(rings)
-	mi.material_override = mat
-	return mi
+	return Sculpt.loft(rings, mat)
 
 
-## A tube along a smooth curve; radii are given per point and blended.
 func _tube(points: Array[Vector3], radii: Array[float], mat: Material, sides: int = 10, steps: int = 12) -> void:
-	var rings: Array[PackedVector3Array] = []
-	var last: int = points.size() - 1
-	for si: int in range(steps + 1):
-		var f: float = float(si) / float(steps) * float(last)
-		var i: int = mini(int(f), last - 1)
-		var k: float = f - float(i)
-		var a: Vector3 = points[maxi(i - 1, 0)]
-		var d: Vector3 = points[mini(i + 2, last)]
-		var at: Vector3 = points[i].cubic_interpolate(points[i + 1], a, d, k)
-		var ahead: Vector3 = points[i].cubic_interpolate(points[i + 1], a, d, k + 0.02) - points[i].cubic_interpolate(points[i + 1], a, d, k - 0.02)
-		var way: Vector3 = ahead.normalized()
-		var right: Vector3 = (Vector3.UP if absf(way.y) < 0.9 else Vector3.BACK).cross(way).normalized()
-		var up: Vector3 = way.cross(right)
-		var r: float = lerpf(radii[i], radii[i + 1], k)
-		var ring: PackedVector3Array = PackedVector3Array()
-		for j: int in range(sides):
-			var ang: float = float(j) / float(sides) * TAU
-			ring.append(at + (-right * cos(ang) + up * sin(ang)) * r)
-		rings.append(ring)
-	_root.add_child(_loft(rings, mat))
-
-
-func _horn_curve(points: Array[Vector3], radius: float, mat: Material) -> void:
-	var radii: Array[float] = []
-	for i: int in range(points.size()):
-		radii.append(maxf(0.003, radius * (1.0 - pow(float(i) / float(points.size() - 1), 1.6))))
-	_tube(points, radii, mat)
+	_root.add_child(Sculpt.tube(points, radii, mat, sides, steps))
 
 
 # --- Mouths ---------------------------------------------------------------------------------
@@ -154,26 +125,39 @@ func _jaws(mat: Material, wide: float, high: float, length: float, tip: float, g
 	roof.position.y = -0.006
 	_root.add_child(roof)
 	var throat: MeshInstance3D = PartMeshFactory._sphere(0.1, _gum)
-	throat.scale = Vector3(wide * 8.2, 0.45 + gape * 1.6, 1.3)
-	throat.position = Vector3(0.0, smile * 0.8 - gape * 0.09, 0.0)
+	throat.scale = Vector3(wide * 8.2, 0.40 + gape * 0.7, 1.3)
+	throat.position = Vector3(0.0, smile * 0.8 - gape * 0.03, 0.0)
 	_root.add_child(throat)
-	if gape > 0.2:
-		var tongue: MeshInstance3D = PartMeshFactory._sphere(0.1, PartMeshFactory.make_solid_material(Color(0.93, 0.45, 0.50), 0.4, 0.0))
-		tongue.scale = Vector3(wide * 4.6, 0.26, length * 4.0)
-		tongue.position = Vector3(0.0, 0.038 + smile * 0.3, length * 0.42)
-		hinge.add_child(tongue)
+	var tongue: MeshInstance3D = PartMeshFactory._sphere(0.1, PartMeshFactory.make_solid_material(Color(0.93, 0.45, 0.50), 0.4, 0.0))
+	tongue.scale = Vector3(wide * 4.6, 0.26, length * 4.0)
+	tongue.position = Vector3(0.0, 0.034 + smile * 0.3, length * 0.40)
+	hinge.add_child(tongue)
 
 
-## The lower jaw turns around the corner of the mouth.
+## The lower jaw turns around the corner of the mouth. Everything that belongs to it goes
+## into the returned node. The animator opens and shuts it, see "_joint".
 func _hinge(gape: float, smile: float) -> Node3D:
-	var hinge: Node3D = Node3D.new()
-	hinge.position = Vector3(0.0, smile * 0.9, BACK * 0.6)
-	hinge.rotation.x = gape
-	_root.add_child(hinge)
-	var shift: Node3D = Node3D.new()
-	shift.position = -hinge.position
-	hinge.add_child(shift)
-	return shift
+	if _jaw != null:
+		return _jaw
+	var at: Vector3 = Vector3(0.0, smile * 0.9, BACK * 0.6)
+	var hinge: Node3D = _joint("JawJoint", at, Vector3(gape, 0.0, 0.0), Vector3(0.015, 0.0, 0.0), Vector3(maxf(gape + 0.30, 0.62), 0.0, 0.0))
+	_jaw = Node3D.new()
+	_jaw.position = -at
+	hinge.add_child(_jaw)
+	return _jaw
+
+
+## A node that stays movable when the model is fused, because its name ends in "Joint".
+func _joint(title: String, at: Vector3, rest: Vector3, shut: Vector3, wide: Vector3) -> Node3D:
+	var joint: Node3D = Node3D.new()
+	joint.name = title
+	joint.position = at
+	joint.rotation = rest
+	joint.set_meta("jaw_rest", rest)
+	joint.set_meta("jaw_shut", shut)
+	joint.set_meta("jaw_wide", wide)
+	_root.add_child(joint)
+	return joint
 
 
 ## Teeth follow the lip on both sides; spots and lengths run from the front to the back.
@@ -194,6 +178,13 @@ func _teeth(wide: float, length: float, tip: float, smile: float, spots: Array, 
 			var lower: MeshInstance3D = PartMeshFactory._cone(size * 0.22 + 0.008, size * 0.8, _horn)
 			lower.position = Vector3(wide * _taper(0.93, tip) * 0.80 * side, _lip(0.93, smile) + size * 0.32, lerpf(BACK, length, 0.93) * 0.94 - 0.03)
 			hinge.add_child(lower)
+
+
+## Nostrils on top of the muzzle, a little behind its tip.
+func _nostrils_on(wide: float, high: float, length: float, tip: float, smile: float, r: float) -> void:
+	var t: float = 0.84
+	var h: float = high * lerpf(1.0, 0.62, t) * sqrt(_taper(t, 1.0))
+	_nostrils(wide * _taper(t, tip) * 0.42, _lip(t, smile) + h * 0.93, lerpf(BACK, length, t), r)
 
 
 func _nostrils(x: float, y: float, z: float, r: float) -> void:
@@ -264,7 +255,7 @@ func _bill() -> void:
 	inside.scale = Vector3(1.65, 0.30, 2.9)
 	inside.position = Vector3(0.0, -0.02, 0.08)
 	_root.add_child(inside)
-	_nostrils(0.055, 0.085, 0.14, 0.017)
+	_nostrils(0.055, 0.053, 0.14, 0.017)
 
 
 ## Insect jaws: two sickles that meet in front of a small mouth.
@@ -277,15 +268,17 @@ func _mandibles(mat: Material) -> void:
 	hole.position = Vector3(0.0, -0.03, 0.125)
 	_root.add_child(hole)
 	for side: float in [-1.0, 1.0]:
-		var joint: MeshInstance3D = PartMeshFactory._sphere(0.075, _coat)
-		joint.position = Vector3(0.16 * side, 0.0, 0.09)
-		_root.add_child(joint)
-		_horn_curve([Vector3(0.15 * side, 0.0, 0.08), Vector3(0.29 * side, 0.01, 0.23), Vector3(0.24 * side, 0.0, 0.42), Vector3(0.03 * side, -0.02, 0.52)], 0.068, _horn)
-		for spot: Vector3 in [Vector3(0.215, 0.0, 0.29), Vector3(0.175, -0.005, 0.385)]:
+		var ball: MeshInstance3D = PartMeshFactory._sphere(0.075, _coat)
+		ball.position = Vector3(0.16 * side, 0.0, 0.09)
+		_root.add_child(ball)
+		var at: Vector3 = Vector3(0.15 * side, 0.0, 0.08)
+		var hinge: Node3D = _joint("RightJawJoint" if side > 0.0 else "LeftJawJoint", at, Vector3(0.0, 0.08 * side, 0.0), Vector3(0.0, -0.05 * side, 0.0), Vector3(0.0, 0.62 * side, 0.0))
+		hinge.add_child(Sculpt.horn([Vector3.ZERO, Vector3(0.14 * side, 0.01, 0.15), Vector3(0.09 * side, 0.0, 0.34), Vector3(-0.12 * side, -0.02, 0.44)], 0.068, _horn))
+		for spot: Vector3 in [Vector3(0.065, 0.0, 0.21), Vector3(0.025, -0.005, 0.305)]:
 			var notch: MeshInstance3D = PartMeshFactory._cone(0.026, 0.085, _horn)
 			notch.position = Vector3(spot.x * side, spot.y, spot.z)
 			notch.rotation = Vector3(0.0, 0.0, PI * 0.5 * side)
-			_root.add_child(notch)
+			hinge.add_child(notch)
 		_tube([Vector3(0.05 * side, -0.09, 0.10), Vector3(0.08 * side, -0.13, 0.19), Vector3(0.05 * side, -0.12, 0.27)], [0.024, 0.020, 0.014], _coat, 8, 6)
 
 

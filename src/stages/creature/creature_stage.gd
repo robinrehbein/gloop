@@ -1227,6 +1227,13 @@ func _on_jump_released() -> void:
 	_is_gliding = false
 
 
+## The player chews.
+func _chew() -> void:
+	var anim: ProceduralAnimator = _player.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+	if anim != null:
+		anim.trigger_emote("eat", 1.05)
+
+
 func _update_hunger_and_survival(delta: float) -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
@@ -1764,6 +1771,7 @@ func _update_collectibles(delta: float) -> void:
 				_player_hp = minf(_player_max_hp, _player_hp + 20.0)
 				var berry_dna: int = _grant_dna(5, false)
 				AudioSynth.play_eat(false)
+				_chew()
 				TouchInput.vibrate(14)
 				_spawn_world_float(bn.position + Vector3(0.0, 1.5, 0.0), "+%d DNA" % berry_dna, Color(1.0, 0.94, 0.45), 18)
 				_set_status("Beeren gefressen! (+34 Hunger, +%d DNA)" % berry_dna)
@@ -1789,6 +1797,7 @@ func _update_collectibles(delta: float) -> void:
 				_player_hp = minf(_player_max_hp, _player_hp + 28.0)
 				var meat_dna: int = _grant_dna(8, false)
 				AudioSynth.play_eat(true)
+				_chew()
 				TouchInput.vibrate(18)
 				_spawn_world_float(mn.position + Vector3(0.0, 1.4, 0.0), "+%d DNA" % meat_dna, Color(1.0, 0.86, 0.42), 18)
 				_set_status("Fleisch gefressen! (+48 Hunger, +%d DNA)" % meat_dna)
