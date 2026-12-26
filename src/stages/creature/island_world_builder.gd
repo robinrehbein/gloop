@@ -13,6 +13,9 @@ const RIDGE_RADIUS: float = 18.0 * WORLD_SCALE
 ## Edge length of the squares that small plants are grouped in, and how far they are drawn.
 const PATCH: float = 36.0
 const SMALL_PLANT_RANGE: float = 75.0
+const SAND_TOP: float = 0.88
+## Half the edge of the baked shore and ground maps.
+const MAP_HALF: float = 170.0
 
 enum Biome {
 	BEACH,
@@ -149,6 +152,7 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 	env.fog_light_color = Color(0.54, 0.76, 0.84)
 	env.fog_density = 0.0032
 	LookKit.apply_environment(env, "island")
+	WorldSky.build(parent)
 	env_node.environment = env
 	parent.add_child(env_node)
 	result["env"] = env
@@ -164,55 +168,21 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 
 	# Soft fill / moonlight
 	var moon: DirectionalLight3D = DirectionalLight3D.new()
-	moon.rotation_degrees = Vector3(-35.0, -140.0, 0.0)
+	moon.rotation_degrees = Vector3(-24.0, -140.0, 0.0)
 	moon.light_color = Color(0.45, 0.62, 0.98)
 	moon.light_energy = 0.0
 	moon.shadow_enabled = false
 	parent.add_child(moon)
 	result["moon"] = moon
 
-	# One continuous indexed mesh; the shader blends grass, sand and rock.
-	var grid_n: int = 160
-	var span: float = ISLAND_RADIUS * 2.25
-	var step: float = span / float(grid_n)
-	var st: SurfaceTool = SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for gz: int in range(grid_n + 1):
-		for gx: int in range(grid_n + 1):
-			var px: float = -span * 0.5 + float(gx) * step
-			var pz: float = -span * 0.5 + float(gz) * step
-			var ph: float = sample_height(px, pz)
-			st.set_color(_terrain_tint(px, pz, ph))
-			st.add_vertex(Vector3(px, ph, pz))
-	for gz: int in range(grid_n):
-		for gx: int in range(grid_n):
-			var i00: int = gz * (grid_n + 1) + gx
-			var i01: int = i00 + grid_n + 1
-			for idx: int in [i00, i00 + 1, i01 + 1, i00, i01 + 1, i01]:
-				st.add_index(idx)
-	st.generate_normals()
-	var terrain: MeshInstance3D = MeshInstance3D.new()
-	terrain.name = "IslandTerrain"
-	terrain.mesh = st.commit()
-	terrain.material_override = LookKit.make_terrain_material(WATER_LEVEL, 0.88)
-	parent.add_child(terrain)
-
-	# High-fidelity animated stylized ocean + lagoon water shader
-	var water: MeshInstance3D = MeshInstance3D.new()
+	# Sea bed, shore, soil and meadow all read the same baked maps.
+	var maps: Dictionary = ShoreKit.bake(visual_height, _ground_cover, MAP_HALF, WATER_LEVEL)
+	parent.add_child(_build_terrain(maps))
+	var water: MeshInstance3D = ShoreKit.build_sea(maps, ISLAND_RADIUS)
 	water.name = "OceanWater"
-	var pm: PlaneMesh = PlaneMesh.new()
-	pm.size = Vector2(620.0, 620.0)
-	pm.subdivide_width = 110
-	pm.subdivide_depth = 110
-	water.mesh = pm
-	water.position = Vector3(0.0, WATER_LEVEL, 0.0)
-	var wmat: ShaderMaterial = ShaderMaterial.new()
-	var water_shader: Shader = load("res://src/shaders/stylized_water.gdshader") as Shader
-	if is_instance_valid(water_shader):
-		wmat.shader = water_shader
-	water.material_override = wmat
 	parent.add_child(water)
-	result["water_mat"] = wmat
+	result["water_mat"] = water.material_override
+	ShoreKit.build_meadow(parent, maps, ISLAND_RADIUS * 0.95, SAND_TOP)
 
 	# Lovingly placed instanced 3D wildflowers & grass tufts across sunlit meadow (MultiMeshInstance3D)
 	var f_rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -235,9 +205,6 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 		t_colors.append(f_pal[ti % f_pal.size()])
 	_add_patches(parent, "MeadowWildflowers", FloraKit.blossom_mesh(), t_transforms, t_colors)
 
-	# Living-world tactile clay polish: shoreline foam, grass tufts & coastal pebbles
-	_build_shoreline_foam(parent)
-	_build_grass_tufts(parent)
 	_build_coastal_pebbles(parent)
 
 	# Biome flora & props
@@ -245,6 +212,9 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 	var berries: Array[Dictionary] = []
 	var obstacles: Array[Vector4] = []
 	_populate_biomes(parent, glow_mats, berries, obstacles, keep_clear)
+	_grow_groves(parent, obstacles, keep_clear)
+	_scatter_surf_rocks(parent, obstacles)
+	ShoreKit.build_islets(parent, WATER_LEVEL)
 	for plant: Node in parent.find_children("Gloop*", "MeshInstance3D", true, false):
 		for low: String in ["GloopFern", "GloopFlowers", "GloopReeds", "GloopDewBush"]:
 			if str(plant.name).begins_with(low):
@@ -258,178 +228,53 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 	return result
 
 
-static func _build_shoreline_foam(parent: Node3D) -> void:
-	if not is_instance_valid(parent):
-		return
-	var segments: int = 200
-	var coast_r: Array[float] = []
-	coast_r.resize(segments)
+## Ground as it is drawn. On land it is sample_height(); under water, where nobody walks, the
+## flat shelf gets a real slope with sand bars and falls off to deep sea.
+static func visual_height(x: float, z: float) -> float:
+	var h: float = sample_height(x, z)
+	var under: float = WATER_LEVEL - h
+	if under <= 0.0:
+		return h
+	var r: float = sqrt(x * x + z * z)
+	var bars: float = sin(r * 0.21 + sin(atan2(z, x) * 5.0) * 1.6) * 0.16 * smoothstep(0.25, 0.8, under)
+	var shelf: float = smoothstep(ISLAND_RADIUS * 1.12, ISLAND_RADIUS * 1.55, r + sin(atan2(z, x) * 3.0 + 0.8) * 9.0)
+	return WATER_LEVEL - under * (1.0 + under * 0.9) - bars - shelf * 9.0
 
-	# Find the outermost island coastline crossing (h == WATER_LEVEL) for each angle
-	for i: int in range(segments):
-		var ang: float = (float(i) / float(segments)) * TAU
-		var cx: float = cos(ang)
-		var cz: float = sin(ang)
-		var r_hi: float = 68.0 * WORLD_SCALE
-		var r_lo: float = 30.0 * WORLD_SCALE
-		var scan_r: float = r_hi
-		var found_cross: bool = false
-		while scan_r >= 30.0 * WORLD_SCALE:
-			var cur_h: float = sample_height(cx * scan_r, cz * scan_r)
-			if cur_h > WATER_LEVEL:
-				r_lo = scan_r
-				r_hi = minf(68.0 * WORLD_SCALE, scan_r + 0.8)
-				found_cross = true
-				break
-			scan_r -= 0.8
-		if found_cross:
-			for _bs: int in range(12):
-				var mid: float = (r_lo + r_hi) * 0.5
-				if sample_height(cx * mid, cz * mid) > WATER_LEVEL:
-					r_lo = mid
-				else:
-					r_hi = mid
-			coast_r[i] = (r_lo + r_hi) * 0.5
-		else:
-			coast_r[i] = 48.0 * WORLD_SCALE
 
+static func _build_terrain(maps: Dictionary) -> MeshInstance3D:
+	# Even cells on the island, growing ones for the sea bed around it.
+	var line: PackedFloat32Array = PackedFloat32Array()
+	var fine: float = ISLAND_RADIUS * 1.12
+	var steps: int = 82
+	for i: int in range(-steps, steps + 1):
+		line.append(fine * float(i) / float(steps))
+	for i: int in range(1, 9):
+		var far: float = fine + 3.0 * float(i) + 1.05 * float(i * i)
+		line.append(far)
+		line.insert(0, -far)
+	var n: int = line.size()
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	var col_outer: Color = Color(0.70, 0.95, 1.0, 0.0)
-	var col_mid: Color = Color(0.82, 0.97, 1.0, 0.44)
-	var col_crest: Color = Color(0.95, 0.99, 1.0, 0.78)
-	var col_inner: Color = Color(0.88, 0.97, 0.99, 0.0)
-
-	var ring0: PackedVector3Array = PackedVector3Array()
-	var ring1: PackedVector3Array = PackedVector3Array()
-	var ring2: PackedVector3Array = PackedVector3Array()
-	var ring3: PackedVector3Array = PackedVector3Array()
-	ring0.resize(segments)
-	ring1.resize(segments)
-	ring2.resize(segments)
-	ring3.resize(segments)
-	for i: int in range(segments):
-		var ang: float = (float(i) / float(segments)) * TAU
-		var cx: float = cos(ang)
-		var cz: float = sin(ang)
-		var cr: float = coast_r[i]
-
-		var r0: float = cr + 2.35 + sin(ang * 5.0) * 0.45 + cos(ang * 11.0 + 0.7) * 0.28
-		var r1: float = cr + 1.05 + sin(ang * 6.0 + 0.5) * 0.26
-		var r2: float = cr + 0.22 + sin(ang * 7.0 + 1.2) * 0.18
-		var r3: float = cr - 0.95 - sin(ang * 6.0 - 0.4) * 0.22
-
-		var inner_x: float = cx * r3
-		var inner_z: float = cz * r3
-		var inner_y: float = maxf(WATER_LEVEL + 0.042, sample_height(inner_x, inner_z) + 0.030)
-
-		ring0[i] = Vector3(cx * r0, WATER_LEVEL + 0.032, cz * r0)
-		ring1[i] = Vector3(cx * r1, WATER_LEVEL + 0.044, cz * r1)
-		ring2[i] = Vector3(cx * r2, WATER_LEVEL + 0.058, cz * r2)
-		ring3[i] = Vector3(inner_x, inner_y, inner_z)
-
-	var ring_cols: Array[Color] = [col_outer, col_mid, col_crest, col_inner]
-	var all_rings: Array[PackedVector3Array] = [ring0, ring1, ring2, ring3]
-	for band: int in range(3):
-		var outer_ring: PackedVector3Array = all_rings[band]
-		var inner_ring: PackedVector3Array = all_rings[band + 1]
-		var c_out: Color = ring_cols[band]
-		var c_in: Color = ring_cols[band + 1]
-		for i: int in range(segments):
-			var next_i: int = (i + 1) % segments
-			var o0: Vector3 = outer_ring[i]
-			var o1: Vector3 = outer_ring[next_i]
-			var i0: Vector3 = inner_ring[i]
-			var i1: Vector3 = inner_ring[next_i]
-
-			st.set_normal(Vector3.UP)
-			st.set_color(c_out)
-			st.add_vertex(o0)
-			st.set_normal(Vector3.UP)
-			st.set_color(c_out)
-			st.add_vertex(o1)
-			st.set_normal(Vector3.UP)
-			st.set_color(c_in)
-			st.add_vertex(i1)
-
-			st.set_normal(Vector3.UP)
-			st.set_color(c_out)
-			st.add_vertex(o0)
-			st.set_normal(Vector3.UP)
-			st.set_color(c_in)
-			st.add_vertex(i1)
-			st.set_normal(Vector3.UP)
-			st.set_color(c_in)
-			st.add_vertex(i0)
-
-	var foam_mesh: ArrayMesh = st.commit()
-	var foam_inst: MeshInstance3D = MeshInstance3D.new()
-	foam_inst.name = "ShorelineFoam"
-	foam_inst.mesh = foam_mesh
-	foam_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-	var foam_mat: StandardMaterial3D = StandardMaterial3D.new()
-	foam_mat.vertex_color_use_as_albedo = true
-	foam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	foam_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	foam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	foam_mat.roughness = 0.26
-	foam_mat.metallic = 0.04
-	foam_mat.render_priority = 1
-	foam_inst.material_override = foam_mat
-	parent.add_child(foam_inst)
-
-
-static func _build_grass_tufts(parent: Node3D) -> void:
-	if not is_instance_valid(parent):
-		return
-	var target_count: int = 3000
-	var g_rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	g_rng.seed = 27182
-
-	var g_pal: Array[Color] = [
-		Color(0.30, 0.56, 0.30),
-		Color(0.38, 0.64, 0.32),
-		Color(0.50, 0.68, 0.32),
-		Color(0.22, 0.52, 0.40),
-		Color(0.62, 0.70, 0.36),
-	]
-
-	var g_transforms: Array[Transform3D] = []
-	var g_colors: Array[Color] = []
-	var attempts: int = 0
-	while g_transforms.size() < target_count and attempts < 50000:
-		attempts += 1
-		var ang: float = g_rng.randf_range(0.0, TAU)
-		var dist: float = sqrt(g_rng.randf()) * (ISLAND_RADIUS * 0.82)
-		if dist < 3.6:
-			continue
-		var gx: float = cos(ang) * dist
-		var gz: float = sin(ang) * dist
-		var gy: float = sample_height(gx, gz)
-		if gy < WATER_LEVEL + 0.45:
-			continue
-		if sample_biome(gx, gz, gy) != Biome.FOREST:
-			continue
-		var gn: Vector3 = sample_normal(gx, gz)
-		if gn.y < 0.88:
-			continue
-		var up_raw: Vector3 = Vector3.UP.lerp(gn, 0.35)
-		var up_dir: Vector3 = up_raw.normalized() if (up_raw.is_finite() and up_raw.length_squared() > 1e-12) else Vector3.UP
-		var yaw_basis: Basis = Basis(Vector3.UP, g_rng.randf_range(0.0, TAU))
-		var tilt_basis: Basis = Basis(Quaternion(Vector3.UP, up_dir))
-		var sc: float = g_rng.randf_range(0.78, 1.28)
-		var sy: float = sc * g_rng.randf_range(0.88, 1.22)
-		var xf: Transform3D = Transform3D(tilt_basis * yaw_basis * Basis.from_scale(Vector3(sc, sy, sc)), Vector3(gx, gy - 0.03, gz))
-		g_transforms.append(xf)
-		g_colors.append(g_pal[g_transforms.size() % g_pal.size()])
-
-	_add_patches(parent, "MeadowGrassTufts", FloraKit.grass_mesh(), g_transforms, g_colors)
+	for iz: int in range(n):
+		for ix: int in range(n):
+			st.set_color(Color.WHITE)
+			st.add_vertex(Vector3(line[ix], visual_height(line[ix], line[iz]), line[iz]))
+	for iz: int in range(n - 1):
+		for ix: int in range(n - 1):
+			var i00: int = iz * n + ix
+			var i01: int = i00 + n
+			for idx: int in [i00, i00 + 1, i01 + 1, i00, i01 + 1, i01]:
+				st.add_index(idx)
+	st.generate_normals()
+	var terrain: MeshInstance3D = MeshInstance3D.new()
+	terrain.name = "IslandTerrain"
+	terrain.mesh = st.commit()
+	terrain.material_override = LookKit.make_terrain_material(WATER_LEVEL, SAND_TOP, maps)
+	return terrain
 
 
 ## Spreads instances over square patches, so whatever is behind the camera or far away costs nothing.
-static func _add_patches(parent: Node3D, node_name: String, mesh: Mesh, transforms: Array[Transform3D], colors: Array[Color]) -> void:
+static func _add_patches(parent: Node3D, node_name: String, mesh: Mesh, transforms: Array[Transform3D], colors: Array[Color], mat: Material = null, seen_to: float = SMALL_PLANT_RANGE, shadows: bool = false) -> void:
 	var patches: Dictionary = {}
 	for i: int in range(transforms.size()):
 		var at: Vector3 = transforms[i].origin
@@ -445,18 +290,21 @@ static func _add_patches(parent: Node3D, node_name: String, mesh: Mesh, transfor
 		var origin: Vector3 = Vector3((float(key.x) + 0.5) * PATCH, 0.0, (float(key.y) + 0.5) * PATCH)
 		var mm: MultiMesh = MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
+		mm.use_colors = not colors.is_empty()
 		mm.mesh = mesh
 		mm.instance_count = ids.size()
 		for n: int in range(ids.size()):
 			mm.set_instance_transform(n, transforms[ids[n]].translated(-origin))
-			mm.set_instance_color(n, colors[ids[n]])
+			if not colors.is_empty():
+				mm.set_instance_color(n, colors[ids[n]])
 		var inst: MultiMeshInstance3D = MultiMeshInstance3D.new()
 		inst.multimesh = mm
 		inst.position = origin
-		inst.material_override = FloraKit.foliage_material()
-		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		inst.visibility_range_end = SMALL_PLANT_RANGE + PATCH * 0.7
+		inst.material_override = mat if mat != null else FloraKit.foliage_material()
+		if not shadows:
+			inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if seen_to > 0.0:
+			inst.visibility_range_end = seen_to + PATCH * 0.7
 		root.add_child(inst)
 
 
@@ -525,13 +373,19 @@ static func _build_coastal_pebbles(parent: Node3D) -> void:
 	parent.add_child(pm_inst)
 
 
-static func _terrain_tint(x: float, z: float, h: float) -> Color:
-	var col: Color = Color(0.62, 1.0, 0.66).lerp(Color(0.46, 0.80, 0.56), clampf((h - 0.8) / 3.2, 0.0, 1.0))
+## Meadow colour of a place and, as alpha, how thick the grass stands.
+static func _ground_cover(x: float, z: float, h: float) -> Color:
+	var col: Color = Color(0.36, 0.55, 0.20).lerp(Color(0.30, 0.49, 0.23), clampf((h - 0.8) / 3.2, 0.0, 1.0))
 	var p: Vector2 = Vector2(x, z)
 	var grove: float = 1.0 - smoothstep(GROVE_RADIUS * 0.55, GROVE_RADIUS * 1.05, p.distance_to(GROVE_CENTER))
-	col = col.lerp(Color(0.42, 0.66, 0.92), grove)
+	col = col.lerp(Color(0.20, 0.45, 0.36), grove)
 	var ridge: float = 1.0 - smoothstep(RIDGE_RADIUS * 0.45, RIDGE_RADIUS * 0.95, p.distance_to(RIDGE_CENTER))
-	return col.lerp(Color(0.84, 0.86, 0.88), ridge * 0.8)
+	col = col.lerp(Color(0.46, 0.50, 0.32), ridge * 0.8)
+	var steep: float = smoothstep(0.90, 0.80, sample_normal(x, z).y)
+	col.a = (1.0 - ridge * 0.45) * (1.0 - steep) if h > 0.5 else 0.0
+	# The nest is trodden ground.
+	col.a *= smoothstep(1.6, 4.2, p.length())
+	return col
 
 
 static func _is_kept_clear(x: float, z: float, spots: Array[Vector2]) -> bool:
@@ -807,6 +661,95 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 		berries.append({"node": s_bush_root, "pos": s_bush_root.position, "cooldown": 0.0})
 
 
+## Woods and palm stands. Trees gather with ferns at their feet, which leaves open meadow in
+## between. Own random stream, so all other props keep their places.
+static func _grow_groves(parent: Node3D, obstacles: Array[Vector4], keep_clear: Array[Vector2]) -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 8128
+	var trees: Dictionary = {}
+	var palms: Dictionary = {}
+	var ferns: Dictionary = {}
+	var bushes: Dictionary = {}
+	var hearts: Array[Vector2] = []
+	for tries: int in range(900):
+		if hearts.size() >= 40:
+			break
+		var palm_stand: bool = hearts.size() % 5 >= 2
+		var a: float = rng.randf_range(0.0, TAU)
+		var c: Vector2 = Vector2(cos(a), sin(a)) * (ISLAND_RADIUS * (rng.randf_range(0.78, 0.94) if palm_stand else rng.randf_range(0.20, 0.80)))
+		var ch: float = sample_height(c.x, c.y)
+		if palm_stand and (ch < WATER_LEVEL + 0.35 or ch > 1.35):
+			continue
+		if not palm_stand and sample_biome(c.x, c.y, ch) != Biome.FOREST:
+			continue
+		if hearts.any(func(o: Vector2) -> bool: return o.distance_squared_to(c) < 130.0):
+			continue
+		hearts.append(c)
+		var look: int = rng.randi_range(0, 4)
+		for i: int in range(rng.randi_range(5, 9)):
+			var p: Vector2 = c + Vector2(rng.randfn(0.0, 1.0), rng.randfn(0.0, 1.0)) * (3.4 if palm_stand else 4.3)
+			var h: float = sample_height(p.x, p.y)
+			var room: float = 1.7 if palm_stand else 2.7
+			if h < WATER_LEVEL + 0.28 or _is_kept_clear(p.x, p.y, keep_clear) or p.length() < 13.0:
+				continue
+			if obstacles.any(func(o: Vector4) -> bool: return Vector2(o.x, o.y).distance_squared_to(p) < room * room):
+				continue
+			var turn: Basis = Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+			if palm_stand:
+				var ps: float = rng.randf_range(0.78, 1.28)
+				_store(palms, rng.randi_range(0, FloraKit.PALM_VARIANTS - 1), Transform3D(turn.scaled(Vector3.ONE * ps), Vector3(p.x, h, p.y)))
+				obstacles.append(Vector4(p.x, p.y, 0.24 * ps, h + 3.0 * ps))
+			else:
+				# One kind leads each wood; bigger trees stand in the middle.
+				var kind: int = look if rng.randf() < 0.62 else rng.randi_range(0, 4)
+				var ts: float = rng.randf_range(0.80, 1.15) + 0.38 * exp(-p.distance_squared_to(c) / 18.0)
+				_store(trees, kind, Transform3D(turn.scaled(Vector3.ONE * ts), Vector3(p.x, h, p.y)))
+				obstacles.append(Vector4(p.x, p.y, 0.45 * ts, h + 3.0 * ts))
+			for f: int in range(rng.randi_range(1, 3)):
+				var fa: float = rng.randf_range(0.0, TAU)
+				var fp: Vector2 = p + Vector2(cos(fa), sin(fa)) * rng.randf_range(0.7, 2.4)
+				var fh: float = sample_height(fp.x, fp.y)
+				if fh > WATER_LEVEL + 0.45:
+					var fs: Basis = Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * rng.randf_range(0.6, 1.15))
+					_store(ferns if f == 0 or palm_stand else bushes, rng.randi_range(0, 2), Transform3D(fs, Vector3(fp.x, fh - 0.05, fp.y)))
+	for v: int in trees:
+		_add_patches(parent, "GroveTrees%d" % v, FloraKit.tree_mesh(v), trees[v], [], null, 0.0, true)
+	for v: int in palms:
+		_add_patches(parent, "GrovePalms%d" % v, FloraKit.palm_mesh(v), palms[v], [], null, 0.0, true)
+	for v: int in ferns:
+		_add_patches(parent, "GroveFerns%d" % v, FloraKit.fern_mesh(v), ferns[v], [])
+	for v: int in bushes:
+		_add_patches(parent, "GroveShrubs%d" % v, FloraKit.shrub_mesh(v), bushes[v], [], null, SMALL_PLANT_RANGE, true)
+
+
+static func _store(into: Dictionary, key: int, xf: Transform3D) -> void:
+	if not into.has(key):
+		var list: Array[Transform3D] = []
+		into[key] = list
+	(into[key] as Array[Transform3D]).append(xf)
+
+
+## Boulders where the surf meets the beach.
+static func _scatter_surf_rocks(parent: Node3D, obstacles: Array[Vector4]) -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 2718
+	for site: int in range(9):
+		var a: float = (float(site) + rng.randf_range(0.15, 0.85)) / 9.0 * TAU
+		var dir: Vector2 = Vector2(cos(a), sin(a))
+		var r: float = ISLAND_RADIUS * 1.15
+		while r > ISLAND_RADIUS * 0.7 and sample_height(dir.x * r, dir.y * r) < WATER_LEVEL - 0.10:
+			r -= 0.5
+		for i: int in range(rng.randi_range(2, 5)):
+			var p: Vector2 = dir * r + Vector2(rng.randfn(0.0, 1.0), rng.randfn(0.0, 1.0)) * 3.2
+			var h: float = visual_height(p.x, p.y)
+			var s: float = rng.randf_range(0.35, 1.25)
+			var rock: MeshInstance3D = FloraKit.make_rock(rng.randi_range(0, 3), s)
+			rock.position = Vector3(p.x, h - 0.05 * s, p.y)
+			rock.rotation.y = rng.randf_range(0.0, TAU)
+			parent.add_child(rock)
+			obstacles.append(Vector4(p.x, p.y, 1.0 * s, h + 1.2 * s))
+
+
 ## Reed clumps at the island's inland water: the pond by the grove and the small lagoon pool.
 ## Own random stream, so all other props keep their places.
 static func _plant_inland_reeds(parent: Node3D) -> void:
@@ -861,7 +804,7 @@ static func update_day_night(
 	env: Environment,
 	sun: DirectionalLight3D,
 	moon: DirectionalLight3D,
-	water_mat: Material,
+	_water_mat: Material,
 	glow_mats: Array[StandardMaterial3D]
 ) -> String:
 	# time_of_day in [0.0, 1.0): 0.0 = midnight, 0.25 = sunrise, 0.5 = noon, 0.75 = sunset
@@ -869,47 +812,26 @@ static func update_day_night(
 	var sun_ang: float = (safe_tod - 0.25) * TAU
 	var sun_elev: float = sin(sun_ang) # -1..+1
 	var day_factor: float = clampf((sun_elev + 0.18) / 0.72, 0.0, 1.0)
-	var sunset_factor: float = clampf(1.0 - absf(sun_elev - 0.06) * 4.2, 0.0, 1.0)
+
+	var yaw_deg: float = 35.0 + safe_tod * 180.0
+	if is_instance_valid(sun):
+		sun.rotation_degrees = Vector3(clampf(-sun_elev * 72.0, -82.0, 18.0), yaw_deg, 0.0)
+	var to_sun: Vector3 = Basis.from_euler(Vector3(deg_to_rad(-sun_elev * 72.0), deg_to_rad(yaw_deg), 0.0)).z
+	var to_moon: Vector3 = moon.transform.basis.z if is_instance_valid(moon) else Vector3.UP
+	var light: Dictionary = WorldSky.set_light(sun_elev, to_sun, to_moon)
 
 	if is_instance_valid(sun):
-		var pitch_deg: float = clampf(-sun_elev * 72.0, -82.0, 18.0)
-		var yaw_deg: float = 35.0 + safe_tod * 180.0
-		sun.rotation_degrees = Vector3(pitch_deg, yaw_deg, 0.0)
-		var day_col: Color = Color(1.0, 0.94, 0.84)
-		var dusk_col: Color = Color(1.0, 0.54, 0.26)
-		sun.light_color = day_col.lerp(dusk_col, sunset_factor * 0.85)
-		sun.light_energy = lerpf(0.06, 1.35, day_factor)
-
+		sun.light_color = light["sun"] as Color
+		sun.light_energy = lerpf(0.0, 1.45, smoothstep(-0.08, 0.34, sun_elev)) * (1.0 + 0.5 * float(light["dusk"]))
 	if is_instance_valid(moon):
-		moon.light_energy = lerpf(0.42, 0.0, day_factor)
+		moon.light_energy = 1.15 * float(light["night"])
 
 	if is_instance_valid(env):
-		var night_sky: Color = Color(0.04, 0.08, 0.19)
-		var dusk_sky: Color = Color(0.80, 0.42, 0.24)
-		var day_sky: Color = Color(0.14, 0.36, 0.68)
-		var sky_col: Color = night_sky.lerp(day_sky, day_factor).lerp(dusk_sky, sunset_factor * 0.62)
-		env.background_color = sky_col
-		if is_instance_valid(env.sky) and env.sky.sky_material is ProceduralSkyMaterial:
-			var psm: ProceduralSkyMaterial = env.sky.sky_material as ProceduralSkyMaterial
-			psm.sky_top_color = sky_col
-			var night_horizon: Color = Color(0.10, 0.16, 0.30)
-			var day_horizon: Color = Color(0.56, 0.78, 0.88)
-			var warm_horizon: Color = Color(0.68, 0.80, 0.78)
-			var dusk_horizon: Color = Color(0.94, 0.66, 0.40)
-			var day_blend: Color = day_horizon.lerp(warm_horizon, 0.24)
-			psm.sky_horizon_color = night_horizon.lerp(day_blend, day_factor).lerp(dusk_horizon, sunset_factor * 0.78)
-			psm.ground_horizon_color = sky_col.lerp(Color(0.28, 0.60, 0.70), 0.48)
-		env.fog_light_color = sky_col.lerp(Color(0.84, 0.88, 0.78), 0.28)
-		env.ambient_light_color = Color(0.18, 0.26, 0.46).lerp(Color(0.58, 0.70, 0.82), day_factor)
-		env.ambient_light_energy = lerpf(0.28, 0.54, day_factor)
-
-	if is_instance_valid(water_mat):
-		if water_mat is StandardMaterial3D:
-			(water_mat as StandardMaterial3D).albedo_color = Color(0.06, 0.24, 0.42, 0.84).lerp(Color(0.11, 0.60, 0.82, 0.80), day_factor)
-		elif water_mat is ShaderMaterial:
-			var sw: ShaderMaterial = water_mat as ShaderMaterial
-			sw.set_shader_parameter("shallow_color", Color(0.06, 0.28, 0.44, 0.86).lerp(Color(0.14, 0.72, 0.84, 0.84), day_factor))
-			sw.set_shader_parameter("deep_color", Color(0.02, 0.12, 0.28, 0.95).lerp(Color(0.04, 0.34, 0.62, 0.94), day_factor))
+		env.fog_light_color = light["low"] as Color
+		env.ambient_light_color = light["ambient"] as Color
+		env.ambient_light_energy = float(light["ambient_energy"])
+		# Eyes lose colour in the dark; without this the meadow stays neon green all night.
+		env.adjustment_saturation = lerpf(1.08, 0.80, float(light["night"]))
 
 	var night_glow: float = lerpf(0.74, 0.36, day_factor)
 	FloraKit.set_night(1.0 - day_factor)
@@ -959,8 +881,8 @@ static func make_creature_nest(
 		var halo: MeshInstance3D = MeshInstance3D.new()
 		halo.name = "StatusRing"
 		var tm: TorusMesh = TorusMesh.new()
-		tm.inner_radius = 1.98 * scale_val
-		tm.outer_radius = 2.22 * scale_val
+		tm.inner_radius = 2.05 * scale_val
+		tm.outer_radius = 2.12 * scale_val
 		tm.rings = 32
 		tm.ring_segments = 12
 		halo.mesh = tm

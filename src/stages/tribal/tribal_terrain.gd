@@ -4,7 +4,8 @@ const ISLAND_RADIUS: float = 46.0
 const TERRAIN_EXTENT: float = 54.0
 const GRID_STEPS: int = 108
 const WATER_LEVEL_Y: float = 0.04
-const GRASS_TUFT_TARGET: int = 460
+const SAND_TOP: float = 0.34
+const MAP_HALF: float = 64.0
 const PEBBLE_TARGET: int = 40
 
 
@@ -97,7 +98,7 @@ static func _biome_color(_x: float, _z: float, h: float) -> Color:
 	return Color(0.70, 0.96, 0.66).lerp(Color(0.80, 0.84, 0.62), clampf((h - 0.4) / 2.2, 0.0, 1.0))
 
 
-static func build_terrain_mesh() -> MeshInstance3D:
+static func build_terrain_mesh(maps: Dictionary) -> MeshInstance3D:
 	# The valley has no night, so undo what the island day cycle left on the shared plants.
 	FloraKit.set_night(0.0)
 	var st: SurfaceTool = SurfaceTool.new()
@@ -144,9 +145,8 @@ static func build_terrain_mesh() -> MeshInstance3D:
 	mi.name = "SculptedValleyTerrain"
 	mi.mesh = mesh
 
-	mi.material_override = LookKit.make_terrain_material(WATER_LEVEL_Y, 0.34)
-	mi.add_child(build_shoreline_foam())
-	mi.add_child(build_grass_tufts_multimesh())
+	mi.material_override = LookKit.make_terrain_material(WATER_LEVEL_Y, SAND_TOP, maps)
+	ShoreKit.build_meadow(mi, maps, ISLAND_RADIUS, SAND_TOP, 0.85)
 	mi.add_child(build_coastal_pebbles_multimesh())
 	mi.add_child(build_reeds())
 	return mi
@@ -202,173 +202,6 @@ static func _is_in_village_clearing(x: float, z: float) -> bool:
 		if Vector2(x - px, z - pz).length() < 4.8:
 			return true
 	return false
-
-
-static func _foam_vertex_color(x: float, z: float, h: float) -> Color:
-	if not (is_finite(x) and is_finite(z) and is_finite(h)):
-		return Color(0.50, 0.86, 0.94, 0.0)
-	var wave_mod: float = sin(x * 0.55 + z * 0.42) * 0.045 + cos(x * 0.31 - z * 0.63) * 0.03
-	var hm: float = h + wave_mod
-	if hm >= 0.07 or hm <= -0.42:
-		return Color(0.50, 0.86, 0.94, 0.0)
-	if hm >= 0.0:
-		var t_in: float = clampf((0.07 - hm) / 0.07, 0.0, 1.0)
-		var a_in: float = t_in * t_in * 0.34
-		return Color(0.66, 0.92, 0.98, a_in)
-	var t_out: float = clampf((hm + 0.42) / 0.42, 0.0, 1.0)
-	var a_out: float = t_out * t_out * (3.0 - 2.0 * t_out) * 0.34
-	var col: Color = Color(0.24, 0.70, 0.86, a_out).lerp(Color(0.66, 0.92, 0.98, a_out), t_out * t_out)
-	return col
-
-
-static func build_shoreline_foam() -> MeshInstance3D:
-	var foam_steps: int = 80
-	var extent: float = 49.0
-	var step: float = (extent * 2.0) / float(foam_steps)
-	var stride: int = foam_steps + 1
-	var colors: PackedColorArray = PackedColorArray()
-	colors.resize(stride * stride)
-
-	for iz: int in range(stride):
-		var z: float = -extent + float(iz) * step
-		for ix: int in range(stride):
-			var x: float = -extent + float(ix) * step
-			var h: float = get_height(x, z)
-			var idx: int = iz * stride + ix
-			colors[idx] = _foam_vertex_color(x, z, h)
-
-	var st: SurfaceTool = SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var foam_y: float = WATER_LEVEL_Y + 0.044
-
-	for iz: int in range(foam_steps):
-		var z0: float = -extent + float(iz) * step
-		var z1: float = z0 + step
-		for ix: int in range(foam_steps):
-			var i00: int = iz * stride + ix
-			var i10: int = i00 + 1
-			var i01: int = i00 + stride
-			var i11: int = i01 + 1
-			var c00: Color = colors[i00]
-			var c10: Color = colors[i10]
-			var c01: Color = colors[i01]
-			var c11: Color = colors[i11]
-			if c00.a <= 0.004 and c10.a <= 0.004 and c01.a <= 0.004 and c11.a <= 0.004:
-				continue
-			var x0: float = -extent + float(ix) * step
-			var x1: float = x0 + step
-			var p00: Vector3 = Vector3(x0, foam_y, z0)
-			var p10: Vector3 = Vector3(x1, foam_y, z0)
-			var p01: Vector3 = Vector3(x0, foam_y, z1)
-			var p11: Vector3 = Vector3(x1, foam_y, z1)
-
-			st.set_normal(Vector3.UP)
-			st.set_color(c00)
-			st.add_vertex(p00)
-			st.set_normal(Vector3.UP)
-			st.set_color(c10)
-			st.add_vertex(p10)
-			st.set_normal(Vector3.UP)
-			st.set_color(c11)
-			st.add_vertex(p11)
-
-			st.set_normal(Vector3.UP)
-			st.set_color(c00)
-			st.add_vertex(p00)
-			st.set_normal(Vector3.UP)
-			st.set_color(c11)
-			st.add_vertex(p11)
-			st.set_normal(Vector3.UP)
-			st.set_color(c01)
-			st.add_vertex(p01)
-
-	var foam_mi: MeshInstance3D = MeshInstance3D.new()
-	foam_mi.name = "ShorelineFoam"
-	foam_mi.mesh = st.commit()
-	var fmat: StandardMaterial3D = StandardMaterial3D.new()
-	fmat.vertex_color_use_as_albedo = true
-	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	fmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	fmat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	fmat.render_priority = 1
-	foam_mi.material_override = fmat
-	foam_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return foam_mi
-
-
-static func build_grass_tufts_multimesh() -> MultiMeshInstance3D:
-	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = 4417
-
-	var transforms: Array[Transform3D] = []
-	var colors: Array[Color] = []
-	var placed_pts: Array[Vector2] = []
-	var palette: Array[Color] = [
-		Color(0.34, 0.58, 0.30),
-		Color(0.44, 0.64, 0.32),
-		Color(0.24, 0.52, 0.38),
-		Color(0.58, 0.68, 0.36),
-	]
-
-	var attempts: int = 0
-	var max_attempts: int = GRASS_TUFT_TARGET * 14
-	while transforms.size() < GRASS_TUFT_TARGET and attempts < max_attempts:
-		attempts += 1
-		var ang: float = rng.randf_range(0.0, TAU)
-		var rad: float = sqrt(rng.randf_range(0.04, 1.0)) * 40.5
-		var px: float = cos(ang) * rad
-		var pz: float = sin(ang) * rad
-		if _is_in_village_clearing(px, pz):
-			continue
-		var h: float = get_height(px, pz)
-		if h < 0.34 or h > 2.15:
-			continue
-		if _get_slope(px, pz) > 0.56:
-			continue
-		var p2: Vector2 = Vector2(px, pz)
-		var too_close: bool = false
-		for other: Vector2 in placed_pts:
-			if p2.distance_squared_to(other) < 0.70:
-				too_close = true
-				break
-		if too_close:
-			continue
-
-		placed_pts.append(p2)
-		var b: Basis = Basis.IDENTITY
-		b = b.rotated(Vector3.UP, rng.randf_range(0.0, TAU))
-		b = b.rotated(Vector3.RIGHT, rng.randf_range(-0.10, 0.10))
-		b = b.rotated(Vector3.FORWARD, rng.randf_range(-0.10, 0.10))
-		var s_xz: float = rng.randf_range(0.78, 1.28)
-		var s_y: float = rng.randf_range(0.74, 1.34)
-		b = b.scaled_local(Vector3(s_xz, s_y, s_xz))
-		transforms.append(Transform3D(b, Vector3(px, h - 0.03, pz)))
-
-		var base_col: Color = palette[rng.randi() % palette.size()]
-		var hue_j: float = rng.randf_range(-0.04, 0.04)
-		var val_j: float = rng.randf_range(0.92, 1.08)
-		colors.append(Color(
-			clampf(base_col.r * val_j + hue_j, 0.0, 1.0),
-			clampf(base_col.g * val_j, 0.0, 1.0),
-			clampf(base_col.b * val_j - hue_j * 0.5, 0.0, 1.0)
-		))
-
-	var mm: MultiMesh = MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_colors = true
-	mm.mesh = FloraKit.grass_mesh()
-	mm.instance_count = transforms.size()
-	for i: int in range(transforms.size()):
-		mm.set_instance_transform(i, transforms[i])
-		mm.set_instance_color(i, colors[i])
-
-	var mmi: MultiMeshInstance3D = MultiMeshInstance3D.new()
-	mmi.name = "ClayGrassTufts"
-	mmi.multimesh = mm
-	mmi.material_override = FloraKit.foliage_material()
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return mmi
 
 
 static func build_coastal_pebbles_multimesh() -> MultiMeshInstance3D:
@@ -486,21 +319,31 @@ static func build_reeds() -> Node3D:
 	return group
 
 
-static func build_water_plane() -> MeshInstance3D:
-	var ocean: MeshInstance3D = MeshInstance3D.new()
+static func build_water_plane(maps: Dictionary) -> MeshInstance3D:
+	var ocean: MeshInstance3D = ShoreKit.build_sea(maps, ISLAND_RADIUS)
 	ocean.name = "IslandWater"
-	var pm: PlaneMesh = PlaneMesh.new()
-	pm.size = Vector2(220.0, 220.0)
-	pm.subdivide_width = 48
-	pm.subdivide_depth = 48
-	ocean.mesh = pm
-	ocean.position = Vector3(0.0, WATER_LEVEL_Y, 0.0)
-	var mat: ShaderMaterial = ShaderMaterial.new()
-	var water_shader: Resource = load("res://src/shaders/stylized_water.gdshader")
-	if water_shader is Shader:
-		mat.shader = water_shader as Shader
-	ocean.material_override = mat
 	return ocean
+
+
+## Height, shore and meadow maps. trails are worn into the grass, x/y start and z/w end.
+static func bake_maps(trails: Array[Vector4]) -> Dictionary:
+	var cover: Callable = func(x: float, z: float, h: float) -> Color:
+		var col: Color = Color(0.36, 0.55, 0.20).lerp(Color(0.42, 0.52, 0.22), clampf((h - 0.8) / 2.4, 0.0, 1.0))
+		col.a = _untrodden(Vector2(x, z), trails) if h > SAND_TOP * 0.6 else 0.0
+		return col
+	return ShoreKit.bake(get_height, cover, MAP_HALF, WATER_LEVEL_Y)
+
+
+static func _untrodden(p: Vector2, trails: Array[Vector4]) -> float:
+	var keep: float = smoothstep(3.6, 6.4, p.distance_to(Vector2(0.0, 3.8))) * smoothstep(2.2, 4.2, p.length())
+	keep *= lerpf(0.35, 1.0, smoothstep(2.6, 4.4, p.distance_to(Vector2(-10.5, 6.5))))
+	for ri: int in range(5):
+		var ang: float = float(ri) * TAU / 5.0 - 0.5
+		keep *= smoothstep(3.0, 5.8, p.distance_to(Vector2(cos(ang), sin(ang)) * 27.0))
+	for t: Vector4 in trails:
+		var a: Vector2 = Vector2(t.x, t.y)
+		keep *= smoothstep(0.55, 1.7, p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, Vector2(t.z, t.w))))
+	return keep
 
 
 # Safely enhances GLB StandardMaterial3D surfaces with soft clay-toon rim shading
@@ -713,31 +556,6 @@ static func build_animal_pen(parent: Node3D, center: Vector3, radius: float = 3.
 	if parent != null and is_instance_valid(parent):
 		parent.add_child(pen)
 	return pen
-
-
-static func build_village_plaza_disc(parent: Node3D, center: Vector3, radius: float = 5.4) -> Node3D:
-	var plaza: Node3D = Node3D.new()
-	plaza.name = "VillagePlaza"
-	var safe_center: Vector3 = _safe_pos(center)
-	var safe_radius: float = maxf(0.25, radius) if is_finite(radius) else 5.4
-	var cy: float = get_surface_height(safe_center.x, safe_center.z)
-	plaza.position = Vector3(safe_center.x, cy + 0.025, safe_center.z)
-
-	var dirt_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.60, 0.48, 0.31), 0.94)
-	var disc: MeshInstance3D = PartMeshFactory._cylinder(safe_radius, 0.04, dirt_mat)
-	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	plaza.add_child(disc)
-
-	# Inner worn hearth ring
-	var inner_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.50, 0.39, 0.25), 0.96)
-	var inner: MeshInstance3D = PartMeshFactory._cylinder(safe_radius * 0.56, 0.045, inner_mat)
-	inner.position.y = 0.008
-	inner.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	plaza.add_child(inner)
-
-	if parent != null and is_instance_valid(parent):
-		parent.add_child(plaza)
-	return plaza
 
 
 static func build_dirt_path(parent: Node3D, start_pt: Vector3, end_pt: Vector3, width: float = 1.25, step_spacing: float = 1.35) -> Node3D:

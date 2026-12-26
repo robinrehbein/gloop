@@ -580,8 +580,8 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 		add_child(nring)
 		var aura_col: Color = Color(1.0, 0.62, 0.18, 0.38) if is_alpha else (Color(0.96, 0.34, 0.34, 0.34) if diet == "carnivore" else Color(0.96, 0.84, 0.34, 0.30))
 		var sp_mesh: TorusMesh = TorusMesh.new()
-		sp_mesh.inner_radius = 2.05 * n_sc
-		sp_mesh.outer_radius = 2.18 * n_sc
+		sp_mesh.inner_radius = 2.10 * n_sc
+		sp_mesh.outer_radius = 2.15 * n_sc
 		sp_mesh.rings = 28
 		sp_mesh.ring_segments = 8
 		sp_aura_mat = StandardMaterial3D.new()
@@ -760,8 +760,8 @@ func _spawn_ecosystem() -> void:
 	var halo_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(1.0, 0.82, 0.26), 0.24, 0.08, Color(1.0, 0.80, 0.22))
 	halo_mat.emission_energy_multiplier = 1.05
 	var halo_torus: TorusMesh = TorusMesh.new()
-	halo_torus.inner_radius = 0.70
-	halo_torus.outer_radius = 0.84
+	halo_torus.inner_radius = 0.78
+	halo_torus.outer_radius = 0.82
 	halo_torus.rings = 28
 	halo_torus.ring_segments = 10
 	for bi: int in range(unlock_pool.size()):
@@ -1675,12 +1675,12 @@ func _attach_home_nest_aura(nest_root: Node3D) -> void:
 	if nest_root == null or not is_instance_valid(nest_root):
 		return
 	var aura_mesh: TorusMesh = TorusMesh.new()
-	aura_mesh.inner_radius = 2.75
-	aura_mesh.outer_radius = 2.91
+	aura_mesh.inner_radius = 2.80
+	aura_mesh.outer_radius = 2.85
 	aura_mesh.rings = 36
 	aura_mesh.ring_segments = 10
 	var aura_mat: StandardMaterial3D = StandardMaterial3D.new()
-	aura_mat.albedo_color = Color(0.32, 0.94, 0.80, 0.30)
+	aura_mat.albedo_color = Color(0.32, 0.94, 0.80, 0.20)
 	aura_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	aura_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
@@ -1690,7 +1690,7 @@ func _attach_home_nest_aura(nest_root: Node3D) -> void:
 	aura.name = "HomeNestAuraRing"
 	aura.mesh = aura_mesh
 	aura.material_override = aura_mat
-	aura.position = Vector3(0.0, 0.42, 0.0)
+	aura.position = Vector3(0.0, 0.30, 0.0)
 	aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	nest_root.add_child(aura)
 	_nest_aura_ring = aura
@@ -1699,8 +1699,8 @@ func _attach_home_nest_aura(nest_root: Node3D) -> void:
 	ff_root.name = "NestFireflies"
 	nest_root.add_child(ff_root)
 	var ff_mesh: SphereMesh = SphereMesh.new()
-	ff_mesh.radius = 0.09
-	ff_mesh.height = 0.18
+	ff_mesh.radius = 0.055
+	ff_mesh.height = 0.11
 	ff_mesh.radial_segments = 10
 	ff_mesh.rings = 6
 	var ff_mat: StandardMaterial3D = StandardMaterial3D.new()

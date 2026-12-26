@@ -84,6 +84,7 @@ func build(parent: Node3D, ground: Callable) -> void:
 		column.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var mat: ShaderMaterial = ShaderMaterial.new()
 		mat.shader = UPDRAFT_SHADER
+		mat.set_shader_parameter("ground_noise", AssetLib.texture(ShoreKit.NOISE))
 		# Drawn after the sea, which would otherwise hide it.
 		mat.render_priority = 2
 		column.material_override = mat
@@ -102,7 +103,9 @@ func build(parent: Node3D, ground: Callable) -> void:
 		glow.albedo_color = Color(1.0, 0.78, 0.34)
 		glow.emission_enabled = true
 		glow.emission = Color(1.0, 0.66, 0.22)
-		glow.emission_energy_multiplier = 1.6
+		glow.emission_energy_multiplier = 0.55
+		glow.rim_enabled = true
+		glow.rim = 0.8
 		pollen.material_override = glow
 		root.add_child(pollen)
 		updrafts.append({"pos": root.position, "pollen": pollen, "cooldown": 0.0})

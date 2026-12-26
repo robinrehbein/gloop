@@ -59,3 +59,35 @@ gloop_focus={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)
 }
+gloop_sun_dir={
+"type": "vec3",
+"value": Vector3(0.35, 0.8, 0.45)
+}
+gloop_sun_light={
+"type": "vec3",
+"value": Vector3(2.0, 1.85, 1.5)
+}
+gloop_moon_dir={
+"type": "vec3",
+"value": Vector3(-0.5, 0.57, -0.62)
+}
+gloop_sky_top={
+"type": "vec3",
+"value": Vector3(0.01, 0.09, 0.48)
+}
+gloop_sky_low={
+"type": "vec3",
+"value": Vector3(0.32, 0.59, 0.83)
+}
+gloop_sky_warm={
+"type": "vec3",
+"value": Vector3(0.02, 0.014, 0.007)
+}
+gloop_cloud_shade={
+"type": "vec3",
+"value": Vector3(0.26, 0.42, 0.71)
+}
+gloop_night={
+"type": "float",
+"value": 0.0
+}
