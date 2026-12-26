@@ -22,6 +22,7 @@ varying vec3 v_base;
 varying flat float v_kind;
 varying float v_seed;
 varying float v_gap;
+varying vec3 v_at;
 
 float hash21(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -65,11 +66,12 @@ void vertex() {
 		float along = dot(crown - gloop_eye, line) / max(dot(line, line), 0.01);
 		vec3 off = crown - gloop_eye - line * clamp(along, 0.0, 1.0);
 		float reach = 2.3 * grown;
-		v_gap = (1.0 - smoothstep(reach * 0.75, reach * 1.35, length(off * vec3(1.0, 0.7, 1.0)))) * (1.0 - smoothstep(0.92, 1.05, along)) * gloop_focus.w * 0.86;
+		v_gap = (1.0 - smoothstep(reach * 0.75, reach * 1.35, length(off * vec3(1.0, 0.7, 1.0)))) * (1.0 - smoothstep(0.92, 1.05, along)) * gloop_focus.w;
 		// Flowers and grass hide nothing, so only tall plants fade.
 		v_gap *= smoothstep(0.9, 1.7, VERTEX.y - origin.y);
 	}
 
+	v_at = VERTEX - origin;
 	v_base = pow(COLOR.rgb, vec3(2.2));
 	// Neighbouring plants share a mesh, so shift warmth and depth per plant.
 	vec3 shift = mix(vec3(1.18, 1.03, 0.80), vec3(0.84, 0.96, 1.10), v_seed) * mix(0.88, 1.10, fract(v_seed * 7.7));
@@ -123,9 +125,9 @@ void fragment() {
 		ROUGHNESS = 0.90;
 		SPECULAR = 0.16;
 	} else if (v_kind < 2.5) {
-		float ribs = abs(fract(UV.x + (vnoise(vec2(UV.x * 1.0, UV.y * 5.0)) - 0.5) * 0.35) - 0.5);
+		float ribs = abs(fract(UV.x + (vnoise(vec2(v_at.x + v_at.z, v_at.y * 2.0) * 1.4) - 0.5) * 0.35) - 0.5);
 		float vein = (1.0 - smoothstep(0.015, 0.075, ribs)) * smoothstep(0.98, 0.55, UV.y);
-		float mottle = vnoise(vec2(UV.x * 2.4, UV.y * 8.0));
+		float mottle = vnoise(vec2(v_at.x * 3.0 + v_at.y * 2.0, v_at.z * 3.0 - v_at.y * 2.0));
 		col *= mix(0.78, 1.18, mottle);
 		emit = v_base * COLOR.a * glow * 1.1;
 		emit += vein_color * vein * glow * 0.16;

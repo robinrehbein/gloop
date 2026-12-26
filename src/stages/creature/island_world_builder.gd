@@ -958,6 +958,18 @@ static func spawn_bird_flock(parent: Node3D, count: int = 7) -> Array[Dictionary
 	return birds
 
 
+## Soft spark that fades out before it can fly into the lens.
+static func _mote_mesh(size: float, col: Color) -> QuadMesh:
+	var quad: QuadMesh = QuadMesh.new()
+	quad.size = Vector2(size, size)
+	var mat: StandardMaterial3D = LookKit.make_glow_sprite(col, true)
+	mat.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+	mat.distance_fade_min_distance = 1.5
+	mat.distance_fade_max_distance = 6.0
+	quad.material = mat
+	return quad
+
+
 static func build_ambient_motes(parent: Node3D) -> Dictionary:
 	if not is_instance_valid(parent):
 		return {}
@@ -990,19 +1002,7 @@ static func build_ambient_motes(parent: Node3D) -> Dictionary:
 	pollen.scale_amount_max = 1.35
 	pollen.scale_amount_curve = scale_curve
 
-	var p_mesh: SphereMesh = SphereMesh.new()
-	p_mesh.radius = 0.055
-	p_mesh.height = 0.11
-	p_mesh.radial_segments = 6
-	p_mesh.rings = 4
-	var p_mat: StandardMaterial3D = StandardMaterial3D.new()
-	p_mat.albedo_color = Color(1.0, 0.95, 0.58, 0.72)
-	p_mat.emission_enabled = true
-	p_mat.emission = Color(1.0, 0.92, 0.46)
-	p_mat.emission_energy_multiplier = 1.35
-	p_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	p_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	p_mesh.material = p_mat
+	var p_mesh: QuadMesh = _mote_mesh(0.30, Color(1.0, 0.93, 0.56, 0.75))
 	pollen.mesh = p_mesh
 	root.add_child(pollen)
 
@@ -1026,19 +1026,7 @@ static func build_ambient_motes(parent: Node3D) -> Dictionary:
 	fireflies.scale_amount_max = 1.45
 	fireflies.scale_amount_curve = scale_curve
 
-	var f_mesh: SphereMesh = SphereMesh.new()
-	f_mesh.radius = 0.072
-	f_mesh.height = 0.144
-	f_mesh.radial_segments = 6
-	f_mesh.rings = 4
-	var f_mat: StandardMaterial3D = StandardMaterial3D.new()
-	f_mat.albedo_color = Color(0.62, 1.0, 0.74, 0.90)
-	f_mat.emission_enabled = true
-	f_mat.emission = Color(0.48, 1.0, 0.65)
-	f_mat.emission_energy_multiplier = 2.4
-	f_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	f_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	f_mesh.material = f_mat
+	var f_mesh: QuadMesh = _mote_mesh(0.46, Color(0.52, 1.0, 0.78, 0.95))
 	fireflies.mesh = f_mesh
 	root.add_child(fireflies)
 
