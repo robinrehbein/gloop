@@ -101,6 +101,7 @@ static func _biome_color(_x: float, _z: float, h: float) -> Color:
 static func build_terrain_mesh(maps: Dictionary) -> MeshInstance3D:
 	# The valley has no night, so undo what the island day cycle left on the shared plants.
 	FloraKit.set_night(0.0)
+	FloraKit.set_water_level(WATER_LEVEL_Y)
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
@@ -482,7 +483,7 @@ static func build_fruit_tree(parent: Node3D, pos: Vector3, has_berries: bool, rn
 	if is_coastal:
 		tree.add_child(FloraKit.make_palm(FloraKit.variant_at(safe_pos.x, safe_pos.z, FloraKit.PALM_VARIANTS), 0.95))
 	else:
-		tree.add_child(FloraKit.make_tree(FloraKit.variant_at(safe_pos.x, safe_pos.z, FloraKit.TREE_VARIANTS)))
+		tree.add_child(FloraKit.make_tree(FloraKit.tree_variant_at(safe_pos.x, safe_pos.z)))
 
 	if has_berries:
 		var bush_variant: int = FloraKit.variant_at(safe_pos.z, safe_pos.x, FloraKit.BUSH_VARIANTS)

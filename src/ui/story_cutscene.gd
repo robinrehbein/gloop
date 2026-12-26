@@ -726,6 +726,7 @@ func _build_landfall_scene(env: Environment, sun: DirectionalLight3D) -> void:
 
 	var sea: MeshInstance3D = _make_stylized_water(240.0, 240.0)
 	var sea_mat: ShaderMaterial = sea.material_override as ShaderMaterial
+	sea_mat.set_shader_parameter("open_depth", 1.8)
 	sea_mat.set_shader_parameter("shallow_color", Color(0.12, 0.54, 0.58, 0.80))
 	sea_mat.set_shader_parameter("deep_color", Color(0.03, 0.28, 0.36, 0.96))
 	sea_mat.set_shader_parameter("foam_color", Color(0.70, 0.94, 0.90, 0.60))
@@ -1149,6 +1150,7 @@ func _update_launch_scene(prog: float) -> void:
 
 
 func _build_3d_scene() -> void:
+	FloraKit.set_water_level()
 	var env_node: WorldEnvironment = WorldEnvironment.new()
 	var env: Environment = Environment.new()
 	env.background_mode = Environment.BG_COLOR

@@ -3536,7 +3536,7 @@ func _update_living_world(delta: float) -> void:
 			)
 			var p_sc: float = lerpf(0.65, 1.95, t)
 			puff.scale = Vector3.ONE * p_sc
-			smat.albedo_color.a = sin(t * PI) * 0.26
+			smat.albedo_color.a = sin(t * PI) * 0.42
 
 	# 2. Swaying tribal banners (proud wave for active/allied, drooping for conquered)
 	for vt: Dictionary in _village_torches:

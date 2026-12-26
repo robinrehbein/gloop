@@ -104,6 +104,11 @@ static func foliage_material() -> ShaderMaterial:
 	return _foliage_mat
 
 
+## Where stones get wet. Scenes without a sea pass nothing.
+static func set_water_level(level: float = -1000.0) -> void:
+	rock_material().set_shader_parameter("water_level", level)
+
+
 static func rock_material() -> ShaderMaterial:
 	if _rock_mat == null:
 		_rock_mat = ShaderMaterial.new()
@@ -223,6 +228,11 @@ static func _instance(node_name: String, mesh: ArrayMesh, mat: Material, scale_v
 	mi.material_override = mat
 	mi.scale = Vector3.ONE * (scale_val if is_finite(scale_val) and scale_val > 0.0 else 1.0)
 	return mi
+
+
+## Tree for a place: mostly greens, teal and red ones stay rare landmarks.
+static func tree_variant_at(x: float, z: float) -> int:
+	return [0, 1, 2, 3, 0, 3, 1, 2, 0, 3, 1, 2, 4, 5][variant_at(x, z, 14)]
 
 
 ## Stops drawing a model with all its parts beyond a distance at which it is only a few pixels.
@@ -407,7 +417,15 @@ static func _build_tree(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
 		var c: Vector3 = lobes[li][0] as Vector3
 		var start: Vector3 = trunk[7].lerp(trunk[6], rng.randf())
 		var elbow: Vector3 = start.lerp(c, 0.5) + Vector3(c.x - start.x, -0.30, c.z - start.z) * 0.24
-		_add_tube(b, PackedVector3Array([start, elbow, c.lerp(elbow, 0.15)]), PackedFloat32Array([0.13, 0.085, 0.035]), 6, _with_alpha(bark_high, 0.0), _with_alpha(bark_high, 0.0), 0.10, 0.45)
+		# Limbs bow outwards and thin out until they end inside the leaves.
+		var limb: PackedVector3Array = PackedVector3Array()
+		var thick: PackedFloat32Array = PackedFloat32Array()
+		var root: Vector3 = trunk[6].lerp(trunk[5], 0.4)
+		for k: int in range(7):
+			var u: float = float(k) / 6.0
+			limb.append(root.lerp(elbow, u).lerp(elbow.lerp(c, u), u))
+			thick.append(lerpf(0.15, 0.012, pow(u, 0.75)))
+		_add_tube(b, limb, thick, 7, _with_alpha(bark_high, 0.0), _with_alpha(bark_high, 0.0), 0.10, 0.45)
 		_add_billow(b, rng, c, lobes[li][1] as Vector3, middle, low, high, pal)
 	# A few glowing dew drops hang from the shaded underside.
 	var dew: Color = TEAL_GLOW if variant == 5 else AMBER
@@ -483,12 +501,12 @@ static func _build_mushroom(variant: int, rng: RandomNumberGenerator) -> ArrayMe
 	var rim: Color = Color(1.0, 0.70, 0.38) if warm else Color(0.62, 0.90, 0.66)
 	var under: Color = Color(1.0, 0.56, 0.32) if warm else Color(0.26, 0.86, 0.74)
 	var turn: float = rng.randf_range(0.0, TAU)
-	_add_lightcap(b, rng, Vector3.ZERO, Vector3(cos(turn), 0.0, sin(turn)) * 0.34, 2.15, 1.08, 28, top, body, rim, under)
+	_add_lightcap(b, rng, Vector3.ZERO, Vector3(cos(turn), 0.0, sin(turn)) * 0.34, 2.15, 1.08, 42, top, body, rim, under)
 	for i: int in range(2 if variant < 2 else 3):
 		var a: float = turn + 2.0 + float(i) * 1.75 + rng.randf_range(-0.2, 0.2)
 		var out: Vector3 = Vector3(cos(a), 0.0, sin(a))
 		var k: float = rng.randf_range(0.34, 0.60)
-		_add_lightcap(b, rng, out * rng.randf_range(0.34, 0.50), out * (0.55 * k + 0.12), 1.9 * k, 0.92 * k, 15, top, body, rim, under)
+		_add_lightcap(b, rng, out * rng.randf_range(0.34, 0.50), out * (0.55 * k + 0.12), 1.9 * k, 0.92 * k, 28, top, body, rim, under)
 	return b.commit()
 
 
@@ -496,17 +514,17 @@ static func _add_lightcap(b: Builder, rng: RandomNumberGenerator, foot: Vector3,
 	var neck: Vector3 = foot + lean + Vector3(0.0, height, 0.0)
 	var pts: PackedVector3Array = PackedVector3Array()
 	var radii: PackedFloat32Array = PackedFloat32Array()
-	for i: int in range(6):
-		var t: float = float(i) / 5.0
+	for i: int in range(9):
+		var t: float = float(i) / 8.0
 		pts.append(foot + Vector3(0.0, -0.12, 0.0) + (neck - foot + Vector3(0.0, 0.12, 0.0)) * t + lean * (sin(t * PI) * -0.45))
 		radii.append(r * (0.10 + 0.12 * pow(1.0 - t, 2.2) + 0.04 * t * t))
-	_add_tube(b, pts, radii, 8, Color(0.46, 0.44, 0.44, 1.0), Color(0.92, 0.80, 0.68, 0.8), 0.0, 0.30, KIND_BARK, 0.14)
+	_add_tube(b, pts, radii, 14, Color(0.46, 0.44, 0.44, 1.0), Color(0.92, 0.80, 0.68, 0.8), 0.0, 0.30, KIND_BARK, 0.14)
 
 	# Hood. Rows run from the wavy rim up to the tip, which nods to one side.
 	var tilt: Basis = Basis(Quaternion(Vector3.UP, (Vector3.UP + lean * 0.55 / maxf(height, 0.1)).normalized()))
 	var nod: Vector3 = lean.normalized() * (r * 0.62)
 	var tall: float = r * 1.18
-	var drips: int = 5 if segs < 18 else 7
+	var drips: int = 5 if segs < 40 else 7
 	var phase: float = rng.randf_range(0.0, TAU)
 	var rows: int = 9
 	var first: int = b.verts.size()
@@ -548,7 +566,7 @@ static func _add_lightcap(b: Builder, rng: RandomNumberGenerator, foot: Vector3,
 			continue
 		var ang: float = (float(di) * TAU - phase) / float(drips)
 		var p: Vector3 = Vector3(cos(ang) * r * 0.94, -r * rng.randf_range(0.44, 0.58), sin(ang) * r * 0.94)
-		_add_drop(b, neck + tilt * p, Vector3.UP, r * 0.062, r * 0.24, Vector3.ZERO, 6, 5, _with_alpha(under, 1.0), _with_alpha(rim, 0.7), 0.42, KIND_DROP)
+		_add_drop(b, neck + tilt * p, Vector3.UP, r * 0.050, r * 0.20, Vector3.ZERO, 10, 8, _with_alpha(under, 1.0), _with_alpha(rim, 0.7), 0.42, KIND_DROP)
 
 
 # --- Dew bush: arching leaves around upright stems that carry glowing berries --------------------

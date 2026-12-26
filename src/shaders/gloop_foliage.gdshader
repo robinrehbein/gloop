@@ -54,15 +54,18 @@ void vertex() {
 	float tremble = sin(t * 3.7 + dot(VERTEX, vec3(2.3, 1.7, 2.9))) * 0.30 * is_leaf * mix(clamp(UV.y, 0.0, 1.0), 0.6, step(3.5, v_kind));
 	VERTEX += NORMAL * tremble * sway;
 
-	// Plants between camera and player open a round gap, so no crown hides a fight.
-	// Shadows keep their full shape: only the player's own camera sees the gap.
+	// Plants between camera and player turn into a thin veil, so no crown hides a fight.
+	// Shadows keep their full shape: only the player's own camera sees the veil.
 	v_gap = 0.0;
 	if (gloop_focus.w > 0.0 && distance(CAMERA_POSITION_WORLD, gloop_eye) < 0.5) {
+		// The whole crown fades at once; a hole cut into it looks like damage.
 		vec3 line = gloop_focus.xyz - gloop_eye;
-		float along = dot(VERTEX - gloop_eye, line) / max(dot(line, line), 0.01);
-		float d = length(VERTEX - gloop_eye - line * along);
-		float radius = mix(0.9, 3.0, clamp(along, 0.0, 1.0));
-		v_gap = (1.0 - smoothstep(radius * 0.7, radius * 1.25, d)) * (1.0 - smoothstep(1.0, 1.2, along)) * gloop_focus.w;
+		float grown = length(MODEL_MATRIX[1].xyz);
+		vec3 crown = origin + vec3(0.0, 2.6 * grown, 0.0);
+		float along = dot(crown - gloop_eye, line) / max(dot(line, line), 0.01);
+		vec3 off = crown - gloop_eye - line * clamp(along, 0.0, 1.0);
+		float reach = 2.3 * grown;
+		v_gap = (1.0 - smoothstep(reach * 0.75, reach * 1.35, length(off * vec3(1.0, 0.7, 1.0)))) * (1.0 - smoothstep(0.92, 1.05, along)) * gloop_focus.w * 0.86;
 		// Flowers and grass hide nothing, so only tall plants fade.
 		v_gap *= smoothstep(0.9, 1.7, VERTEX.y - origin.y);
 	}
@@ -110,7 +113,7 @@ void fragment() {
 		// Pale stems are smooth, dark bark is rough.
 		float rough = 1.0 - smoothstep(0.06, 0.22, dot(v_base, vec3(0.30, 0.59, 0.11))) * 0.70;
 		col *= mix(1.0, mix(0.42, 1.55, smoothstep(0.32, 0.68, relief)), rough);
-		col = mix(col, col * vec3(0.86, 1.08, 0.72), smoothstep(0.5, 0.75, texture(ground_noise, at * vec2(1.0, 0.8) + 0.61).r));
+		col = mix(col, col * vec3(0.86, 1.08, 0.72), smoothstep(0.46, 0.80, texture(ground_noise, vec2(UV.x, UV.y * 0.45) + 0.61).r) * 0.8);
 		NORMAL = normalize(NORMAL - normalize(cross(NORMAL, vec3(0.0, 1.0, 0.001))) * (relief_x - relief) * 2.4);
 		// A few teal veins climb out of the ground and fade with height.
 		float path = UV.x + (vnoise(vec2(UV.y * 1.7, v_seed * 9.0)) - 0.5) * 0.34 + UV.y * 0.05;
@@ -136,9 +139,11 @@ void fragment() {
 		// Neighbouring leaves differ in shade, warmth and age.
 		col *= card.r * card.r * 2.35 + 0.10;
 		col *= mix(vec3(0.80, 0.96, 1.10), vec3(1.24, 1.06, 0.72), card.g);
+		// Light bounced up from the meadow keeps undersides from going black.
+		emit = col * vec3(0.9, 1.0, 0.6) * 0.13 * (1.0 - night);
 		BACKLIGHT = col * vec3(1.10, 1.0, 0.40) * (0.16 + 0.40 * card.b);
-		ROUGHNESS = 0.58;
-		SPECULAR = 0.24;
+		ROUGHNESS = 0.72;
+		SPECULAR = 0.08;
 	} else {
 		// Droplet: bright heart, deeper rim, wet highlight.
 		emit = v_base * COLOR.a * mix(0.45, 1.5, night) * mix(1.0, 0.80, fres);

@@ -585,13 +585,11 @@ static func build_campfire(sc: float = 1.08, light_energy: float = 1.65, light_r
 	var smoke_nodes: Array[Dictionary] = []
 	var smoke_base_y: float = (1.58 if has_cauldron else 1.35) * safe_sc
 	for si: int in range(4):
-		var sm_mat: StandardMaterial3D = StandardMaterial3D.new()
-		sm_mat.albedo_color = Color(0.94, 0.90, 0.84, 0.26)
-		sm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		sm_mat.roughness = 0.95
-		sm_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		sm_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		var puff: MeshInstance3D = _no_shadow(PartMeshFactory._sphere(0.24 * safe_sc, sm_mat))
+		var sm_mat: StandardMaterial3D = LookKit.make_glow_sprite(Color(0.94, 0.90, 0.84, 0.26), false)
+		var puff: MeshInstance3D = _no_shadow(MeshInstance3D.new())
+		puff.mesh = QuadMesh.new()
+		(puff.mesh as QuadMesh).size = Vector2.ONE * 0.95 * safe_sc
+		puff.material_override = sm_mat
 		puff.position = Vector3(0.0, smoke_base_y + float(si) * 0.48 * safe_sc, 0.0)
 		root.add_child(puff)
 		smoke_nodes.append({
