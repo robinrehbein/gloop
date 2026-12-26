@@ -15,6 +15,8 @@ uniform float part_tint_amount : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_local_pos;
 varying vec3 v_local_norm;
+// 1 on the body, 0 on arms and legs (vertex colour, see Sculpt.limb).
+varying float v_body;
 
 // Artifact-free 3D hash (Dave Hoskins)
 float hash3(vec3 p) {
@@ -57,6 +59,7 @@ vec3 balance_pigment(vec3 c) {
 void vertex() {
 	v_local_pos = VERTEX;
 	v_local_norm = NORMAL;
+	v_body = COLOR.r;
 }
 
 void fragment() {
@@ -83,12 +86,13 @@ void fragment() {
 	} else if (pattern_type == 3) {
 		// Velvety smooth dorsal-to-ventral gradient
 		float g = smoothstep(-0.55, 0.60, ln.y + (n_org - 0.5) * 0.28);
+		g = mix(0.05, g, v_body);
 		col = mix(detail_rgb, base_rgb, g);
 		pattern_mask = 1.0 - g;
 	}
 
 	// Soft balanced underside belly shading (never washes out bright white!)
-	float belly = smoothstep(0.08, -0.68, ln.y) * 0.48;
+	float belly = smoothstep(0.08, -0.68, ln.y) * 0.48 * v_body;
 	if (pattern_type != 3) {
 		col = mix(col, detail_rgb, belly);
 	}
@@ -97,7 +101,7 @@ void fragment() {
 	col = mix(col, balance_pigment(part_tint.rgb), part_tint_amount);
 
 	// Deeper back, lighter flank: reads as volume from a distance.
-	col *= mix(1.0, 0.62, smoothstep(0.35, 0.98, ln.y) * (1.0 - part_tint_amount));
+	col *= mix(1.0, 0.62, smoothstep(0.35, 0.98, ln.y) * (1.0 - part_tint_amount) * v_body);
 
 	// Gloop marks: a dotted light line along each upper flank.
 	// Measured along the surface, so the dots stay round on bodies of any size.
@@ -106,7 +110,7 @@ void fragment() {
 	float dot_r = mix(0.13, 0.27, hash3(vec3(floor(cell.x), 3.0, 7.0)));
 	float dot_d = length(vec2(fract(cell.x) - 0.5, cell.y));
 	float mark = (1.0 - smoothstep(dot_r * 0.72, dot_r, dot_d)) + 0.22 * (1.0 - smoothstep(dot_r, dot_r * 2.1, dot_d));
-	mark *= step(0.12, abs(ln.x)) * smoothstep(0.16, 0.26, girth) * (1.0 - part_tint_amount) * glow_marks;
+	mark *= step(0.12, abs(ln.x)) * smoothstep(0.16, 0.26, girth) * (1.0 - part_tint_amount) * glow_marks * v_body;
 	vec3 mark_rgb = mix(vec3(0.30, 1.0, 0.86), detail_rgb, 0.35);
 
 	// Hand-smoothed dual-scale clay micro-pore bump (softened to avoid mobile specular sparkle)
@@ -126,7 +130,7 @@ void fragment() {
 
 	// Subtle tactile pigment variation & warm-tinted underside AO (keeps belly shadows colorful, not muddy grey)
 	float micro = (b0 - 0.5) * 0.05;
-	float ao_t = smoothstep(-0.88, 0.44, ln.y);
+	float ao_t = mix(1.0, smoothstep(-0.88, 0.44, ln.y), v_body);
 	vec3 ao_tint = mix(vec3(0.85, 0.79, 0.76), vec3(1.0), ao_t);
 	col = clamp((col + vec3(micro)) * ao_tint, vec3(0.0), vec3(0.88));
 

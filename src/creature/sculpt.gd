@@ -32,17 +32,26 @@ static func tube(points: Array[Vector3], radii: Array[float], mat: Material, sid
 		return known
 	var rings: Array[PackedVector3Array] = []
 	var last: int = points.size() - 1
+	var right: Vector3 = Vector3.RIGHT
 	for si: int in range(steps + 1):
 		var f: float = float(si) / float(steps) * float(last)
 		var i: int = mini(int(f), last - 1)
 		var k: float = f - float(i)
 		var a: Vector3 = points[maxi(i - 1, 0)]
 		var d: Vector3 = points[mini(i + 2, last)]
-		var at: Vector3 = points[i].cubic_interpolate(points[i + 1], a, d, k)
-		var way: Vector3 = (points[i].cubic_interpolate(points[i + 1], a, d, k + 0.02) - points[i].cubic_interpolate(points[i + 1], a, d, k - 0.02)).normalized()
-		var right: Vector3 = (Vector3.UP if absf(way.y) < 0.9 else Vector3.BACK).cross(way).normalized()
+		# Timed by distance, so the curve does not overshoot where a short stretch follows a long one.
+		var t_b: float = maxf(0.001, points[i].distance_to(points[i + 1]))
+		var t_a: float = -a.distance_to(points[i])
+		var t_d: float = t_b + points[i + 1].distance_to(d)
+		var at: Vector3 = points[i].cubic_interpolate_in_time(points[i + 1], a, d, k, t_b, t_a, t_d)
+		var way: Vector3 = (points[i].cubic_interpolate_in_time(points[i + 1], a, d, k + 0.02, t_b, t_a, t_d) - points[i].cubic_interpolate_in_time(points[i + 1], a, d, k - 0.02, t_b, t_a, t_d)).normalized()
+		# The ring frame travels along; choosing it anew for each ring would twist the tube.
+		if si == 0:
+			right = (Vector3.UP if absf(way.y) < 0.9 else Vector3.BACK).cross(way).normalized()
+		else:
+			right = (right - way * right.dot(way)).normalized()
 		var up: Vector3 = way.cross(right)
-		var r: float = maxf(0.002, cubic_interpolate(radii[i], radii[i + 1], radii[maxi(i - 1, 0)], radii[mini(i + 2, last)], k))
+		var r: float = maxf(0.002, cubic_interpolate_in_time(radii[i], radii[i + 1], radii[maxi(i - 1, 0)], radii[mini(i + 2, last)], k, t_b, t_a, t_d))
 		if si % 2 == 1:
 			r *= 1.0 + ridge
 		var ring: PackedVector3Array = PackedVector3Array()
@@ -68,3 +77,20 @@ static func ball(at: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:
 	mi.scale = size * 10.0
 	mi.position = at
 	return mi
+
+
+## Marks a piece as part of an arm or leg: the skin shader then leaves out belly, back and
+## flank marks, which would paint a ring on every single piece.
+static func limb(piece: MeshInstance3D) -> MeshInstance3D:
+	var key: Array = ["limb", piece.mesh]
+	if not _shapes.has(key):
+		var arrays: Array = piece.mesh.surface_get_arrays(0)
+		var tint: PackedColorArray = PackedColorArray()
+		tint.resize((arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size())
+		tint.fill(Color(0.0, 0.0, 0.0, 1.0))
+		arrays[Mesh.ARRAY_COLOR] = tint
+		var marked: ArrayMesh = ArrayMesh.new()
+		marked.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		_shapes[key] = marked
+	piece.mesh = _shapes[key]
+	return piece
