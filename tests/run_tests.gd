@@ -6953,7 +6953,7 @@ func _test_species_maker() -> void:
 			at_end = jaw.rotation.length()
 		_assert(widest > 0.45 and at_end < 0.15, "R172-I: %s klappt beim Beißen auf und wieder zu (%.2f, %.2f)" % [id, widest, at_end])
 		biter.queue_free()
-	for id: String in ["wing_bat", "wing_feathered", "wing_insect"]:
+	for id: String in ["wing_bat", "wing_feathered", "wing_insect", "wing_fin", "detail_feathers"]:
 		var cols: Dictionary = {"base": "#5fa8a0", "coat": "#7a4a2c", "detail": "#ffd98a"}
 		var wing: Node3D = PartMeshFactory.create_part_node(id, PartMeshFactory.make_skin_material(cols), cols)
 		var tall: AABB = AABB()

@@ -429,7 +429,7 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 		# === LIMBS & ORNAMENTS ===
 		"leg_stubby", "leg_runner", "leg_hopper", "leg_insect", "leg_hoof", "leg_webbed", \
 		"arm_grasper", "arm_claw", "arm_percussion", "arm_pincer", "arm_hammer", \
-		"horn", "spike", "crest_plume", "tail_club", "detail_shell", "detail_antler", "detail_frill", "detail_biolum", "wing_bat", "wing_feathered", \
+		"horn", "spike", "crest_plume", "tail_club", "detail_shell", "detail_antler", "detail_frill", "detail_biolum", "wing_bat", "wing_feathered", "land_fin", "detail_feathers", \
 		"electric_node", "cell_flagellum", "cell_cilia":
 			DetailKit.build(recipe, root, skin_mat, coat_mat, accent_mat, horn_mat, dark_mat, glow_cyan)
 		"cell_jet":
@@ -512,17 +512,6 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 				tip_f.position = base_p + up_dir * (plume_h * 0.96)
 				tip_f.rotation = Vector3(-0.24, 0.0, -fan_ang)
 				root.add_child(tip_f)
-
-		"detail_feathers":
-			var df_collar: MeshInstance3D = _make_socket_collar(0.13, Vector3(1.35, 0.72, 1.15), Vector3(0.0, 0.01, -0.03), skin_mat)
-			root.add_child(df_collar)
-			for fi: int in range(5):
-				var ang: float = lerpf(-0.7, 0.7, float(fi) / 4.0)
-				# A blade grows along x, the tail points back along -z.
-				var pl: MeshInstance3D = _make_swept_blade_mesh(0.50 - absf(ang) * 0.12, 0.15, 0.024, 0.0, 0.05, accent_mat if fi % 2 == 0 else coat_mat)
-				pl.position = Vector3(sin(ang) * 0.05, 0.05 - 0.006 * absf(float(fi) - 2.0), -0.02)
-				pl.rotation = Vector3(0.0, PI * 0.5 + ang, 0.16)
-				root.add_child(pl)
 
 		# === OUTFITS ===
 		"bone_mask":

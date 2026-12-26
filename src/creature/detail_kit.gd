@@ -49,6 +49,10 @@ static func build(recipe: String, root: Node3D, skin: Material, coat: StandardMa
 			kit._bat_wing()
 		"wing_feathered":
 			kit._feather_wing()
+		"land_fin":
+			kit._fin()
+		"detail_feathers":
+			kit._tail_fan()
 		"cell_flagellum":
 			root.add_child(Sculpt.tube([Vector3(0.0, 0.0, 0.08), Vector3(0.035, 0.0, -0.14), Vector3(-0.055, 0.0, -0.37), Vector3(0.05, 0.0, -0.60), Vector3(-0.02, 0.0, -0.84)], [0.085, 0.052, 0.038, 0.024, 0.003], glow, 9, 20))
 		"cell_cilia":
@@ -199,28 +203,59 @@ const WING_EDGE: Array[Vector3] = [Vector3(-0.02, -0.04, -0.40), Vector3(0.36, 0
 func _bat_wing() -> void:
 	_root.add_child(Sculpt.ball(Vector3(-0.02, 0.0, 0.0), Vector3(0.13, 0.11, 0.15), _skin))
 	_root.add_child(Sculpt.tube([Vector3(-0.04, -0.02, 0.0), Vector3(0.13, 0.14, 0.02), Vector3(0.26, 0.27, 0.08), WRIST], [0.080, 0.056, 0.040, 0.032], _skin, 10, 12))
-	var rings: Array[PackedVector3Array] = []
-	for i: int in range(33):
-		var t: float = float(i) / 32.0 * 3.0
-		var field: int = mini(int(t), 2)
-		var k: float = t - float(field)
-		# Between body and wrist the skin hangs from the arm, further out from the wrist alone.
-		var front: Vector3 = Vector3(-0.02, 0.0, 0.0).lerp(WRIST, k) if field == 0 else WRIST
-		var rear: Vector3 = WING_EDGE[field].lerp(WING_EDGE[field + 1], k)
-		var slack: float = sin(k * PI)
-		rear = rear.lerp(front, 0.17 * slack)
-		var ring: PackedVector3Array = PackedVector3Array()
-		for j: int in range(14):
-			var ang: float = float(j) / 14.0 * TAU
-			var along: float = 0.5 - 0.5 * cos(ang)
-			ring.append(front.lerp(rear, along) + Vector3(0.0, 0.055 * slack * sin(along * PI) + sin(ang) * 0.007, 0.0))
-		rings.append(ring)
-	_root.add_child(Sculpt.loft(rings, _accent))
+	# Between body and wrist the skin hangs from the arm, further out from the wrist alone.
+	_web([Vector3(-0.02, 0.0, 0.0), WRIST, WRIST, WRIST], WING_EDGE, 0.17, 0.055)
 	for i: int in range(1, 4):
 		var tip: Vector3 = WING_EDGE[i]
 		var bow: Vector3 = Vector3(0.0, 0.018, 0.0)
 		_root.add_child(Sculpt.tube([WRIST, WRIST.lerp(tip, 0.35) + bow, WRIST.lerp(tip, 0.7) + bow, tip + (tip - WRIST) * 0.05], [0.030, 0.021, 0.016, 0.004], _coat, 8, 10))
 	_root.add_child(Sculpt.horn([WRIST, WRIST + Vector3(0.0, 0.08, 0.03), WRIST + Vector3(0.02, 0.12, 0.10)], 0.030, _horn))
+
+
+## Skin stretched between rays. Ray i runs from front[i] to rear[i]; the edge is scalloped.
+func _web(front: Array[Vector3], rear: Array[Vector3], scallop: float, billow: float) -> void:
+	var fields: int = rear.size() - 1
+	var steps: int = fields * 11
+	var rings: Array[PackedVector3Array] = []
+	for i: int in range(steps + 1):
+		var t: float = float(i) / float(steps) * float(fields)
+		var field: int = mini(int(t), fields - 1)
+		var k: float = t - float(field)
+		var slack: float = sin(k * PI)
+		var from: Vector3 = front[field].lerp(front[field + 1], k)
+		var to: Vector3 = rear[field].lerp(rear[field + 1], k).lerp(from, scallop * slack)
+		var ring: PackedVector3Array = PackedVector3Array()
+		for j: int in range(14):
+			var ang: float = float(j) / 14.0 * TAU
+			var along: float = 0.5 - 0.5 * cos(ang)
+			ring.append(from.lerp(to, along) + Vector3(0.0, billow * slack * sin(along * PI) + sin(ang) * 0.007, 0.0))
+		rings.append(ring)
+	_root.add_child(Sculpt.loft(rings, _accent))
+
+
+## A side fin, spread like a fan.
+func _fin() -> void:
+	_root.add_child(Sculpt.ball(Vector3(-0.02, 0.0, -0.02), Vector3(0.11, 0.10, 0.17), _skin))
+	var tips: Array[Vector3] = [Vector3(0.34, 0.40, 0.06), Vector3(0.58, 0.34, -0.14), Vector3(0.62, 0.16, -0.36), Vector3(0.46, -0.02, -0.52), Vector3(0.22, -0.10, -0.50)]
+	var roots: Array[Vector3] = []
+	for i: int in range(5):
+		roots.append(Vector3(0.02, 0.035 - 0.015 * float(i), 0.07 - 0.045 * float(i)))
+		var tip: Vector3 = tips[i] * 1.06
+		_root.add_child(Sculpt.tube([roots[i], roots[i].lerp(tip, 0.5) + Vector3(0.0, 0.012, 0.0), tip], [0.030, 0.019, 0.005], _coat, 8, 8))
+	_web(roots, tips, 0.13, 0.02)
+
+
+## Tail feathers stand like an open fan: the middle ones high, the outer ones to the side.
+func _tail_fan() -> void:
+	_root.add_child(Sculpt.ball(Vector3(0.0, 0.0, 0.0), Vector3(0.115, 0.10, 0.13), _skin))
+	for row: int in range(2):
+		var count: int = 7 - row * 2
+		for i: int in range(count):
+			var ang: float = lerpf(-1.05, 1.05, float(i) / float(count - 1))
+			var way: Vector3 = Vector3(sin(ang), 0.12 + 0.62 * cos(ang), -cos(ang) * 0.95)
+			var side: float = absf(float(i) - float(count - 1) * 0.5)
+			var mat: Material = _skin if row == 1 else (_accent if i % 2 == 0 else _coat)
+			_feather(Vector3(sin(ang) * 0.05, 0.03, -0.04), way, 0.27 if row == 1 else 0.56 - side * 0.03, 0.15, 20 * row + int(4.0 - side), mat, Vector3(0.0, 0.80, 0.60))
 
 
 ## Flight feathers fan out from the wrist and hang from the arm, shorter rows cover their roots.
@@ -244,9 +279,8 @@ func _feather_wing() -> void:
 
 
 ## One feather along way. Layers lie on top of each other across the wing.
-func _feather(from: Vector3, way: Vector3, length: float, wide: float, layer: int, mat: Material) -> void:
+func _feather(from: Vector3, way: Vector3, length: float, wide: float, layer: int, mat: Material, face: Vector3 = Vector3(-0.55, 0.70, -0.45)) -> void:
 	var x: Vector3 = way.normalized()
-	var face: Vector3 = Vector3(-0.55, 0.70, -0.45)
 	var y: Vector3 = (face - x * face.dot(x)).normalized()
 	var blade: MeshInstance3D = PartMeshFactory._make_swept_blade_mesh(length, wide, 0.018, -0.02, 0.03, mat)
 	blade.basis = Basis(x, y, x.cross(y))
@@ -271,7 +305,7 @@ func _leg(recipe: String) -> void:
 	var bend: float = r * (0.98 if recipe == "leg_stubby" else 0.84)
 	var calf: float = r * (0.94 if recipe == "leg_stubby" else 0.80)
 	var thin: float = r * (0.86 if recipe == "leg_stubby" else 0.60)
-	var thigh: MeshInstance3D = Sculpt.tube([Vector3(-0.05, 0.05, 0.0), Vector3(0.02, -upper * 0.25, 0.04 if hopper else 0.015), Vector3(0.07, -upper * 0.62, 0.0 if hopper else 0.03), knee_at, knee_at - Vector3(0.0, bend * 0.35, 0.0)], [hip, mid, (mid + bend) * 0.5, bend, bend * 0.80], _skin, 14, 16)
+	var thigh: MeshInstance3D = Sculpt.tube([Vector3(-0.05, 0.05, 0.0), Vector3(0.02, -upper * 0.25, 0.04 if hopper else 0.015), Vector3(0.07, -upper * 0.62, 0.0 if hopper else 0.03), knee_at, knee_at - Vector3(0.0, bend * 0.35, 0.0)], [hip, mid, (mid + bend) * 0.5, bend, bend * 0.93], _skin, 14, 16)
 	thigh.name = "UpperSeg"
 	_root.add_child(Sculpt.limb(Sculpt.ball(Vector3(-0.045, 0.045, 0.0), Vector3.ONE * hip * 1.01, _skin)))
 	_root.add_child(Sculpt.limb(thigh))
@@ -281,7 +315,7 @@ func _leg(recipe: String) -> void:
 	knee.set_meta("rest_rot", Vector3.ZERO)
 	_root.add_child(knee)
 	knee.add_child(Sculpt.limb(Sculpt.ball(Vector3.ZERO, Vector3.ONE * bend * 0.99, _skin)))
-	var shin: MeshInstance3D = Sculpt.tube([Vector3(0.0, bend * 0.35, 0.0), Vector3.ZERO, Vector3(0.0, -lower * 0.38, -0.008), Vector3(0.0, -lower * 0.86, 0.02), Vector3(0.0, -lower * 0.95, 0.03)], [bend * 0.80, bend, calf, thin, thin * 1.08], _skin, 14, 16)
+	var shin: MeshInstance3D = Sculpt.tube([Vector3(0.0, bend * 0.35, 0.0), Vector3.ZERO, Vector3(0.0, -lower * 0.38, -0.008), Vector3(0.0, -lower * 0.86, 0.02), Vector3(0.0, -lower * 0.95, 0.03)], [bend * 0.93, bend, calf, thin, thin * 1.08], _skin, 14, 16)
 	shin.name = "LowerSeg"
 	knee.add_child(Sculpt.limb(shin))
 
