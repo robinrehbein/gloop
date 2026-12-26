@@ -111,3 +111,12 @@ Gilt für Insel und Stamm, die Zwischensequenzen nutzen Wasser- und Bodenshader 
 
 - `gfx.gd` hält die Stufen Niedrig bis Ultra, `graphics.gd` wendet sie an. „Automatisch“ passt die Auflösung jede Sekunde an die Bildrate an. Werkzeuge mit `--script` laufen fest auf Hoch, `--gfx=0..3` ändert das.
 - **Ohne Einbußen:** `slim.gd` gibt im Code gebauten Modellen gröbere Stufen, die erst greifen, wenn der Unterschied unter einem Pixel liegt. `still_sky.gdshader` hängt nicht am Sonnenstand, daher wird die Spiegelung nicht in jedem Bild neu berechnet. Kreaturen hinter der Kamera ruhen, weit entfernte bewegen sich in jedem zweiten Bild.
+
+## Stammesphase: Tempo und Feuerfeste
+
+- **Bogen:** Mit jedem vereinten Dorf werden die übrigen zäher und anspruchsvoller. Alle Zahlen stehen in `tribal_rules.gd`.
+- **Feuerfest:** Nach jedem der ersten vier Dörfer kostet ein Fest Nahrung und eine Mindestgröße des Stammes. Es bringt eines von zwei Talenten. Bis dahin hört kein weiteres Dorf zu.
+- **Konzert, Gaben, Kampf:** Summen und Gaben allein reichen nicht, spätere Dörfer verlangen Instrumenten-Hütten. Gaben werden teurer und wirken schwächer.
+- **Nahrung:** Haine und Stege leeren sich und wachsen nach. Das Rathaus kostet Nahrung.
+- **Alte Spielstände:** Ohne gespeicherte Feste gelten die fälligen als gefeiert.
+- **Messen:** `tests/tools/tribal_playthrough.gd` spielt die Phase. Vorher 2,1 bis 2,3 Minuten, jetzt 7,2 bis 9,2 Minuten.
