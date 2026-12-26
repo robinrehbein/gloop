@@ -205,7 +205,9 @@ func _nostrils(x: float, y: float, z: float, r: float) -> void:
 func _beak(wide: float, high: float, length: float, hook: float, top: Material, bottom: Material, gape: float) -> void:
 	_root.add_child(_beak_half(wide, high, length, hook, top, true))
 	var hinge: Node3D = _hinge(gape, 0.0)
-	hinge.add_child(_beak_half(wide * 0.86, high * 0.55, length * (0.92 - hook * 0.9), 0.0, bottom, false))
+	# The lower half follows the curve of the upper one, so its tip stays below when shut.
+	var part: float = 0.92 - hook * 0.9
+	hinge.add_child(_beak_half(wide * 0.86, high * 0.55, length * part, hook * pow(part, 2.6) + 0.012, bottom, false))
 	var inside: MeshInstance3D = PartMeshFactory._sphere(0.1, _gum)
 	inside.scale = Vector3(wide * 7.6, 0.42, length * 2.6)
 	inside.position = Vector3(0.0, -0.02, 0.02)
