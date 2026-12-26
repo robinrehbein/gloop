@@ -104,7 +104,7 @@ Gilt für Insel und Stamm, die Zwischensequenzen nutzen Wasser- und Bodenshader 
 ## Zellphase: Wasser, Welt und Steuerung
 
 - **Welt:** Radius 170 mit fünf Regionen und Strudeln (`cell_regions.gd`). Nahrung und Zellen leben in einem Kasten, der mitwandert. Jede neue Region gibt einmal 8 DNA.
-- **Wasser:** `cell_water.gd` legt Tiefendunst, Schwebeteilchen, unscharfe Riesen und eine Linse mit Kielwelle übereinander, `cell_garden.gd` pflanzt den Grund.
+- **Wasser:** `cell_water.gd` legt Tiefendunst, Schwebeteilchen, Blasentrauben, unscharfe Riesen und eine Linse mit Kielwelle aus Ringen über milchigen Wolken, `cell_garden.gd` pflanzt den Grund.
 - **Steuerung:** Die Zelle schwimmt zum Finger, gleitet aus und legt sich in die Kurve. Doppeltipp gibt Schub, zwei Finger zoomen.
 
 ## Grafikstufen und Leistung

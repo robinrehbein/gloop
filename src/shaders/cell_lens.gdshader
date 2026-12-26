@@ -23,9 +23,10 @@ void fragment() {
 	for (int i = 0; i < wave_count; i++) {
 		vec2 d = p - waves[i].xy;
 		float r = length(d);
-		float x = (r - waves[i].z) / (0.014 + waves[i].z * 0.16);
+		float x = (r - waves[i].z) / (0.010 + waves[i].z * 0.10);
 		if (abs(x) < 3.0) {
-			float crest = x * exp(-x * x) * waves[i].w;
+			// One crest with a fainter one before and behind it.
+			float crest = sin(x * 2.4) * exp(-x * x * 0.55) * 0.55 * waves[i].w;
 			bend -= d / max(r, 0.001) * crest * 0.036;
 			shine += crest;
 		}
@@ -43,6 +44,6 @@ void fragment() {
 
 	vec2 c = SCREEN_UV - 0.5;
 	float corner = smoothstep(0.30, 0.95, dot(c, c) * 2.4);
-	col = mix(col, dark_color.rgb, corner * 0.62);
+	col = mix(col, dark_color.rgb, corner * 0.34);
 	COLOR = vec4(col, 1.0);
 }
