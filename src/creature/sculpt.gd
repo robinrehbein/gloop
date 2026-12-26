@@ -3,6 +3,19 @@ extends RefCounted
 
 ## Shaping tools for body parts: smooth tubes, and rings joined to a skin.
 
+## Shapes that were already built, by their measures. Only the material differs per creature.
+static var _shapes: Dictionary = {}
+
+
+static func _known(key: Array, mat: Material) -> MeshInstance3D:
+	if not _shapes.has(key):
+		return null
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.mesh = _shapes[key]
+	mi.material_override = mat
+	return mi
+
+
 static func loft(rings: Array[PackedVector3Array], mat: Material) -> MeshInstance3D:
 	var mi: MeshInstance3D = MeshInstance3D.new()
 	mi.mesh = PartMeshFactory._build_lofted_mesh(rings)
@@ -13,6 +26,10 @@ static func loft(rings: Array[PackedVector3Array], mat: Material) -> MeshInstanc
 ## A tube along a smooth curve through all points. One radius per point, blended in between;
 ## ridge adds fine rings as on a horn.
 static func tube(points: Array[Vector3], radii: Array[float], mat: Material, sides: int = 10, steps: int = 12, ridge: float = 0.0) -> MeshInstance3D:
+	var key: Array = ["tube", points.duplicate(), radii.duplicate(), sides, steps, ridge]
+	var known: MeshInstance3D = _known(key, mat)
+	if known != null:
+		return known
 	var rings: Array[PackedVector3Array] = []
 	var last: int = points.size() - 1
 	for si: int in range(steps + 1):
@@ -33,7 +50,9 @@ static func tube(points: Array[Vector3], radii: Array[float], mat: Material, sid
 			var ang: float = float(j) / float(sides) * TAU
 			ring.append(at + (-right * cos(ang) + up * sin(ang)) * r)
 		rings.append(ring)
-	return loft(rings, mat)
+	var built: MeshInstance3D = loft(rings, mat)
+	_shapes[key] = built.mesh
+	return built
 
 
 ## A tube that runs into a point.
