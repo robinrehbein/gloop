@@ -137,6 +137,7 @@ var _category_scroll: ScrollContainer
 var _category_row: HFlowContainer
 var _catalog_scroll: ScrollContainer
 var _catalog_flow: HFlowContainer
+var _photos: PartPhotos
 var _inspector_box: VBoxContainer
 var _inspector_scroll: ScrollContainer
 var _bottom_dock_panel: PanelContainer
@@ -2935,7 +2936,7 @@ func _make_part_catalog_button(p: Dictionary, unlocked: bool) -> Button:
 	var pcat: String = str(p.get("category", "detail"))
 	var cost: int = maxi(0, int(p.get("dna_cost", 10)))
 	var ic_name: String = _part_icon_name(pid, pcat)
-	var b: Button = UITheme.make_secondary_button("", Vector2(136.0, 48.0))
+	var b: Button = UITheme.make_secondary_button("", Vector2(136.0, 92.0))
 	b.icon = null
 	b.disabled = not unlocked
 	b.tooltip_text = pname if unlocked else "Gesperrt: %s" % pname
@@ -2955,39 +2956,33 @@ func _make_part_catalog_button(p: Dictionary, unlocked: bool) -> Button:
 		11
 	)
 
-	var hb: HBoxContainer = HBoxContainer.new()
-	hb.set_anchors_preset(Control.PRESET_FULL_RECT)
-	hb.offset_left = 4.0
-	hb.offset_right = -3.0
-	hb.offset_top = 3.0
-	hb.offset_bottom = -3.0
-	hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hb.add_theme_constant_override("separation", 4)
-	b.add_child(hb)
-
-	var tex: Texture2D = AssetLib.icon(ic_name, 18)
-	if tex != null:
-		var tr: TextureRect = TextureRect.new()
-		tr.texture = tex
-		tr.custom_minimum_size = Vector2(18.0, 18.0)
-		tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		tr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tr.modulate = Color(0.86, 0.98, 1.0, 0.96) if unlocked else Color(0.55, 0.66, 0.76, 0.45)
-		hb.add_child(tr)
-
 	var vb: VBoxContainer = VBoxContainer.new()
-	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vb.offset_left = 5.0
+	vb.offset_right = -5.0
+	vb.offset_top = 4.0
+	vb.offset_bottom = -4.0
 	vb.clip_contents = true
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_theme_constant_override("separation", 0)
-	hb.add_child(vb)
+	b.add_child(vb)
+
+	# The part itself, as it will look on this creature.
+	var tr: TextureRect = TextureRect.new()
+	tr.name = "PartPicture"
+	tr.texture = _photos.picture(pid) if _photos != null else null
+	if tr.texture == null:
+		tr.texture = AssetLib.icon(ic_name, 32)
+	tr.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tr.modulate = Color.WHITE if unlocked else Color(0.10, 0.20, 0.26, 0.85)
+	vb.add_child(tr)
 
 	var name_lbl: Label = Label.new()
 	name_lbl.text = pname
-	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_lbl.clip_text = true
 	name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	name_lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
@@ -2998,11 +2993,15 @@ func _make_part_catalog_button(p: Dictionary, unlocked: bool) -> Button:
 
 	var cost_lbl: Label = Label.new()
 	cost_lbl.text = ("%d DNA" % cost) if unlocked else "Gesperrt"
+	cost_lbl.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	cost_lbl.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	cost_lbl.offset_right = -7.0
+	cost_lbl.offset_top = 4.0
 	cost_lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
 	cost_lbl.add_theme_font_size_override("font_size", 10)
 	cost_lbl.add_theme_color_override("font_color", CHAMPAGNE_GOLD if unlocked else Color(0.56, 0.68, 0.78, 0.68))
 	cost_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vb.add_child(cost_lbl)
+	b.add_child(cost_lbl)
 
 	return b
 
@@ -3035,6 +3034,11 @@ func _populate_left_panel() -> void:
 			)
 			_category_row.add_child(cb)
 
+		if _photos == null:
+			_photos = PartPhotos.new()
+			add_child(_photos)
+		var tint: Variant = _dna.get("colors", {})
+		_photos.show_parts(_mode, tint as Dictionary if tint is Dictionary else {})
 		var parts: Array[Dictionary] = PartCatalog.get_parts_for_mode(_mode)
 		for p: Dictionary in parts:
 			var pcat: String = str(p.get("category", "detail"))

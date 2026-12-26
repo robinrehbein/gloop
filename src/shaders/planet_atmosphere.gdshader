@@ -4,6 +4,9 @@ render_mode blend_add, cull_front, unshaded, depth_draw_never;
 uniform vec4 atmosphere_color : source_color = vec4(0.30, 0.74, 1.0, 1.0);
 uniform float intensity : hint_range(0.1, 3.0) = 1.25;
 uniform float power : hint_range(1.0, 8.0) = 3.2;
+// Radius of the planet inside, as a share of this shell. Then the air is densest at the
+// horizon and thins out from there. 0 keeps the plain glow for suns and halos.
+uniform float body_share : hint_range(0.0, 1.0) = 0.0;
 
 void fragment() {
 	// Abs dot works reliably with cull_front regardless of backface normal flipping.
@@ -18,6 +21,12 @@ void fragment() {
 	float exp_inner = mix(1.35, 3.0, clamp((power - 1.0) / 7.0, 0.0, 1.0));
 	float limb = pow(max(optical, 1e-4), exp_inner);
 	float scatter = clamp((limb * 0.84 + optical * 0.24) * feather, 0.0, 1.0);
+
+	if (body_share > 0.0) {
+		float height = clamp((sqrt(max(1.0 - nv * nv, 0.0)) - body_share) / (1.0 - body_share), 0.0, 1.0);
+		scatter = exp(-height * 4.2) * (1.0 - smoothstep(0.55, 1.0, height));
+		optical = 1.0 - height;
+	}
 
 	// Subtle aqua-cerulean horizon wrap on cool/terrestrial atmospheres while preserving warm worlds.
 	vec3 base_col = max(atmosphere_color.rgb, vec3(0.0));

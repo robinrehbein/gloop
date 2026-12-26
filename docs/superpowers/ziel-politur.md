@@ -1,0 +1,50 @@
+# Ziel: Das ganze Spiel wirkt wie aus einem Guss und auf dem Niveau von Spore
+
+Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abgehakt sind.
+
+## Woran man erkennt, dass es erreicht ist
+
+- [ ] Menü, Editor, Zelle, Kreatur, Stamm, Zivilisation und Weltraum sind mit Bedienelementen angesehen, keine Phase fällt gegen die anderen ab.
+- [ ] Man wählt und trifft Dinge, indem man sie sieht und antippt, nicht über Textlisten.
+- [ ] Jedes Körperteil ist von vorn, von der Seite und von oben erkennbar und geht ohne Kante in den Körper über.
+- [ ] Bewegungen und Übergänge sind im laufenden Spiel angesehen, nicht nur in Einzelbildern.
+- [x] Eine Kreatur ist im Mittel in höchstens 10 ms aufgebaut und hat höchstens 20 Meshes (gemessen am Entwicklungsrechner).
+- [ ] Alle Tests bestehen, alte Spielstände bleiben lesbar.
+
+## Ablauf je Runde
+
+1. Alle Phasen ansehen, die schwächste auswählen.
+2. Ursache suchen, beheben, mit dem alten Bild vergleichen.
+3. Tests und Kosten prüfen, Liste nachführen.
+
+## Grenzen
+
+- Ähnliches Gefühl, aber eigene Formen, Namen und Zeichen. Nichts wird aus anderen Spielen übernommen.
+- Vor größeren Änderungen an Stamm, Zivilisation und Weltraum `main` holen, dort arbeitet auch eine andere Sitzung.
+- Gemergt wird nur auf ausdrückliche Bitte.
+
+## Liste: ganzes Spiel
+
+- [x] Editor: Bilder der Teile in den Farben der Kreatur statt Textliste
+- [x] Zivilisation: Küsten mit Buchten, klare Wolken, sauberer Rand, größerer Planet
+- [x] Sonnensystem: Sonnenlicht, Staub, durchgehende Bahnen, Planeten nicht unter dem Werkzeugfeld
+- [ ] Steuerung: Tiere und Pflanzen auf der Insel lassen sich nicht antippen
+- [ ] Editor: gelbe Kegel als Griffe, leere untere Hälfte der rechten Leiste
+- [ ] Weltraum: Planeten- und Galaxieansicht ansehen
+- [ ] Fledermausflug im laufenden Spiel ansehen
+- [ ] Klang und Übergänge zwischen den Phasen prüfen
+- [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)
+
+## Liste: Kreaturen
+
+- [x] Kiefer klappen beim Beißen und Fressen
+- [x] Fledermausflügel: Haut steht aufrecht, gebogene Finger
+- [x] Beine ohne Ringe an den Gelenken
+- [x] Federflügel von der Seite sichtbar
+- [x] Kauen und Flügelschlag im laufenden Spiel angesehen
+- [x] Insektenflügel von der Seite sichtbar
+- [x] Flossen an Landtieren von der Seite
+- [x] Knick am Knie weicher, wenn das Bein gestreckt ist
+- [x] Schwanzfedern von der Seite
+- [x] Laufen und Schwimmen als Bildfolge geprüft
+- [x] Laufen und Schwimmen im laufenden Spiel ansehen
