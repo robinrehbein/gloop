@@ -42,7 +42,7 @@ var _live_anchor: Node3D = null
 var _cam: Camera3D
 var _orbit_yaw: float = 0.22
 var _orbit_pitch: float = 0.24
-var _orbit_dist: float = 23.5
+var _orbit_dist: float = 20.5
 var _globe_root: Node3D
 var _clouds_mesh: MeshInstance3D = null
 var _selection_ring: MeshInstance3D
@@ -405,94 +405,9 @@ func _build_planet() -> void:
 	add_child(_globe_root)
 	CivGlobeNav.build_planet_visuals(_globe_root)
 
-	# Upgrade PlanetClouds to a seamless 3D procedural translucent wisp shader
-	var clouds: MeshInstance3D = _globe_root.get_node_or_null("PlanetClouds") as MeshInstance3D
-	if clouds != null:
-		var csph: SphereMesh = SphereMesh.new()
-		csph.radius = GLOBE_RADIUS + 0.78
-		csph.height = (GLOBE_RADIUS + 0.78) * 2.0
-		csph.radial_segments = 64
-		csph.rings = 36
-		clouds.mesh = csph
-		clouds.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var cloud_shader: Shader = Shader.new()
-		cloud_shader.code = """shader_type spatial;
-render_mode blend_mix, depth_draw_never, unshaded, cull_back;
-
-uniform vec3 sun_dir = vec3(0.68, 0.41, 0.61);
-uniform vec4 sunlit_tint : source_color = vec4(1.0, 0.96, 0.88, 1.0);
-uniform vec4 shadow_tint : source_color = vec4(0.48, 0.62, 0.82, 1.0);
-uniform float max_alpha : hint_range(0.0, 0.22) = 0.22;
-uniform float drift_speed = 0.008;
-
-varying vec3 v_obj_dir;
-varying vec3 v_world_n;
-
-float hash3(vec3 p) {
-	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-	p += dot(p, p.yxz + 33.33);
-	return fract((p.x + p.y) * p.z);
-}
-
-float vnoise3(vec3 x) {
-	vec3 i = floor(x);
-	vec3 f = fract(x);
-	f = f * f * (3.0 - 2.0 * f);
-	return mix(
-		mix(mix(hash3(i + vec3(0.0, 0.0, 0.0)), hash3(i + vec3(1.0, 0.0, 0.0)), f.x),
-			mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
-		mix(mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x),
-			mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
-		f.z
-	);
-}
-
-float fbm3(vec3 p) {
-	float v = 0.0;
-	float a = 0.55;
-	v += a * vnoise3(p); p = p * 2.06 + vec3(1.7, 9.2, 4.1); a *= 0.48;
-	v += a * vnoise3(p); p = p * 2.12 + vec3(8.3, 2.8, 5.7); a *= 0.48;
-	v += a * vnoise3(p);
-	return v / 0.94072;
-}
-
-void vertex() {
-	v_obj_dir = normalize(VERTEX);
-	v_world_n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-}
-
-void fragment() {
-	float t = TIME * drift_speed;
-	vec3 d = normalize(v_obj_dir);
-	vec3 p = vec3(d.x * 2.35, d.y * 4.4, d.z * 2.35);
-	vec3 warp = vec3(
-		vnoise3(p * 0.85 + vec3(t * 1.4, -t * 0.6, t * 0.9)),
-		vnoise3(p * 0.85 + vec3(-t * 0.9, t * 1.1, 3.7)),
-		vnoise3(p * 0.85 + vec3(2.4, t * 0.7, -t * 1.2))
-	);
-	float base_n = fbm3(p + (warp - 0.5) * 1.35 + vec3(t * 0.8, 0.0, -t * 0.5));
-	float fine_n = vnoise3(p * 2.4 + vec3(-t * 1.3, t * 0.8, t * 1.0));
-	float wisp_raw = base_n * 0.78 + fine_n * 0.22;
-	float wisp = smoothstep(0.47, 0.72, wisp_raw);
-
-	float ndotv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
-	float edge_boost = mix(0.68, 1.0, smoothstep(0.15, 0.85, 1.0 - ndotv));
-
-	float sun_dot = dot(normalize(v_world_n), normalize(sun_dir));
-	float day_mask = smoothstep(-0.22, 0.48, sun_dot);
-	vec3 col = mix(shadow_tint.rgb, sunlit_tint.rgb, day_mask);
-	float night_fade = mix(0.52, 1.0, day_mask);
-	float pole_fade = 1.0 - smoothstep(0.84, 0.99, abs(d.y)) * 0.35;
-
-	ALBEDO = col;
-	ALPHA = clamp(wisp * edge_boost * night_fade * pole_fade * max_alpha, 0.0, 0.22);
-}
-"""
-		var cloud_mat: ShaderMaterial = ShaderMaterial.new()
-		cloud_mat.shader = cloud_shader
-		cloud_mat.set_shader_parameter("sun_dir", _safe_normalized(sun.transform.basis.z, Vector3.BACK))
-		clouds.material_override = cloud_mat
-		_clouds_mesh = clouds
+	_clouds_mesh = _globe_root.get_node_or_null("PlanetClouds") as MeshInstance3D
+	if _clouds_mesh != null:
+		(_clouds_mesh.material_override as ShaderMaterial).set_shader_parameter("open_middle", 0.85)
 
 	# Replace atmosphere shell with a smooth high-subdivision Fresnel limb glow
 	var atmo: MeshInstance3D = _globe_root.get_node_or_null("AtmosphereHalo") as MeshInstance3D
@@ -508,6 +423,7 @@ void fragment() {
 		atmo_mat.shader = load("res://src/shaders/planet_atmosphere.gdshader")
 		atmo_mat.set_shader_parameter("atmosphere_color", Color(0.28, 0.78, 1.0, 0.88))
 		atmo_mat.set_shader_parameter("intensity", 0.72)
+		atmo_mat.set_shader_parameter("body_share", GLOBE_RADIUS / (GLOBE_RADIUS + 0.92))
 		atmo_mat.set_shader_parameter("power", 3.2)
 		atmo.material_override = atmo_mat
 
@@ -1837,7 +1753,7 @@ func _update_camera() -> void:
 		return
 	_orbit_yaw = _sanitize_finite(_orbit_yaw, 0.22)
 	_orbit_pitch = clampf(_sanitize_finite(_orbit_pitch, 0.24), -1.25, 1.25)
-	_orbit_dist = clampf(_sanitize_finite(_orbit_dist, 23.5), 14.5, 34.0)
+	_orbit_dist = clampf(_sanitize_finite(_orbit_dist, 20.5), 14.5, 34.0)
 	var horiz: float = cos(_orbit_pitch) * _orbit_dist
 	var pos: Vector3 = Vector3(sin(_orbit_yaw) * horiz, sin(_orbit_pitch) * _orbit_dist, cos(_orbit_yaw) * horiz)
 	_cam.look_at_from_position(pos, Vector3.ZERO)
@@ -3537,7 +3453,7 @@ func _process_space_transition(delta: float) -> void:
 		_launch_ship.rotate_y(delta * 2.2)
 
 	_orbit_yaw += delta * 0.65
-	_orbit_dist = lerpf(23.5, 31.0, p)
+	_orbit_dist = lerpf(20.5, 31.0, p)
 	_update_camera()
 
 	if _transition_t >= 2.0:

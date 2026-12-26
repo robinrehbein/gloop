@@ -884,6 +884,7 @@ func _build_3d_universe() -> void:
 	_active_atmo_mesh = PartMeshFactory._sphere(7.35, ShaderMaterial.new())
 	var am: ShaderMaterial = ShaderMaterial.new()
 	am.shader = load("res://src/shaders/planet_atmosphere.gdshader")
+	am.set_shader_parameter("body_share", 6.5 / 7.35)
 	_active_atmo_mesh.material_override = am
 	_planet_group.add_child(_active_atmo_mesh)
 
@@ -993,17 +994,16 @@ func _make_halo_ring(radius: float, tube_r: float, col: Color, rings: int = 64) 
 func _make_orbit_ring(orbit_r: float) -> MeshInstance3D:
 	var mi: MeshInstance3D = MeshInstance3D.new()
 	var tm: TorusMesh = TorusMesh.new()
-	tm.outer_radius = orbit_r + 0.012
-	tm.inner_radius = maxf(0.1, orbit_r - 0.012)
-	tm.rings = 96
-	tm.ring_segments = 8
+	tm.outer_radius = orbit_r + 0.36
+	tm.inner_radius = maxf(0.1, orbit_r - 0.36)
+	tm.rings = 128
+	# Four sides pressed flat: a ribbon in the plane of the planets.
+	tm.ring_segments = 4
 	mi.mesh = tm
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.albedo_color = Color(0.55, 0.85, 1.0, 0.24)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.cull_mode = BaseMaterial3D.CULL_BACK
+	mi.scale = Vector3(1.0, 0.001, 1.0)
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = load("res://src/shaders/orbit_line.gdshader")
+	mat.set_shader_parameter("radius", orbit_r)
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
@@ -1575,6 +1575,33 @@ func _rebuild_system_view() -> void:
 	_system_group.add_child(corona_outer)
 	_corona_nodes.append(corona_outer)
 
+	var glow_quad: QuadMesh = QuadMesh.new()
+	glow_quad.size = Vector2.ONE * 24.0
+	var glow_mat: ShaderMaterial = ShaderMaterial.new()
+	glow_mat.shader = load("res://src/shaders/star_glow.gdshader")
+	glow_mat.set_shader_parameter("inner_color", corona_core)
+	glow_mat.set_shader_parameter("outer_color", corona_rim)
+	glow_mat.set_shader_parameter("body_share", 2.3 / 12.0)
+	var glow: MeshInstance3D = MeshInstance3D.new()
+	glow.name = "StarGlow"
+	glow.mesh = glow_quad
+	glow.material_override = glow_mat
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_system_group.add_child(glow)
+
+	var dust_plane: PlaneMesh = PlaneMesh.new()
+	dust_plane.size = Vector2.ONE * 72.0
+	var dust_mat: ShaderMaterial = ShaderMaterial.new()
+	dust_mat.shader = load("res://src/shaders/system_dust.gdshader")
+	dust_mat.set_shader_parameter("warm_color", corona_rim.lerp(corona_core, 0.4))
+	var dust: MeshInstance3D = MeshInstance3D.new()
+	dust.name = "SystemDust"
+	dust.mesh = dust_plane
+	dust.material_override = dust_mat
+	dust.position.y = -2.6
+	dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_system_group.add_child(dust)
+
 	var star_light: OmniLight3D = OmniLight3D.new()
 	star_light.light_color = light_col
 	star_light.light_energy = 1.95
@@ -1596,7 +1623,7 @@ func _rebuild_system_view() -> void:
 		var t_sc: int = compute_stabilized_t_score(p)
 		var is_dest: bool = bool(p.get("destroyed", false))
 		var p_kind: String = _get_planet_kind(p)
-		var p_rad: float = 1.56 if p_kind == "gas" else (1.28 if p_kind == "gaia" else 1.16)
+		var p_rad: float = 1.56 if p_kind == "gas" else (1.58 if p_kind == "gaia" else 1.42)
 		var pmat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.25, 0.22, 0.24), 0.75) if is_dest else AssetLib.make_planet_material_variant(p_kind)
 		if not is_dest:
 			_apply_planet_depth_rim(pmat, p_kind)
@@ -1610,6 +1637,13 @@ func _rebuild_system_view() -> void:
 			var c_shell: MeshInstance3D = PartMeshFactory._sphere(p_rad * 1.045, AssetLib.make_clouds_material())
 			c_shell.name = "CloudShell"
 			pm.add_child(c_shell)
+		if not is_dest and p_kind != "gas" and (p_kind == "gaia" or t_sc >= 1):
+			var air_mat: ShaderMaterial = ShaderMaterial.new()
+			air_mat.shader = load("res://src/shaders/planet_atmosphere.gdshader")
+			air_mat.set_shader_parameter("body_share", 1.0 / 1.16)
+			var air: MeshInstance3D = _make_hi_sphere(p_rad * 1.16, air_mat, 40, 20)
+			air.name = "Air"
+			pm.add_child(air)
 		if not is_dest and p_kind == "gas":
 			# Soften gas_giant_ring's 14 translucent double-sided BLEND bands into warm cosmic tones
 			var ring_glb: Node3D = AssetLib.spawn_model("gas_giant_ring", p_rad * 0.92)
@@ -2226,6 +2260,11 @@ func _process(delta: float) -> void:
 		_ship_drive_halo.scale = Vector3(drive_pulse, 1.0, drive_pulse)
 		_ship_drive_halo.rotation.y += delta * 1.4
 
+	# On a low wide screen the tools fill the lower left corner, so the ship sits up and to the right.
+	# Added on top of the shake, which starts from zero in every frame.
+	if _zoom_tier == ZoomTier.SYSTEM and LayoutManager.viewport_size.x > LayoutManager.viewport_size.y * 1.6:
+		_cam.h_offset -= 3.4
+		_cam.v_offset -= 1.6
 	if _zoom_tier == ZoomTier.GALAXY:
 		_ship.position = _ship_pos
 		_cam.look_at_from_position(_ship_pos + (Vector3(0.0, 21.0, 15.0) if _core_fight else Vector3(0.0, 34.0, 20.0)), _ship_pos)
