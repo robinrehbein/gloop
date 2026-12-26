@@ -3,6 +3,12 @@ extends Node
 
 var move_speed: float = 0.0
 var is_swimming: bool = false
+
+## Closer than this a creature always moves; beyond the second distance every other frame.
+const NEAR_SQ: float = 20.0 * 20.0
+const FAR_SQ: float = 55.0 * 55.0
+var _owed: float = 0.0
+var _skip: bool = false
 var is_gliding: bool = false
 var is_jumping: bool = false
 var is_diving: bool = false
@@ -282,11 +288,37 @@ func trigger_emote(emote: String, duration: float = 0.75) -> void:
 	_emote_timer = _emote_duration
 
 
+func _worth_moving() -> bool:
+	var body: Node3D = _body_root as Node3D
+	if body == null or not body.is_inside_tree():
+		return true
+	var cam: Camera3D = body.get_viewport().get_camera_3d()
+	if cam == null:
+		return true
+	var at: Vector3 = body.global_position
+	var away: float = cam.global_position.distance_squared_to(at)
+	if away < NEAR_SQ:
+		return true
+	if not cam.is_position_in_frustum(at):
+		_owed = minf(_owed, 0.1)
+		return false
+	if away < FAR_SQ:
+		return true
+	_skip = not _skip
+	return _skip
+
+
 func _process(delta: float) -> void:
 	if _body_root == null or not is_instance_valid(_body_root):
 		return
 	if not is_finite(delta) or delta <= 0.0:
 		return
+	# Nobody sees a creature behind the camera breathe, and far away every other frame will do.
+	_owed += delta
+	if not _worth_moving():
+		return
+	delta = _owed
+	_owed = 0.0
 
 	var dt: float = minf(delta, 0.1)
 	if not is_finite(_time) or absf(_time) > TIME_RESET_LIMIT:

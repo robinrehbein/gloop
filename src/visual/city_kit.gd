@@ -98,7 +98,7 @@ class Builder:
 		arrays[Mesh.ARRAY_INDEX] = idx
 		var mesh: ArrayMesh = ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		return mesh
+		return Slim.mesh(mesh)
 
 
 static func make_tower_material(accent: Color) -> ShaderMaterial:

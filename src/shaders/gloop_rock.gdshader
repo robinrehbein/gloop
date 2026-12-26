@@ -14,6 +14,11 @@ uniform float water_level = -1000.0;
 uniform float moss_amount = 1.0;
 uniform float night : hint_range(0.0, 1.0) = 0.0;
 
+// Large lands: R snow, G canyon, B ash. Stone belongs to the ground it lies on.
+uniform sampler2D kinds_map : filter_linear, repeat_disable;
+uniform vec2 map_center = vec2(0.0);
+uniform float land_half = 0.0;
+
 varying vec3 v_pos;
 varying vec3 v_nrm;
 
@@ -74,9 +79,16 @@ void fragment() {
 	col *= mix(1.0, 0.62, seam);
 
 	float cover = n.y + (broad - 0.5) * 0.7 + (mid.a - 0.5) * 0.9 + (small.a - 0.5) * 0.7;
-	float moss = smoothstep(0.62, 0.98, cover) * moss_amount;
+	vec3 kind = vec3(0.0);
+	if (land_half > 0.0) {
+		kind = texture(kinds_map, (v_pos.xz - map_center) / (2.0 * land_half) + 0.5).rgb;
+		col = mix(col, col * vec3(1.45, 0.72, 0.46), kind.g);
+		col = mix(col, col * vec3(0.26, 0.23, 0.23), kind.b);
+	}
+	float moss = smoothstep(0.62, 0.98, cover) * moss_amount * (1.0 - max(max(kind.r, kind.g), kind.b));
 	vec3 moss_col = mix(moss_dark, moss_light, clamp(small.g * 0.7 + mid.r * 0.5 - 0.1, 0.0, 1.0)) * mix(0.70, 1.20, small.a);
 	col = mix(col, moss_col, smoothstep(0.15, 0.75, moss + (small.g - 0.5) * 0.5));
+	col = mix(col, vec3(0.62, 0.71, 0.84), smoothstep(0.45, 0.80, cover) * kind.r);
 	col *= COLOR.rgb;
 	// At the sea: a dark wet band, a broken foam collar, and sand settled on what lies below.
 	float above = v_pos.y - water_level - sin(TIME * 0.62 + v_pos.x * 0.4) * 0.035;

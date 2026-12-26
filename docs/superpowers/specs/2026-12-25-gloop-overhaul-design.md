@@ -94,3 +94,20 @@ Gilt für Insel und Stamm, die Zwischensequenzen nutzen Wasser- und Bodenshader 
 - **Pflanzen:** Kronen, Farne und Palmwedel sind Karten mit gemaltem Atlas. Adern in Rinde, Fels und Boden leuchten nur nachts.
 - **Texturen:** `tools/world_art/make_world_art.py` erzeugt alles unter `assets/textures/world/` selbst, es gibt keine fremden Vorlagen im Repo.
 - **Ansehen:** `tests/tools/look_capture.gd` macht Standbilder und Bildfolgen, `tests/tools/film_capture.gd` rendert die Szenen des Weltfilms.
+
+## Inselwelt der Kreaturphase
+
+- **Karte:** `tools/world_art/make_continent.py` rechnet Kontinent und sechs Inseln, `pack_continent.gd` packt sie nach `assets/world/`. `continent.gd` liest Höhe, Biom und Farben daraus.
+- **Aufbau:** Boden (`land_tiles.gd`), Gras (`meadow_carpet.gd`) und Pflanzen (`wild_flora.gd`) entstehen in Kacheln um die Kamera. `wild_life.gd` setzt Tiere, `wonders.gd` 14 Wunder, `world_map.gd` zeigt sie und erlaubt Reisen.
+- **Grenze:** Weit draußen im Meer jagt `deep_hunter.gd`, statt dass eine unsichtbare Wand steht.
+
+## Zellphase: Wasser, Welt und Steuerung
+
+- **Welt:** Radius 170 mit fünf Regionen und Strudeln (`cell_regions.gd`). Nahrung und Zellen leben in einem Kasten, der mitwandert. Jede neue Region gibt einmal 8 DNA.
+- **Wasser:** `cell_water.gd` legt Tiefendunst, Schwebeteilchen, unscharfe Riesen und eine Linse mit Kielwelle übereinander, `cell_garden.gd` pflanzt den Grund.
+- **Steuerung:** Die Zelle schwimmt zum Finger, gleitet aus und legt sich in die Kurve. Doppeltipp gibt Schub, zwei Finger zoomen.
+
+## Grafikstufen und Leistung
+
+- `gfx.gd` hält die Stufen Niedrig bis Ultra, `graphics.gd` wendet sie an. „Automatisch“ passt die Auflösung jede Sekunde an die Bildrate an. Werkzeuge mit `--script` laufen fest auf Hoch, `--gfx=0..3` ändert das.
+- **Ohne Einbußen:** `slim.gd` gibt im Code gebauten Modellen gröbere Stufen, die erst greifen, wenn der Unterschied unter einem Pixel liegt. `still_sky.gdshader` hängt nicht am Sonnenstand, daher wird die Spiegelung nicht in jedem Bild neu berechnet. Kreaturen hinter der Kamera ruhen, weit entfernte bewegen sich in jedem zweiten Bild.

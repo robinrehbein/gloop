@@ -309,14 +309,14 @@ def shape(x, z, shore, h, area):
     h = np.where(h > 0, 178.0 * np.maximum(h, 0) ** 0.94, h)
 
     # Volcano: concave cone with a crater and radial gullies.
-    vx, vz = 560.0, -1700.0
+    vx, vz = 600.0, -1560.0
     ang = np.arctan2(z - vz, x - vx)
     vr = np.hypot(x - vx, z - vz) * (1 + 0.07 * np.sin(ang * 3 + 1) + 0.05 * fbm(x, z, 90, 3, 71))
-    cone = 128.0 * np.exp(-vr / 105.0) * (1 + 0.10 * fbm(np.cos(ang) * 160, np.sin(ang) * 160, 26, 3, 72, True) * smooth(20, 80, vr))
-    rim = 34.0
-    cone = np.where(vr < rim, 128 * np.exp(-rim / 105.0) - (1 - (vr / rim) ** 2) * 30.0, cone)
+    cone = 158.0 * np.exp(-vr / 105.0) * (1 + 0.10 * fbm(np.cos(ang) * 160, np.sin(ang) * 160, 26, 3, 72, True) * smooth(20, 80, vr))
+    rim = 40.0
+    cone = np.where(vr < rim, 158 * np.exp(-rim / 105.0) - (1 - (vr / rim) ** 2) * 36.0, cone)
     w = 1 - smooth(150, 330, vr)
-    h = np.where(shore > 0, h * (1 - 0.85 * w) + cone * smooth(0, 90, shore), h)
+    h = np.where(shore > 0, h * (1 - 0.85 * w) + cone * smooth(0, 50, shore), h)
 
     # Canyon land: strata stand as steps, rivers cut slots between table mountains.
     dry = smooth(0.32, 0.62, bump(x, z, 640, -900, 330, 280) + 0.42 * fbm(x, z, 170, 4, 81))
@@ -352,7 +352,7 @@ def shape(x, z, shore, h, area):
 
     # Swamp: a drowned plain, half land and half pools.
     wet = smooth(0.30, 0.62, bump(x, z, -430, -430, 235, 165, -20) + 0.40 * fbm(x, z, 130, 3, 101))
-    pools = 1.15 + 1.5 * fbm(x, z, 46, 4, 102) + 0.7 * fbm(x, z, 130, 2, 103)
+    pools = 1.40 + 1.5 * fbm(x, z, 46, 4, 102) + 0.7 * fbm(x, z, 130, 2, 103)
     h = np.where(shore > 0, h + (pools - h) * wet * smooth(8, 60, shore), h)
 
     # Beaches slope gently, the shelf falls away outside.
@@ -406,7 +406,7 @@ def finish(x, z, h, dry, high):
 def biomes(X, Z, H, dry, wet, high, vr):
     j = lambda a, b, o: fbm(X, Z, a, 3, o) * b
     slope = np.hypot(*np.gradient(H, SIZE / FINE))
-    snow = smooth(66, 88, H + j(90, 34, 121)) * (vr > 300) * (1 - dry)
+    snow = smooth(66, 88, H + j(90, 34, 121)) * (vr > 300) * (1 - dry) * (1 - high)
     ash = 1 - smooth(230, 285, vr + j(120, 190, 122))
     jungle = smooth(0.42, 0.56, bump(X, Z, -660, -800, 330, 290) + j(170, 0.55, 123)) * (1 - high)
     steppe = smooth(0.40, 0.54, bump(X, Z, 230, -520, 390, 210, 6) + j(170, 0.50, 124)) * (1 - dry)
@@ -455,8 +455,8 @@ def ground(X, Z, H, b, m, dry, wet, high):
     col = lerp(col, (0.24, 0.44, 0.36), m["grove"])
     col = lerp(col, (0.72, 0.60, 0.25), m["steppe"])
     col = lerp(col, (0.17, 0.42, 0.20), m["jungle"])
-    col = lerp(col, (0.33, 0.43, 0.24), wet)
-    col = lerp(col, (0.34, 0.47, 0.55), high)
+    col = lerp(col, (0.25, 0.38, 0.20), wet)
+    col = lerp(col, (0.22, 0.44, 0.56), high)
     grow *= 1 - 0.35 * high
     strata = 0.5 + 0.5 * np.sin(H * 1.9 + 1.2 * fbm(X, Z, 90, 2, 131)) * smooth(3, 9, H)
     red = np.array([0.76, 0.43, 0.25]) + (np.array([0.60, 0.29, 0.19]) - np.array([0.76, 0.43, 0.25])) * strata[..., None]
@@ -518,7 +518,7 @@ def main():
     light = np.dstack([half(n[..., 0]) * 0.5 + 0.5, half(n[..., 1]) * 0.5 + 0.5, np.clip(half(sky) * 0.8, 0, 1), half(vein)])
     np.round(light * 255).astype(np.uint8).tofile(OUT / "light.bin")
 
-    kinds = np.dstack([half(m["snow"]), half(DRY), half(m["ash"]), half(HIGH)])
+    kinds = np.dstack([half(m["snow"]), half(DRY), half(m["ash"]), np.maximum(half(HIGH), half(WET))])
     np.round(np.clip(kinds, 0, 1) * 255).astype(np.uint8)[::2, ::2].tofile(OUT / "kinds.bin")
     b[::2, ::2].tofile(OUT / "biome.bin")
 

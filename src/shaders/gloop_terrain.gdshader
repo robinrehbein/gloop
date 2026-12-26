@@ -91,6 +91,8 @@ void fragment() {
 	vec3 sand = sand_color * mix(0.90, 1.07, n_mid.r) * mix(1.0, mix(0.86, 1.12, grain), close);
 	sand *= mix(1.0, mix(0.90, 1.05, ripple), 0.75 * exp(-eye * 0.018));
 	sand = mix(sand, sand * vec3(0.94, 0.88, 0.78), smoothstep(0.45, 0.75, broad));
+	// Low ground of the highland map channel is the swamp: mud instead of sand.
+	sand = mix(sand, mix(vec3(0.075, 0.062, 0.036), vec3(0.15, 0.15, 0.070), n_mid.r) * mix(0.8, 1.2, grain), kind.a);
 	sand = mix(sand, vec3(0.055, 0.050, 0.052) * mix(0.7, 1.4, grain), kind.b);
 	float wrack = smoothstep(0.035, 0.0, abs(above - 0.30 - (n_mid.r - 0.5) * 0.16)) * smoothstep(0.55, 0.80, texture(ground_noise, p * 0.83).a * 0.75 + n_near.r * 0.45);
 	sand = mix(sand, vec3(0.17, 0.12, 0.07), wrack * 0.42);
@@ -106,7 +108,7 @@ void fragment() {
 		// Layers of old sea beds show in every steep face.
 		float bed = texture(ground_noise, vec2(v_pos.y * 0.055 + (n_mid.r - 0.5) * 0.10, broad * 0.35)).r;
 		rock *= mix(0.72, 1.22, bed);
-		rock = mix(rock, tint * mix(0.62, 1.25, bed) * mix(0.75, 1.15, n_near.a), kind.g);
+		rock = mix(rock, tint * mix(0.46, 1.36, smoothstep(0.25, 0.75, bed)) * mix(0.75, 1.15, n_near.a), kind.g);
 		rock = mix(rock, vec3(0.055, 0.050, 0.052) * mix(0.6, 1.7, n_near.a), kind.b);
 		rock = mix(rock, rock * vec3(0.70, 0.86, 1.10), kind.a);
 	}
@@ -114,7 +116,9 @@ void fragment() {
 	float snow = 0.0;
 	if (wide) {
 		snow = smoothstep(0.30, 0.62, kind.r * 1.25 - slope * 1.15 + (n_mid.r - 0.5) * 0.45 + (relief.a - 0.5) * 0.5) * smoothstep(0.05, 0.3, kind.r);
-		vec3 white = vec3(0.70, 0.79, 0.90) * mix(0.90, 1.08, ripple) * mix(0.94, 1.05, n_near.g);
+		// Wind-packed drifts: blue in the hollows, warm white on the crowns.
+		float drift = texture(ground_noise, p * vec2(0.016, 0.034)).r * 0.65 + n_mid.g * 0.35;
+		vec3 white = mix(vec3(0.28, 0.42, 0.66), vec3(0.50, 0.57, 0.68), smoothstep(0.32, 0.62, drift)) * mix(0.96, 1.03, n_near.g);
 		col = mix(col, white, snow);
 		// Gullies are damp and dark, places under cliffs see less sky.
 		col *= mix(1.0, mix(1.12, 0.72, smoothstep(0.40, 0.75, relief.a)), 0.75 * (1.0 - snow * 0.7));
@@ -156,7 +160,7 @@ void fragment() {
 		// Glowing cracks around the volcano, crystal veins on the highland.
 		float crack = 1.0 - smoothstep(0.0, 0.028, abs(texture(ground_noise, p * 0.030).r + (n_near.r - 0.5) * 0.05 - 0.5));
 		float heat = smoothstep(18.0, 62.0, v_pos.y) * kind.b * smoothstep(0.35, 0.6, n_mid.a);
-		emit += vec3(2.6, 0.52, 0.06) * crack * heat * (0.75 + 0.25 * sin(TIME * 0.8 + broad * 30.0));
+		emit += vec3(2.6, 0.52, 0.06) * crack * heat * (1.0 - smoothstep(50.0, 260.0, eye)) * (0.75 + 0.25 * sin(TIME * 0.8 + broad * 30.0));
 		emit += glow_color * vein * kind.a * (0.25 + 1.4 * gloop_night) * 0.45;
 		NORMAL = normalize((VIEW_MATRIX * vec4(nrm, 0.0)).xyz);
 	}

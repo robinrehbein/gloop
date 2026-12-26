@@ -1688,6 +1688,7 @@ func _build_settings_modal(canvas: CanvasLayer) -> void:
 		_refresh_toggles()
 	)
 	v.add_child(_audio_btn)
+	v.add_child(GraphicsPanel.new())
 
 	v.add_child(_make_modal_divider())
 
@@ -1799,7 +1800,7 @@ func _build_settings_modal(canvas: CanvasLayer) -> void:
 
 func _refresh_toggles() -> void:
 	if _control_btn != null and is_instance_valid(_control_btn):
-		_control_btn.text = "Steuerung: " + ("Fester Joystick (Links)" if GameState.control_mode == "joystick" else "Dynamischer Stick (Empfohlen)")
+		_control_btn.text = "Steuerung: " + ("Fester Joystick (Links)" if GameState.control_mode == "joystick" else "Finger führt / dynamischer Stick (Empfohlen)")
 	if _audio_btn != null and is_instance_valid(_audio_btn):
 		_audio_btn.text = "Audio: " + ("Stumm" if AudioSynth.muted else "Aktiv")
 	if _orient_btn != null and is_instance_valid(_orient_btn):

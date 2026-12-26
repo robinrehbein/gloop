@@ -4,10 +4,21 @@ signal pinch_zoom(delta: float)
 signal orbit_drag(delta: Vector2)
 signal world_tap(screen_pos: Vector2)
 signal action_primary()
+## Two quick taps, while pointer_steering is on.
+signal double_tap()
 
 var move_vector: Vector2 = Vector2.ZERO
 var joystick_active: bool = false
 var drag_steering_active: bool = false
+## A stage that sets this gets the place of the finger instead of a stick, in "drag" mode.
+var pointer_steering: bool = false
+var pointer_held: bool = false
+var pointer_pos: Vector2 = Vector2.ZERO
+var _pointer_id: int = -1
+var _pointer_since: int = 0
+var _pointer_from: Vector2 = Vector2.ZERO
+var _last_tap_ms: int = -10000
+var _pinching: bool = false
 
 var _touches: Dictionary = {}
 var _prev_pinch_dist: float = 0.0
@@ -291,6 +302,9 @@ func is_gameplay_capture_enabled() -> bool:
 
 
 func reset_input() -> void:
+	pointer_held = false
+	_pointer_id = -1
+	_pinching = false
 	move_vector = Vector2.ZERO
 	joystick_active = false
 	drag_steering_active = false
@@ -522,6 +536,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			action_primary.emit()
 		return
 
+	if pointer_steering and GameState.control_mode == "drag" and _steer_by_pointer(event):
+		return
+
 	if event is InputEventScreenTouch:
 		var te: InputEventScreenTouch = event
 		var vp_w: float = maxf(1.0, LayoutManager.viewport_size.x)
@@ -627,6 +644,63 @@ func _unhandled_input(event: InputEvent) -> void:
 			var d: Vector2 = mm.position - _last_mouse_pos
 			_last_mouse_pos = mm.position
 			orbit_drag.emit(d)
+
+
+## The newest finger leads the way. Two fingers put down together zoom instead.
+func _steer_by_pointer(event: InputEvent) -> bool:
+	if event is InputEventScreenTouch:
+		var te: InputEventScreenTouch = event
+		if te.pressed:
+			if _is_in_hud_exclusion(te.position):
+				return true
+			_touches[te.index] = te.position
+			var now: int = Time.get_ticks_msec()
+			if pointer_held and now - _pointer_since < _PINCH_GRACE_MS and _touches.size() == 2:
+				_pinching = true
+				pointer_held = false
+				if _get_first_two_touches():
+					_prev_pinch_dist = _pinch_p0.distance_to(_pinch_p1)
+				return true
+			_pointer_id = te.index
+			_pointer_since = now
+			_pointer_from = te.position
+			pointer_pos = te.position
+			pointer_held = not _pinching
+			return true
+		if not _touches.has(te.index):
+			return true
+		_touches.erase(te.index)
+		if _pinching:
+			_pinching = not _touches.is_empty()
+		elif te.index == _pointer_id:
+			var at: int = Time.get_ticks_msec()
+			if not te.canceled and at - _pointer_since < 240 and te.position.distance_to(_pointer_from) < 26.0:
+				world_tap.emit(te.position)
+				if at - _last_tap_ms < 420:
+					double_tap.emit()
+					at = -10000
+				_last_tap_ms = at
+			pointer_held = false
+			for id: int in _touches:
+				_pointer_id = id
+				pointer_pos = _touches[id]
+				pointer_held = true
+		return true
+	if event is InputEventScreenDrag:
+		var de: InputEventScreenDrag = event
+		if not _touches.has(de.index):
+			return true
+		_touches[de.index] = de.position
+		if _pinching:
+			if _get_first_two_touches():
+				var dist: float = _pinch_p0.distance_to(_pinch_p1)
+				if _prev_pinch_dist > 1.0:
+					pinch_zoom.emit((dist - _prev_pinch_dist) * 0.015)
+				_prev_pinch_dist = dist
+		elif de.index == _pointer_id:
+			pointer_pos = de.position
+		return true
+	return false
 
 
 ## Fingers on the world, without the one that steers.

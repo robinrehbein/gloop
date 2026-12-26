@@ -363,6 +363,7 @@ func _restore_run() -> void:
 
 func _exit_tree() -> void:
 	Continent.release_maps()
+	FloraKit.set_land({})
 	GameFeel.set_view_line(Vector3.ZERO, Vector3.ZERO, 0.0)
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
 	if swm != null and swm.has_signal("world_event_received") and swm.is_connected("world_event_received", _on_world_event):

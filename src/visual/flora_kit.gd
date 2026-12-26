@@ -90,7 +90,7 @@ class Builder:
 		arrays[Mesh.ARRAY_INDEX] = indices
 		var mesh: ArrayMesh = ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-		return mesh
+		return Slim.mesh(mesh)
 
 
 # --- Public API ---------------------------------------------------------------------------------
@@ -115,6 +115,13 @@ static func rock_material() -> ShaderMaterial:
 		_rock_mat.shader = load("res://src/shaders/gloop_rock.gdshader") as Shader
 		_rock_mat.set_shader_parameter("ground_noise", AssetLib.texture(ShoreKit.NOISE))
 	return _rock_mat
+
+
+## Lets stones take the look of the region they lie in. Without maps they are plain again.
+static func set_land(maps: Dictionary) -> void:
+	rock_material().set_shader_parameter("land_half", float(maps.get("half", 0.0)))
+	rock_material().set_shader_parameter("map_center", maps.get("center", Vector2.ZERO))
+	rock_material().set_shader_parameter("kinds_map", maps.get("kinds", null))
 
 
 ## 0 = bright day, 1 = deep night. Plants and seams glow stronger in the dark.

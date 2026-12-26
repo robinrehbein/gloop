@@ -10,7 +10,7 @@ const PRESETS: Dictionary = {
 	"cell": {
 		"exposure": 0.94, "glow": 0.38, "bloom": 0.03, "threshold": 1.25,
 		"ambient": Color(0.20, 0.52, 0.66), "ambient_energy": 0.50,
-		"contrast": 1.14, "saturation": 1.10,
+		"contrast": 1.08, "saturation": 0.98,
 		"sun": Color(1.0, 0.92, 0.78), "sun_energy": 0.92,
 	},
 	"island": {
@@ -80,6 +80,8 @@ static func apply_sun(sun: DirectionalLight3D, preset_name: String, shadows: boo
 		sun.directional_shadow_max_distance = 90.0
 		sun.shadow_blur = 1.6
 		sun.shadow_opacity = 0.86
+		Gfx.tune_sun(sun)
+		sun.add_to_group("gfx_sun")
 
 
 ## Cool back light that separates creatures and props from the ground.

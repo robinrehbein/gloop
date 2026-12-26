@@ -117,12 +117,9 @@ static func _build(pieces: Array[Dictionary], by_value: bool) -> Dictionary:
 		mesh = st.commit(mesh) if mesh != null else st.commit()
 		mesh.surface_set_material(mesh.get_surface_count() - 1, group["mat"])
 		out[group["shadow"]] = mesh
-	if by_value:
-		# Fusing drops the levels of detail that came with the file.
-		for shadow: int in out:
-			var importer: ImporterMesh = ImporterMesh.from_mesh(out[shadow])
-			importer.generate_lods(60.0, 25.0, [])
-			out[shadow] = importer.get_mesh()
+	# Fusing drops the levels of detail that came with the file.
+	for shadow: int in out:
+		out[shadow] = Slim.mesh(out[shadow])
 	return out
 
 
