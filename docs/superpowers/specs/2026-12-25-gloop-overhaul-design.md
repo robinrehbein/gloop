@@ -118,6 +118,7 @@ Gilt für Insel und Stamm, die Zwischensequenzen nutzen Wasser- und Bodenshader 
 - Beine werden so groß, dass die Füße den Boden berühren (`LEG_REACH`). Maul, Augen und Beine sind immer dabei, der Rest richtet sich nach dem DNA-Budget im Editor.
 - Der gleiche Startwert ergibt immer dieselbe Art. Gespeicherte Kreaturen bleiben unverändert.
 - Auf der Insel stammen rund zwei Drittel der Nester aus dem Generator, der Rest aus der Gloopedia (`POLLEN_SHARE`).
+- `mouth_kit.gd` baut alle Münder: Kiefer mit Rachen, Zunge und Zähnen, Schnäbel, Zangen, Rüssel und Trichter. Sie sitzen am Ursprung, schauen nach +z und passen bei Größe 1 auf einen Kopf mit Radius 0,33.
 
 ## Stammesphase: Tempo und Feuerfeste
 

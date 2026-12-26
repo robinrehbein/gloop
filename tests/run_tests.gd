@@ -6923,6 +6923,17 @@ func _test_species_maker() -> void:
 	_assert(shapes.size() >= 12, "R172-D: Würfel liefert viele Baupläne (%d)" % shapes.size())
 	var one: String = CreatureDNA.serialize(CreatureDNA.generate_random_species(4711, "creature", "omnivore"))
 	_assert(one == CreatureDNA.serialize(CreatureDNA.generate_random_species(4711, "creature", "omnivore")), "R172-E: gleicher Startwert ergibt dieselbe Art")
+	var mouths_ok: bool = true
+	for id: String in ["mouth_beak", "mouth_fang", "mouth_omni", "mouth_songbird", "mouth_tusk", "mouth_mandible", "mouth_duckbill", "cell_filter_mouth", "cell_jaw_mouth", "cell_proboscis", "cell_siphon", "cell_pincer_mouth"]:
+		var mouth_dna: Dictionary = CreatureDNA.sanitize({"mode": "creature", "parts": [{"id": id, "pos": [0.0, 1.0, 1.0], "scale": 1.0}]})
+		var actor: Node3D = PartMeshFactory.build_creature_actor(mouth_dna)
+		var front: float = 0.0
+		for mouth: Node3D in actor.get_meta("mouths", []):
+			for mi: Node in mouth.find_children("*", "MeshInstance3D", true, false):
+				front = maxf(front, (mi as MeshInstance3D).position.z + (mi as MeshInstance3D).get_aabb().end.z)
+		mouths_ok = mouths_ok and front > 0.3 and front < 0.8
+		actor.free()
+	_assert(mouths_ok, "R172-H: jedes Maul ragt sichtbar aus dem Kopf")
 	var cost: Array[int] = [0, 0]
 	for i: int in range(30):
 		for k: int in range(2):
