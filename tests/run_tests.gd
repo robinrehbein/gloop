@@ -60,6 +60,7 @@ func _run_all() -> void:
 	await _test_helium_wave_2_3()
 	_test_goal_core_loop_pollen_and_icon(gs)
 	_test_cell_ecology(gs)
+	_test_tribal_rules()
 	_test_cell_world_and_graphics(gs)
 	_test_species_maker()
 	_test_goals_and_kept_progress(gs, sm)
@@ -6361,6 +6362,245 @@ func _test_cell_ecology(gs: Node) -> void:
 	cell = _open_stage(_cell_script)
 	_assert(int(cell.get("_growth_level")) == 2 and int(cell.get("_guardians_beaten")) == 1, "R175-J: Stage and guardians survive the editor")
 	_close_stage(cell)
+	gs.call("deserialize_state", backup)
+
+
+func _test_tribal_rules() -> void:
+	var gs: Node = root.get_node("GameState")
+	var backup: Dictionary = (gs.call("serialize_state") as Dictionary).duplicate(true)
+	gs.call("reset_new_game")
+
+	# A: rules scale with united count / feasts held and clamp out-of-range inputs
+	var rise_ok: bool = true
+	for i: int in range(1, 5):
+		rise_ok = rise_ok and TribalRules.village_hp(i) > TribalRules.village_hp(i - 1)
+		rise_ok = rise_ok and TribalRules.village_strike(i) > TribalRules.village_strike(i - 1)
+		rise_ok = rise_ok and TribalRules.raid_party(i) >= TribalRules.raid_party(i - 1)
+		rise_ok = rise_ok and TribalRules.cheer_factor(i) < TribalRules.cheer_factor(i - 1)
+	rise_ok = rise_ok and TribalRules.raid_party(4) > TribalRules.raid_party(0)
+	for fi: int in range(1, TribalRules.FEASTS):
+		rise_ok = rise_ok and TribalRules.feast_cost(fi) > TribalRules.feast_cost(fi - 1)
+		rise_ok = rise_ok and TribalRules.feast_members(fi) > TribalRules.feast_members(fi - 1)
+	var clamp_ok: bool = (
+		is_finite(TribalRules.village_hp(-5))
+		and is_finite(TribalRules.village_hp(99))
+		and is_equal_approx(TribalRules.village_hp(-5), TribalRules.village_hp(0))
+		and is_equal_approx(TribalRules.village_hp(99), TribalRules.village_hp(4))
+		and is_finite(TribalRules.village_strike(-5))
+		and is_finite(TribalRules.village_strike(99))
+		and is_equal_approx(TribalRules.village_strike(-5), TribalRules.village_strike(0))
+		and is_equal_approx(TribalRules.village_strike(99), TribalRules.village_strike(4))
+		and is_finite(TribalRules.cheer_factor(-5))
+		and is_finite(TribalRules.cheer_factor(99))
+		and is_equal_approx(TribalRules.cheer_factor(-5), TribalRules.cheer_factor(0))
+		and is_equal_approx(TribalRules.cheer_factor(99), TribalRules.cheer_factor(4))
+		and TribalRules.raid_party(-5) == TribalRules.raid_party(0)
+		and TribalRules.raid_party(99) == TribalRules.raid_party(4)
+		and TribalRules.feast_cost(-5) == TribalRules.feast_cost(0)
+		and TribalRules.feast_cost(99) == TribalRules.feast_cost(TribalRules.FEASTS - 1)
+		and TribalRules.feast_members(-5) == TribalRules.feast_members(0)
+		and TribalRules.feast_members(99) == TribalRules.feast_members(TribalRules.FEASTS - 1)
+		and TribalRules.raid_pause(-5).is_finite()
+		and TribalRules.raid_pause(99).is_finite()
+	)
+	_assert(rise_ok and clamp_ok, "R176-A: TribalRules scale with unions/feasts and clamp out-of-range inputs")
+
+	# B: after one union a feast is due and concert/raid cannot change village 1
+	var tr: Node = _open_stage(_tribal_script)
+	tr.set("_raid_cooldown", 9999.0)
+	var v1: Dictionary = (tr.get("_rivals") as Array)[1] as Dictionary
+	var v2: Dictionary = (tr.get("_rivals") as Array)[2] as Dictionary
+	var old_v2_max: float = float(v2["max_hp"])
+	v2["hp"] = old_v2_max * 0.5
+	var old_v2_ratio: float = float(v2["hp"]) / maxf(1.0, old_v2_max)
+	tr.call("_complete_rival", 0, "allied")
+	var feast_due_after_one: bool = bool(tr.call("_feast_due"))
+	var v1_cheer: float = float(v1["cheer"])
+	var v1_hp: float = float(v1["hp"])
+	var v1_rel: float = float(v1["relation"])
+	var v1_status: String = str(v1["status"])
+	tr.call("_advance_concert", 1, 50.0, true)
+	tr.call("_advance_raid", 1, 50.0)
+	_assert(
+		feast_due_after_one
+		and is_equal_approx(float(v1["cheer"]), v1_cheer)
+		and is_equal_approx(float(v1["hp"]), v1_hp)
+		and is_equal_approx(float(v1["relation"]), v1_rel)
+		and str(v1["status"]) == v1_status,
+		"R176-B: One union makes a feast due and gates concert and raid on village 1"
+	)
+
+	# F: neutral villages keep their health ratio when max_hp grows after a union
+	var new_v2_max: float = float(v2["max_hp"])
+	var new_v2_ratio: float = float(v2["hp"]) / maxf(1.0, new_v2_max)
+	_assert(
+		new_v2_max > old_v2_max and absf(new_v2_ratio - old_v2_ratio) < 0.001,
+		"R176-F: Neutral villages keep their health ratio when max_hp grows after a union"
+	)
+
+	# C: _hold_feast enforces member count, food cost and offered talents
+	var need_cost: int = TribalRules.feast_cost(0)
+	var need_members: int = TribalRules.feast_members(0)
+	var opts: Array[String] = tr.call("_feast_options") as Array[String]
+	var pick: String = opts[0]
+	var unoffered: String = str(TribalRules.FEAST_PAIRS[1][0])
+	gs.set("food_points", need_cost + 50)
+	var refused_few: bool = not bool(tr.call("_hold_feast", pick))
+	while (tr.get("_members") as Array).size() < need_members:
+		tr.call("_spawn_member", Vector3.ZERO)
+	gs.set("food_points", need_cost - 1)
+	var refused_food: bool = not bool(tr.call("_hold_feast", pick))
+	gs.set("food_points", need_cost + 50)
+	var refused_talent: bool = not bool(tr.call("_hold_feast", unoffered))
+	var held_ok: bool = bool(tr.call("_hold_feast", pick))
+	_assert(
+		refused_few
+		and refused_food
+		and refused_talent
+		and held_ok
+		and int(gs.get("food_points")) == 50
+		and (tr.get("_feast_talents") as Array).has(pick)
+		and not bool(tr.call("_feast_due")),
+		"R176-C: _hold_feast enforces food, members and offered talents, then pays exact feast_cost"
+	)
+
+	# E: without enough instrument huts, player notes stop at CHEER_WITHOUT_INSTRUMENTS
+	for _i: int in range(15):
+		tr.call("_advance_concert", 1, 100.0, true)
+	_assert(
+		(tr.get("_owned_instruments") as Array).is_empty()
+		and TribalRules.instruments_needed(int(tr.call("_united_count"))) > 0
+		and is_equal_approx(float(v1["cheer"]), TribalRules.CHEER_WITHOUT_INSTRUMENTS)
+		and str(v1["status"]) == "neutral",
+		"R176-E: Player notes stop at CHEER_WITHOUT_INSTRUMENTS when instrument huts are missing"
+	)
+
+	# G: store_run preserves talents, gifts and united count; missing "feasts" key owes no feast
+	tr.call("_deliver_gift", 1)
+	var saved_talents: Array = (tr.get("_feast_talents") as Array).duplicate()
+	var saved_gifts: int = int(v1["gifts"])
+	var saved_united: int = int(tr.call("_united_count"))
+	tr.call("store_run")
+	_close_stage(tr)
+	tr = _open_stage(_tribal_script)
+	tr.set("_raid_cooldown", 9999.0)
+	var restored_ok: bool = (
+		(tr.get("_feast_talents") as Array) == saved_talents
+		and int(((tr.get("_rivals") as Array)[1] as Dictionary)["gifts"]) == saved_gifts
+		and int(tr.call("_united_count")) == saved_united
+	)
+	var legacy_run: Dictionary = (gs.call("get_stage_run", _gs_script.Stage.TRIBAL) as Dictionary).duplicate(true)
+	legacy_run.erase("feasts")
+	gs.call("set_stage_run", _gs_script.Stage.TRIBAL, legacy_run)
+	_close_stage(tr)
+	tr = _open_stage(_tribal_script)
+	tr.set("_raid_cooldown", 9999.0)
+	_assert(
+		restored_ok and not bool(tr.call("_feast_due")),
+		"R176-G: store_run keeps talents, gifts and unions; legacy run without feasts owes no feast"
+	)
+	_close_stage(tr)
+
+	# D: automatic hum stops at CHEER_BY_HUM and gifts stop at CHEER_BY_GIFTS
+	gs.call("reset_new_game")
+	tr = _open_stage(_tribal_script)
+	tr.set("_raid_cooldown", 9999.0)
+	var d_v1: Dictionary = (tr.get("_rivals") as Array)[1] as Dictionary
+	var d_v2: Dictionary = (tr.get("_rivals") as Array)[2] as Dictionary
+	for _i: int in range(25):
+		tr.call("_advance_concert", 1, 50.0, false)
+	for _i: int in range(15):
+		tr.call("_deliver_gift", 2)
+	_assert(
+		float(d_v1["cheer"]) > 0.0
+		and float(d_v1["cheer"]) <= TribalRules.CHEER_BY_HUM + 0.001
+		and float(d_v2["cheer"]) > 0.0
+		and float(d_v2["cheer"]) <= TribalRules.CHEER_BY_GIFTS + 0.001,
+		"R176-D: Hum caps at CHEER_BY_HUM and repeated gifts cap at CHEER_BY_GIFTS"
+	)
+	_close_stage(tr)
+
+	# H: returning raider 4 m from home disappears within 10s; defenders 12 m away with stale path reach & damage raider
+	gs.call("reset_new_game")
+	tr = _open_stage(_tribal_script)
+	tr.set("_raid_cooldown", 9999.0)
+	var home0: Vector3 = ((tr.get("_rivals") as Array)[0] as Dictionary)["pos"] as Vector3
+	var ret_node: Node3D = Node3D.new()
+	ret_node.position = home0 + Vector3(4.0, 0.0, 0.0)
+	tr.add_child(ret_node)
+	var raiders_h: Array = tr.get("_raiders") as Array
+	raiders_h.append({
+		"node": ret_node,
+		"rival_idx": 0,
+		"home": home0,
+		"hp": 50.0,
+		"returning": true,
+	})
+	var ret_gone: bool = false
+	for _tick: int in range(300):
+		tr.call("_process", 1.0 / 30.0)
+		if (tr.get("_raiders") as Array).is_empty():
+			ret_gone = true
+			break
+	_close_stage(tr)
+
+	gs.call("reset_new_game")
+	tr = _open_stage(_tribal_script)
+	tr.set("_raid_cooldown", 9999.0)
+	var def_start: Vector3 = Vector3(0.0, 0.0, 4.0)
+	var atk_node: Node3D = Node3D.new()
+	atk_node.position = def_start + Vector3(-12.0, 0.0, 0.0)
+	tr.add_child(atk_node)
+	var start_raider_hp: float = 500.0
+	var raiders_def: Array = tr.get("_raiders") as Array
+	raiders_def.append({
+		"node": atk_node,
+		"rival_idx": 0,
+		"home": home0,
+		"hp": start_raider_hp,
+		"returning": false,
+	})
+	for m: Dictionary in tr.get("_members") as Array:
+		var mnode: Node3D = m["node"] as Node3D
+		mnode.position = def_start
+		m["role"] = "defend"
+		m["target_idx"] = 0
+		m["target"] = def_start
+		var stale_path: PackedVector3Array = PackedVector3Array()
+		stale_path.append(def_start)
+		m["path"] = stale_path
+		m["path_idx"] = 0
+		m["timer"] = 0.0
+	var defender_hit: bool = false
+	for _tick: int in range(300):
+		tr.call("_process", 1.0 / 30.0)
+		var cur_raiders: Array = tr.get("_raiders") as Array
+		if cur_raiders.is_empty() or float((cur_raiders[0] as Dictionary)["hp"]) < start_raider_hp:
+			defender_hit = true
+			break
+	_assert(
+		ret_gone and defender_hit,
+		"R176-H: Returning raider exits near home and defenders with stale 1-point path reach and damage raider"
+	)
+	_close_stage(tr)
+
+	# I: _begin_city_hall_transition with five unions refuses below HALL_COST and pays exact HALL_COST otherwise
+	gs.call("reset_new_game")
+	tr = _open_stage(_tribal_script)
+	tr.set("_raid_cooldown", 9999.0)
+	for ri: int in range(5):
+		tr.call("_complete_rival", ri, "allied")
+	gs.set("food_points", TribalRules.HALL_COST - 1)
+	tr.call("_begin_city_hall_transition")
+	var refused_hall: bool = not bool(tr.get("_transitioning")) and int(gs.get("food_points")) == TribalRules.HALL_COST - 1
+	gs.set("food_points", TribalRules.HALL_COST + 25)
+	tr.call("_begin_city_hall_transition")
+	var paid_hall: bool = bool(tr.get("_transitioning")) and int(gs.get("food_points")) == 25
+	_assert(
+		refused_hall and paid_hall,
+		"R176-I: _begin_city_hall_transition refuses below HALL_COST and pays exact HALL_COST"
+	)
+	_close_stage(tr)
 	gs.call("deserialize_state", backup)
 
 

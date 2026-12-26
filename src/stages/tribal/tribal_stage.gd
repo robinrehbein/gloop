@@ -16,12 +16,12 @@ const GIFT_COST: int = 10
 const VILLAGE_HP: float = 390.0
 
 const HUT_CATALOG: Array[Dictionary] = [
-	{"id": "axe", "label": "Axt", "cost": 12, "is_weapon": true, "bonus": 6},
-	{"id": "spear", "label": "Speer", "cost": 16, "is_weapon": true, "bonus": 8},
-	{"id": "torch", "label": "Fackel", "cost": 20, "is_weapon": true, "bonus": 10},
-	{"id": "horn", "label": "Horn", "cost": 12, "is_weapon": false, "bonus": 6},
-	{"id": "maraca", "label": "Maraca", "cost": 16, "is_weapon": false, "bonus": 8},
-	{"id": "drum", "label": "Trommel", "cost": 20, "is_weapon": false, "bonus": 10},
+	{"id": "axe", "label": "Axt", "cost": 25, "is_weapon": true, "bonus": 6},
+	{"id": "spear", "label": "Speer", "cost": 40, "is_weapon": true, "bonus": 8},
+	{"id": "torch", "label": "Fackel", "cost": 60, "is_weapon": true, "bonus": 10},
+	{"id": "horn", "label": "Horn", "cost": 25, "is_weapon": false, "bonus": 6},
+	{"id": "maraca", "label": "Maraca", "cost": 40, "is_weapon": false, "bonus": 8},
+	{"id": "drum", "label": "Trommel", "cost": 60, "is_weapon": false, "bonus": 10},
 ]
 
 var _live: LivePresence = null
@@ -63,6 +63,7 @@ var _raiders: Array[Dictionary] = []
 var _built_huts: Array[String] = []
 var _owned_weapons: Array[String] = []
 var _owned_instruments: Array[String] = []
+var _feast_talents: Array[String] = []
 var _allied_count: int = 0
 var _conquered_count: int = 0
 var _weapon_bonus: int = 0
@@ -83,7 +84,8 @@ var _concert_feedback_timer: float = 0.0
 
 # Rival raid timer & time accumulator
 var _time: float = 0.0
-var _raid_cooldown: float = 18.0
+var _raid_cooldown: float = 45.0
+var _inst_hint_time: float = -10.0
 var _egg_spawn_timer: float = 0.0
 var _tribal_milestone_unlocked: bool = false
 var _ur_speed_mult: float = 1.0
@@ -124,7 +126,16 @@ var _rival_btns: Array[Button] = []
 var _hut_btns: Dictionary = {}
 var _dock_wrap: MarginContainer
 var _thumb_dock: Control
+var _gift_orb: Button
+var _baby_orb: Button
 var _build_orb: Button
+var _last_gift_orb_txt: String = ""
+var _last_baby_orb_txt: String = ""
+var _last_evolve_mode: String = ""
+var _feast_panel: PanelContainer
+var _feast_info_lbl: Label
+var _feast_option_btns: Array[Button] = []
+var _feast_panel_open: bool = false
 var _build_drawer_wrap: MarginContainer
 var _build_drawer: PanelContainer
 var _build_drawer_scroll: ScrollContainer
@@ -457,9 +468,13 @@ func _build_valley() -> void:
 
 	# Fishing Docks on southern & southwestern coastlines
 	var dock_info: Dictionary = TribalTerrain.build_fishing_dock(self, Vector3(4.0, 0.0, 39.5))
+	dock_info["loads"] = TribalRules.GROVE_LOADS
+	dock_info["regrow"] = 0.0
 	_food_nodes.append(dock_info)
 	_register_dock_living_props(dock_info, 0.0)
 	var dock2_info: Dictionary = TribalTerrain.build_fishing_dock(self, Vector3(-28.0, 0.0, 29.0))
+	dock2_info["loads"] = TribalRules.GROVE_LOADS
+	dock2_info["regrow"] = 0.0
 	_food_nodes.append(dock2_info)
 	_register_dock_living_props(dock2_info, 2.3)
 
@@ -518,6 +533,7 @@ func store_run() -> void:
 			"hp": float(r["hp"]) / maxf(1.0, float(r["max_hp"])),
 			"cheer": float(r["cheer"]),
 			"relation": float(r["relation"]),
+			"gifts": maxi(0, int(r.get("gifts", 0))),
 		})
 	var tamed: Array = []
 	for wi: int in range(_wild_animals.size()):
@@ -526,6 +542,7 @@ func store_run() -> void:
 	GameState.set_stage_run(GameState.Stage.TRIBAL, {
 		"members": _members.size(),
 		"huts": _built_huts.duplicate(),
+		"feasts": _feast_talents.duplicate(),
 		"rivals": rivals,
 		"tamed": tamed,
 	})
@@ -554,8 +571,25 @@ func _restore_run() -> void:
 			r["hp"] = clampf(float(srd.get("hp", 1.0)), 0.0, 1.0) * float(r["max_hp"])
 			r["cheer"] = clampf(float(srd.get("cheer", 0.0)), 0.0, 99.0)
 			r["relation"] = clampf(float(srd.get("relation", 0.0)), -100.0, 100.0)
+			r["gifts"] = maxi(0, int(srd.get("gifts", 0)))
 			_complete_rival(ri, str(srd.get("status", "neutral")), true)
 			_update_rival_marker(ri)
+	_rescale_neutral_villages()
+	_feast_talents.clear()
+	if run.has("feasts"):
+		var saved_feasts: Variant = run.get("feasts", [])
+		if saved_feasts is Array:
+			for fv: Variant in (saved_feasts as Array):
+				var fid: String = str(fv)
+				if TribalRules.TALENTS.has(fid) and not _feast_talents.has(fid) and _feast_talents.size() < TribalRules.FEASTS:
+					_feast_talents.append(fid)
+	else:
+		# Saves without "feasts" predate fire feasts; grant the first talent of each owed pair.
+		var owed: int = mini(_united_count(), TribalRules.FEASTS)
+		for fi: int in range(owed):
+			if fi < TribalRules.FEAST_PAIRS.size() and not TribalRules.FEAST_PAIRS[fi].is_empty():
+				_feast_talents.append(str(TribalRules.FEAST_PAIRS[fi][0]))
+	_apply_talents()
 	var tamed: Variant = run.get("tamed", [])
 	if tamed is Array:
 		for wv: Variant in (tamed as Array):
@@ -621,6 +655,7 @@ func _spawn_member(pos: Vector3) -> void:
 		actor.add_child(tool_socket)
 		actor.add_child(carry_socket)
 
+	var m_hp: float = _member_max_hp()
 	var m: Dictionary = {
 		"node": actor,
 		"tool_socket": tool_socket,
@@ -628,6 +663,7 @@ func _spawn_member(pos: Vector3) -> void:
 		"carry_kind": "",
 		"carrying": false,
 		"gather_source": grounded,
+		"gather_node_idx": -1,
 		"gather_kind": "berry",
 		"gather_trip_timer": 0.0,
 		"tool_id": "",
@@ -635,8 +671,8 @@ func _spawn_member(pos: Vector3) -> void:
 		"path": PackedVector3Array(),
 		"path_idx": 0,
 		"role": "idle", # idle, gather, tame, gift, music, raid, defend
-		"hp": 100.0 + _ur_hp_bonus,
-		"max_hp": 100.0 + _ur_hp_bonus,
+		"hp": m_hp,
+		"max_hp": m_hp,
 		"target_idx": -1,
 		"timer": 0.0,
 		"swing_phase": 0.0,
@@ -688,7 +724,13 @@ func _spawn_rivals_and_food() -> void:
 	for gc: Vector3 in grove_centers:
 		var tree: Node3D = TribalTerrain.build_fruit_tree(self, gc, true, rng)
 		_nav.add_obstacle(tree.position, 1.05)
-		_food_nodes.append({"node": tree, "pos": tree.position, "kind": "berry"})
+		_food_nodes.append({
+			"node": tree,
+			"pos": tree.position,
+			"kind": "berry",
+			"loads": TribalRules.GROVE_LOADS,
+			"regrow": 0.0,
+		})
 		# Companion decorative trees in each grove
 		for j: int in range(2):
 			var off: Vector3 = Vector3(rng.randf_range(-3.2, 3.2), 0.0, rng.randf_range(-3.2, 3.2))
@@ -899,6 +941,7 @@ func _spawn_rivals_and_food() -> void:
 				"timer": float(wi) * 1.5,
 			})
 
+		var init_hp: float = TribalRules.village_hp(0) * GameState.get_difficulty_health_mult()
 		_rivals.append({
 			"name": tribe_name,
 			"owner_handle": owner_handle,
@@ -913,10 +956,11 @@ func _spawn_rivals_and_food() -> void:
 			"workers": workers,
 			"dna": dna,
 			"color": rival_col,
-			"hp": VILLAGE_HP * GameState.get_difficulty_health_mult(),
-			"max_hp": VILLAGE_HP * GameState.get_difficulty_health_mult(),
+			"hp": init_hp,
+			"max_hp": init_hp,
 			"cheer": 0.0,
 			"relation": init_relations[r],
+			"gifts": 0,
 			"food_stock": 20,
 			"status": "neutral", # neutral, allied, conquered
 		})
@@ -956,6 +1000,7 @@ func _process(delta: float) -> void:
 	_update_camera()
 	_shake = GameFeel.shake(_cam, _shake, safe_delta)
 
+	_update_food_nodes(safe_delta)
 	_update_members(safe_delta)
 	_update_wild_fauna_and_eggs(safe_delta)
 	_update_rivals_and_raiders(safe_delta)
@@ -995,7 +1040,8 @@ func _update_members(delta: float) -> void:
 		var path: PackedVector3Array = m["path"] as PackedVector3Array
 		var p_idx: int = int(m["path_idx"])
 		var goal_pt: Vector3 = m["target"] as Vector3
-		if p_idx < path.size():
+		# The last leg follows the target itself, which moves when a raider is chased.
+		if p_idx < path.size() - 1:
 			goal_pt = path[p_idx]
 
 		var diff: Vector3 = goal_pt - node.position
@@ -1017,7 +1063,7 @@ func _update_members(delta: float) -> void:
 			var steer_dir: Vector3 = _nav.steer_around_obstacles(node.position, steer_in, 0.6) if steer_in.length_squared() > 0.000001 else Vector3.ZERO
 			steer_dir = _safe_norm(Vector3(steer_dir.x, 0.0, steer_dir.z), Vector3.ZERO)
 			var base_speed: float = 6.0 if (role == "defend" or role == "raid") else 5.2
-			var speed: float = base_speed * _ur_speed_mult
+			var speed: float = base_speed * _ur_speed_mult * (1.12 if _has_talent("swift") else 1.0)
 			if steer_dir.length_squared() > 0.000001:
 				node.position.x += steer_dir.x * delta * speed
 				node.position.z += steer_dir.z * delta * speed
@@ -1031,7 +1077,7 @@ func _update_members(delta: float) -> void:
 			if role == "gather" and bool(m["carrying"]):
 				m["gather_trip_timer"] = float(m["gather_trip_timer"]) + delta
 				var home_d: float = Vector2(node.position.x - FOOD_PILE_POS.x, node.position.z - FOOD_PILE_POS.z).length()
-				if home_d <= 2.2 or float(m["gather_trip_timer"]) >= 1.55:
+				if home_d <= 2.2 or float(m["gather_trip_timer"]) >= TribalRules.CARRY_TIME:
 					_complete_gather_delivery(m, node.position)
 		else:
 			if anim != null:
@@ -1042,16 +1088,30 @@ func _update_members(delta: float) -> void:
 			if role == "gather":
 				if bool(m["carrying"]):
 					_complete_gather_delivery(m, node.position)
-				elif float(m["timer"]) >= 1.5:
-					m["timer"] = 0.0
-					var gkind: String = str(m["gather_kind"])
-					m["carrying"] = true
-					m["gather_trip_timer"] = 0.0
-					_set_carry_bundle(m, gkind)
-					var dest_home: Vector3 = Vector3(FOOD_PILE_POS.x, TribalTerrain.get_surface_height(FOOD_PILE_POS.x, FOOD_PILE_POS.z), FOOD_PILE_POS.z)
-					m["target"] = dest_home
-					m["path"] = _nav.find_path(node.position, dest_home)
-					m["path_idx"] = 0
+				else:
+					var fi: int = int(m.get("gather_node_idx", -1))
+					if fi < 0 or fi >= _food_nodes.size():
+						fi = _find_nearest_food_idx(node.position, false)
+						m["gather_node_idx"] = fi
+					if fi < 0 or int(_food_nodes[fi].get("loads", 0)) <= 0:
+						var next_fi: int = _find_nearest_food_idx(node.position, true)
+						if next_fi >= 0:
+							_assign_gatherer_to_food(m, next_fi)
+						else:
+							# Wait at the empty source until any grove or dock regrows.
+							m["timer"] = 0.0
+					elif float(m["timer"]) >= 1.5:
+						m["timer"] = 0.0
+						_food_nodes[fi]["loads"] = int(_food_nodes[fi]["loads"]) - 1
+						var gkind: String = str(_food_nodes[fi].get("kind", str(m["gather_kind"])))
+						m["gather_kind"] = gkind
+						m["carrying"] = true
+						m["gather_trip_timer"] = 0.0
+						_set_carry_bundle(m, gkind)
+						var dest_home: Vector3 = Vector3(FOOD_PILE_POS.x, TribalTerrain.get_surface_height(FOOD_PILE_POS.x, FOOD_PILE_POS.z), FOOD_PILE_POS.z)
+						m["target"] = dest_home
+						m["path"] = _nav.find_path(node.position, dest_home)
+						m["path_idx"] = 0
 			elif role == "tame":
 				var wi: int = int(m["target_idx"])
 				if wi >= 0 and wi < _wild_animals.size() and not bool(_wild_animals[wi]["tamed"]) and is_instance_valid(_wild_animals[wi]["node"]):
@@ -1077,7 +1137,7 @@ func _update_members(delta: float) -> void:
 				_refresh_member_tool(m)
 			elif role == "music":
 				var ri: int = int(m["target_idx"])
-				if ri >= 0 and ri < _rivals.size() and str(_rivals[ri]["status"]) == "neutral":
+				if ri >= 0 and ri < _rivals.size() and str(_rivals[ri]["status"]) == "neutral" and not _feast_due():
 					any_concert = true
 					concert_r_idx = ri
 					if float(m["timer"]) >= 1.55:
@@ -1085,12 +1145,12 @@ func _update_members(delta: float) -> void:
 						if anim != null:
 							anim.trigger_emote("sing" if randf() > 0.4 else "dance")
 						_spawn_concert_wave(node.position + Vector3(0.0, 0.9, 0.0))
-						_advance_concert(ri, 1.4 + float(_music_bonus) * 0.06)
+						_advance_concert(ri, 1.4 + float(_music_bonus) * 0.06, false)
 				else:
 					m["role"] = "idle"
 			elif role == "raid":
 				var ri2: int = int(m["target_idx"])
-				if ri2 >= 0 and ri2 < _rivals.size() and str(_rivals[ri2]["status"]) == "neutral":
+				if ri2 >= 0 and ri2 < _rivals.size() and str(_rivals[ri2]["status"]) == "neutral" and not _feast_due():
 					if float(m["timer"]) >= 1.15:
 						m["timer"] = 0.0
 						if anim != null:
@@ -1238,9 +1298,10 @@ func _update_wild_fauna_and_eggs(delta: float) -> void:
 		if float(egg["age"]) >= 4.5:
 			var epos: Vector3 = enode.position
 			enode.queue_free()
-			GameState.add_food(5)
+			var egg_food: int = 5 + (3 if _has_talent("herders") else 0)
+			GameState.add_food(egg_food)
 			AudioSynth.play_eat()
-			_spawn_world_text(epos + Vector3(0.0, 1.4, 0.0), "+5 Nahrung", UITheme.ACCENT_AMBER, 16)
+			_spawn_world_text(epos + Vector3(0.0, 1.4, 0.0), "+%d Nahrung" % egg_food, UITheme.ACCENT_AMBER, 16)
 		else:
 			keep_eggs.append(egg)
 	_pen_eggs = keep_eggs
@@ -1333,7 +1394,8 @@ func _update_rivals_and_raiders(delta: float) -> void:
 	# Periodic rival food-raiding parties
 	_raid_cooldown -= delta
 	if _raid_cooldown <= 0.0 and _raiders.is_empty():
-		_raid_cooldown = randf_range(22.0, 32.0)
+		var pause: Vector2 = TribalRules.raid_pause(_united_count())
+		_raid_cooldown = randf_range(pause.x, pause.y)
 		_maybe_launch_rival_raid()
 
 	# Update active raiders
@@ -1353,7 +1415,9 @@ func _update_rivals_and_raiders(delta: float) -> void:
 			tgt = home_pos
 		var diff: Vector3 = tgt - rnode.position
 		diff.y = 0.0
-		if diff.is_finite() and diff.length() > 1.35:
+		# Home is the middle of a hut that pushes everyone away, so its yard is close enough.
+		var reach: float = 4.5 if bool(rd["returning"]) else 1.35
+		if diff.is_finite() and diff.length() > reach:
 			var sdir_in: Vector3 = _safe_norm(diff, Vector3.ZERO)
 			var sdir: Vector3 = _nav.steer_around_obstacles(rnode.position, sdir_in, 0.55) if sdir_in.length_squared() > 0.000001 else Vector3.ZERO
 			sdir = _safe_norm(Vector3(sdir.x, 0.0, sdir.z), Vector3.ZERO)
@@ -1370,7 +1434,10 @@ func _update_rivals_and_raiders(delta: float) -> void:
 		else:
 			if not bool(rd["returning"]):
 				# Steal food from player's pile and flee!
-				var stolen: int = clampi(mini(GameState.food_points, 6), 0, 6)
+				var max_theft: int = TribalRules.raid_theft(_united_count())
+				if _has_talent("watch"):
+					max_theft = maxi(1, floori(float(max_theft) * 0.5))
+				var stolen: int = clampi(mini(GameState.food_points, max_theft), 0, max_theft)
 				if stolen > 0:
 					GameState.add_food(-stolen)
 					_set_status("Rivalen haben %d Nahrung gestohlen! Verteidige das Lager!" % stolen)
@@ -1401,7 +1468,7 @@ func _defend_village(ri: int, delta: float) -> void:
 	rv["strike_cd"] = 0.75
 	var victim: Dictionary = attackers[randi() % attackers.size()]
 	var vn: Node3D = victim["node"] as Node3D
-	var dmg: float = 19.0 * GameState.get_difficulty_damage_mult()
+	var dmg: float = TribalRules.village_strike(_united_count()) * GameState.get_difficulty_damage_mult()
 	victim["hp"] = maxf(0.0, float(victim["hp"]) - dmg)
 	_spawn_swing_arc(vn, Color(1.0, 0.36, 0.28, 0.9))
 	_spawn_world_text(vn.position + Vector3(0.0, 2.0, 0.0), "-%d" % int(round(dmg)), UITheme.ACCENT_RED, 18)
@@ -1439,11 +1506,15 @@ func _maybe_launch_rival_raid() -> void:
 	var rv_pick: Dictionary = _rivals[pick]
 	var origin: Vector3 = rv_pick["pos"] as Vector3
 	var dna: Dictionary = rv_pick["dna"] as Dictionary
-	for k: int in range(2):
+	var united: int = _united_count()
+	var party_size: int = TribalRules.raid_party(united)
+	var r_hp: float = TribalRules.raider_hp(united) * GameState.get_difficulty_health_mult()
+	var half_span: float = float(party_size - 1) * 0.5
+	for k: int in range(party_size):
 		var rn: Node3D = PartMeshFactory.build_creature_actor(dna)
 		MeshFuse.fuse_creature(rn)
 		rn.scale = Vector3.ONE * 0.85
-		var sp: Vector3 = origin + Vector3(float(k) * 1.8 - 0.9, 0.0, 2.2)
+		var sp: Vector3 = origin + Vector3((float(k) - half_span) * 1.6, 0.0, 2.2)
 		sp.y = TribalTerrain.get_surface_height(sp.x, sp.z)
 		rn.position = sp
 		# Give raider a visible spear
@@ -1457,7 +1528,7 @@ func _maybe_launch_rival_raid() -> void:
 			"node": rn,
 			"rival_idx": pick,
 			"home": origin,
-			"hp": 65.0 * GameState.get_difficulty_health_mult(),
+			"hp": r_hp,
 			"returning": false,
 		})
 	_set_status("ALARM: Plünderer von %s greifen deinen Nahrungsvorrat an!" % str(rv_pick["name"]))
@@ -1488,7 +1559,8 @@ func _damage_raider(r_idx: int, dmg: float) -> void:
 	var prev_hp: float = float(_raiders[r_idx]["hp"])
 	if not is_finite(prev_hp) or prev_hp <= 0.0:
 		return
-	var next_hp: float = maxf(0.0, prev_hp - dmg)
+	var dealt: float = dmg * (1.2 if _has_talent("arms") else 1.0)
+	var next_hp: float = maxf(0.0, prev_hp - dealt)
 	_raiders[r_idx]["hp"] = next_hp
 	AudioSynth.play_bite()
 	if next_hp <= 0.0:
@@ -1581,6 +1653,9 @@ func _update_concert_minigame(delta: float) -> void:
 func _on_concert_instrument_pressed(inst_id: String) -> void:
 	if _transitioning:
 		return
+	if _feast_due():
+		_show_feast_gate_status()
+		return
 	var target_ri: int = _concert_rival_idx
 	if target_ri < 0 or target_ri >= _rivals.size() or str(_rivals[target_ri]["status"]) != "neutral":
 		target_ri = _get_active_rival_idx()
@@ -1596,17 +1671,16 @@ func _on_concert_instrument_pressed(inst_id: String) -> void:
 
 	var gain: float = 4.0
 	var concert_pos: Vector3 = (_rivals[target_ri]["pos"] as Vector3) + Vector3(0.0, 1.8, 0.0)
+	var before_cheer: float = float(_rivals[target_ri]["cheer"])
 	if right_inst and in_sweet:
 		_concert_combo += 1
 		gain = 13.0 + float(_music_bonus) * 0.4 + (5.0 if has_hut else 0.0) + float(mini(_concert_combo, 5)) * 2.0
-		_concert_feedback = "PERFEKT! Combo x%d (+%d Jubel)" % [_concert_combo, int(gain)]
 		_spawn_concert_wave(concert_pos, true)
 		_spawn_world_text(concert_pos + Vector3(0.0, 1.2, 0.0), "PERFEKT!", UITheme.ACCENT_GREEN, 21)
 		AudioSynth.play_sing(1.35)
 		_trigger_tribe_emote("dance")
 	elif right_inst:
 		gain = 6.0 + float(_music_bonus) * 0.2 + (3.0 if has_hut else 0.0)
-		_concert_feedback = "GUT! (+%d Jubel)" % int(gain)
 		_spawn_concert_wave(concert_pos, false)
 		_spawn_world_text(concert_pos + Vector3(0.0, 1.2, 0.0), "GUT!", UITheme.ACCENT_CYAN, 18)
 		AudioSynth.play_sing(1.1)
@@ -1620,7 +1694,13 @@ func _on_concert_instrument_pressed(inst_id: String) -> void:
 		AudioSynth.play_click()
 
 	_concert_feedback_timer = 1.6
-	_advance_concert(target_ri, gain)
+	_advance_concert(target_ri, gain, true)
+	if right_inst:
+		var actual_gain: int = int(round(maxf(0.0, float(_rivals[target_ri]["cheer"]) - before_cheer)))
+		if in_sweet:
+			_concert_feedback = "PERFEKT! Combo x%d (+%d Jubel)" % [_concert_combo, actual_gain]
+		else:
+			_concert_feedback = "GUT! (+%d Jubel)" % actual_gain
 
 	var pool: Array[String] = ["horn", "maraca", "drum"]
 	_requested_inst = pool[randi() % pool.size()]
@@ -1638,7 +1718,9 @@ func _trigger_tribe_emote(emote: String) -> void:
 			anim.trigger_emote(emote)
 
 
-func _advance_concert(r_idx: int, amt: float) -> void:
+func _advance_concert(r_idx: int, amt: float, by_player: bool = false) -> void:
+	if _feast_due():
+		return
 	if r_idx < 0 or r_idx >= _rivals.size():
 		return
 	if not is_finite(amt) or amt <= 0.0:
@@ -1652,8 +1734,27 @@ func _advance_concert(r_idx: int, amt: float) -> void:
 	var cur_rel: float = float(r["relation"])
 	if not is_finite(cur_rel):
 		cur_rel = 0.0
-	r["cheer"] = clampf(cur_cheer + amt, 0.0, 100.0)
-	r["relation"] = clampf(cur_rel + amt * 0.45, -100.0, 100.0)
+	var united: int = _united_count()
+	var gain: float = amt * TribalRules.cheer_factor(united)
+	if _has_talent("voice"):
+		gain *= 1.2
+	var needed_inst: int = TribalRules.instruments_needed(united)
+	var missing_inst: bool = _owned_instruments.size() < needed_inst
+	var cap: float = 100.0
+	if missing_inst:
+		cap = minf(cap, TribalRules.CHEER_WITHOUT_INSTRUMENTS)
+	if not by_player:
+		cap = minf(cap, TribalRules.CHEER_BY_HUM)
+	var raw_next: float = clampf(cur_cheer + gain, 0.0, 100.0)
+	# Caps never pull cheer backwards if player notes already lifted it higher.
+	var next_cheer: float = maxf(cur_cheer, minf(raw_next, cap))
+	if missing_inst and by_player and raw_next >= TribalRules.CHEER_WITHOUT_INSTRUMENTS:
+		if _time - _inst_hint_time >= 5.0:
+			_inst_hint_time = _time
+			_set_status("%s will mehr Instrumente hören: %d von %d Hütten." % [str(r["name"]), _owned_instruments.size(), needed_inst])
+	var applied: float = next_cheer - cur_cheer
+	r["cheer"] = next_cheer
+	r["relation"] = clampf(cur_rel + applied * 0.45, -100.0, 100.0)
 	_update_rival_marker(r_idx)
 	AudioSynth.play_sing(1.1)
 	if float(r["cheer"]) >= 100.0:
@@ -1661,6 +1762,8 @@ func _advance_concert(r_idx: int, amt: float) -> void:
 
 
 func _advance_raid(r_idx: int, dmg: float) -> void:
+	if _feast_due():
+		return
 	if r_idx < 0 or r_idx >= _rivals.size():
 		return
 	if not is_finite(dmg) or dmg <= 0.0:
@@ -1674,7 +1777,8 @@ func _advance_raid(r_idx: int, dmg: float) -> void:
 	var cur_rel: float = float(r["relation"])
 	if not is_finite(cur_rel):
 		cur_rel = 0.0
-	r["hp"] = clampf(cur_hp - dmg, 0.0, float(r["max_hp"]))
+	var dealt: float = dmg * (1.2 if _has_talent("arms") else 1.0)
+	r["hp"] = clampf(cur_hp - dealt, 0.0, float(r["max_hp"]))
 	r["relation"] = clampf(cur_rel - 14.0, -100.0, 100.0)
 	_update_rival_marker(r_idx)
 	AudioSynth.play_bite()
@@ -1683,6 +1787,8 @@ func _advance_raid(r_idx: int, dmg: float) -> void:
 
 
 func _deliver_gift(r_idx: int) -> void:
+	if _feast_due():
+		return
 	if r_idx < 0 or r_idx >= _rivals.size():
 		return
 	var r: Dictionary = _rivals[r_idx]
@@ -1694,8 +1800,16 @@ func _deliver_gift(r_idx: int) -> void:
 	var cur_cheer: float = float(r["cheer"])
 	if not is_finite(cur_cheer):
 		cur_cheer = 0.0
-	r["relation"] = clampf(cur_rel + 34.0, -100.0, 100.0)
-	r["cheer"] = clampf(cur_cheer + 24.0, 0.0, 100.0)
+	var given: int = maxi(0, int(r.get("gifts", 0)))
+	var cheer_gain: float = TribalRules.gift_cheer(given)
+	var rel_gain: float = 34.0
+	if _has_talent("gifts"):
+		cheer_gain *= 1.5
+		rel_gain *= 1.5
+	r["gifts"] = given + 1
+	r["relation"] = clampf(cur_rel + rel_gain, -100.0, 100.0)
+	# Gifts cap at CHEER_BY_GIFTS and never reduce higher concert cheer.
+	r["cheer"] = clampf(maxf(cur_cheer, minf(cur_cheer + cheer_gain, TribalRules.CHEER_BY_GIFTS)), 0.0, 100.0)
 	_update_rival_marker(r_idx)
 	AudioSynth.play_dna()
 	SharedWorldManager.report_encounter(str(r.get("player_id", "")), "gift")
@@ -1726,6 +1840,8 @@ func _complete_rival(r_idx: int, outcome: String, restoring: bool = false) -> vo
 		var rhut: Node3D = r.get("hut", null) as Node3D
 		if is_instance_valid(rhut):
 			rhut.scale = Vector3(1.0, 0.35, 1.0)
+	if not restoring:
+		_rescale_neutral_villages()
 	if restoring:
 		pass
 	elif outcome == "allied":
@@ -1887,16 +2003,19 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 		var rpos: Vector3 = _rivals[ri]["pos"] as Vector3
 		if str(_rivals[ri]["status"]) == "neutral" and rpos.distance_to(hit) < 5.0:
 			_selected_rival_idx = ri
+			if _feast_due():
+				_show_feast_gate_status()
+				return
 			var mode: String = "music" if _music_bonus >= _weapon_bonus else "raid"
 			var inward: Vector3 = _safe_norm(Vector3(-rpos.x, 0.0, -rpos.z), Vector3.FORWARD)
 			_send_selected(mode, rpos + inward * 3.8, ri)
 			return
 
 	# 4. Check food nodes (berry trees & fishing docks)
-	for f: Dictionary in _food_nodes:
-		var fp: Vector3 = f["pos"] as Vector3
+	for fi: int in range(_food_nodes.size()):
+		var fp: Vector3 = _food_nodes[fi]["pos"] as Vector3
 		if fp.distance_to(hit) < 3.8:
-			_send_selected("gather", fp, -1)
+			_send_selected("gather", fp, fi)
 			return
 
 	# 5. Otherwise move selected members cleanly around obstacles
@@ -1933,8 +2052,10 @@ func _send_selected(role: String, target: Vector3, target_idx: int) -> void:
 	if not target.is_finite():
 		return
 	var gather_kind: String = "berry"
+	var gather_idx: int = -1
 	if role == "gather":
-		gather_kind = _find_nearest_food_kind(target)
+		gather_idx = target_idx if (target_idx >= 0 and target_idx < _food_nodes.size()) else _find_nearest_food_idx(target, false)
+		gather_kind = str(_food_nodes[gather_idx].get("kind", "berry")) if gather_idx >= 0 else _find_nearest_food_kind(target)
 	for idx: int in _selected_indices:
 		if idx >= 0 and idx < _members.size():
 			var m: Dictionary = _members[idx]
@@ -1957,6 +2078,7 @@ func _send_selected(role: String, target: Vector3, target_idx: int) -> void:
 			m["gather_trip_timer"] = 0.0
 			if role == "gather":
 				m["gather_source"] = dest
+				m["gather_node_idx"] = gather_idx
 				m["gather_kind"] = gather_kind
 			_set_carry_bundle(m, "")
 			_refresh_member_tool(m)
@@ -2027,14 +2149,19 @@ func _raise_hut(hut_info: Dictionary) -> void:
 
 
 func _send_diplomatic_gift() -> void:
+	if _feast_due():
+		_show_feast_gate_status()
+		return
 	var ri: int = _get_active_rival_idx()
 	if ri < 0:
 		_set_status("Alle Stämme sind bereits vereint!")
 		return
-	if GameState.food_points < GIFT_COST:
-		_set_status("Nicht genug Nahrung für Geschenk (%d benötigt)" % GIFT_COST)
+	var given: int = maxi(0, int(_rivals[ri].get("gifts", 0)))
+	var cost: int = TribalRules.gift_cost(given)
+	if GameState.food_points < cost:
+		_set_status("Nicht genug Nahrung für Geschenk (%d benötigt)" % cost)
 		return
-	GameState.add_food(-GIFT_COST)
+	GameState.add_food(-cost)
 	var rpos: Vector3 = _rivals[ri]["pos"] as Vector3
 	var inward: Vector3 = _safe_norm(Vector3(-rpos.x, 0.0, -rpos.z), Vector3.FORWARD)
 	# Send first member as diplomatic envoy carrying visible gift basket
@@ -2051,8 +2178,170 @@ func _send_diplomatic_gift() -> void:
 			m["target_idx"] = ri
 			m["timer"] = 0.0
 			_refresh_member_tool(m)
-	_set_status("Geschenk-Bote unterwegs zu %s (-%d Nahrung)..." % [str(_rivals[ri]["name"]), GIFT_COST])
+	_set_status("Geschenk-Bote unterwegs zu %s (-%d Nahrung)..." % [str(_rivals[ri]["name"]), cost])
 	AudioSynth.play_click()
+
+
+func _united_count() -> int:
+	return _allied_count + _conquered_count
+
+
+func _rescale_neutral_villages() -> void:
+	var target_max: float = TribalRules.village_hp(_united_count()) * GameState.get_difficulty_health_mult()
+	for r: Dictionary in _rivals:
+		if str(r.get("status", "neutral")) != "neutral":
+			continue
+		var old_max: float = maxf(1.0, float(r.get("max_hp", target_max)))
+		var ratio: float = clampf(float(r.get("hp", old_max)) / old_max, 0.0, 1.0)
+		r["max_hp"] = target_max
+		r["hp"] = ratio * target_max
+
+
+func _member_max_hp() -> float:
+	return 100.0 + _ur_hp_bonus + (30.0 if _has_talent("hide") else 0.0)
+
+
+## Syncs stateful talent bonuses to the current tribe without stacking on repeated calls.
+func _apply_talents() -> void:
+	var target_max: float = _member_max_hp()
+	for m: Dictionary in _members:
+		var old_max: float = float(m.get("max_hp", target_max))
+		if not is_equal_approx(old_max, target_max):
+			var delta_hp: float = target_max - old_max
+			m["max_hp"] = target_max
+			m["hp"] = clampf(float(m.get("hp", target_max)) + maxf(0.0, delta_hp), 0.0, target_max)
+
+
+func _has_talent(id: String) -> bool:
+	return _feast_talents.has(id)
+
+
+func _feast_due() -> bool:
+	return TribalRules.feast_due(_united_count(), _feast_talents.size())
+
+
+func _feast_options() -> Array[String]:
+	var out: Array[String] = []
+	if not _feast_due():
+		return out
+	var idx: int = _feast_talents.size()
+	if idx < 0 or idx >= TribalRules.FEAST_PAIRS.size():
+		return out
+	for id_v: Variant in TribalRules.FEAST_PAIRS[idx]:
+		out.append(str(id_v))
+	return out
+
+
+func _show_feast_gate_status() -> void:
+	var held: int = _feast_talents.size()
+	_set_status("Erst das Feuerfest: %d Nahrung und %d Stammesmitglieder." % [
+		TribalRules.feast_cost(held),
+		TribalRules.feast_members(held),
+	])
+
+
+func _hold_feast(talent_id: String) -> bool:
+	if _transitioning or not _feast_due():
+		return false
+	var options: Array[String] = _feast_options()
+	if not options.has(talent_id):
+		return false
+	var held: int = _feast_talents.size()
+	var cost: int = TribalRules.feast_cost(held)
+	var need_members: int = TribalRules.feast_members(held)
+	if _members.size() < need_members:
+		_set_status("Erst das Feuerfest: %d Nahrung und %d Stammesmitglieder." % [cost, need_members])
+		return false
+	if GameState.food_points < cost:
+		_set_status("Erst das Feuerfest: %d Nahrung und %d Stammesmitglieder." % [cost, need_members])
+		return false
+	GameState.add_food(-cost)
+	_feast_talents.append(talent_id)
+	_apply_talents()
+	_set_feast_panel_open(false)
+	_trigger_tribe_emote("dance")
+	var t_info: Dictionary = TribalRules.TALENTS.get(talent_id, {}) as Dictionary
+	var t_name: String = str(t_info.get("name", talent_id))
+	var t_text: String = str(t_info.get("text", ""))
+	_set_status("Feuerfest gefeiert! %s (%s)" % [t_name, t_text])
+	AudioSynth.play_evolve()
+	return true
+
+
+func _add_child_member() -> bool:
+	if _transitioning:
+		return false
+	if _members.size() >= MAX_MEMBERS:
+		_set_status("Dein Stamm ist bereits voll (%d/%d)." % [_members.size(), MAX_MEMBERS])
+		return false
+	var cost: int = TribalRules.member_cost(_members.size())
+	if GameState.food_points < cost:
+		_set_status("Nicht genug Nahrung für ein neues Mitglied (%d benötigt)." % cost)
+		return false
+	var prev_count: int = _members.size()
+	_spawn_member(Vector3(randf_range(-3.0, 3.0), 0.0, 6.2))
+	if _members.size() <= prev_count:
+		return false
+	GameState.add_food(-cost)
+	_selected_indices.append(_members.size() - 1)
+	AudioSynth.play_build()
+	_set_status("Neues Stammesmitglied! (%d/%d)" % [_members.size(), MAX_MEMBERS])
+	return true
+
+
+func _update_food_nodes(delta: float) -> void:
+	if not is_finite(delta) or delta <= 0.0:
+		return
+	for f: Dictionary in _food_nodes:
+		var loads: int = int(f.get("loads", TribalRules.GROVE_LOADS))
+		if loads >= TribalRules.GROVE_LOADS:
+			f["regrow"] = 0.0
+			continue
+		var regrow: float = float(f.get("regrow", 0.0)) + delta
+		if regrow >= TribalRules.GROVE_REGROW:
+			var added: int = floori(regrow / TribalRules.GROVE_REGROW)
+			var next_loads: int = mini(TribalRules.GROVE_LOADS, loads + added)
+			f["loads"] = next_loads
+			f["regrow"] = 0.0 if next_loads >= TribalRules.GROVE_LOADS else fmod(regrow, TribalRules.GROVE_REGROW)
+		else:
+			f["regrow"] = regrow
+
+
+func _find_nearest_food_idx(pos: Vector3, require_loads: bool = false) -> int:
+	if _food_nodes.is_empty() or not pos.is_finite():
+		return -1
+	var best_idx: int = -1
+	var best_d: float = 1e9
+	for fi: int in range(_food_nodes.size()):
+		var f: Dictionary = _food_nodes[fi]
+		if require_loads and int(f.get("loads", 0)) <= 0:
+			continue
+		var fp: Vector3 = f["pos"] as Vector3
+		var d: float = pos.distance_to(fp)
+		if d < best_d:
+			best_d = d
+			best_idx = fi
+	return best_idx
+
+
+func _assign_gatherer_to_food(m: Dictionary, fi: int) -> void:
+	if fi < 0 or fi >= _food_nodes.size():
+		return
+	var node: Node3D = m["node"] as Node3D
+	if not is_instance_valid(node):
+		return
+	var fp: Vector3 = _food_nodes[fi]["pos"] as Vector3
+	var m_idx: int = maxi(0, _members.find(m))
+	var off: Vector3 = Vector3(cos(float(m_idx) * 1.45) * 1.5, 0.0, sin(float(m_idx) * 1.45) * 1.5)
+	var dest: Vector3 = fp + off
+	dest.y = TribalTerrain.get_surface_height(dest.x, dest.z)
+	m["gather_node_idx"] = fi
+	m["gather_kind"] = str(_food_nodes[fi].get("kind", "berry"))
+	m["gather_source"] = dest
+	m["target"] = dest
+	m["path"] = _nav.find_path(node.position, dest)
+	m["path_idx"] = 0
+	m["timer"] = 0.0
 
 
 func _command_tame_nearest() -> void:
@@ -2103,11 +2392,16 @@ func _begin_city_hall_transition() -> void:
 	if united < _rivals.size():
 		_set_status("Vereine erst alle Nachbarstämme: %d von %d." % [united, _rivals.size()])
 		return
+	if GameState.food_points < TribalRules.HALL_COST:
+		_set_status("Das Rathaus kostet %d Nahrung. Dir fehlen noch %d." % [TribalRules.HALL_COST, TribalRules.HALL_COST - GameState.food_points])
+		return
+	GameState.add_food(-TribalRules.HALL_COST)
 	_transitioning = true
 	_transition_timer = 0.0
 	if is_instance_valid(_concert_panel):
 		_concert_panel.visible = false
 	_set_build_drawer_open(false)
+	_set_feast_panel_open(false)
 	if is_instance_valid(_dock_wrap):
 		_dock_wrap.visible = false
 	if is_instance_valid(_evolve_wrap):
@@ -2695,7 +2989,7 @@ func _build_ui() -> void:
 	_canvas.add_child(_dock_wrap)
 	_rebuild_thumb_dock()
 
-	# 8. Civ Evolve Orb (unlocked at 5/5 tribes)
+	# 8. Civ Evolve / Fire Feast Orb (reused for feasts after unions 1..4 and town hall at 5/5)
 	_evolve_wrap = MarginContainer.new()
 	_evolve_wrap.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_evolve_wrap.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -2705,9 +2999,103 @@ func _build_ui() -> void:
 	_canvas.add_child(_evolve_wrap)
 
 	_evolve_orb = UITheme.make_action_orb("city", "Rathaus!", UITheme.ACCENT_AMBER, UITheme.get_orb_diameter(62.0))
-	_evolve_orb.pressed.connect(_begin_city_hall_transition)
+	_evolve_orb.pressed.connect(_on_evolve_orb_pressed)
 	UITheme.set_orb_active(_evolve_orb, true, UITheme.ACCENT_AMBER)
+	_last_evolve_mode = "hall"
 	_evolve_wrap.add_child(_evolve_orb)
+
+	# 8b. Fire Feast Choice Panel (centered inside _root_margin, hidden by default)
+	_feast_panel = PanelContainer.new()
+	_feast_panel.name = "FeastPanel"
+	_feast_panel.visible = false
+	_feast_panel.z_index = 4
+	_feast_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_feast_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var feast_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.032, 0.099, 0.119, 0.92), Color(0.95, 0.72, 0.22, 0.62), 18, 2)
+	feast_sb.bg_color = Color(0.032, 0.099, 0.119, 0.92)
+	feast_sb.border_color = Color(0.95, 0.72, 0.22, 0.62)
+	feast_sb.set_border_width_all(2)
+	feast_sb.border_blend = true
+	UITheme._apply_drop_shape(feast_sb, 18)
+	feast_sb.corner_detail = 12
+	feast_sb.anti_aliasing = true
+	feast_sb.anti_aliasing_size = 1.2
+	feast_sb.shadow_color = Color(0.008, 0.066, 0.079, 0.56)
+	feast_sb.shadow_size = 16
+	feast_sb.shadow_offset = Vector2(0.0, 6.0)
+	feast_sb.content_margin_left = 12
+	feast_sb.content_margin_right = 12
+	feast_sb.content_margin_top = 10
+	feast_sb.content_margin_bottom = 10
+	_feast_panel.add_theme_stylebox_override("panel", feast_sb)
+	_attach_glass_sheen(_feast_panel, 18.0, 0.055, 0.28)
+	_root_margin.add_child(_feast_panel)
+
+	var feast_v: VBoxContainer = VBoxContainer.new()
+	feast_v.add_theme_constant_override("separation", 6)
+	_feast_panel.add_child(feast_v)
+
+	var feast_hdr: HBoxContainer = HBoxContainer.new()
+	feast_hdr.alignment = BoxContainer.ALIGNMENT_CENTER
+	feast_hdr.add_theme_constant_override("separation", 8)
+	feast_v.add_child(feast_hdr)
+
+	var feast_icon_tex: Texture2D = AssetLib.icon("campfire", 18)
+	if feast_icon_tex != null:
+		var feast_ic: TextureRect = TextureRect.new()
+		feast_ic.name = "FeastHeaderIcon"
+		feast_ic.texture = feast_icon_tex
+		feast_ic.custom_minimum_size = Vector2(18.0, 18.0)
+		feast_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		feast_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		feast_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		feast_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		feast_hdr.add_child(feast_ic)
+
+	var feast_title: Label = Label.new()
+	feast_title.text = "Feuerfest"
+	feast_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	feast_title.add_theme_font_override("font", UITheme.get_display_font(650))
+	feast_title.add_theme_color_override("font_color", UITheme.ACCENT_AMBER)
+	feast_title.add_theme_color_override("font_outline_color", Color(0.016, 0.066, 0.079, 0.65))
+	feast_title.add_theme_constant_override("outline_size", 2)
+	feast_title.add_theme_font_size_override("font_size", 15)
+	feast_hdr.add_child(feast_title)
+
+	var feast_close: Button = UITheme.make_round_button("", UITheme.ACCENT_RED, 28.0, "close")
+	feast_close.pressed.connect(func() -> void: _set_feast_panel_open(false))
+	feast_hdr.add_child(feast_close)
+
+	var feast_div: ColorRect = ColorRect.new()
+	feast_div.custom_minimum_size = Vector2(0.0, 2.0)
+	feast_div.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	feast_div.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	feast_div.color = Color(0.95, 0.72, 0.22, 0.34)
+	feast_v.add_child(feast_div)
+
+	_feast_info_lbl = Label.new()
+	_feast_info_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_feast_info_lbl.add_theme_font_override("font", UITheme.get_ui_font(600))
+	_feast_info_lbl.add_theme_color_override("font_color", Color(0.86, 0.96, 0.99, 0.96))
+	_feast_info_lbl.add_theme_color_override("font_outline_color", Color(0.016, 0.066, 0.079, 0.55))
+	_feast_info_lbl.add_theme_constant_override("outline_size", 1)
+	_feast_info_lbl.add_theme_font_size_override("font_size", 12)
+	feast_v.add_child(_feast_info_lbl)
+
+	_feast_option_btns.clear()
+	for oi: int in range(2):
+		var accent_col: Color = UITheme.ACCENT_AMBER if oi == 0 else UITheme.ACCENT_CYAN
+		var opt_btn: Button = UITheme.make_button("", accent_col, Vector2(256.0, 50.0), "campfire")
+		opt_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		opt_btn.add_theme_font_override("font", UITheme.get_ui_font(600))
+		opt_btn.add_theme_font_size_override("font_size", 12)
+		opt_btn.pressed.connect(func() -> void:
+			var tid: String = str(opt_btn.get_meta("talent_id", ""))
+			if not tid.is_empty():
+				_hold_feast(tid)
+		)
+		feast_v.add_child(opt_btn)
+		_feast_option_btns.append(opt_btn)
 
 	# 9. Collapsible Compact 6-Hut Build Drawer
 	_build_drawer_wrap = MarginContainer.new()
@@ -2958,18 +3346,25 @@ func _rebuild_thumb_dock() -> void:
 	var gather_orb: Button = UITheme.make_action_orb("leaf", "Sammeln", UITheme.ACCENT_AMBER, d_out)
 	gather_orb.pressed.connect(func() -> void:
 		if not _food_nodes.is_empty():
-			var food_pt: Vector3 = _find_nearest_food_pos(Vector3.ZERO)
-			_send_selected("gather", food_pt, -1)
+			var fi: int = _find_nearest_food_idx(Vector3.ZERO, true)
+			if fi < 0:
+				fi = _find_nearest_food_idx(Vector3.ZERO, false)
+			if fi >= 0:
+				_send_selected("gather", _food_nodes[fi]["pos"] as Vector3, fi)
 	)
 
 	var tame_orb: Button = UITheme.make_action_orb("heart", "Zähmen", UITheme.ACCENT_CYAN, d_in)
 	tame_orb.pressed.connect(_command_tame_nearest)
 
-	var gift_orb: Button = UITheme.make_action_orb("diplomacy", "Gabe 10", UITheme.ACCENT_AMBER, d_in)
-	gift_orb.pressed.connect(_send_diplomatic_gift)
+	_gift_orb = UITheme.make_action_orb("diplomacy", "Gabe 10", UITheme.ACCENT_AMBER, d_in)
+	_gift_orb.pressed.connect(_send_diplomatic_gift)
+	_last_gift_orb_txt = "Gabe 10"
 
 	var concert_orb: Button = UITheme.make_action_orb("sing", "Konzert", UITheme.ACCENT_GREEN, d_in)
 	concert_orb.pressed.connect(func() -> void:
+		if _feast_due():
+			_show_feast_gate_status()
+			return
 		var ni: int = _get_active_rival_idx()
 		if ni >= 0:
 			var rpos: Vector3 = _rivals[ni]["pos"] as Vector3
@@ -2979,6 +3374,9 @@ func _rebuild_thumb_dock() -> void:
 
 	var raid_orb: Button = UITheme.make_action_orb("combat", "Überfall", UITheme.ACCENT_RED, d_out)
 	raid_orb.pressed.connect(func() -> void:
+		if _feast_due():
+			_show_feast_gate_status()
+			return
 		var ni: int = _get_active_rival_idx()
 		if ni >= 0:
 			var rpos: Vector3 = _rivals[ni]["pos"] as Vector3
@@ -2997,16 +3395,10 @@ func _rebuild_thumb_dock() -> void:
 		_send_selected("idle", Vector3(0.0, 0.72, 5.5), -1)
 	)
 
-	var baby_orb: Button = UITheme.make_action_orb("tribe", "+1 (15)", UITheme.ACCENT_CYAN, d_out)
-	baby_orb.pressed.connect(func() -> void:
-		if _members.size() < MAX_MEMBERS and GameState.food_points >= 15:
-			var prev_count: int = _members.size()
-			_spawn_member(Vector3(randf_range(-3.0, 3.0), 0.0, 6.2))
-			if _members.size() > prev_count:
-				GameState.add_food(-15)
-				_selected_indices.append(_members.size() - 1)
-				AudioSynth.play_build()
-	)
+	var init_baby_txt: String = "+1 (%d)" % TribalRules.member_cost(_members.size())
+	_baby_orb = UITheme.make_action_orb("tribe", init_baby_txt, UITheme.ACCENT_CYAN, d_out)
+	_baby_orb.pressed.connect(_add_child_member)
+	_last_baby_orb_txt = init_baby_txt
 
 	_build_orb = UITheme.make_action_orb("build", "Hütten", UITheme.ACCENT_AMBER, d_out)
 	_build_orb.pressed.connect(func() -> void: _set_build_drawer_open(not _build_drawer_open))
@@ -3018,11 +3410,11 @@ func _rebuild_thumb_dock() -> void:
 	var arc_orbs: Array[Button] = [
 		gather_orb,
 		tame_orb,
-		gift_orb,
+		_gift_orb,
 		concert_orb,
 		raid_orb,
 		def_orb,
-		baby_orb,
+		_baby_orb,
 		_build_orb,
 		outfit_orb,
 	]
@@ -3083,6 +3475,8 @@ func _rebuild_thumb_dock() -> void:
 
 func _set_build_drawer_open(open: bool) -> void:
 	_build_drawer_open = open
+	if open:
+		_set_feast_panel_open(false)
 	if open and LayoutManager.is_narrow_phone() and LayoutManager.viewport_size.y < 700.0 and _tribes_expanded:
 		_tribes_expanded = false
 		_apply_tribes_strip_state()
@@ -3094,6 +3488,84 @@ func _set_build_drawer_open(open: bool) -> void:
 		var hide_pill: bool = open and LayoutManager.is_narrow_phone() and LayoutManager.viewport_size.y < 700.0
 		_status_pill.visible = not hide_pill
 	call_deferred("_update_hud_exclusion_rects")
+
+
+func _set_orb_label(orb: Button, text: String) -> void:
+	if not is_instance_valid(orb):
+		return
+	var orb_lbl: Label = orb.get_node_or_null("OrbLabel") as Label
+	if is_instance_valid(orb_lbl):
+		orb_lbl.text = text
+
+
+func _set_evolve_orb_mode(mode: String) -> void:
+	if mode == _last_evolve_mode or not is_instance_valid(_evolve_orb):
+		return
+	_last_evolve_mode = mode
+	var is_feast: bool = (mode == "feast")
+	_set_orb_label(_evolve_orb, "Feuerfest" if is_feast else "Rathaus!")
+	var orb_ic: TextureRect = _evolve_orb.get_node_or_null("OrbIcon") as TextureRect
+	if is_instance_valid(orb_ic):
+		var ic_tex: Texture2D = AssetLib.icon("campfire" if is_feast else "city", 74)
+		if ic_tex != null:
+			orb_ic.texture = ic_tex
+
+
+func _on_evolve_orb_pressed() -> void:
+	if _transitioning:
+		return
+	if _feast_due():
+		_set_feast_panel_open(not _feast_panel_open)
+		return
+	_begin_city_hall_transition()
+
+
+func _set_feast_panel_open(open: bool) -> void:
+	var show: bool = open and _feast_due() and not _transitioning
+	if show and _build_drawer_open:
+		_set_build_drawer_open(false)
+	_feast_panel_open = show
+	if is_instance_valid(_feast_panel):
+		if show:
+			_refresh_feast_panel()
+		_feast_panel.visible = show
+	call_deferred("_update_hud_exclusion_rects")
+
+
+func _refresh_feast_panel() -> void:
+	if not is_instance_valid(_feast_panel):
+		return
+	var held: int = _feast_talents.size()
+	var cost: int = TribalRules.feast_cost(held)
+	var need_members: int = TribalRules.feast_members(held)
+	if is_instance_valid(_feast_info_lbl):
+		_feast_info_lbl.text = "%d Nahrung · %d Stammesmitglieder" % [cost, need_members]
+	var options: Array[String] = _feast_options()
+	var talent_icons: Dictionary = {
+		"swift": "tribe",
+		"baskets": "leaf",
+		"voice": "sing",
+		"arms": "strike",
+		"herders": "egg",
+		"hide": "heart",
+		"gifts": "diplomacy",
+		"watch": "shield",
+	}
+	for i: int in range(_feast_option_btns.size()):
+		var btn: Button = _feast_option_btns[i]
+		if not is_instance_valid(btn):
+			continue
+		if i < options.size():
+			var tid: String = options[i]
+			var t_info: Dictionary = TribalRules.TALENTS.get(tid, {}) as Dictionary
+			btn.text = "%s\n%s" % [str(t_info.get("name", tid)), str(t_info.get("text", ""))]
+			btn.set_meta("talent_id", tid)
+			var ic_tex: Texture2D = AssetLib.icon(str(talent_icons.get(tid, "campfire")), 22)
+			if ic_tex != null:
+				btn.icon = ic_tex
+			btn.visible = true
+		else:
+			btn.visible = false
 
 
 func _inst_label(inst_id: String) -> String:
@@ -3136,18 +3608,31 @@ func _refresh_goal() -> void:
 
 
 func _next_goal() -> String:
-	var united: int = _allied_count + _conquered_count
+	var united: int = _united_count()
 	if united >= _rivals.size():
-		return "Ziel: Baue das Rathaus und gründe deine erste Stadt."
+		if GameState.food_points < TribalRules.HALL_COST:
+			return "Ziel: Sammle %d Nahrung für das Rathaus." % TribalRules.HALL_COST
+		return "Ziel: Baue das Rathaus (%d Nahrung) und gründe deine erste Stadt." % TribalRules.HALL_COST
 	if not _raiders.is_empty():
 		return "Ziel: Vertreibe die Plünderer am Nahrungsvorrat."
+	if _feast_due():
+		var held: int = _feast_talents.size()
+		return "Ziel: Feiere das Feuerfest (%d Nahrung, %d Stammesmitglieder)." % [
+			TribalRules.feast_cost(held),
+			TribalRules.feast_members(held),
+		]
 	if _built_huts.is_empty():
-		var cheapest: int = 12
+		var cheapest: int = int(HUT_CATALOG[0]["cost"])
+		for h: Dictionary in HUT_CATALOG:
+			cheapest = mini(cheapest, int(h["cost"]))
 		if GameState.food_points < cheapest:
 			return "Ziel: Sammle %d Nahrung für die erste Hütte." % cheapest
 		return "Ziel: Baue eine Hütte für Instrumente oder Waffen."
 	var ri: int = _get_active_rival_idx()
 	var who: String = str(_rivals[ri]["name"]) if ri >= 0 else "einen Nachbarstamm"
+	var needed_inst: int = TribalRules.instruments_needed(united)
+	if _owned_instruments.size() < needed_inst:
+		return "Ziel: Baue mehr Instrumenten-Hütten (%d/%d) für %s oder greife an." % [_owned_instruments.size(), needed_inst, who]
 	return "Ziel: Gewinne %s mit Musik, Geschenken oder Kampf (%d/%d)." % [who, united, _rivals.size()]
 
 
@@ -3194,8 +3679,23 @@ func _update_hud() -> void:
 			tamed_c += 1
 	GloopHUD.update_stat_chip(_pen_chip, "%d · %d" % [tamed_c, _pen_eggs.size()])
 
+	var feast_due_now: bool = _feast_due()
+	if _feast_panel_open and not feast_due_now:
+		_set_feast_panel_open(false)
+	var active_ri: int = _get_active_rival_idx()
+	var gift_price: int = TribalRules.gift_cost(maxi(0, int(_rivals[active_ri].get("gifts", 0)))) if active_ri >= 0 else GIFT_COST
+	var next_gift_txt: String = "Gabe %d" % gift_price
+	if next_gift_txt != _last_gift_orb_txt:
+		_last_gift_orb_txt = next_gift_txt
+		_set_orb_label(_gift_orb, next_gift_txt)
+	var next_baby_txt: String = "+1 (%d)" % TribalRules.member_cost(_members.size())
+	if next_baby_txt != _last_baby_orb_txt:
+		_last_baby_orb_txt = next_baby_txt
+		_set_orb_label(_baby_orb, next_baby_txt)
+
 	if _evolve_wrap != null:
-		var should_show_evolve: bool = (total_done >= 5) and not _transitioning and not _build_drawer_open
+		var should_show_evolve: bool = (feast_due_now or total_done >= _rivals.size()) and not _transitioning and not _build_drawer_open
+		_set_evolve_orb_mode("feast" if feast_due_now else "hall")
 		if _evolve_wrap.visible != should_show_evolve:
 			_evolve_wrap.visible = should_show_evolve
 			call_deferred("_update_hud_exclusion_rects")
@@ -3329,6 +3829,8 @@ func _on_layout_changed(_info: Dictionary) -> void:
 
 	if _concert_panel != null:
 		UITheme.clamp_modal_card(_concert_panel, Vector2(400.0, 0.0), 14.0)
+	if _feast_panel != null:
+		UITheme.clamp_modal_card(_feast_panel, Vector2(296.0, 0.0), 12.0)
 	if _transition_banner != null:
 		UITheme.clamp_modal_card(_transition_banner, Vector2(460.0, 0.0), 18.0)
 
@@ -3373,6 +3875,8 @@ func _update_hud_exclusion_rects() -> void:
 		rects.append(_build_drawer.get_global_rect().grow(4.0))
 	if _concert_panel != null and _concert_panel.visible:
 		rects.append(_concert_panel.get_global_rect().grow(4.0))
+	if _feast_panel != null and _feast_panel.visible:
+		rects.append(_feast_panel.get_global_rect().grow(4.0))
 	TouchInput.set_hud_exclusion_rects(rects)
 
 
@@ -3802,12 +4306,21 @@ func _complete_gather_delivery(m: Dictionary, drop_pos: Vector3) -> void:
 	m["gather_trip_timer"] = 0.0
 	m["timer"] = 0.0
 	_set_carry_bundle(m, "")
-	GameState.add_food(5)
+	var load_food: int = 5 + (2 if _has_talent("baskets") else 0)
+	GameState.add_food(load_food)
 	AudioSynth.play_eat()
-	_spawn_world_text(drop_pos + Vector3(0.0, 2.0, 0.0), "+5 Nahrung", UITheme.ACCENT_AMBER, 17)
-	var src: Vector3 = m["gather_source"] as Vector3
+	_spawn_world_text(drop_pos + Vector3(0.0, 2.0, 0.0), "+%d Nahrung" % load_food, UITheme.ACCENT_AMBER, 17)
 	var node: Node3D = m["node"] as Node3D
-	if not is_instance_valid(node) or not src.is_finite():
+	if not is_instance_valid(node):
+		return
+	var fi: int = int(m.get("gather_node_idx", -1))
+	if fi >= 0 and fi < _food_nodes.size() and int(_food_nodes[fi].get("loads", 0)) <= 0:
+		var next_fi: int = _find_nearest_food_idx(node.position, true)
+		if next_fi >= 0:
+			_assign_gatherer_to_food(m, next_fi)
+			return
+	var src: Vector3 = m["gather_source"] as Vector3
+	if not src.is_finite():
 		return
 	m["target"] = src
 	m["path"] = _nav.find_path(node.position, src)

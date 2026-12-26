@@ -118,3 +118,12 @@ Gilt für Insel und Stamm, die Zwischensequenzen nutzen Wasser- und Bodenshader 
 - Beine werden so groß, dass die Füße den Boden berühren (`LEG_REACH`). Maul, Augen und Beine sind immer dabei, der Rest richtet sich nach dem DNA-Budget im Editor.
 - Der gleiche Startwert ergibt immer dieselbe Art. Gespeicherte Kreaturen bleiben unverändert.
 - Auf der Insel stammen rund zwei Drittel der Nester aus dem Generator, der Rest aus der Gloopedia (`POLLEN_SHARE`).
+
+## Stammesphase: Tempo und Feuerfeste
+
+- **Bogen:** Mit jedem vereinten Dorf werden die übrigen zäher und anspruchsvoller. Alle Zahlen stehen in `tribal_rules.gd`.
+- **Feuerfest:** Nach jedem der ersten vier Dörfer kostet ein Fest Nahrung und eine Mindestgröße des Stammes. Es bringt eines von zwei Talenten. Bis dahin hört kein weiteres Dorf zu.
+- **Konzert, Gaben, Kampf:** Summen und Gaben allein reichen nicht, spätere Dörfer verlangen Instrumenten-Hütten. Gaben werden teurer und wirken schwächer.
+- **Nahrung:** Haine und Stege leeren sich und wachsen nach. Das Rathaus kostet Nahrung.
+- **Alte Spielstände:** Ohne gespeicherte Feste gelten die fälligen als gefeiert.
+- **Messen:** `tests/tools/tribal_playthrough.gd` spielt die Phase. Vorher 2,1 bis 2,3 Minuten, jetzt 7,2 bis 9,2 Minuten.
