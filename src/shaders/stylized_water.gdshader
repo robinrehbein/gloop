@@ -25,7 +25,7 @@ vec2 shore_at(vec2 p) {
 	vec2 uv = map_uv(p);
 	vec2 m = textureLod(shore_map, clamp(uv, 0.002, 0.998), 0.0).rg;
 	// Past the map the shelf falls away.
-	float out_by = max(max(abs(p.x), abs(p.y)) - map_half, 0.0);
+	float out_by = max(max(abs(p.x - map_center.x), abs(p.y - map_center.y)) - map_half, 0.0);
 	return vec2(m.r - out_by * 0.12, m.g + out_by);
 }
 
@@ -118,7 +118,7 @@ void fragment() {
 		float set_of = fract(sin(floor(wave) * 12.99) * 43758.5);
 		float line = smoothstep(0.0, 0.035, at) * exp(-at * 4.6);
 		float breaks = smoothstep(0.36, 0.60, texture(ground_noise, p * 0.021 + set_of).r + 0.10 * set_of);
-		float zone = smoothstep(surf_from, surf_from + 6.0, length(p)) * smoothstep(0.02, 0.10, depth) * (1.0 - smoothstep(9.0, 22.0, shore.g));
+		float zone = (surf_map > 0.5 ? smoothstep(0.35, 0.9, texture(ground_map, map_uv(p)).a) : smoothstep(surf_from, surf_from + 6.0, length(p))) * smoothstep(0.02, 0.10, depth) * (1.0 - smoothstep(9.0, 22.0, shore.g));
 		float roll = line * breaks * zone;
 		// The thin edge of the swash itself and the lace it leaves behind.
 		float edge = 1.0 - smoothstep(0.0, 0.040, depth);

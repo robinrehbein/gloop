@@ -5,11 +5,14 @@ uniform sampler2D shore_map : filter_linear, repeat_disable;
 uniform sampler2D ground_map : source_color, filter_linear, repeat_disable;
 uniform sampler2D ground_noise : filter_linear_mipmap, repeat_enable;
 uniform float map_half = 0.0;
+uniform vec2 map_center = vec2(0.0);
+// 1: under water the alpha of ground_map tells open sea from rivers and ponds.
+uniform float surf_map = 0.0;
 // Rollers only break outside this distance from the centre; lagoons and ponds stay calm.
 uniform float surf_from = 0.0;
 
 vec2 map_uv(vec2 p) {
-	return p / (2.0 * map_half) + 0.5;
+	return (p - map_center) / (2.0 * map_half) + 0.5;
 }
 
 // Bare earth between the grass, 0..1.

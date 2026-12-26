@@ -362,7 +362,8 @@ static func _add_leaf(b: Builder, base: Vector3, dir: Vector3, vol: Vector3, len
 
 # --- Broadleaf tree: flared trunk, limbs and billows of leaf cards ---------------------------------
 
-static func _build_tree(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+## level 0 is the full tree, 1 the same crown from fewer, larger cards for the middle distance.
+static func _build_tree(variant: int, rng: RandomNumberGenerator, level: int = 0) -> ArrayMesh:
 	var b: Builder = Builder.new()
 	var pal: Array = TREE_PALETTES[variant]
 	var bark_low: Color = Color(0.45, 0.37, 0.30, 0.8)
@@ -379,7 +380,7 @@ static func _build_tree(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
 		var t: float = float(i) / 7.0
 		trunk.append(Vector3(0.0, -0.22, 0.0).lerp(fork, t) + bow * sin(t * PI))
 		radii.append(0.17 + 0.05 * (1.0 - t) + 0.40 * pow(1.0 - t, 4.2))
-	_add_tube(b, trunk, radii, 12, bark_low, bark_high, 0.0, 0.10, KIND_BARK, 0.30)
+	_add_tube(b, trunk, radii, 12 if level == 0 else 4, bark_low, bark_high, 0.0, 0.10, KIND_BARK, 0.30 if level == 0 else 0.0)
 
 	# Each lobe: centre, half axes.
 	var lobes: Array[Array] = []
@@ -413,6 +414,10 @@ static func _build_tree(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
 		low = minf(low, c.y - (lobe[1] as Vector3).y)
 		high = maxf(high, c.y + (lobe[1] as Vector3).y)
 		middle += c / float(lobes.size())
+	if level > 0:
+		for lobe: Array in lobes:
+			_add_billow(b, rng, lobe[0] as Vector3, lobe[1] as Vector3, middle, low, high, pal, 1.9, true)
+		return b.commit()
 	for li: int in range(lobes.size()):
 		var c: Vector3 = lobes[li][0] as Vector3
 		var start: Vector3 = trunk[7].lerp(trunk[6], rng.randf())
@@ -440,7 +445,7 @@ static func _build_tree(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
 
 
 ## One billow of a crown: leaf cards on an ellipsoid, darker ones inside to close it.
-static func _add_billow(b: Builder, rng: RandomNumberGenerator, c: Vector3, half: Vector3, middle: Vector3, low: float, high: float, pal: Array, card: float = 1.0) -> void:
+static func _add_billow(b: Builder, rng: RandomNumberGenerator, c: Vector3, half: Vector3, middle: Vector3, low: float, high: float, pal: Array, card: float = 1.0, plain: bool = false) -> void:
 	var count: int = int(30.0 * (half.x * half.z + half.x * half.y) / (card * card))
 	var spin: float = rng.randf_range(0.0, TAU)
 	for i: int in range(count):
@@ -461,7 +466,7 @@ static func _add_billow(b: Builder, rng: RandomNumberGenerator, c: Vector3, half
 			col = col.lerp(pal[3] as Color, 0.55)
 		col = _shade(col, rng.randf_range(0.86, 1.14))
 		var tilt: Vector3 = Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(-0.8, 0.5), rng.randf_range(-1.0, 1.0)) * 0.55
-		_add_card(b, rng, p, (out + tilt).normalized(), vol, rng.randf_range(0.92, 1.28) * (0.80 + half.x * 0.20) * card, col, lerpf(0.45, 0.95, depth))
+		_add_card(b, rng, p, (out + tilt).normalized(), vol, rng.randf_range(0.92, 1.28) * (0.80 + half.x * 0.20) * card, col, lerpf(0.45, 0.95, depth), plain)
 
 
 static func _build_shrub(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
@@ -475,7 +480,7 @@ static func _build_shrub(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
 
 
 ## Domed square card with one of the four leaf clusters, turned at random.
-static func _add_card(b: Builder, rng: RandomNumberGenerator, center: Vector3, face: Vector3, vol: Vector3, size: float, col: Color, sway: float) -> void:
+static func _add_card(b: Builder, rng: RandomNumberGenerator, center: Vector3, face: Vector3, vol: Vector3, size: float, col: Color, sway: float, plain: bool = false) -> void:
 	var side: Vector3 = _side_of(face).rotated(face, rng.randf_range(0.0, TAU))
 	var up: Vector3 = face.cross(side)
 	var cell: Vector2 = Vector2(float(rng.randi_range(0, 1)) * 0.25, float(rng.randi_range(0, 1)) * 0.5)
@@ -487,6 +492,10 @@ static func _add_card(b: Builder, rng: RandomNumberGenerator, center: Vector3, f
 		var edge: Vector3 = side * (sx * h) + up * (sy * h)
 		var n: Vector3 = (vol + edge.normalized() * 0.30).normalized()
 		b.add(center + edge, n, col, cell + Vector2(0.125 + sx * 0.122, 0.25 - sy * 0.244), sway, KIND_CARD)
+	if plain:
+		b.tri(first + 1, first + 2, first + 3)
+		b.tri(first + 1, first + 3, first + 4)
+		return
 	for k: int in range(4):
 		b.tri(first, first + 1 + k, first + 1 + (k + 1) % 4)
 
@@ -643,7 +652,7 @@ static func _build_fern(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
 	return b.commit()
 
 
-static func _build_palm(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
+static func _build_palm(variant: int, rng: RandomNumberGenerator, level: int = 0) -> ArrayMesh:
 	var b: Builder = Builder.new()
 	var deep: Color = [Color(0.12, 0.30, 0.13), Color(0.09, 0.28, 0.17), Color(0.15, 0.32, 0.11)][variant] as Color
 	var light: Color = [Color(0.40, 0.58, 0.20), Color(0.32, 0.56, 0.26), Color(0.48, 0.60, 0.18)][variant] as Color
@@ -654,14 +663,14 @@ static func _build_palm(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
 	var tall: float = [5.4, 6.3, 4.7][variant]
 	var pts: PackedVector3Array = PackedVector3Array()
 	var radii: PackedFloat32Array = PackedFloat32Array()
-	var collars: int = 20
+	var collars: int = 20 if level == 0 else 3
 	for i: int in range(collars * 2 + 1):
 		var t: float = float(i) / float(collars * 2)
 		pts.append(Vector3(0.0, lerpf(-0.25, tall, t), 0.0) + lean * (t * t * 0.75 + t * 0.25) - lean * 0.10 * sin(t * TAU))
 		radii.append((0.095 + 0.05 * (1.0 - t) + 0.17 * pow(1.0 - t, 7.0)) * (1.05 if i % 2 == 0 else 0.95))
-	_add_tube(b, pts, radii, 8, Color(0.50, 0.43, 0.36, 0.0), Color(0.72, 0.62, 0.50, 0.0), 0.0, 0.42)
+	_add_tube(b, pts, radii, 8 if level == 0 else 4, Color(0.50, 0.43, 0.36, 0.0), Color(0.72, 0.62, 0.50, 0.0), 0.0, 0.42)
 	var top: Vector3 = pts[pts.size() - 1]
-	var crown: int = 19
+	var crown: int = 19 if level == 0 else 11
 	for i: int in range(crown):
 		# From young upright fronds in the middle to old hanging ones outside.
 		var age: float = float(i) / float(crown - 1)
@@ -672,7 +681,9 @@ static func _build_palm(variant: int, rng: RandomNumberGenerator) -> ArrayMesh:
 		if age > 0.96:
 			c_low = Color(0.36, 0.25, 0.13)
 			c_tip = Color(0.62, 0.46, 0.24)
-		_add_palm_frond(b, rng, top, yaw, length, lerpf(1.30, -0.55, pow(age, 0.85)), lerpf(0.9, 1.9, age), c_low, c_tip)
+		_add_palm_frond(b, rng, top, yaw, length, lerpf(1.30, -0.55, pow(age, 0.85)), lerpf(0.9, 1.9, age), c_low, c_tip, UV_FROND, 0.235, 9 if level == 0 else 3)
+	if level > 0:
+		return b.commit()
 	# Amber fruit drops under the crown.
 	for i: int in range(5):
 		var yaw: float = float(i) / 5.0 * TAU + 0.4
