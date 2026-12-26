@@ -237,6 +237,9 @@ var _joy_visual_vel: Vector2 = Vector2.ZERO
 var _joy_visual_dir: Vector2 = Vector2.ZERO
 var _joy_bottom_clearance: float = 0.0
 var _hud_exclusion_rects: Array[Rect2] = []
+## Buttons that move with something in the world, on top of the fixed ones.
+var _popup_rect: Rect2 = Rect2()
+var _joy_pressed_at: Vector2 = Vector2.ZERO
 var _suppress_tap: bool = false
 var _pinch_p0: Vector2 = Vector2.ZERO
 var _pinch_p1: Vector2 = Vector2.ZERO
@@ -290,7 +293,13 @@ func set_hud_exclusion_rects(rects: Array[Rect2]) -> void:
 	_hud_exclusion_rects = rects.duplicate()
 
 
+func set_popup_rect(rect: Rect2) -> void:
+	_popup_rect = rect
+
+
 func _is_in_hud_exclusion(pos: Vector2) -> bool:
+	if _popup_rect.has_point(pos):
+		return true
 	for r: Rect2 in _hud_exclusion_rects:
 		if r.has_point(pos):
 			return true
@@ -555,6 +564,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if on_stick:
 				_joy_touch_id = te.index
 				_joy_pressed_ms = Time.get_ticks_msec()
+				_joy_pressed_at = te.position
 				if GameState.control_mode == "joystick":
 					joystick_active = true
 				else:
@@ -587,7 +597,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			_touches.erase(te.index)
 			if te.index == _joy_touch_id:
+				# The floating stick starts anywhere on the left, so a quick touch there is still a tap.
+				var tapped: bool = (
+					drag_steering_active and not te.canceled
+					and Time.get_ticks_msec() - _joy_pressed_ms < 280
+					and te.position.distance_to(_joy_pressed_at) < 18.0
+				)
 				_release_stick()
+				if tapped:
+					world_tap.emit(te.position)
 				return
 			if te.index == _orbit_touch_id:
 				_orbit_touch_id = -1
