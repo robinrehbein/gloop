@@ -19,6 +19,7 @@ var _tiles: Dictionary = {}
 var _frame: int = 0
 var _last_eye: Vector3 = Vector3.INF
 var _waiting: int = 0
+var _fine: float = 1.0
 var _indices: PackedInt32Array = PackedInt32Array()
 
 
@@ -77,6 +78,7 @@ func _exit_tree() -> void:
 
 
 func _update(eye: Vector3, budget: int) -> void:
+	_fine = clampf(Gfx.view(), 0.7, 1.2)
 	var shown: Dictionary = {}
 	var wanted: Array[Tile] = []
 	_visit(Vector3i.ZERO, eye, shown, wanted)
@@ -115,7 +117,7 @@ func _visit(key: Vector3i, eye: Vector3, shown: Dictionary, wanted: Array[Tile])
 		wanted.append(t)
 	var dx: float = maxf(maxf(at.x - eye.x, eye.x - at.x - edge), 0.0)
 	var dz: float = maxf(maxf(at.y - eye.z, eye.z - at.y - edge), 0.0)
-	if key.z < LEVELS and dx * dx + dz * dz < edge * edge * DETAIL * DETAIL:
+	if key.z < LEVELS and dx * dx + dz * dz < edge * edge * DETAIL * DETAIL * _fine:
 		var part: Dictionary = {}
 		var whole: bool = true
 		for i: int in range(4):

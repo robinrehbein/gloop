@@ -4,32 +4,45 @@ extends Node3D
 ## Grass around the camera on a land of any size. A fixed set of patches is laid out on a world
 ## grid; patches left behind are set down again in front. The shader does the planting.
 
-const REACH: int = 5
-
 var _spots: Dictionary = {}
 var _height: Callable
 var _grows: Callable
 var _here: Vector2i = Vector2i(99999, 99999)
+var _mat: ShaderMaterial
 
 
 ## grows: func(x, z) -> bool tells whether a patch is worth drawing.
 func setup(mat: ShaderMaterial, height: Callable, grows: Callable) -> void:
 	_height = height
 	_grows = grows
-	for dz: int in range(-REACH, REACH + 1):
-		for dx: int in range(-REACH, REACH + 1):
-			if Vector2(dx, dz).length() * ShoreKit.PATCH > ShoreKit.MEADOW_RANGE + ShoreKit.PATCH:
+	_mat = mat
+	rebuild()
+
+
+## Lays the patches out again, after the reach of the grass was changed.
+func rebuild() -> void:
+	for old: Node in get_children():
+		old.queue_free()
+	_spots.clear()
+	_here = Vector2i(99999, 99999)
+	var far: float = ShoreKit.MEADOW_RANGE * Gfx.grass()
+	var near: float = ShoreKit.MEADOW_DETAIL if Gfx.fine_grass() else 0.0
+	_mat.set_shader_parameter("far_end", far)
+	var reach: int = ceili(far / ShoreKit.PATCH) + 1
+	for dz: int in range(-reach, reach + 1):
+		for dx: int in range(-reach, reach + 1):
+			if Vector2(dx, dz).length() * ShoreKit.PATCH > far + ShoreKit.PATCH:
 				continue
 			# Bent blades close by, single triangles in the same places further out.
 			var pair: Array[MultiMeshInstance3D] = []
 			for plain: bool in [false, true]:
-				if not plain and Vector2(dx, dz).length() * ShoreKit.PATCH > ShoreKit.MEADOW_DETAIL + ShoreKit.PATCH * 1.5:
+				if not plain and (near <= 0.0 or Vector2(dx, dz).length() * ShoreKit.PATCH > near + ShoreKit.PATCH * 1.5):
 					continue
 				var inst: MultiMeshInstance3D = MultiMeshInstance3D.new()
-				inst.material_override = mat
+				inst.material_override = _mat
 				inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				inst.visibility_range_begin = ShoreKit.MEADOW_DETAIL if plain else 0.0
-				inst.visibility_range_end = ShoreKit.MEADOW_RANGE + ShoreKit.PATCH if plain else ShoreKit.MEADOW_DETAIL
+				inst.visibility_range_begin = near if plain else 0.0
+				inst.visibility_range_end = far + ShoreKit.PATCH if plain else near
 				inst.set_meta("plain", plain)
 				add_child(inst)
 				pair.append(inst)

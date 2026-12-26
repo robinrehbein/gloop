@@ -641,6 +641,7 @@ func _build_global_pause_ui() -> void:
 		_refresh_modal_labels()
 	)
 	cfg_flow.add_child(_orient_btn)
+	v.add_child(GraphicsPanel.new())
 
 	# Quick Phase Switcher
 	var ph_hdr_row: HBoxContainer = HBoxContainer.new()
@@ -784,7 +785,7 @@ func _close_pause_modal(restore_capture: bool) -> void:
 
 func _refresh_modal_labels() -> void:
 	if _ctrl_btn != null and is_instance_valid(_ctrl_btn):
-		_ctrl_btn.text = "Stick: " + ("Fest" if GameState.control_mode == "joystick" else "Dynamisch")
+		_ctrl_btn.text = "Stick: " + ("Fest" if GameState.control_mode == "joystick" else "Folgt Finger")
 	if _audio_btn != null and is_instance_valid(_audio_btn):
 		_audio_btn.text = "Ton: " + ("AUS" if AudioSynth.muted else "AN")
 	if _orient_btn != null and is_instance_valid(_orient_btn):

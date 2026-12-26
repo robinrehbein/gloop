@@ -60,6 +60,7 @@ func _run_all() -> void:
 	await _test_helium_wave_2_3()
 	_test_goal_core_loop_pollen_and_icon(gs)
 	_test_cell_ecology(gs)
+	_test_cell_world_and_graphics(gs)
 	_test_goals_and_kept_progress(gs, sm)
 	await _test_responsive_bounds_portrait_and_tablet(lm, gs)
 	test_round42_adversarial_regressions()
@@ -6562,6 +6563,82 @@ func _test_goals_and_kept_progress(gs: Node, sm: Node) -> void:
 	gs.set("stage_router", router)
 	gs.set("story_cutscene_router", story)
 	gs.call("deserialize_state", backup)
+
+
+func _test_cell_world_and_graphics(gs: Node) -> void:
+	# Regions: every kind near the start, same answer every time
+	var kinds: Dictionary = {}
+	for x: int in range(-80, 81, 8):
+		for z: int in range(-80, 81, 8):
+			kinds[CellRegions.kind_at(Vector3(x, 0, z))] = true
+	_assert(kinds.size() == 5 and CellRegions.kind_at(Vector3.ZERO) == CellRegions.Kind.OPEN, "R169-A: All five cell regions lie within reach of the start")
+
+	# Life stays around a player far from the start
+	var cell: Node = _open_stage(_cell_script)
+	cell.set("_intro_active", false)
+	var me: Node3D = cell.get("_player")
+	me.position = Vector3(110.0, 0.0, -60.0)
+	for _i: int in range(4):
+		cell.call("_process", 0.03)
+	var near: int = 0
+	for f: Dictionary in cell.get("_foods"):
+		var off: Vector3 = (f["node"] as Node3D).position - me.position
+		near += 1 if maxf(absf(off.x), absf(off.z)) < 60.0 else 0
+	_assert(near == (cell.get("_foods") as Array).size() and near >= 30, "R169-B: Food follows the player through the large cell world")
+	me.position = Vector3(400.0, 0.0, 0.0)
+	for _i: int in range(60):
+		cell.call("_process", 0.05)
+	_assert(me.position.length() < CellRegions.RADIUS + 8.0, "R169-C: The current at the rim carries the player back")
+
+	# The cell swims to the finger, a double tap dashes, two fingers zoom
+	var pad: Node = root.get_node("TouchInput")
+	var mode: String = str(gs.get("control_mode"))
+	gs.set("control_mode", "drag")
+	pad.set("_hud_exclusion_rects", [] as Array[Rect2])
+	_touch(pad, 0, Vector2(900, 300), true)
+	var held: bool = bool(pad.get("pointer_held")) and pad.get("pointer_pos") == Vector2(900, 300)
+	_drag(pad, 0, Vector2(700, 200))
+	held = held and pad.get("pointer_pos") == Vector2(700, 200)
+	_touch(pad, 0, Vector2(700, 200), false)
+	_assert(held and not bool(pad.get("pointer_held")), "R169-D: Pointer steering follows the finger and lets go with it")
+	pad.set("_last_tap_ms", -10000)
+	cell.set("_boost_cd", 0.0)
+	for _i: int in range(2):
+		_touch(pad, 0, Vector2(640, 300), true)
+		_touch(pad, 0, Vector2(640, 300), false)
+	_assert(float(cell.get("_boost_cd")) > 0.5, "R169-E: A double tap dashes")
+	_touch(pad, 0, Vector2(500, 300), true)
+	_touch(pad, 1, Vector2(700, 300), true)
+	var pinch_before: float = float(cell.get("_pinch"))
+	_drag(pad, 1, Vector2(900, 300))
+	_assert(not bool(pad.get("pointer_held")) and float(cell.get("_pinch")) < pinch_before, "R169-F: Two fingers zoom instead of steering")
+	_touch(pad, 0, Vector2(500, 300), false)
+	_touch(pad, 1, Vector2(900, 300), false)
+	_close_stage(cell)
+	gs.set("control_mode", mode)
+
+	# Graphics: presets, own mix, automatic balance
+	var gfx: Node = root.get_node("Graphics")
+	var keep: Dictionary = Gfx.now.duplicate()
+	var level: int = Gfx.level
+	Gfx.level = 0
+	Gfx.now = Gfx.LEVELS[0].duplicate()
+	gfx.call("apply")
+	_assert(Gfx.grass() < 0.5 and Gfx.view() < 0.6 and not Gfx.fine_grass(), "R169-G: The low preset cuts grass and view")
+	Gfx.now = Gfx.LEVELS[1].duplicate()
+	for _i: int in range(4):
+		gfx.call("_balance", 34.0, 26.0)
+	var low: float = float(Gfx.now["scale"])
+	for _i: int in range(14):
+		gfx.call("_balance", 60.0, 5.0)
+	_assert(low < 0.6 and float(Gfx.now["scale"]) > low, "R169-H: Automatic graphics lower the resolution under load and raise it again")
+	Gfx.level = level
+	Gfx.now = keep
+	gfx.call("apply")
+	var panel: Node = (load("res://src/ui/graphics_panel.gd") as GDScript).new()
+	root.add_child(panel)
+	_assert((panel.get("_main") as Button).text.begins_with("Grafik: "), "R169-I: Graphics panel shows the current choice")
+	panel.free()
 
 
 func _touch(pad: Node, index: int, at: Vector2, down: bool) -> void:

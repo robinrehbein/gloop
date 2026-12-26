@@ -19,11 +19,11 @@ const TALL: Dictionary = {
 	Land.RIDGE: {"step": 8.0, "wood": 0.34, "of": [[K.ROCK, [0, 1, 2, 3], 6.0, 0.7, 3.4, 1.0, 1.2], [K.FIR, [0, 2], 5.0, 0.6, 1.0, 0.30, 5.0]]},
 	Land.STEPPE: {"step": 11.0, "wood": 0.36, "of": [[K.ACACIA, [0, 1, 2], 10.0, 1.0, 1.9, 0.30, 4.0], [K.ROCK, [0, 1], 1.6, 0.6, 1.9, 1.0, 1.2]]},
 	Land.JUNGLE: {"step": 6.6, "wood": 0.86, "of": [[K.GIANT, [0, 1], 2.6, 0.85, 1.5, 0.85, 13.0], [K.LEAF, [1, 3, 4], 5.0, 1.1, 2.0, 0.45, 3.0], [K.PALM, [0, 1, 2], 2.0, 0.8, 1.3, 0.26, 3.5], [K.LIGHTCAP, [0, 1, 2, 3], 1.2, 0.8, 2.4, 0.32, 2.0]]},
-	Land.CANYON: {"step": 10.0, "wood": 0.30, "of": [[K.SUCCULENT, [0, 1, 2], 7.0, 0.8, 2.1, 0.55, 2.6], [K.ROCK, [0, 1, 2, 3], 3.0, 0.6, 2.6, 1.0, 1.2]]},
-	Land.SNOW: {"step": 9.0, "wood": 0.26, "of": [[K.FIR, [0, 1, 2], 9.0, 0.7, 1.35, 0.30, 5.0], [K.ROCK, [0, 1, 2, 3], 2.4, 0.7, 2.8, 1.0, 1.2]]},
+	Land.CANYON: {"step": 8.5, "wood": 0.46, "of": [[K.SUCCULENT, [0, 1, 2], 7.0, 0.8, 2.1, 0.55, 2.6], [K.ROCK, [0, 1, 2, 3], 3.0, 0.6, 2.6, 1.0, 1.2]]},
+	Land.SNOW: {"step": 7.5, "wood": 0.48, "of": [[K.FIR, [0, 1, 2], 9.0, 0.7, 1.35, 0.30, 5.0], [K.ROCK, [0, 1, 2, 3], 2.4, 0.7, 2.8, 1.0, 1.2]]},
 	Land.ASH: {"step": 11.0, "wood": 0.30, "of": [[K.EMBER, [0, 1, 2], 7.0, 0.9, 1.8, 0.34, 3.5], [K.ROCK, [0, 1, 2, 3], 4.0, 0.6, 2.8, 1.0, 1.2]]},
 	Land.SWAMP: {"step": 7.5, "wood": 0.60, "of": [[K.STILT, [0, 1], 6.0, 0.8, 1.5, 0.9, 4.0], [K.LIGHTCAP, [0, 2], 3.0, 0.9, 2.6, 0.32, 2.0]]},
-	Land.CRYSTAL: {"step": 10.0, "wood": 0.40, "of": [[K.CRYSTAL, [0, 1, 2, 3], 7.0, 1.2, 5.5, 0.42, 1.5], [K.FIR, [2], 1.6, 0.7, 1.2, 0.30, 4.0], [K.ROCK, [0, 1, 2], 1.6, 0.6, 1.8, 1.0, 1.2]]},
+	Land.CRYSTAL: {"step": 8.0, "wood": 0.62, "of": [[K.CRYSTAL, [0, 1, 2, 3], 7.0, 1.2, 7.5, 0.42, 1.5], [K.FIR, [2], 1.6, 0.7, 1.2, 0.30, 4.0], [K.ROCK, [0, 1, 2], 1.6, 0.6, 1.8, 1.0, 1.2]]},
 	Land.GROVE: {"step": 7.0, "wood": 0.62, "of": [[K.LIGHTCAP, [0, 1, 2, 3], 8.0, 0.9, 3.6, 0.32, 2.0], [K.LEAF, [4], 1.6, 0.9, 1.5, 0.45, 3.0], [K.ROCK, [0, 1, 2], 0.8, 0.5, 1.6, 1.0, 1.2]]},
 	Land.BEACH: {"step": 8.0, "wood": 0.26, "of": [[K.PALM, [0, 1, 2], 10.0, 0.6, 1.45, 0.26, 3.5], [K.ROCK, [0, 1, 2, 3], 1.0, 0.5, 1.6, 1.0, 1.2]]},
 }
@@ -33,11 +33,11 @@ const SMALL: Dictionary = {
 	Land.RIDGE: [0.10, [[K.SHRUB, [2], 2.0, 0.4, 0.8], [K.BLOOM, [0, 2], 3.0, 0.7, 1.1]]],
 	Land.STEPPE: [0.13, [[K.BLOOM, [1, 3], 4.0, 0.9, 1.6], [K.REED, [0, 1, 2], 3.0, 0.5, 0.9]]],
 	Land.JUNGLE: [0.62, [[K.FERN, [0, 1, 2], 7.0, 1.0, 2.6], [K.SHRUB, [0, 1], 3.0, 0.8, 1.6], [K.BLOOM, [0, 1, 2, 3], 1.5, 1.0, 1.8]]],
-	Land.CANYON: [0.05, [[K.SUCCULENT, [1, 2], 4.0, 0.18, 0.40], [K.BLOOM, [1], 1.0, 0.7, 1.0]]],
-	Land.SNOW: [0.03, [[K.CRYSTAL, [0, 1], 1.0, 0.3, 0.7]]],
+	Land.CANYON: [0.14, [[K.SUCCULENT, [1, 2], 4.0, 0.18, 0.40], [K.BLOOM, [1], 1.0, 0.7, 1.0]]],
+	Land.SNOW: [0.07, [[K.CRYSTAL, [0, 1], 1.0, 0.3, 0.7]]],
 	Land.ASH: [0.05, [[K.CRYSTAL, [3], 1.0, 0.25, 0.7]]],
 	Land.SWAMP: [0.36, [[K.REED, [0, 1, 2], 5.0, 0.8, 1.4], [K.FERN, [1, 2], 3.0, 0.8, 1.5], [K.LIGHTCAP, [0, 1, 2, 3], 1.6, 0.20, 0.50]]],
-	Land.CRYSTAL: [0.13, [[K.CRYSTAL, [0, 1, 2, 3], 3.0, 0.25, 0.8], [K.BLOOM, [0, 2], 4.0, 0.8, 1.3]]],
+	Land.CRYSTAL: [0.30, [[K.CRYSTAL, [0, 1, 2, 3], 3.0, 0.25, 0.8], [K.BLOOM, [0, 2], 4.0, 0.8, 1.3]]],
 	Land.GROVE: [0.34, [[K.LIGHTCAP, [0, 1, 2, 3], 4.0, 0.15, 0.45], [K.FERN, [0, 1, 2], 4.0, 0.7, 1.5], [K.BLOOM, [0, 2], 2.0, 0.9, 1.5]]],
 	Land.BEACH: [0.02, [[K.FERN, [0], 1.0, 0.6, 1.0]]],
 }
@@ -134,6 +134,17 @@ func solids_near(x: float, z: float) -> Array[Vector4]:
 	return out
 
 
+## Drops everything so that the next settle() plants with the current reach.
+func clear() -> void:
+	_exit_tree()
+	_busy = 0
+	for key: Vector2i in _plots:
+		var p: Plot = _plots[key]
+		if p.node != null:
+			p.node.queue_free()
+	_plots.clear()
+
+
 func _exit_tree() -> void:
 	for key: Vector2i in _plots:
 		var p: Plot = _plots[key]
@@ -143,14 +154,15 @@ func _exit_tree() -> void:
 
 
 func _want(eye: Vector3, budget: int) -> void:
-	var span: int = ceili(FAR / CELL)
+	var far: float = FAR * Gfx.view()
+	var span: int = ceili(far / CELL)
 	var base: Vector2i = Vector2i(floori(eye.x / CELL), floori(eye.z / CELL))
 	var here: Vector2 = Vector2(eye.x, eye.z)
 	var missing: Array[Vector2i] = []
 	for dz: int in range(-span, span + 1):
 		for dx: int in range(-span, span + 1):
 			var key: Vector2i = base + Vector2i(dx, dz)
-			if not _plots.has(key) and _middle(key).distance_to(here) < FAR and _on_land(key):
+			if not _plots.has(key) and _middle(key).distance_to(here) < far and _on_land(key):
 				missing.append(key)
 	missing.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return _middle(a).distance_squared_to(here) < _middle(b).distance_squared_to(here))
 	for key: Vector2i in missing:
@@ -167,7 +179,7 @@ func _want(eye: Vector3, budget: int) -> void:
 		if p.task >= 0:
 			continue
 		var d: float = _middle(key).distance_to(here)
-		if d > FAR * KEEP:
+		if d > far * KEEP:
 			gone.append(key)
 		elif d < SMALL_RANGE + CELL and p.small == null:
 			_add_small(p)
@@ -294,10 +306,13 @@ func _adopt(p: Plot) -> void:
 	var mid: Vector2 = _middle(p.key)
 	p.node.position = Vector3(mid.x, 0.0, mid.y)
 	add_child(p.node)
+	var near: float = NEAR * Gfx.view()
+	var middle: float = MIDDLE * Gfx.view()
+	var far: float = FAR * Gfx.view()
 	for key: Vector2i in p.tall_of:
-		var levels: Array = [[0, 0.0, NEAR], [1, NEAR, MIDDLE], [2, MIDDLE, FAR + CELL]]
+		var levels: Array = [[0, 0.0, near], [1, near, middle], [2, middle, far + CELL]]
 		if key.x == K.ROCK:
-			levels = [[0, 0.0, MIDDLE]]
+			levels = [[0, 0.0, middle]]
 		for l: Array in levels:
 			_add_batch(p, p.node, key, p.tall_of[key], int(l[0]), float(l[1]), float(l[2]), int(l[0]) == 0)
 

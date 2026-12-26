@@ -20,6 +20,7 @@ config/icon="res://assets/icons/app_icon.png"
 
 GameState="*res://src/autoload/game_state.gd"
 SaveManager="*res://src/autoload/save_manager.gd"
+Graphics="*res://src/autoload/graphics.gd"
 LayoutManager="*res://src/autoload/layout_manager.gd"
 TouchInput="*res://src/autoload/touch_input.gd"
 AudioSynth="*res://src/autoload/audio_synth.gd"

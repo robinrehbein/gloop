@@ -3,9 +3,10 @@ extends Node3D
 const GameFeel: Script = preload("res://src/visual/game_feel.gd")
 const MeshFuse: Script = preload("res://src/visual/mesh_fuse.gd")
 
-const ARENA_RADIUS: float = 44.0
+## The whole world. Food, rivals and eggs are kept close to the player inside a moving box.
+const ARENA_RADIUS: float = CellRegions.RADIUS
 ## Wide enough that no corner shows at the largest zoom from the arena's edge.
-const FLOOR_SIZE: float = 480.0
+const FLOOR_SIZE: float = 620.0
 
 var _cam: Camera3D
 var _player: Node3D
@@ -70,15 +71,21 @@ var _egg_clusters: Array[Dictionary] = []
 var _part_drops: Array[Dictionary] = []
 var _jellyfish: Array[Dictionary] = []
 var _leviathans: Array[Dictionary] = []
-var _god_rays: Array[Dictionary] = []
-var _depth_bubbles: Array[Dictionary] = []
-var _plankton: Array[Dictionary] = []
-var _eddies: Array[Dictionary] = []
-var _current_motes: Array[Dictionary] = []
-
-var _coral_fans: Array[Dictionary] = []
-var _kelp_clusters: Array[Dictionary] = []
-var _thermal_vents: Array[Dictionary] = []
+var _water: CellWater = null
+var _garden: CellGarden = null
+var _whirls: Dictionary = {}
+var _region: int = -1
+var _regions_seen: Array[int] = []
+var _box: float = 40.0
+var _vent_timer: float = 0.4
+## Lean of the swimmer in curves, and the point the camera looks ahead to.
+var _bank: float = 0.0
+var _lead: Vector3 = Vector3.ZERO
+var _cam_zoom: float = 1.0
+var _cam_at: Vector3 = Vector3.INF
+var _stroke: float = 0.0
+## Zoom the player chose with two fingers.
+var _pinch: float = 1.0
 var _plankton_schools: Array[Dictionary] = []
 var _cam_shake_amp: float = 0.0
 var _cam_shake_time: float = 0.0
@@ -89,9 +96,6 @@ var _player_base_scale: float = 0.82
 var _eat_pop: float = 0.0
 var _food_plant_mat: StandardMaterial3D = null
 var _food_meat_mat: StandardMaterial3D = null
-var _food_plant_halo_mat: StandardMaterial3D = null
-var _food_meat_halo_mat: StandardMaterial3D = null
-var _food_halo_mesh: PlaneMesh = null
 
 # HUD refs
 var _canvas: CanvasLayer
@@ -153,6 +157,8 @@ func _ready() -> void:
 	add_to_group("stage_run")
 	GameState.start_micro_run("cell")
 	TouchInput.set_gameplay_capture(true)
+	TouchInput.pointer_steering = true
+	TouchInput.double_tap.connect(_boost)
 	TouchInput.pinch_zoom.connect(_on_pinch_zoom)
 	AudioSynth.set_ambient_drone(true, 86.0, 0.036)
 
@@ -162,7 +168,6 @@ func _ready() -> void:
 
 	_build_environment()
 	_spawn_player()
-	_spawn_ocean_eddies()
 	_spawn_initial_soup()
 	if _resumed:
 		_intro_active = false
@@ -190,6 +195,7 @@ func store_run() -> void:
 		"herb": _herb_eats,
 		"carn": _carn_eats,
 		"guardians": _guardians_beaten,
+		"regions": _regions_seen.duplicate(),
 	})
 
 
@@ -201,6 +207,9 @@ func _restore_run() -> void:
 	_herb_eats = maxi(0, int(run.get("herb", 0)))
 	_carn_eats = maxi(0, int(run.get("carn", 0)))
 	_guardians_beaten = clampi(int(run.get("guardians", 0)), 0, CellEcology.LEVELS)
+	for kind_v: Variant in run.get("regions", []):
+		if int(kind_v) >= 0 and int(kind_v) < CellRegions.NAMES.size() and not _regions_seen.has(int(kind_v)):
+			_regions_seen.append(int(kind_v))
 	_resumed = _growth_progress > 0.0
 
 
@@ -215,6 +224,7 @@ func _exit_tree() -> void:
 		ai["label"] = null
 	TouchInput.set_hud_exclusion_rects([])
 	TouchInput.set_gameplay_capture(false)
+	TouchInput.pointer_steering = false
 	AudioSynth.set_ambient_drone(false)
 
 
@@ -250,6 +260,9 @@ func _build_environment() -> void:
 	sun.rotation_degrees = Vector3(-68.0, 24.0, 0.0)
 	sun.light_color = Color(0.95, 0.92, 0.80)
 	LookKit.apply_sun(sun, "cell")
+	# The floor lies too deep for shadows to be worth drawing everything twice.
+	sun.remove_from_group("gfx_sun")
+	sun.shadow_enabled = false
 	add_child(sun)
 
 	var bounce_light: DirectionalLight3D = DirectionalLight3D.new()
@@ -263,10 +276,9 @@ func _build_environment() -> void:
 	var q: PlaneMesh = PlaneMesh.new()
 	q.size = Vector2.ONE * FLOOR_SIZE
 	floor_mi.mesh = q
-	floor_mi.position = Vector3(0.0, -14.0, 0.0)
+	floor_mi.position = Vector3(0.0, CellGarden.GROUND, 0.0)
 	var cmat: ShaderMaterial = ShaderMaterial.new()
-	cmat.shader = load("res://src/shaders/underwater_caustics.gdshader")
-	cmat.set_shader_parameter("uv_scale", FLOOR_SIZE / 160.0)
+	cmat.shader = load("res://src/shaders/cell_deep.gdshader")
 	cmat.set_shader_parameter("deep_color", Color(0.02, 0.13, 0.26, 1.0))
 	cmat.set_shader_parameter("shallow_color", Color(0.05, 0.32, 0.44, 1.0))
 	cmat.set_shader_parameter("caustic_color", Color(0.20, 0.60, 0.70, 1.0))
@@ -278,205 +290,21 @@ func _build_environment() -> void:
 	add_child(_layers)
 	_layers.setup(env, cmat, sun)
 	_layers.set_level(_growth_level, false)
+	_layers.set_region(CellRegions.Kind.OPEN, false)
 
-	# Translucent glassy iridescent depth bubbles using glass_bubble.gdshader across 3 parallax layers
+	_water = CellWater.new()
+	add_child(_water)
+	_water.setup(_cam, env, cmat)
+	_garden = CellGarden.new()
+	add_child(_garden)
+	_garden.follow(Vector3.ZERO, 52.0, true)
+
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 2008
-	var bubble_shader: Shader = load("res://src/shaders/glass_bubble.gdshader")
-	var bubble_tints: Array[Color] = [
-		Color(0.56, 0.94, 1.0, 1.0),
-		Color(0.42, 0.86, 0.98, 1.0),
-		Color(0.32, 0.76, 0.96, 1.0),
-	]
-	var bubble_rims: Array[Color] = [
-		Color(0.86, 0.99, 1.0, 1.0),
-		Color(0.74, 0.95, 1.0, 1.0),
-		Color(0.62, 0.88, 1.0, 1.0),
-	]
-	for layer: int in range(3):
-		var y_depth: float = -2.8 - float(layer) * 3.0
-		var b_mat: Material
-		if bubble_shader != null:
-			var smat: ShaderMaterial = ShaderMaterial.new()
-			smat.shader = bubble_shader
-			smat.set_shader_parameter("tint_color", bubble_tints[layer])
-			smat.set_shader_parameter("rim_color", bubble_rims[layer])
-			smat.set_shader_parameter("alpha_base", 0.11 - float(layer) * 0.025)
-			b_mat = smat
-		else:
-			b_mat = _make_translucent_mat(
-				Color(bubble_tints[layer].r, bubble_tints[layer].g, bubble_tints[layer].b, 0.20),
-				Color(0.62, 0.96, 1.0),
-				0.45 - float(layer) * 0.08,
-				0.06,
-				false
-			)
-		for i: int in range(18):
-			var prop: MeshInstance3D = MeshInstance3D.new()
-			var sm: SphereMesh = SphereMesh.new()
-			var rad: float = rng.randf_range(0.42, 1.45) * (1.0 + float(layer) * 0.22)
-			sm.radius = rad
-			sm.height = rad * 2.0
-			prop.mesh = sm
-			var base_pos: Vector3 = Vector3(rng.randf_range(-44.0, 44.0), y_depth + rng.randf_range(-0.6, 0.6), rng.randf_range(-44.0, 44.0))
-			prop.position = base_pos
-			prop.material_override = b_mat
-			add_child(prop)
-			_depth_bubbles.append({
-				"node": prop,
-				"base_pos": base_pos,
-				"phase": rng.randf_range(0.0, TAU),
-				"drift": rng.randf_range(0.35, 0.85),
-			})
-
-	# Delicate drifting golden-cyan micro-plankton specks
-	var plankton_gold: StandardMaterial3D = _make_translucent_mat(
-		Color(0.86, 0.82, 0.56, 0.38), Color(0.78, 0.76, 0.46), 0.58, 0.14, true
-	)
-	var plankton_cyan: StandardMaterial3D = _make_translucent_mat(
-		Color(0.30, 0.86, 0.88, 0.38), Color(0.24, 0.82, 0.88), 0.58, 0.14, true
-	)
-	for p_i: int in range(36):
-		var speck: MeshInstance3D = MeshInstance3D.new()
-		var psm: SphereMesh = SphereMesh.new()
-		psm.radius = rng.randf_range(0.05, 0.11)
-		psm.height = psm.radius * 2.0
-		speck.mesh = psm
-		speck.material_override = plankton_gold if p_i % 2 == 0 else plankton_cyan
-		var p_base: Vector3 = Vector3(rng.randf_range(-38.0, 38.0), rng.randf_range(-5.8, -1.4), rng.randf_range(-38.0, 38.0))
-		speck.position = p_base
-		add_child(speck)
-		_plankton.append({
-			"node": speck,
-			"base_pos": p_base,
-			"phase": rng.randf_range(0.0, TAU),
-			"speed": rng.randf_range(0.4, 1.1),
-		})
-
-	# Volumetric sunlit underwater light shafts using volumetric_godray.gdshader
-	var ray_shader: Shader = load("res://src/shaders/volumetric_godray.gdshader")
-	var ray_colors: Array[Color] = [
-		Color(0.32, 0.88, 0.86, 0.10),
-		Color(0.56, 0.88, 0.76, 0.08),
-		Color(0.38, 0.82, 0.96, 0.09),
-	]
-	for r_i: int in range(6):
-		var ray: MeshInstance3D = MeshInstance3D.new()
-		var cm: CylinderMesh = CylinderMesh.new()
-		cm.top_radius = rng.randf_range(1.4, 2.2)
-		cm.bottom_radius = rng.randf_range(4.8, 7.2)
-		cm.height = 24.0
-		cm.cap_top = false
-		cm.cap_bottom = false
-		cm.radial_segments = 20
-		ray.mesh = cm
-		var r_col: Color = ray_colors[r_i % ray_colors.size()]
-		if ray_shader != null:
-			var rmat: ShaderMaterial = ShaderMaterial.new()
-			rmat.shader = ray_shader
-			rmat.set_shader_parameter("ray_color", r_col)
-			rmat.set_shader_parameter("intensity", 0.78)
-			rmat.set_shader_parameter("sway_speed", 0.42 + float(r_i) * 0.05)
-			ray.material_override = rmat
-		else:
-			ray.material_override = _make_translucent_mat(r_col, Color(r_col.r, r_col.g, r_col.b), 0.95, 0.2, true)
-		var rx: float = -34.0 + float(r_i) * 13.6 + rng.randf_range(-3.0, 3.0)
-		var rz: float = rng.randf_range(-26.0, 26.0)
-		var r_base: Vector3 = Vector3(rx, -4.5, rz)
-		ray.position = r_base
-		ray.rotation_degrees = Vector3(rng.randf_range(12.0, 20.0), rng.randf_range(-20.0, 20.0), rng.randf_range(-24.0, -14.0))
-		add_child(ray)
-		_god_rays.append({
-			"node": ray,
-			"base_pos": r_base,
-			"base_rot_z": ray.rotation.z,
-			"phase": rng.randf_range(0.0, TAU),
-		})
-
-	# Seabed Coral Fans (y = -13.95) preserving native PBR textures & jewel-toned tips below ACES threshold
-	var coral_tints: Array[Color] = [
-		Color(1.0, 1.0, 1.0),
-		Color(1.0, 0.86, 0.96),
-		Color(0.84, 1.0, 0.94),
-		Color(1.0, 0.94, 0.82),
-	]
-	var coral_tip_colors: Array[Color] = [
-		Color(0.92, 0.34, 0.56),
-		Color(0.84, 0.36, 0.78),
-		Color(0.24, 0.82, 0.72),
-		Color(0.94, 0.54, 0.32),
-	]
-	for cf_i: int in range(16):
-		var c_variant: int = cf_i % coral_tints.size()
-		var c_tint: Color = coral_tints[c_variant]
-		var c_tip: Color = coral_tip_colors[c_variant]
-		var c_sc: float = rng.randf_range(1.85, 3.35)
-		var coral: Node3D = AssetLib.spawn_model("coral_fan", c_sc, c_tint)
-		if coral == null:
-			continue
-		_polish_coral_fan_materials(coral, c_tip)
-		MeshFuse.fuse_model(coral, "coral_%d" % c_variant)
-		var c_ang: float = float(cf_i) * (TAU / 16.0) + rng.randf_range(-0.22, 0.22)
-		var c_dist: float = rng.randf_range(10.0, 42.0)
-		coral.position = Vector3(cos(c_ang) * c_dist, -13.95, sin(c_ang) * c_dist)
-		coral.rotation.y = rng.randf_range(0.0, TAU)
-		add_child(coral)
-		_coral_fans.append({
-			"node": coral,
-			"base_rot_z": rng.randf_range(-0.07, 0.07),
-			"phase": rng.randf_range(0.0, TAU),
-		})
-
-	# Swaying Kelp Forest parallax layer (Y=0..3.70 fronds + glowing air bladders + sea stone)
-	for kp_i: int in range(18):
-		var k_sc: float = rng.randf_range(2.1, 3.5)
-		var kelp: Node3D = AssetLib.spawn_model("kelp_cluster", k_sc, Color.WHITE)
-		if kelp == null:
-			continue
-		_polish_kelp_materials(kelp)
-		MeshFuse.fuse_model(kelp, "kelp")
-		var k_ang: float = float(kp_i) * (TAU / 18.0) + rng.randf_range(-0.18, 0.18)
-		var k_dist: float = rng.randf_range(13.0, 44.0)
-		kelp.position = Vector3(cos(k_ang) * k_dist, -14.05, sin(k_ang) * k_dist)
-		kelp.rotation.y = rng.randf_range(0.0, TAU)
-		add_child(kelp)
-		_kelp_clusters.append({
-			"node": kelp,
-			"base_scale": k_sc,
-			"base_rot_x": rng.randf_range(-0.04, 0.04),
-			"base_rot_z": rng.randf_range(-0.05, 0.05),
-			"phase": rng.randf_range(0.0, TAU),
-			"speed": rng.randf_range(0.75, 1.25),
-		})
-
-	# Bubbling Thermal Vent volcanic chimneys (calm soft ember mouth glow <= 0.85)
-	for tv_i: int in range(7):
-		var v_sc: float = rng.randf_range(1.30, 1.95)
-		var vent: Node3D = AssetLib.spawn_model("thermal_vent", v_sc, Color.WHITE)
-		if vent == null:
-			continue
-		_soften_thermal_vent_glow(vent)
-		MeshFuse.fuse_model(vent, "vent")
-		var v_ang: float = float(tv_i) * (TAU / 7.0) + rng.randf_range(-0.24, 0.24)
-		var v_dist: float = rng.randf_range(12.5, 36.0)
-		var v_pos: Vector3 = Vector3(cos(v_ang) * v_dist, -14.05, sin(v_ang) * v_dist)
-		vent.position = v_pos
-		vent.rotation.y = rng.randf_range(0.0, TAU)
-		add_child(vent)
-		_thermal_vents.append({
-			"node": vent,
-			"throat_pos": v_pos + Vector3(0.0, 3.05 * v_sc, 0.0),
-			"scale": v_sc,
-			"bubble_timer": rng.randf_range(0.12, 0.58),
-			"warm_accent": tv_i % 2 == 1,
-		})
-
 	# Darting Mid-Layer Micro-Plankton Schools (centered, r=0.35, spiral cyan + gold + flagella)
 	var school_centers: Array[Vector3] = [
 		Vector3(-18.0, -3.2, -14.0),
 		Vector3(19.0, -4.1, -12.0),
-		Vector3(-12.0, -4.8, 17.0),
-		Vector3(16.0, -2.9, 15.0),
 	]
 	for sc_i: int in range(school_centers.size()):
 		var center: Vector3 = school_centers[sc_i]
@@ -530,7 +358,7 @@ func _build_environment() -> void:
 			"tentacle": Color(0.18, 0.72, 0.72, 0.42),
 		},
 	]
-	for j_i: int in range(7):
+	for j_i: int in range(4):
 		var base_sc: float = rng.randf_range(1.10, 1.75)
 		var jelly_root: Node3D = AssetLib.spawn_model("deep_jellyfish", base_sc)
 		if jelly_root == null:
@@ -556,8 +384,6 @@ func _build_environment() -> void:
 
 	# Graceful Translucent Deep-Sea Leviathans (+X forward) on staggered outer lanes framing edges cleanly outside hero center
 	var levi_lanes: Array[Dictionary] = [
-		{"pos": Vector3(-19.5, -10.4, -13.0), "dir": 1.0, "scale": 1.38},
-		{"pos": Vector3(20.5, -11.1, 13.0), "dir": -1.0, "scale": 1.56},
 		{"pos": Vector3(31.0, -11.8, -21.5), "dir": -1.0, "scale": 1.78},
 	]
 	for lv_i: int in range(levi_lanes.size()):
@@ -610,90 +436,6 @@ func _polish_leviathan_materials(node: Node) -> void:
 					mi.set_surface_override_material(s_idx, dup)
 	for ch: Node in node.get_children():
 		_polish_leviathan_materials(ch)
-
-
-func _polish_coral_fan_materials(node: Node, tip_col: Color) -> void:
-	if node is MeshInstance3D:
-		var mi: MeshInstance3D = node as MeshInstance3D
-		if mi.mesh != null:
-			for s_idx: int in range(mi.mesh.get_surface_count()):
-				var active_mat: Material = mi.get_surface_override_material(s_idx)
-				if active_mat == null:
-					active_mat = mi.mesh.surface_get_material(s_idx)
-				if active_mat is StandardMaterial3D:
-					var smat: StandardMaterial3D = active_mat as StandardMaterial3D
-					var m_name: String = smat.resource_name.to_lower()
-					if m_name.contains("coralglowtip"):
-						var tip_dup: StandardMaterial3D = smat.duplicate() as StandardMaterial3D
-						tip_dup.albedo_color = tip_col.lerp(Color(0.95, 0.98, 1.0), 0.18)
-						tip_dup.roughness = 0.30
-						tip_dup.emission_enabled = true
-						tip_dup.emission = tip_col
-						tip_dup.emission_energy_multiplier = 0.68
-						tip_dup.rim_enabled = true
-						tip_dup.rim = 0.48
-						tip_dup.rim_tint = 0.40
-						mi.set_surface_override_material(s_idx, tip_dup)
-					elif m_name.contains("coralbranch"):
-						var br_dup: StandardMaterial3D = smat.duplicate() as StandardMaterial3D
-						br_dup.emission_energy_multiplier = minf(br_dup.emission_energy_multiplier, 0.38)
-						br_dup.rim_enabled = true
-						br_dup.rim = 0.34
-						br_dup.rim_tint = 0.45
-						mi.set_surface_override_material(s_idx, br_dup)
-	for child: Node in node.get_children():
-		_polish_coral_fan_materials(child, tip_col)
-
-
-func _polish_kelp_materials(node: Node) -> void:
-	if node is MeshInstance3D:
-		var mi: MeshInstance3D = node as MeshInstance3D
-		if mi.mesh != null:
-			for s_idx: int in range(mi.mesh.get_surface_count()):
-				var active_mat: Material = mi.get_surface_override_material(s_idx)
-				if active_mat == null:
-					active_mat = mi.mesh.surface_get_material(s_idx)
-				if active_mat is StandardMaterial3D:
-					var smat: StandardMaterial3D = active_mat as StandardMaterial3D
-					var m_name: String = smat.resource_name.to_lower()
-					if m_name.contains("kelpbladetranslucent"):
-						var dup_t: StandardMaterial3D = smat.duplicate() as StandardMaterial3D
-						dup_t.roughness = maxf(dup_t.roughness, 0.26)
-						dup_t.emission_enabled = true
-						dup_t.emission = Color(0.10, 0.56, 0.52)
-						dup_t.emission_energy_multiplier = 0.34
-						dup_t.rim_enabled = true
-						dup_t.rim = 0.48
-						dup_t.rim_tint = 0.38
-						mi.set_surface_override_material(s_idx, dup_t)
-					elif m_name.contains("kelpblade"):
-						var dup_b: StandardMaterial3D = smat.duplicate() as StandardMaterial3D
-						dup_b.roughness = maxf(dup_b.roughness, 0.32)
-						dup_b.emission_enabled = true
-						dup_b.emission = Color(0.08, 0.48, 0.46)
-						dup_b.emission_energy_multiplier = 0.24
-						dup_b.rim_enabled = true
-						dup_b.rim = 0.44
-						dup_b.rim_tint = 0.36
-						mi.set_surface_override_material(s_idx, dup_b)
-					elif m_name.contains("airbladderglow"):
-						var dup_a: StandardMaterial3D = smat.duplicate() as StandardMaterial3D
-						dup_a.emission_enabled = true
-						dup_a.emission = Color(0.16, 0.86, 0.82)
-						dup_a.emission_energy_multiplier = minf(dup_a.emission_energy_multiplier, 0.72)
-						dup_a.clearcoat = minf(dup_a.clearcoat, 0.35)
-						dup_a.rim_enabled = true
-						dup_a.rim = 0.42
-						dup_a.rim_tint = 0.35
-						mi.set_surface_override_material(s_idx, dup_a)
-					elif m_name.contains("kelpmossholdfast"):
-						var dup_m: StandardMaterial3D = smat.duplicate() as StandardMaterial3D
-						dup_m.rim_enabled = true
-						dup_m.rim = 0.26
-						dup_m.rim_tint = 0.40
-						mi.set_surface_override_material(s_idx, dup_m)
-	for child: Node in node.get_children():
-		_polish_kelp_materials(child)
 
 
 func _polish_micro_plankton_materials(node: Node) -> void:
@@ -783,55 +525,6 @@ func _polish_jellyfish_materials(node: Node, palette: Dictionary) -> void:
 		_polish_jellyfish_materials(child, palette)
 
 
-func _soften_thermal_vent_glow(node: Node) -> void:
-	if node is MeshInstance3D:
-		var mi: MeshInstance3D = node as MeshInstance3D
-		if mi.mesh != null:
-			for s_idx: int in range(mi.mesh.get_surface_count()):
-				var active_mat: Material = mi.get_surface_override_material(s_idx)
-				if active_mat == null:
-					active_mat = mi.mesh.surface_get_material(s_idx)
-				if active_mat is StandardMaterial3D:
-					var smat: StandardMaterial3D = active_mat as StandardMaterial3D
-					var m_name: String = smat.resource_name.to_lower()
-					if m_name.contains("ventthroatemissive"):
-						var throat_dup: StandardMaterial3D = smat.duplicate() as StandardMaterial3D
-						throat_dup.albedo_color = Color(0.86, 0.34, 0.12)
-						throat_dup.emission_enabled = true
-						throat_dup.emission = Color(0.96, 0.38, 0.10)
-						throat_dup.emission_energy_multiplier = 0.82
-						throat_dup.roughness = 0.32
-						mi.set_surface_override_material(s_idx, throat_dup)
-					elif m_name.contains("mineralrimamber"):
-						var rim_dup: StandardMaterial3D = smat.duplicate() as StandardMaterial3D
-						rim_dup.albedo_color = Color(0.68, 0.38, 0.18)
-						rim_dup.emission_enabled = true
-						rim_dup.emission = Color(0.88, 0.42, 0.14)
-						rim_dup.emission_energy_multiplier = 0.38
-						rim_dup.roughness = 0.46
-						mi.set_surface_override_material(s_idx, rim_dup)
-					elif m_name.contains("mineralrimcyan"):
-						var cyan_dup: StandardMaterial3D = smat.duplicate() as StandardMaterial3D
-						cyan_dup.emission_enabled = true
-						cyan_dup.emission_energy_multiplier = minf(cyan_dup.emission_energy_multiplier, 0.48)
-						cyan_dup.rim_enabled = true
-						cyan_dup.rim = 0.30
-						cyan_dup.rim_tint = 0.40
-						mi.set_surface_override_material(s_idx, cyan_dup)
-					elif smat.emission_enabled:
-						var dup: StandardMaterial3D = smat.duplicate() as StandardMaterial3D
-						dup.emission_energy_multiplier = minf(dup.emission_energy_multiplier * 0.42, 0.82)
-						mi.set_surface_override_material(s_idx, dup)
-	elif node is Light3D:
-		var l3: Light3D = node as Light3D
-		l3.light_energy = minf(l3.light_energy * 0.42, 0.65)
-		var lc: Color = l3.light_color
-		if lc.r > 0.75 and lc.g > 0.55 and lc.b < 0.45:
-			l3.light_color = lc.lerp(Color(0.98, 0.52, 0.24), 0.35)
-	for child: Node in node.get_children():
-		_soften_thermal_vent_glow(child)
-
-
 func _make_translucent_mat(albedo: Color, emission: Color, emission_energy: float = 0.6, roughness: float = 0.15, additive: bool = false) -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -852,68 +545,101 @@ func _make_translucent_mat(albedo: Color, emission: Color, emission_energy: floa
 	return mat
 
 
-func _spawn_ocean_eddies() -> void:
-	var eddy_defs: Array[Array] = [
-		[Vector3(-16.0, 0.0, -12.0), 8.5, 3.2, 1.0],
-		[Vector3(18.0, 0.0, 10.0), 9.5, 3.6, -1.0],
-		[Vector3(-8.0, 0.0, 20.0), 7.5, 2.8, 1.0],
-	]
-	var ring_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(
-		Color(0.28, 0.84, 0.96, 0.25), 0.2, 0.0, Color(0.18, 0.65, 0.85)
-	)
-	for ed: Array in eddy_defs:
-		var center: Vector3 = ed[0]
-		var rad: float = float(ed[1])
-		var strength: float = float(ed[2])
-		var spin: float = float(ed[3])
-		var ring_n: MeshInstance3D = MeshInstance3D.new()
-		var tm: TorusMesh = TorusMesh.new()
-		tm.inner_radius = rad * 0.42
-		tm.outer_radius = rad * 0.48
-		ring_n.mesh = tm
-		ring_n.position = Vector3(center.x, -0.65, center.z)
-		ring_n.material_override = ring_mat
-		add_child(ring_n)
-		_eddies.append({
-			"pos": center,
-			"radius": rad,
-			"strength": strength,
-			"spin": spin,
-			"node": ring_n,
-		})
-
-	# Drifting ocean current motes for visual flow cue
-	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = 7711
-	var mote_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(
-		Color(0.65, 0.96, 1.0, 0.45), 0.2, 0.0, Color(0.45, 0.88, 0.98)
-	)
-	for i: int in range(32):
-		var m: MeshInstance3D = MeshInstance3D.new()
-		var sm: SphereMesh = SphereMesh.new()
-		sm.radius = rng.randf_range(0.06, 0.12)
-		sm.height = sm.radius * 2.0
-		m.mesh = sm
-		m.material_override = mote_mat
-		m.position = Vector3(rng.randf_range(-38.0, 38.0), rng.randf_range(-1.2, 0.3), rng.randf_range(-38.0, 38.0))
-		add_child(m)
-		_current_motes.append({"node": m, "phase": rng.randf_range(0.0, TAU)})
-
-
 func _sample_ocean_current(pos: Vector3) -> Vector3:
 	# Gentle global tidal drift
 	var flow: Vector3 = Vector3(sin(_time * 0.35 + pos.z * 0.08) * 0.65, 0.0, cos(_time * 0.28 + pos.x * 0.08) * 0.55)
-	for ed: Dictionary in _eddies:
-		var c: Vector3 = ed["pos"]
-		var diff: Vector3 = pos - c
+	var whirl: Dictionary = CellRegions.whirl_at(pos)
+	if not whirl.is_empty():
+		var diff: Vector3 = pos - (whirl["pos"] as Vector3)
 		diff.y = 0.0
 		var dist: float = diff.length()
-		var rad: float = float(ed["radius"])
+		var rad: float = float(whirl["radius"])
 		if dist > 0.25 and dist < rad:
-			var factor: float = (1.0 - dist / rad) * float(ed["strength"])
-			var tang: Vector3 = Vector3(-diff.z, 0.0, diff.x).normalized() * float(ed["spin"])
-			flow += tang * factor
+			var tang: Vector3 = Vector3(-diff.z, 0.0, diff.x).normalized() * float(whirl["spin"])
+			flow += tang * (1.0 - dist / rad) * float(whirl["strength"])
 	return flow
+
+
+## Moves something that drifted out of the box around the player to the other side of it, so the
+## water is never empty and nothing pops up in view.
+func _wrapped(pos: Vector3, box: float) -> Vector3:
+	var c: Vector3 = _player.position
+	var out: Vector3 = pos
+	if pos.distance_to(c) > box * 1.6:
+		return c + Vector3(_rng.randf_range(-box, box), pos.y, _rng.randf_range(-box, box))
+	if absf(pos.x - c.x) > box:
+		out.x = c.x - signf(pos.x - c.x) * box * 0.985
+		out.z = c.z + _rng.randf_range(-box, box) * 0.95
+	elif absf(pos.z - c.z) > box:
+		out.z = c.z - signf(pos.z - c.z) * box * 0.985
+		out.x = c.x + _rng.randf_range(-box, box) * 0.95
+	return out
+
+
+## Half the box in which everything lives: as before, or a little more than the picture shows.
+func _update_box() -> void:
+	var view: Vector2 = get_viewport().get_visible_rect().size if is_inside_tree() else Vector2(16.0, 9.0)
+	var wide: float = maxf(1.0, view.x / maxf(1.0, view.y))
+	var high: float = _cam.global_position.y if _cam != null else 13.0
+	var seen: float = high * tan(deg_to_rad(_cam_fov * 0.5)) * maxf(wide, 1.0)
+	_box = maxf(38.0, seen + 6.0)
+
+
+## A place near the player that the camera does not show.
+func _hidden_spot(rng: RandomNumberGenerator) -> Vector3:
+	var c: Vector3 = _player.position if _player != null else Vector3.ZERO
+	var side: float = 1.0 if rng.randf() < 0.5 else -1.0
+	var off: Vector3 = Vector3(side * _box * rng.randf_range(0.80, 0.98), 0.0, rng.randf_range(-_box, _box) * 0.95)
+	if rng.randf() < 0.5:
+		off = Vector3(off.z, 0.0, off.x)
+	return Vector3(c.x + off.x, 0.0, c.z + off.z)
+
+
+func _update_surroundings(delta: float) -> void:
+	_update_box()
+	var at: Vector3 = _player.position
+	_water.update(delta, at, _player_base_scale, _player_vel.length())
+	_garden.follow(at, _cam_height * 1.9 + 24.0)
+	var here: Vector2i = Vector2i(roundi(at.x / CellRegions.WHIRL_CELL), roundi(at.z / CellRegions.WHIRL_CELL))
+	for key: Vector2i in _whirls.keys():
+		if maxi(absi(key.x - here.x), absi(key.y - here.y)) > 1:
+			if _whirls[key] != null:
+				(_whirls[key] as Node).queue_free()
+			_whirls.erase(key)
+	for dz: int in range(-1, 2):
+		for dx: int in range(-1, 2):
+			var key: Vector2i = here + Vector2i(dx, dz)
+			if not _whirls.has(key):
+				var whirl: Dictionary = CellRegions.whirl_in(key.x, key.y)
+				_whirls[key] = null if whirl.is_empty() else _garden.make_whirl(whirl)
+	_vent_timer -= delta
+	if _vent_timer <= 0.0:
+		_vent_timer = 0.16
+		if not _garden.mouths.is_empty():
+			var mouth: Vector3 = _garden.mouths[_rng.randi_range(0, _garden.mouths.size() - 1)]
+			if mouth.distance_to(at) < 34.0:
+				_vfx.spawn_rising_bubble(mouth, Color(1.0, 0.72, 0.44, 0.40), _rng.randf_range(0.14, 0.30), _rng.randf_range(2.4, 3.8), 3.4)
+	var found: Vector2 = CellRegions.at(at.x, at.z)
+	if int(found.x) != _region and found.y > 0.25:
+		var first: bool = _region < 0
+		_region = int(found.x)
+		_layers.set_region(_region, not first)
+		if not first and not _intro_active:
+			_greet_region()
+		elif not _regions_seen.has(_region):
+			_regions_seen.append(_region)
+
+
+func _greet_region() -> void:
+	var title: String = CellRegions.NAMES[_region]
+	if _regions_seen.has(_region):
+		_set_status("%s. %s" % [title, CellRegions.HINTS[_region]])
+		return
+	_regions_seen.append(_region)
+	var got: int = _grant_dna(8, false)
+	AudioSynth.play_dna()
+	_spawn_world_popup(_player.position + Vector3(0.0, 1.0, 0.0), "%s entdeckt! +%d DNA" % [title, got], Color(0.62, 1.0, 0.86), 22)
+	_set_status("Neu entdeckt: %s. %s" % [title, CellRegions.HINTS[_region]])
 
 
 func _start_drop_intro() -> void:
@@ -998,7 +724,7 @@ func _create_hero_halo_disc() -> MeshInstance3D:
 	cell_ring_mesh.rings = 32
 	cell_ring_mesh.ring_segments = 10
 	var cell_ring_mat: StandardMaterial3D = StandardMaterial3D.new()
-	cell_ring_mat.albedo_color = Color(0.32, 0.96, 0.92, 0.36)
+	cell_ring_mat.albedo_color = Color(0.32, 0.96, 0.92, 0.10)
 	cell_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	cell_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	cell_ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
@@ -1148,18 +874,7 @@ func _discard_cell(ai: Dictionary) -> void:
 
 ## A random spot the camera does not show.
 func _far_spot(rng: RandomNumberGenerator) -> Vector3:
-	var origin: Vector3 = _player.position if _player != null else Vector3.ZERO
-	var best: Vector3 = Vector3.ZERO
-	var best_dist: float = -1.0
-	for _try: int in range(8):
-		var spot: Vector3 = Vector3(rng.randf_range(-37.0, 37.0), 0.0, rng.randf_range(-37.0, 37.0))
-		var d: float = spot.distance_to(origin)
-		if d > 20.0 * CellEcology.reach(_growth_level):
-			return spot
-		if d > best_dist:
-			best = spot
-			best_dist = d
-	return best
+	return _hidden_spot(rng)
 
 
 func _spawn_layer_pods(rng: RandomNumberGenerator) -> void:
@@ -1185,19 +900,19 @@ func _on_player_eaten() -> void:
 	_growth_progress = CellEcology.after_death(_growth_progress)
 	_player_hp = _player_max_hp
 	_safe_timer = 3.0
-	_player.position = Vector3.ZERO
 	_player_vel = Vector3.ZERO
+	var home: Vector3 = _player.position
 	for ai: Dictionary in _ai_cells:
 		var node: Node3D = ai.get("node", null) as Node3D
-		if node != null and is_instance_valid(node) and int(ai["tier"]) > _growth_level and node.position.length() < 18.0:
-			node.position = _safe_norm(node.position, Vector3.RIGHT) * 24.0
+		if node != null and is_instance_valid(node) and int(ai["tier"]) > _growth_level and node.position.distance_to(home) < 18.0:
+			node.position = home + _safe_norm(node.position - home, Vector3.RIGHT) * 24.0
 			ai["lunge_state"] = "idle"
 	TouchInput.vibrate(40)
-	_vfx.spawn_shockwave_ring(Vector3.ZERO, Color(0.32, 0.92, 0.88), 0.5, 4.5, 0.7)
+	_vfx.spawn_shockwave_ring(home, Color(0.32, 0.92, 0.88), 0.5, 4.5, 0.7)
 	_add_camera_shake(0.36)
 	GameFeel.sound(["play_player_down", "play_splash"])
 	GameFeel.hit_stop(self, 0.14)
-	_spawn_world_popup(Vector3(0.0, 0.8, 0.0), "Neu geschlüpft!", Color(0.45, 0.96, 1.0), 20)
+	_spawn_world_popup(home + Vector3(0.0, 0.8, 0.0), "Neu geschlüpft!", Color(0.45, 0.96, 1.0), 20)
 	_set_status("Du wurdest gefressen und bist etwas geschrumpft. Meide Zellen mit rotem Ring!")
 
 
@@ -1253,81 +968,46 @@ func _spawn_initial_soup() -> void:
 func _ensure_food_visuals() -> void:
 	if _food_plant_mat != null:
 		return
-	var plant_col: Color = Color(0.28, 0.96, 0.64)
-	_food_plant_mat = PartMeshFactory.make_solid_material(plant_col, 0.22, 0.0, plant_col * 0.54)
-	_food_plant_mat.rim_enabled = true
-	_food_plant_mat.rim = 0.55
-	_food_plant_mat.rim_tint = 0.35
-	_food_plant_mat.emission_energy_multiplier = 0.76
-
-	var meat_col: Color = Color(1.0, 0.44, 0.34)
-	_food_meat_mat = PartMeshFactory.make_solid_material(meat_col, 0.22, 0.0, meat_col * 0.54)
-	_food_meat_mat.rim_enabled = true
-	_food_meat_mat.rim = 0.55
-	_food_meat_mat.rim_tint = 0.35
-	_food_meat_mat.emission_energy_multiplier = 0.78
-
-	_food_halo_mesh = PlaneMesh.new()
-	_food_halo_mesh.size = Vector2(1.25, 1.25)
-
-	_food_plant_halo_mat = _make_food_halo_mat(
-		Color(0.32, 0.98, 0.70, 0.24),
-		Color(0.22, 0.88, 0.70, 0.11),
-		Color(0.12, 0.66, 0.58, 0.0)
-	)
-	_food_meat_halo_mat = _make_food_halo_mat(
-		Color(1.0, 0.58, 0.34, 0.26),
-		Color(0.98, 0.42, 0.30, 0.12),
-		Color(0.80, 0.24, 0.20, 0.0)
-	)
+	_food_plant_mat = _make_food_mat(Color(0.42, 0.80, 0.22))
+	_food_meat_mat = _make_food_mat(Color(0.92, 0.30, 0.22))
 
 
-func _make_food_halo_mat(c_inner: Color, c_mid: Color, c_outer: Color) -> StandardMaterial3D:
-	var grad: Gradient = Gradient.new()
-	grad.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
-	grad.colors = PackedColorArray([c_inner, c_mid, c_outer])
-	var gtex: GradientTexture2D = GradientTexture2D.new()
-	gtex.gradient = grad
-	gtex.fill = GradientTexture2D.FILL_RADIAL
-	gtex.fill_from = Vector2(0.5, 0.5)
-	gtex.fill_to = Vector2(1.0, 0.5)
-	gtex.width = 64
-	gtex.height = 64
-
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.albedo_texture = gtex
-	mat.albedo_color = Color(1.0, 1.0, 1.0, 0.84)
+func _make_food_mat(glow: Color) -> StandardMaterial3D:
+	var mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color.WHITE, 0.32, 0.0, glow)
+	mat.vertex_color_use_as_albedo = true
+	mat.rim_enabled = true
+	mat.rim = 0.5
+	mat.rim_tint = 0.4
+	mat.emission_energy_multiplier = 0.2
 	return mat
 
 
 func _spawn_food(rng: RandomNumberGenerator, kind: String, custom_pos: Variant = null) -> void:
 	_ensure_food_visuals()
-	var is_plant: bool = kind == "plant"
 	var mi: MeshInstance3D = MeshInstance3D.new()
-	var sm: SphereMesh = SphereMesh.new()
-	sm.radius = 0.28 if is_plant else 0.32
-	sm.height = sm.radius * 2.0
-	sm.radial_segments = 12
-	sm.rings = 8
-	mi.mesh = sm
-	mi.material_override = _food_plant_mat if is_plant else _food_meat_mat
-	var halo: MeshInstance3D = MeshInstance3D.new()
-	halo.mesh = _food_halo_mesh
-	halo.position = Vector3(0.0, -0.06, 0.0)
-	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	halo.material_override = _food_plant_halo_mat if is_plant else _food_meat_halo_mat
-	mi.add_child(halo)
+	_dress_food(mi, kind, rng)
 	if custom_pos is Vector3:
 		mi.position = custom_pos as Vector3
 	else:
-		mi.position = Vector3(rng.randf_range(-ARENA_RADIUS * 0.85, ARENA_RADIUS * 0.85), 0.0, rng.randf_range(-ARENA_RADIUS * 0.85, ARENA_RADIUS * 0.85))
+		mi.position = (_player.position if _player != null else Vector3.ZERO) + Vector3(rng.randf_range(-37.0, 37.0), 0.0, rng.randf_range(-37.0, 37.0))
 	add_child(mi)
 	_foods.append({"node": mi, "kind": kind, "phase": rng.randf_range(0.0, TAU)})
+
+
+func _dress_food(node: MeshInstance3D, kind: String, rng: RandomNumberGenerator) -> void:
+	node.mesh = CellMorsels.mesh(kind == "plant", rng.randi_range(0, CellMorsels.VARIANTS - 1))
+	node.material_override = _food_plant_mat if kind == "plant" else _food_meat_mat
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.rotation = Vector3(rng.randf_range(-0.5, 0.5), rng.randf_range(0.0, TAU), rng.randf_range(-0.5, 0.5))
+
+
+## Food that turns up again fits the region it turns up in.
+func _suit_region(f: Dictionary) -> void:
+	var node: MeshInstance3D = f["node"] as MeshInstance3D
+	var kind: String = "plant" if _rng.randf() < CellRegions.PLANT_SHARE[CellRegions.kind_at(node.position)] else "meat"
+	if kind != str(f["kind"]):
+		f["kind"] = kind
+		_dress_food(node, kind, _rng)
 
 
 func _spawn_egg_cluster(rng: RandomNumberGenerator) -> void:
@@ -1360,6 +1040,8 @@ func _spawn_egg_cluster(rng: RandomNumberGenerator) -> void:
 	var pos: Vector3 = Vector3(rng.randf_range(-34.0, 34.0), 0.0, rng.randf_range(-34.0, 34.0))
 	if pos.length() < 9.0:
 		pos = _safe_norm(pos, Vector3.RIGHT) * 12.0
+	if _player != null:
+		pos += _player.position
 	pod.position = pos
 	add_child(pod)
 	_egg_clusters.append({"node": pod, "hp": 25.0, "phase": rng.randf_range(0.0, TAU)})
@@ -1460,6 +1142,8 @@ func _spawn_ai_cell(rng: RandomNumberGenerator, tier: int, custom_pos: Variant =
 		actor.position = Vector3(rng.randf_range(-36.0, 36.0), 0.0, rng.randf_range(-36.0, 36.0))
 		if actor.position.length() < 7.5:
 			actor.position = _safe_norm(actor.position, Vector3.RIGHT) * 9.5
+		if _player != null:
+			actor.position += _player.position
 	add_child(actor)
 
 	var anim: ProceduralAnimator = actor.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
@@ -1533,8 +1217,6 @@ func _spawn_alpha_cell() -> void:
 	var ang: float = _rng.randf_range(0.0, TAU)
 	var spawn_dist: float = _rng.randf_range(18.0, 26.0) * CellEcology.reach(_growth_level)
 	var pos: Vector3 = _player.position + Vector3(cos(ang) * spawn_dist, 0.0, sin(ang) * spawn_dist)
-	pos.x = clampf(pos.x, -ARENA_RADIUS * 0.80, ARENA_RADIUS * 0.80)
-	pos.z = clampf(pos.z, -ARENA_RADIUS * 0.80, ARENA_RADIUS * 0.80)
 	_alpha_alive = true
 	_spawn_ai_cell(_rng, 3, pos, true)
 	AudioSynth.play_alpha_warning()
@@ -1590,89 +1272,14 @@ func _process(delta: float) -> void:
 	elif not _intro_active and not _landfall_active:
 		_show_goal()
 
-	# Spin eddies and drift current motes
-	for ed: Dictionary in _eddies:
-		var rn: Node3D = ed["node"] as Node3D
-		if rn != null:
-			rn.rotation.y += delta * 0.9 * float(ed["spin"])
-	for m: Dictionary in _current_motes:
-		var mn: Node3D = m["node"] as Node3D
-		if mn != null:
-			var flow: Vector3 = _sample_ocean_current(mn.position)
-			mn.position += flow * delta * 0.9
-			if mn.position.length() > ARENA_RADIUS:
-				mn.position = -mn.position.normalized() * (ARENA_RADIUS * 0.75)
-
-	# Gently animate glassy bokeh bubbles & luminous micro-plankton
-	for b: Dictionary in _depth_bubbles:
-		var bn: Node3D = b["node"] as Node3D
-		if bn != null:
-			var bp: Vector3 = b["base_pos"] as Vector3
-			var ph: float = float(b["phase"])
-			var dr: float = float(b["drift"])
-			bn.position.x = bp.x + sin(_time * 0.35 * dr + ph) * 1.15
-			bn.position.z = bp.z + cos(_time * 0.28 * dr + ph) * 1.15
-			bn.position.y = bp.y + sin(_time * 0.55 + ph) * 0.28
-	for pk: Dictionary in _plankton:
-		var pkn: Node3D = pk["node"] as Node3D
-		if pkn != null:
-			var pbp: Vector3 = pk["base_pos"] as Vector3
-			var pph: float = float(pk["phase"])
-			var psp: float = float(pk["speed"])
-			pkn.position.x = pbp.x + sin(_time * 0.5 * psp + pph) * 0.85
-			pkn.position.z = pbp.z + cos(_time * 0.42 * psp + pph) * 0.85
-			var twinkle: float = 0.72 + 0.38 * sin(_time * 2.2 * psp + pph)
-			pkn.scale = Vector3.ONE * twinkle
-
-	# Sway sunlit volumetric god rays
-	for gr: Dictionary in _god_rays:
-		var grn: Node3D = gr["node"] as Node3D
-		if grn != null:
-			var gbp: Vector3 = gr["base_pos"] as Vector3
-			var gph: float = float(gr["phase"])
-			grn.position.x = gbp.x + sin(_time * 0.22 + gph) * 2.4
-			grn.rotation.z = float(gr["base_rot_z"]) + sin(_time * 0.3 + gph) * 0.06
-
-	# Sway coral fans gently with ocean currents
-	for cf: Dictionary in _coral_fans:
-		var cfn: Node3D = cf["node"] as Node3D
-		if cfn != null:
-			cfn.rotation.z = float(cf["base_rot_z"]) + sin(_time * 1.15 + float(cf["phase"])) * 0.06
-
-	# Sway kelp forest clusters gracefully with multi-axis underwater current waves
-	for kp: Dictionary in _kelp_clusters:
-		var kpn: Node3D = kp["node"] as Node3D
-		if kpn != null:
-			var k_ph: float = float(kp["phase"])
-			var k_spd: float = float(kp["speed"])
-			kpn.rotation.z = float(kp["base_rot_z"]) + sin(_time * 0.95 * k_spd + k_ph) * 0.085
-			kpn.rotation.x = float(kp["base_rot_x"]) + cos(_time * 0.72 * k_spd + k_ph * 0.8) * 0.06
-			var k_bs: float = float(kp["base_scale"])
-			var breathe: float = 1.0 + sin(_time * 1.4 * k_spd + k_ph) * 0.025
-			kpn.scale = Vector3(k_bs, k_bs * breathe, k_bs)
-
-	# Emit gentle rising warm ember & deep-aqua bubble streams from thermal vent volcanic chimneys
-	for tv: Dictionary in _thermal_vents:
-		var b_t: float = float(tv["bubble_timer"]) - delta
-		if b_t <= 0.0:
-			var v_sc: float = float(tv["scale"])
-			tv["bubble_timer"] = randf_range(0.32, 0.64)
-			var throat: Vector3 = tv["throat_pos"] as Vector3
-			var jitter: Vector3 = Vector3(randf_range(-0.30, 0.30) * v_sc, 0.0, randf_range(-0.30, 0.30) * v_sc)
-			var warm: bool = bool(tv["warm_accent"])
-			var use_warm_bubble: bool = (warm and randf() < 0.44) or (not warm and randf() < 0.22)
-			var b_col: Color = Color(0.98, 0.62, 0.30, 0.42) if use_warm_bubble else Color(0.36, 0.86, 0.94, 0.38)
-			_vfx.spawn_rising_bubble(throat + jitter, b_col, randf_range(0.11, 0.21), randf_range(2.1, 3.3), randf_range(2.2, 3.3))
-		else:
-			tv["bubble_timer"] = b_t
-
 	# Swirl mid-layer micro-plankton schools along undulating orbits
 	for mps: Dictionary in _plankton_schools:
 		var mpn: Node3D = mps["node"] as Node3D
 		if mpn != null:
 			var ang: float = float(mps["angle"]) + float(mps["orbit_speed"]) * delta
 			mps["angle"] = ang
-			var ctr: Vector3 = mps["center"] as Vector3
+			var ctr: Vector3 = _wrapped(mps["center"] as Vector3, _box + 10.0)
+			mps["center"] = ctr
 			var orb_r: float = float(mps["orbit_r"])
 			var bob_ph: float = float(mps["bob_phase"])
 			var wobble_r: float = orb_r + sin(_time * 1.45 + bob_ph) * 0.65
@@ -1703,14 +1310,7 @@ func _process(delta: float) -> void:
 			j_root.position.y = float(jf.get("base_y", j_root.position.y)) + sin(_time * 1.15 + j_phase) * 0.42
 			j_root.rotation.y += sin(_time * 0.25 + j_phase) * 0.06 * delta
 			j_root.rotation.z = sin(_time * 1.2 + j_phase) * 0.08
-			if j_root.position.x > 46.0:
-				j_root.position.x = -46.0
-			elif j_root.position.x < -46.0:
-				j_root.position.x = 46.0
-			if j_root.position.z > 46.0:
-				j_root.position.z = -46.0
-			elif j_root.position.z < -46.0:
-				j_root.position.z = 46.0
+			j_root.position = _wrapped(j_root.position, _box + 10.0)
 
 	# Animate graceful translucent deep-sea leviathan silhouettes along outer patrol lanes
 	for lv: Dictionary in _leviathans:
@@ -1725,10 +1325,13 @@ func _process(delta: float) -> void:
 			lv_root.position.y = l_y + sin(_time * 0.65 + l_ph) * 0.35
 			lv_root.position.z = l_z + sin(_time * 0.22 + l_ph) * 0.85
 			lv_root.rotation.z = sin(_time * 0.95 + l_ph) * 0.05
-			if lv_root.position.x > 62.0:
-				lv_root.position.x = -62.0
-			elif lv_root.position.x < -62.0:
-				lv_root.position.x = 62.0
+			if absf(lv_root.position.x - _player.position.x) > _box + 24.0:
+				lv_root.position.x = _player.position.x - l_dir * (_box + 23.0)
+				lv["base_z"] = _player.position.z + _rng.randf_range(-16.0, 16.0)
+
+	if _player != null and is_instance_valid(_player):
+		_update_surroundings(delta)
+		_layers.update(delta)
 
 	if _intro_active:
 		_update_drop_intro(delta)
@@ -1747,8 +1350,6 @@ func _process(delta: float) -> void:
 		_run_sync_accum = 0.0
 
 	_safe_timer = maxf(0.0, _safe_timer - delta)
-	if _layers != null and _player != null:
-		_layers.update(delta, _player.position)
 	if not _alpha_alive and CellEcology.guardian_due(_growth_progress, _guardians_beaten):
 		_alpha_spawn_timer -= delta
 		if _alpha_spawn_timer <= 0.0:
@@ -1785,13 +1386,14 @@ func _update_drop_intro(delta: float) -> void:
 			_drop_node.queue_free()
 			_drop_node = null
 		AudioSynth.play_splash()
+		_water.wave(Vector3.ZERO, 1.6, 14.0, 1.9)
 		_vfx.spawn_shockwave_ring(Vector3.ZERO, Color(0.42, 0.96, 1.0), 0.6, 8.5, 0.95)
 		_vfx.spawn_sparkle_burst(Vector3.ZERO, Color(0.55, 0.98, 1.0), 14, 5.2, 0.85)
 		_add_camera_shake(0.42)
 		if _player != null:
 			_player.visible = true
 			_player.scale = Vector3.ONE * 0.25
-		_set_status("Ein Tropfen des Ersten Leuchtens weckt das Leben! Schwimm und wachse!")
+		_set_status("Leben erwacht! " + ("Halte den Finger aufs Wasser: Deine Zelle schwimmt hin. Doppeltipp: Schub." if GameState.control_mode == "drag" else "Schwimm und wachse!"))
 	else:
 		var pop_prog: float = clampf((_intro_timer - fall_dur) / 0.85, 0.0, 1.0)
 		var target_sc: float = 0.82
@@ -1832,42 +1434,50 @@ func _update_player(delta: float) -> void:
 	var max_spd: float = (5.0 + speed_stat * 0.22) * _swim_speed_mult * CellEcology.reach(_growth_level)
 	var mv: Vector2 = TouchInput.move_vector
 	var wish: Vector3 = Vector3(mv.x, 0.0, mv.y) if mv.is_finite() else Vector3.ZERO
-	# On desktop mouse-hold, swim smoothly toward cursor on Y=0
-	if wish.length() <= 0.05 and not TouchInput.drag_steering_active and _cam != null and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and GameState.control_mode == "drag":
-		var mp: Vector2 = get_viewport().get_mouse_position()
-		var ray_o: Vector3 = _cam.project_ray_origin(mp)
-		var ray_d: Vector3 = _cam.project_ray_normal(mp)
-		if absf(ray_d.y) > 0.001:
-			var t_hit: float = -ray_o.y / ray_d.y
-			if t_hit > 0.0:
-				var world_pt: Vector3 = ray_o + ray_d * t_hit
-				var to_pt: Vector3 = world_pt - _player.position
-				to_pt.y = 0.0
-				if to_pt.length() > 0.65:
-					wish = _safe_norm(to_pt, Vector3.ZERO)
+	# Finger or mouse button held on the water: swim there, slower when close.
+	if wish.length() <= 0.05 and TouchInput.pointer_held and _cam != null:
+		var ray_o: Vector3 = _cam.project_ray_origin(TouchInput.pointer_pos)
+		var ray_d: Vector3 = _cam.project_ray_normal(TouchInput.pointer_pos)
+		if ray_d.y < -0.001:
+			var to_pt: Vector3 = ray_o + ray_d * (-ray_o.y / ray_d.y) - _player.position
+			to_pt.y = 0.0
+			var near: float = 0.45 * _player_base_scale
+			wish = _safe_norm(to_pt, Vector3.ZERO) * smoothstep(near, near + 2.2 * _player_base_scale, to_pt.length())
 	var current_push: Vector3 = _sample_ocean_current(_player.position)
 	if not current_push.is_finite():
 		current_push = Vector3.ZERO
 	if not _player_vel.is_finite():
 		_player_vel = Vector3.ZERO
 
+	# A tail beats: every stroke pushes a little, and the cell glides on when it rests.
+	var turned: float = 0.0
 	if wish.length() > 0.05:
-		var desired_vel: Vector3 = wish.limit_length(1.0) * max_spd + current_push * 0.65
-		if not desired_vel.is_finite():
-			desired_vel = Vector3.ZERO
-		_player_vel = _player_vel.lerp(desired_vel, 1.0 - exp(-delta * 10.0))
-		if _player_vel.length_squared() > 0.0001:
-			var target_yaw: float = atan2(_player_vel.x, _player_vel.z)
-			_player.rotation.y = lerp_angle(_player.rotation.y, target_yaw, 1.0 - exp(-delta * 12.0))
+		_stroke += delta * lerpf(5.0, 9.0, minf(1.0, wish.length()))
+		var push: float = 1.0 + 0.14 * sin(_stroke)
+		var desired_vel: Vector3 = wish.limit_length(1.0) * max_spd * push + current_push * 0.65
+		# Quick to answer from rest or in a turn, softer when it only speeds up.
+		var against: float = 0.5 - 0.5 * _safe_norm(_player_vel, Vector3.ZERO).dot(wish.normalized())
+		_player_vel = _player_vel.lerp(desired_vel, 1.0 - exp(-delta * lerpf(5.5, 9.5, against)))
+		var target_yaw: float = atan2(wish.x, wish.z)
+		turned = angle_difference(_player.rotation.y, target_yaw)
+		_player.rotation.y = lerp_angle(_player.rotation.y, target_yaw, 1.0 - exp(-delta * 11.0))
 	else:
-		_player_vel = _player_vel.lerp(current_push * 0.75, clampf(delta * 3.0, 0.0, 1.0))
+		_player_vel = _player_vel.lerp(current_push * 0.75, 1.0 - exp(-delta * 1.7))
+	_bank = lerpf(_bank, clampf(-turned * 0.75, -0.55, 0.55), 1.0 - exp(-delta * 7.0))
+	_player.rotation.z = _bank
 
 	if not _player_vel.is_finite():
 		_player_vel = Vector3.ZERO
 	_player_vel = _player_vel.limit_length(max_spd * 3.2)
 	_player.position += _player_vel * delta
-	_player.position.x = clampf(_player.position.x, -ARENA_RADIUS, ARENA_RADIUS)
-	_player.position.z = clampf(_player.position.z, -ARENA_RADIUS, ARENA_RADIUS)
+	# The current at the rim of the world pushes back instead of a hard wall.
+	var rim: float = Vector2(_player.position.x, _player.position.z).length() - (ARENA_RADIUS - 12.0)
+	if rim > 0.0:
+		var inward: Vector3 = -_safe_norm(Vector3(_player.position.x, 0.0, _player.position.z), Vector3.ZERO)
+		_player.position += inward * minf(rim, rim * rim * 0.16 * delta)
+		if _food_hint_cd <= 0.0:
+			_food_hint_cd = 6.0
+			_set_status("Hier endet das warme Wasser. Die Strömung trägt dich zurück.")
 
 	var anim: ProceduralAnimator = _player.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
 	if anim != null:
@@ -1895,17 +1505,10 @@ func _update_foods_and_drops(delta: float) -> void:
 	var food_size: float = CellEcology.reach(_growth_level)
 	var player_diet: String = str(_stats.get("diet", "omnivore"))
 
-	# Gentle shared bioluminescent pulse (kept comfortably below ACES glow_hdr_threshold 1.30)
+	# A shared, quiet pulse makes food stand out from the plants below.
 	if _food_plant_mat != null:
-		var plant_pulse: float = sin(_time * 2.4)
-		_food_plant_mat.emission_energy_multiplier = 0.76 + plant_pulse * 0.20
-		if _food_plant_halo_mat != null:
-			_food_plant_halo_mat.albedo_color = Color(1.0, 1.0, 1.0, 0.78 + plant_pulse * 0.18)
-	if _food_meat_mat != null:
-		var meat_pulse: float = sin(_time * 2.9 + 1.2)
-		_food_meat_mat.emission_energy_multiplier = 0.78 + meat_pulse * 0.20
-		if _food_meat_halo_mat != null:
-			_food_meat_halo_mat.albedo_color = Color(1.0, 1.0, 1.0, 0.80 + meat_pulse * 0.16)
+		_food_plant_mat.emission_energy_multiplier = 0.20 + sin(_time * 2.4) * 0.08
+		_food_meat_mat.emission_energy_multiplier = 0.22 + sin(_time * 2.9 + 1.2) * 0.08
 
 	for f: Dictionary in _foods:
 		var fn: Node3D = f["node"] as Node3D
@@ -1916,8 +1519,10 @@ func _update_foods_and_drops(delta: float) -> void:
 		if not flow.is_finite():
 			flow = Vector3.ZERO
 		fn.position += flow * delta * 0.45
-		fn.position.x = clampf(fn.position.x, -ARENA_RADIUS * 0.9, ARENA_RADIUS * 0.9)
-		fn.position.z = clampf(fn.position.z, -ARENA_RADIUS * 0.9, ARENA_RADIUS * 0.9)
+		var stays: Vector3 = _wrapped(fn.position, _box)
+		if stays != fn.position:
+			fn.position = stays
+			_suit_region(f)
 		fn.position.y = sin(_time * 2.35 + f_ph) * 0.17
 		var f_breathe: float = sin(_time * 2.75 + f_ph)
 		var f_xz: float = 1.0 + f_breathe * 0.085
@@ -1956,7 +1561,8 @@ func _update_foods_and_drops(delta: float) -> void:
 				_spawn_world_popup(fn.position + Vector3(0.0, 0.4, 0.0), "+%d DNA" % gained, popup_col, 17)
 				_apply_growth_scale(true)
 				# Respawn elsewhere
-				fn.position = Vector3(_rng.randf_range(-ARENA_RADIUS * 0.85, ARENA_RADIUS * 0.85), 0.0, _rng.randf_range(-ARENA_RADIUS * 0.85, ARENA_RADIUS * 0.85))
+				fn.position = _hidden_spot(_rng)
+				_suit_region(f)
 			elif _food_hint_cd <= 0.0:
 				_food_hint_cd = 5.0
 				_set_status("Das kannst du nicht fressen – dein Maul ist für %s gebaut." % ("Pflanzen" if player_diet == "herbivore" else "Fleisch"))
@@ -1968,6 +1574,7 @@ func _update_foods_and_drops(delta: float) -> void:
 		if dn == null or not is_instance_valid(dn):
 			continue
 		dn.rotation.y += delta * 1.4
+		dn.position = _wrapped(dn.position, _box * 1.25)
 		d["hit_cd"] = maxf(0.0, float(d["hit_cd"]) - delta)
 		if dn.position.distance_to(p_pos) < pickup_r + 0.45 and float(d["hit_cd"]) <= 0.0:
 			var cracks: int = int(d["cracks"]) - 1
@@ -2013,6 +1620,7 @@ func _update_egg_clusters(delta: float) -> void:
 		if en == null or not is_instance_valid(en):
 			continue
 		en.rotation.y += delta * 0.65
+		en.position = _wrapped(en.position, _box * (1.0 if _region == CellRegions.Kind.NURSERY else 1.7))
 		en.position.y = sin(_time * 2.0 + float(eg["phase"])) * 0.16
 		if en.position.distance_to(p_pos) < p_rad + 0.85:
 			eg["hp"] = float(eg["hp"]) - delta * 35.0
@@ -2034,9 +1642,7 @@ func _update_egg_clusters(delta: float) -> void:
 				_set_status("Ei-Gelege +%d DNA" % egg_dna)
 				# Respawn cluster elsewhere
 				eg["hp"] = 25.0
-				en.position = Vector3(rng.randf_range(-36.0, 36.0), 0.0, rng.randf_range(-36.0, 36.0))
-				if en.position.distance_to(p_pos) < 14.0:
-					en.position = _safe_norm(-p_pos, Vector3.RIGHT) * 24.0
+				en.position = _hidden_spot(rng)
 
 
 func _update_ai_cells(delta: float) -> void:
@@ -2223,10 +1829,6 @@ func _update_ai_cells(delta: float) -> void:
 			anim.is_swimming = true
 			anim.move_speed = spd * (1.8 if is_panicking else 1.0)
 
-		if absf(node.position.x) > ARENA_RADIUS * 0.88 or absf(node.position.z) > ARENA_RADIUS * 0.88:
-			var back: Vector3 = -node.position
-			back.y = 0.0
-			vel = _safe_norm(back, Vector3.FORWARD)
 		vel.y = 0.0
 		var norm_vel: Vector3 = _safe_norm(vel, Vector3.FORWARD)
 		ai["vel"] = norm_vel
@@ -2235,8 +1837,10 @@ func _update_ai_cells(delta: float) -> void:
 		if not flow.is_finite():
 			flow = Vector3.ZERO
 		node.position += (norm_vel * spd + flow) * delta
-		node.position.x = clampf(node.position.x, -ARENA_RADIUS, ARENA_RADIUS)
-		node.position.z = clampf(node.position.z, -ARENA_RADIUS, ARENA_RADIUS)
+		var around: Vector3 = _wrapped(node.position, _box + 3.0)
+		if around != node.position:
+			node.position = around
+			ai["lunge_state"] = "idle"
 		node.rotation.y = lerp_angle(node.rotation.y, atan2(norm_vel.x, norm_vel.z), clampf(delta * 6.0, 0.0, 1.0))
 
 		var hit_dist: float = p_rad + 0.72 * base_sc
@@ -2527,11 +2131,17 @@ func _update_camera(delta: float) -> void:
 	var portrait_fov_boost: float = 3.0 if portrait_view else 0.0
 	var sense_mult: float = float(_ur_bonuses.get("sense_mult", 1.0))
 	var target_h: float = CellEcology.camera_height(_growth_level) + float(_vision_tier) * 0.65 + (sense_mult - 1.0) * 5.0 + portrait_h_boost
-	_cam_height = lerpf(_cam_height, target_h, delta * 2.5)
+	_cam_height = lerpf(_cam_height, target_h * _pinch, 1.0 - exp(-delta * 2.5))
 	var target_fov: float = clampf(68.0 + float(_vision_tier) * 2.2 + (sense_mult - 1.0) * 14.0 + portrait_fov_boost, 68.0, 84.0)
 	_cam_fov = lerpf(_cam_fov, target_fov, delta * 2.5)
-	_cam.fov = _cam_fov
-	var desired: Vector3 = _player.position + Vector3(0.0, _cam_height, 2.2)
+	_cam_zoom = lerpf(_cam_zoom, 1.0, 1.0 - exp(-delta * 2.6))
+	_cam.fov = minf(92.0, _cam_fov * _cam_zoom)
+	# Look ahead in the direction of travel, so there is more to see where the cell is going.
+	var ahead: Vector3 = (_player_vel * 0.34).limit_length(_cam_height * 0.24)
+	ahead.y = 0.0
+	_lead = _lead.lerp(ahead, 1.0 - exp(-delta * 1.9))
+	var focus: Vector3 = _player.position + _lead
+	var desired: Vector3 = focus + Vector3(0.0, _cam_height, _cam_height * 0.20)
 	var shake_off: Vector3 = Vector3.ZERO
 	if _cam_shake_amp > 0.005:
 		_cam_shake_time += delta * 46.0
@@ -2543,12 +2153,14 @@ func _update_camera(delta: float) -> void:
 		_cam_shake_amp = lerpf(_cam_shake_amp, 0.0, clampf(delta * 10.5, 0.0, 1.0))
 	else:
 		_cam_shake_amp = 0.0
-	_cam.position = _cam.position.lerp(desired, delta * 5.0) + shake_off
-	_cam.look_at(_player.position)
+	_cam_at = desired if _cam_at == Vector3.INF else _cam_at.lerp(desired, 1.0 - exp(-delta * 7.0))
+	_cam.position = _cam_at + shake_off
+	# A fixed tilt: only the place moves, so the picture never rocks.
+	_cam.rotation = Vector3(-atan2(1.0, 0.20), 0.0, 0.0)
 
 
 func _on_pinch_zoom(z_delta: float) -> void:
-	_cam_height = clampf(_cam_height - z_delta * 2.5, 8.0, 40.0)
+	_pinch = clampf(_pinch - z_delta * 0.16, 0.72, 1.45)
 
 
 func _build_ui() -> void:
@@ -2726,6 +2338,21 @@ func _rebuild_radar() -> void:
 	_radar_margin.add_child(_radar)
 
 
+func _boost() -> void:
+	if _boost_cd > 0.0 or _intro_active or _landfall_active or _player == null or not is_instance_valid(_player):
+		return
+	_boost_cd = 2.4 * _dash_cd_mult
+	if not _player_vel.is_finite():
+		_player_vel = Vector3.ZERO
+	var fwd: Vector3 = Vector3(sin(_player.rotation.y), 0.0, cos(_player.rotation.y))
+	_player_vel += fwd * (11.5 * _swim_speed_mult)
+	_cam_zoom = 1.10
+	_water.wave(_player.position, 1.3, 5.5 * _player_base_scale, 0.9)
+	_vfx.spawn_bubble_trail(_player.position - fwd * 0.6, 7)
+	AudioSynth.play_dodge()
+	TouchInput.vibrate(16)
+
+
 func _rebuild_thumb_dock() -> void:
 	if _thumb_dock_margin == null:
 		return
@@ -2736,19 +2363,7 @@ func _rebuild_thumb_dock() -> void:
 	var narrow_ui: bool = _is_narrow or LayoutManager.is_portrait or LayoutManager.is_narrow_phone()
 	var orb_d: float = 52.0 if narrow_ui else 58.0
 	_boost_orb = UITheme.make_action_orb("boost", "Schub", UITheme.ACCENT_CYAN, orb_d)
-	_boost_orb.pressed.connect(func() -> void:
-		if _boost_cd <= 0.0 and not _intro_active and not _landfall_active and _player != null and is_instance_valid(_player):
-			_boost_cd = 2.4 * _dash_cd_mult
-			if not _player_vel.is_finite():
-				_player_vel = Vector3.ZERO
-			var fwd: Vector3 = Vector3(sin(_player.rotation.y), 0.0, cos(_player.rotation.y))
-			_player_vel += fwd * (11.5 * _swim_speed_mult)
-			if _vfx != null and is_instance_valid(_vfx):
-				_vfx.spawn_sparkle_burst(_player.position - fwd * 0.8, Color(0.45, 0.96, 1.0), 8, 2.8, 0.45)
-				_vfx.spawn_bubble_trail(_player.position - fwd * 0.6, 4)
-			AudioSynth.play_dodge()
-			TouchInput.vibrate(16)
-	)
+	_boost_orb.pressed.connect(_boost)
 
 	_poison_orb = UITheme.make_action_orb("poison", "Gift", UITheme.ACCENT_GREEN, orb_d)
 	_poison_orb.pressed.connect(func() -> void:

@@ -69,7 +69,7 @@ static func cell_scale(rank: int) -> float:
 
 
 static func camera_height(level: int) -> float:
-	return 11.2 * pow(1.23, float(level - 1))
+	return 9.8 * pow(1.24, float(level - 1))
 
 
 ## Distances and speeds stretch with the player so every stage plays alike.

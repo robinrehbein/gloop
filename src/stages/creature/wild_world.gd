@@ -39,6 +39,13 @@ func setup(land_mat: Material, meadow_mat: ShaderMaterial, sea: MeshInstance3D, 
 	flora.setup(clear)
 	add_child(flora)
 	settle(Vector3(0.0, 8.0, 12.0))
+	Graphics.changed.connect(_on_graphics)
+
+
+func _on_graphics() -> void:
+	_carpet.rebuild()
+	flora.clear()
+	settle(_eye)
 
 
 ## Loads a new place completely before the next picture is drawn.

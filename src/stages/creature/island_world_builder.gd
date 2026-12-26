@@ -1,6 +1,7 @@
 extends RefCounted
 
 ## All landmark positions are laid out for an island of radius 58 and spread out by this factor.
+const MeshFuse: Script = preload("res://src/visual/mesh_fuse.gd")
 const WORLD_SCALE: float = 1.9
 const ISLAND_RADIUS: float = 58.0 * WORLD_SCALE
 const WATER_LEVEL: float = 0.25
@@ -96,11 +97,8 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 	var env_node: WorldEnvironment = WorldEnvironment.new()
 	var env: Environment = Environment.new()
 	var sky: Sky = Sky.new()
-	var sky_mat: ProceduralSkyMaterial = ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.14, 0.36, 0.68)
-	sky_mat.sky_horizon_color = Color(0.56, 0.78, 0.88)
-	sky_mat.ground_horizon_color = Color(0.30, 0.60, 0.70)
-	sky_mat.ground_bottom_color = Color(0.08, 0.28, 0.46)
+	var sky_mat: ShaderMaterial = ShaderMaterial.new()
+	sky_mat.shader = load("res://src/shaders/still_sky.gdshader")
 	sky.sky_material = sky_mat
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
@@ -147,6 +145,7 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 	# Sea bed, shore, soil and meadow all read the same baked maps.
 	var maps: Dictionary = Continent.maps()
 	FloraKit.set_water_level(WATER_LEVEL)
+	FloraKit.set_land(maps)
 	var water: MeshInstance3D = ShoreKit.build_sea(maps, ISLAND_RADIUS, 4200.0)
 	water.name = "OceanWater"
 	result["water_mat"] = water.material_override
@@ -201,7 +200,7 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 
 
 ## Spreads instances over square patches, so whatever is behind the camera or far away costs nothing.
-static func _add_patches(parent: Node3D, node_name: String, mesh: Mesh, transforms: Array[Transform3D], colors: Array[Color], mat: Material = null, seen_to: float = SMALL_PLANT_RANGE, shadows: bool = false) -> void:
+static func _add_patches(parent: Node3D, node_name: String, mesh: Mesh, transforms: Array[Transform3D], colors: Array[Color], mat: Material = null, seen_to: float = SMALL_PLANT_RANGE, shadows: bool = false, seen_from: float = 0.0) -> void:
 	var patches: Dictionary = {}
 	for i: int in range(transforms.size()):
 		var at: Vector3 = transforms[i].origin
@@ -231,7 +230,8 @@ static func _add_patches(parent: Node3D, node_name: String, mesh: Mesh, transfor
 		if not shadows:
 			inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if seen_to > 0.0:
-			inst.visibility_range_end = seen_to + PATCH * 0.7
+			inst.visibility_range_end = seen_to + (0.0 if seen_from > 0.0 or shadows else PATCH * 0.7)
+		inst.visibility_range_begin = seen_from
 		root.add_child(inst)
 
 
@@ -627,13 +627,22 @@ static func _grow_groves(parent: Node3D, obstacles: Array[Vector4], keep_clear: 
 					var fs: Basis = Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * rng.randf_range(0.6, 1.15))
 					_store(ferns if f == 0 or palm_stand else bushes, rng.randi_range(0, 2), Transform3D(fs, Vector3(fp.x, fh - 0.05, fp.y)))
 	for v: int in trees:
-		_add_patches(parent, "GroveTrees%d" % v, FloraKit.tree_mesh(v), trees[v], [], null, 0.0, true)
+		_add_levels(parent, "GroveTrees%d" % v, WildKit.Kind.LEAF, v, trees[v])
 	for v: int in palms:
-		_add_patches(parent, "GrovePalms%d" % v, FloraKit.palm_mesh(v), palms[v], [], null, 0.0, true)
+		_add_levels(parent, "GrovePalms%d" % v, WildKit.Kind.PALM, v, palms[v])
 	for v: int in ferns:
 		_add_patches(parent, "GroveFerns%d" % v, FloraKit.fern_mesh(v), ferns[v], [])
 	for v: int in bushes:
 		_add_patches(parent, "GroveShrubs%d" % v, FloraKit.shrub_mesh(v), bushes[v], [], null, SMALL_PLANT_RANGE, true)
+
+
+## Full plants close by, simpler ones in the distance.
+static func _add_levels(parent: Node3D, node_name: String, kind: int, variant: int, transforms: Array[Transform3D]) -> void:
+	var near: float = 62.0 * Gfx.view()
+	var middle: float = 190.0 * Gfx.view()
+	_add_patches(parent, node_name, WildKit.mesh(kind, variant, 0), transforms, [], null, near, true)
+	_add_patches(parent, node_name + "Mid", WildKit.mesh(kind, variant, 1), transforms, [], null, middle, false, near)
+	_add_patches(parent, node_name + "Far", WildKit.mesh(kind, variant, 2), transforms, [], null, 0.0, false, middle)
 
 
 static func _store(into: Dictionary, key: int, xf: Transform3D) -> void:
@@ -751,7 +760,7 @@ static func update_day_night(
 	var night_glow: float = lerpf(0.74, 0.36, day_factor)
 	FloraKit.set_night(1.0 - day_factor)
 	for gm: StandardMaterial3D in glow_mats:
-		if is_instance_valid(gm):
+		if is_instance_valid(gm) and absf(gm.emission_energy_multiplier - night_glow) > 0.004:
 			gm.emission_energy_multiplier = night_glow
 
 	if safe_tod < 0.20 or safe_tod >= 0.84:
@@ -786,6 +795,7 @@ static func make_creature_nest(
 	var nest_model: Node3D = AssetLib.spawn_model("creature_nest", scale_val)
 	if is_instance_valid(nest_model):
 		_collect_glow_mats(nest_model, glow_mats)
+		MeshFuse.fuse_model(nest_model, "creature_nest")
 		root.add_child(nest_model)
 	else:
 		# Fallback only if model failed to load
