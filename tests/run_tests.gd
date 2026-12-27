@@ -7728,3 +7728,12 @@ func _test_planet_looks() -> void:
 		night_names.append(str(night_u["name"]))
 	var night_code: String = FileAccess.get_file_as_string("res://src/stages/civ/civ_stage.gd")
 	_assert(night_code.contains("\"Moonlight\"") and night_code.contains("\"towns\", towns") and night_code.contains("\"to_sun\", _sun_dir") and (night_names.is_empty() or (night_names.has("towns") and night_names.has("to_sun"))), "R195: Nachtseite des Stadtplaneten hat Mondlicht und Siedlungslichter")
+	# Nobody of the pack may run in the line from the camera to the player, nor into another one.
+	var pack_code: GDScript = load("res://src/stages/creature/creature_stage.gd")
+	var pack_ok: bool = true
+	for i: int in range(5):
+		var pack_at: Vector2 = pack_code.pack_place(i)
+		pack_ok = pack_ok and absf(pack_at.x) >= 2.0
+		for k: int in range(i):
+			pack_ok = pack_ok and pack_at.distance_to(pack_code.pack_place(k)) > 1.4
+	_assert(pack_ok, "R196: Das Rudel läuft neben dem Spieler und verdeckt nicht die Sicht")

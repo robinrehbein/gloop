@@ -25,11 +25,12 @@ const EDGE: float = 1580.0
 
 var _cam: Camera3D
 var _cam_yaw: float = 0.0
-var _cam_pitch: float = 0.44
-var _cam_dist: float = 11.8
+var _cam_pitch: float = 0.33
+var _cam_dist: float = 7.6
 var _cam_focus: Vector3 = Vector3.INF
 var _cam_yaw_now: float = 0.0
-var _cam_pitch_now: float = 0.44
+var _cam_pitch_now: float = 0.33
+var _cam_dist_now: float = 7.6
 var _look_idle: float = 10.0
 var _run_time: float = 0.0
 var _jump_buffer: float = 0.0
@@ -426,6 +427,7 @@ func _build_island_world() -> void:
 	add_child(_hunter)
 
 	_cam = Camera3D.new()
+	_cam.fov = 58.0
 	_cam.far = 5200.0
 	_cam.near = 0.15
 	add_child(_cam)
@@ -1353,6 +1355,12 @@ func _update_hunger_and_survival(delta: float) -> void:
 		_set_status("Ohnmächtig! Dein Rudel hat dich an einen sicheren Ort getragen.")
 
 
+## Side and front offset of a packmate. They run beside the player, straight behind they would block the view.
+static func pack_place(i: int) -> Vector2:
+	var row: float = float(i / 2)
+	return Vector2((-1.0 if i % 2 == 0 else 1.0) * (2.3 + row * 1.2), -0.3 + row * 1.5)
+
+
 func _update_pack(delta: float) -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
@@ -1396,12 +1404,12 @@ func _update_pack(delta: float) -> void:
 			var to_b_raw: Vector3 = _migration_target - _player.position
 			var to_b: Vector3 = to_b_raw.normalized() if to_b_raw.length_squared() > 0.0001 else Vector3.FORWARD
 			var side_v: Vector3 = Vector3(-to_b.z, 0.0, to_b.x)
-			var slot: float = -2.0 + float(i) * 2.0
-			target_pos = _player.position + side_v * slot - to_b * 1.8
+			var place: Vector2 = pack_place(i)
+			target_pos = _player.position + side_v * place.x + to_b * place.y
 			speed_lerp = 4.4
 		else:
-			var slot_x: float = -2.2 + float(i) * 2.2
-			target_pos = _player.position + Vector3(slot_x, 0.0, -2.3).rotated(Vector3.UP, _player.rotation.y)
+			var place: Vector2 = pack_place(i)
+			target_pos = _player.position + Vector3(place.x, 0.0, place.y).rotated(Vector3.UP, _player.rotation.y)
 
 		target_pos.y = _footing(island_height(target_pos.x, target_pos.z))
 		var diff: Vector3 = target_pos - m.position
@@ -2461,11 +2469,11 @@ func _update_camera(delta: float) -> void:
 	if _cam == null or not is_instance_valid(_cam) or _player == null or not is_instance_valid(_player):
 		return
 	if not is_finite(_cam_pitch):
-		_cam_pitch = 0.44
+		_cam_pitch = 0.33
 	if not is_finite(_cam_yaw):
 		_cam_yaw = 0.0
 	if not is_finite(_cam_dist):
-		_cam_dist = 11.8
+		_cam_dist = 7.6
 	_look_idle += delta
 	var speed: float = Vector2(_player_vel.x, _player_vel.z).length()
 	if _look_idle > 0.9 and speed > 2.0:
@@ -2483,8 +2491,10 @@ func _update_camera(delta: float) -> void:
 	_cam_yaw_now = lerp_angle(_cam_yaw_now, _cam_yaw, 1.0 - exp(-delta * 22.0))
 	_cam_pitch_now = lerpf(_cam_pitch_now, _cam_pitch, 1.0 - exp(-delta * 22.0))
 
-	var horiz: float = cos(_cam_pitch_now) * _cam_dist
-	var offset: Vector3 = Vector3(sin(_cam_yaw_now) * horiz, sin(_cam_pitch_now) * _cam_dist + 1.5, cos(_cam_yaw_now) * horiz)
+	# Close to the creature at rest, a little further back at full speed to see what is coming.
+	_cam_dist_now = lerpf(_cam_dist_now, _cam_dist * (1.0 + 0.22 * clampf(speed / 11.0, 0.0, 1.0)), 1.0 - exp(-delta * 3.0))
+	var horiz: float = cos(_cam_pitch_now) * _cam_dist_now
+	var offset: Vector3 = Vector3(sin(_cam_yaw_now) * horiz, sin(_cam_pitch_now) * _cam_dist_now + 1.0, cos(_cam_yaw_now) * horiz)
 	var look_target: Vector3 = _cam_focus + Vector3(0.0, 1.05, 0.0)
 	var eye: Vector3 = _cam_focus + offset
 	eye.y = maxf(eye.y, maxf(IslandBuilder.WATER_LEVEL, island_height(eye.x, eye.z)) + 0.9)
@@ -2498,7 +2508,7 @@ func _update_camera(delta: float) -> void:
 func _on_pinch(d: float) -> void:
 	if not is_finite(d):
 		return
-	_cam_dist = clampf(_cam_dist - d * 3.0, 5.5, 22.0)
+	_cam_dist = clampf(_cam_dist - d * 3.0, 4.5, 22.0)
 
 
 func _on_orbit(delta_v: Vector2) -> void:
