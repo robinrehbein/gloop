@@ -54,6 +54,7 @@ var _leg_is_rigid: Array[bool] = []
 var _leg_wheel_phases: Array[float] = []
 var _leg_count: int = 0
 var _has_legs: bool = false
+var _legs_middle_z: float = 0.0
 
 var _arms: Array[Node3D] = []
 var _arm_elbows: Array[Node3D] = []
@@ -198,6 +199,9 @@ func _ready() -> void:
 		_leg_wheel_phases.append(0.0)
 	_leg_count = _legs.size()
 	_has_legs = _leg_count > 0
+	_legs_middle_z = 0.0
+	for leg: Node3D in _legs:
+		_legs_middle_z += _read_rest_vec3(leg, META_REST_POS, leg.position).z / float(_leg_count)
 
 	_leg_phase_offsets.clear()
 	for i: int in range(_leg_count):
@@ -672,8 +676,12 @@ func _process(delta: float) -> void:
 			var pos_y: float = lerpf(rest_pos.y, rest_pos.y + lift_wave * 0.12, _walk_blend)
 
 			if _fly_blend > 0.001:
-				hip_x = lerpf(hip_x, rest_rot.x + 0.42, _fly_blend)
-				knee_x = lerpf(knee_x, -0.65, _fly_blend)
+				# Front legs fold under the chest, hind legs trail behind; both reach further in a glide.
+				var dangle: float = sin(t * 3.1 + phase_offset) * 0.06
+				var fold: float = lerpf(0.72, 1.0, _glide_blend)
+				var ahead: bool = _leg_count > 2 and rest_pos.z > _legs_middle_z
+				hip_x = lerpf(hip_x, rest_rot.x + (-0.62 if ahead else 1.05) * fold + dangle, _fly_blend)
+				knee_x = lerpf(knee_x, (1.75 if ahead else 0.38) * fold - dangle, _fly_blend)
 				pos_y = lerpf(pos_y, rest_pos.y + 0.08, _fly_blend)
 
 			if water_blend > 0.001:
