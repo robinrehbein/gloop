@@ -7627,3 +7627,34 @@ func _test_planet_looks() -> void:
 			craft.free()
 	yard.free()
 	_assert(no_wake.is_empty(), "R188: Einheiten schaukeln, neigen sich und ziehen eine Spur (%s)" % str(no_wake))
+	# Plain colours of a part share one surface and keep their values.
+	var paint_fuse: GDScript = load("res://src/visual/mesh_fuse.gd")
+	var paint_root: Node3D = Node3D.new()
+	var paint_colors: Array[Color] = [Color(0.8, 0.2, 0.1), Color(0.1, 0.6, 0.9), Color(0.9, 0.8, 0.3)]
+	for i: int in range(3):
+		var dab: MeshInstance3D = PartMeshFactory._box(Vector3.ONE * 0.2, PartMeshFactory.make_solid_material(paint_colors[i], 0.4 + 0.1 * float(i)))
+		dab.position.x = float(i)
+		paint_root.add_child(dab)
+	paint_fuse.fuse_model(paint_root, "test_paint")
+	var painted: Array[Node] = paint_root.find_children("*", "MeshInstance3D", true, false)
+	var paint_ok: bool = painted.size() == 1 and (painted[0] as MeshInstance3D).mesh.get_surface_count() == 1
+	if paint_ok:
+		var paint_mesh: Mesh = (painted[0] as MeshInstance3D).mesh
+		var paint_mat: ShaderMaterial = (painted[0] as MeshInstance3D).get_active_material(0) as ShaderMaterial
+		var pots: PackedColorArray = paint_mat.get_shader_parameter("tint") if paint_mat != null else PackedColorArray()
+		var paint_arrays: Array = paint_mesh.surface_get_arrays(0)
+		paint_ok = pots.size() > 2
+		for v: int in range((paint_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() if paint_ok else 0):
+			var dab_index: int = roundi((paint_arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array)[v].x)
+			var pot: Color = pots[int((paint_arrays[Mesh.ARRAY_TEX_UV2] as PackedVector2Array)[v].x + 0.5)]
+			paint_ok = paint_ok and pot.is_equal_approx(Color(paint_colors[dab_index], 0.4 + 0.1 * float(dab_index)))
+	paint_root.free()
+	_assert(paint_ok, "R189: Einfache Farben eines Teils teilen sich eine Flaeche und behalten ihre Werte")
+	var pen_host: Node3D = Node3D.new()
+	var pen_model: Node3D = load("res://src/stages/tribal/tribal_terrain.gd").build_animal_pen(pen_host, Vector3(-10.5, 0.72, 6.5), 3.2)
+	var pen_parts: Array[Node] = pen_model.find_children("*", "MeshInstance3D", true, false)
+	var pen_faces: int = 0
+	for m: MeshInstance3D in pen_parts:
+		pen_faces += m.mesh.get_faces().size() / 3
+	pen_host.free()
+	_assert(pen_parts.size() == 1 and pen_faces > 500 and pen_faces < 9000, "R190: Das Tiergehege ist ausgeformt und ein einziges Netz (%d Dreiecke)" % pen_faces)

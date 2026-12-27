@@ -46,6 +46,9 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Weltraum: Kolonien und Geysire stehen an Land, auf belebten Planeten wachsen Wälder
 - [x] Weltraum: Piraten, Eisenschwarm, Händler und Verbündete fliegen eigene Schiffe, Kolonien sind echte Gebäude
 - [x] Zivilisation: Rivalen fahren echte Fahrzeuge statt roter Kästen, eigene Einheiten haben Bootsrumpf und Flügel
+- [x] Leistung: einfache Farben eines Teils teilen sich eine Fläche (`paint_box.gdshader`), Flächen im Bild im Stamm 702 → 570, auf der Kreatureninsel 996 → 909, gleiches Aussehen
+- [x] Stamm: Tiergehege mit Zaun, Heu, Stroh und Tränke statt flacher gelber Scheibe
+- [ ] Stamm: der große Baum unten rechts verdeckt die Tasten
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)
 

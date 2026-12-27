@@ -893,6 +893,7 @@ static func build_food_pile() -> Node3D:
 		item.scale = Vector3(1.06, 0.92, 1.0) if (i % 2 == 0) else Vector3(0.96, 1.04, 1.04)
 		item.position = Vector3(cos(a) * r, y, sin(a) * r)
 		pile.add_child(item)
+	MeshFuse.fuse_model(pile, "food_pile")
 	return pile
 
 
