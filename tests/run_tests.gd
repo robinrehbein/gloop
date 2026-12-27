@@ -7760,6 +7760,7 @@ func _test_planet_looks() -> void:
 	_test_gas_giants()
 	_test_view_tools()
 	_test_village_visit()
+	_test_boss_bar()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -7946,3 +7947,28 @@ func _test_village_visit() -> void:
 	_assert(not before and today and (book["visits"] as Dictionary).size() == 1, "R215: Besuch: Geschenk und Fest zählen je Dorf einmal am Tag, alte Einträge fallen weg")
 	DirAccess.remove_absolute(str(villages.get("book_path")))
 	villages.set("book_path", path_before)
+
+
+## The life of a giant stands in free space and shows lost life for a moment.
+func _test_boss_bar() -> void:
+	var bar: Control = (load("res://src/ui/boss_bar.gd") as GDScript).new()
+	root.add_child(bar)
+	bar.call("settle", Rect2(10, 12, 1480, 700), 940.0, [Rect2(10, 12, 930, 36)] as Array[Rect2])
+	var beside: bool = bar.position.x >= 940.0 and bar.position.y == 12.0 and bar.get_rect().end.x <= 1490.0
+	var above: Array[Rect2] = [Rect2(12, 12, 280, 34), Rect2(12, 52, 280, 34), Rect2(12, 132, 195, 66), Rect2(12, 92, 317, 34)]
+	bar.call("settle", Rect2(12, 12, 340, 900), 329.0, above)
+	var clear: bool = above.all(func(r: Rect2) -> bool: return not r.intersects(bar.get_rect())) and bar.get_rect().end.x <= 352.0
+	_assert(beside and clear, "R216: Der Lebensbalken des Riesen verdeckt weder Anzeigen noch Zielkarte")
+	bar.call("watch", 1, "Riese", 1.0)
+	bar.call("watch", 1, "Riese", 0.5)
+	bar.call("_process", 0.1)
+	var lags: bool = float(bar.get("shown")) == 1.0
+	for i: int in range(30):
+		bar.call("watch", 1, "Riese", 0.5)
+		bar.call("_process", 0.1)
+	var caught_up: bool = is_equal_approx(float(bar.get("shown")), 0.5) and bar.visible
+	for i: int in range(12):
+		bar.call("_process", 0.1)
+	_assert(lags and caught_up and not bar.visible, "R217: Verlorenes Leben bleibt kurz sichtbar, ohne Riesen verschwindet der Balken")
+	root.remove_child(bar)
+	bar.free()
