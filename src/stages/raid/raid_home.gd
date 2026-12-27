@@ -108,7 +108,7 @@ static func defences(raw: Variant) -> Array:
 			var e: Dictionary = entry
 			var record: Dictionary = {"v": RaidBattle.VERSION, "village": from_server(e.get("village"), GameState.outfit_dna), "orders": e.get("orders"),
 				"by": str(e.get("by", "@Gloop")).left(32), "stars": clampi(int(e.get("stars", 0)), 0, 3), "percent": clampi(int(e.get("percent", 0)), 0, 100),
-				"at": int(e.get("at", 0)), "id": int(e.get("id", 0)), "defence": true}
+				"at": int(e.get("at", 0)), "id": int(e.get("id", 0)), "defence": true, "from": str(e.get("from", "")).left(64)}
 			if e.get("look") is Dictionary and not (e["look"] as Dictionary).is_empty():
 				record["look"] = CreatureDNA.sanitize((e["look"] as Dictionary).duplicate(true))
 			if not (record["village"] as Dictionary).is_empty() and RaidVillages.is_record(record):

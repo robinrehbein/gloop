@@ -121,6 +121,10 @@ static func save_book(book: Dictionary) -> void:
 		file.store_string(JSON.stringify(book))
 
 
+## Extra DNA for a raid on whoever raided the own village, from the first star on.
+const REVENGE_DNA: int = 5
+
+
 ## Nobody loses anything in a raid, so the reward stays small.
 static func reward(stars: int, percent: int) -> int:
 	return stars * 5 + percent / 10

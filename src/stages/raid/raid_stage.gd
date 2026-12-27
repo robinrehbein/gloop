@@ -40,6 +40,7 @@ var _target: Dictionary = {}
 var _online_note: String = ""
 var _asking: bool = false
 var _news: int = 0
+var _revenge: Dictionary = {} # Player id -> village of somebody who raided this one
 
 var _drawing: bool = false # The finger draws or removes fences.
 var _erase: bool = false
@@ -55,6 +56,7 @@ var _other_btn: Button = null
 var _menu_btn: Button = null
 var _source_btn: Button = null
 var _retry_btn: Button = null
+var _revenge_btn: Button = null
 var _consent: OnlineConsent = null
 
 var _visit: RaidVisit = null
@@ -379,13 +381,12 @@ func _ask_villages() -> void:
 
 
 func _take_villages(answer: Dictionary) -> void:
-	_targets.clear()
-	for raw: Variant in answer.get("targets", []) as Array if answer.get("targets") is Array else []:
-		if raw is Dictionary:
-			var theirs: Dictionary = RaidHome.from_server((raw as Dictionary).get("village"), (raw as Dictionary).get("look"))
-			if not theirs.is_empty():
-				_targets.append({"id": str((raw as Dictionary).get("id", "")), "rev": int((raw as Dictionary).get("rev", 0)),
-					"handle": str((raw as Dictionary).get("handle", "@Gloop")).left(32), "village": theirs})
+	_targets = _read_targets(answer.get("targets"))
+	_revenge.clear()
+	# An older server knows no revenge, then there are just no buttons for it.
+	for theirs: Dictionary in _read_targets(answer.get("revenge")):
+		theirs["revenge"] = true
+		_revenge[theirs["id"]] = theirs
 	_online_note = "Gerade ist kein anderes Dorf frei. Schau später wieder vorbei." if _targets.is_empty() else ""
 	var known: int = 0
 	for record: Dictionary in _book["defences"] as Array:
@@ -394,6 +395,30 @@ func _take_villages(answer: Dictionary) -> void:
 	_news = attacks.filter(func(r: Dictionary) -> bool: return int(r["id"]) > known).size()
 	_book["defences"] = attacks
 	RaidVillages.save_book(_book)
+
+
+static func _read_targets(raw: Variant) -> Array[Dictionary]:
+	var found: Array[Dictionary] = []
+	for entry: Variant in raw as Array if raw is Array else []:
+		if entry is Dictionary:
+			var e: Dictionary = entry
+			var theirs: Dictionary = RaidHome.from_server(e.get("village"), e.get("look"))
+			if not theirs.is_empty():
+				found.append({"id": str(e.get("id", "")), "rev": int(e.get("rev", 0)), "handle": str(e.get("handle", "@Gloop")).left(32), "village": theirs})
+	return found
+
+
+func _can_avenge(record: Dictionary) -> bool:
+	return record.get("defence") == true and _revenge.has(str(record.get("from", ""))) and bool(_book["shared"]) and SharedWorldManager.online_enabled
+
+
+## Shows the village of the attacker, ready to be raided back.
+func _avenge(record: Dictionary) -> void:
+	var theirs: Dictionary = _revenge[str(record["from"])]
+	_news = 0
+	_targets = _targets.filter(func(t: Dictionary) -> bool: return t["id"] != theirs["id"])
+	_targets.push_front(theirs)
+	_show_target()
 
 
 # --- As a guest --------------------------------------------------------------
@@ -730,6 +755,9 @@ func _finish() -> void:
 			# The defender gets the orders and can watch the raid. Each village only counts once.
 			SharedWorldManager.ask_server("/v1/raid/report", {"target_id": _target["id"], "rev": _target["rev"],
 				"orders": battle.orders, "stars": battle.stars(), "percent": battle.percent()})
+			if _target.get("revenge") == true and battle.stars() > 0 and _shown_dna > 0:
+				_shown_dna += RaidVillages.REVENGE_DNA
+			_revenge.erase(_target["id"])
 			_targets.erase(_target)
 			_target = {}
 		if _shown_dna > 0:
@@ -1310,7 +1338,9 @@ func _build_ui() -> void:
 	var retry: Button = UITheme.make_secondary_button("Nochmal", Vector2(0.0, 46.0))
 	retry.pressed.connect(_attack)
 	_retry_btn = retry
-	for b: Button in [repeat, retry]:
+	_revenge_btn = UITheme.make_danger_button("Rache", Vector2(0.0, 46.0), "combat")
+	_revenge_btn.pressed.connect(func() -> void: _avenge(_record))
+	for b: Button in [repeat, retry, _revenge_btn]:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		both.add_child(b)
 
@@ -1350,14 +1380,15 @@ func _fill_choose() -> void:
 		if _online_note.is_empty() and not joined:
 			_facts.text = "Besuche Dörfer anderer oder greif sie an und sieh dir an, wer bei dir war. Dafür schickt Gloop dein Dorf, deine Besuche und Überfälle an den Server. Niemand verliert etwas."
 	else:
-		_title.text = str(village["name"])
+		var avenge: bool = _source == "online" and _target.get("revenge") == true
+		_title.text = "Rache an " + str(_target["handle"]) if avenge else str(village["name"])
 		var parts: PackedStringArray = PackedStringArray()
 		for entry: Array in [["tower", "Turm", "Türme"], ["sling", "Schleuder", "Schleudern"], ["drum", "Trommel", "Trommeln"], ["store", "Vorrat", "Vorräte"]]:
 			var n: int = RaidVillages.count(village, str(entry[0]))
 			if n > 0:
 				parts.append("%d %s" % [n, entry[1] if n == 1 else entry[2]])
-		var chief: String = "von " + str(_target["handle"]) if _source == "online" else "Häuptling " + str(village["chief"])
-		_facts.text = "Stufe %d · %s\n%s\nBeute: bis zu %d DNA. Niemand verliert dabei etwas." % [int(village["level"]), chief, ", ".join(parts), RaidVillages.reward(3, 100)]
+		var chief: String = str(village["name"]) if avenge else "von " + str(_target["handle"]) if _source == "online" else "Häuptling " + str(village["chief"])
+		_facts.text = "Stufe %d · %s\n%s\nBeute: bis zu %d DNA. Niemand verliert dabei etwas." % [int(village["level"]), chief, ", ".join(parts), RaidVillages.reward(3, 100) + (RaidVillages.REVENGE_DNA if avenge else 0)]
 	if _news > 0:
 		_facts.text += "\n" + ("Dein Dorf wurde angegriffen!" if _news == 1 else "%d neue Angriffe auf dein Dorf!" % _news)
 	for old: Node in _past.get_children():
@@ -1376,13 +1407,26 @@ func _fill_choose() -> void:
 			_news = 0
 			_watch(record)
 		)
-		_past.add_child(btn)
+		var here: bool = _source == "online" and not _target.is_empty() and _target["id"] == str(record.get("from", ""))
+		if here or not _can_avenge(record):
+			_past.add_child(btn)
+			continue
+		var pair: HBoxContainer = HBoxContainer.new()
+		pair.add_theme_constant_override("separation", 6)
+		_past.add_child(pair)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.text = "%s · %d★" % [str(record.get("by", "")), int(record.get("stars", 0))]
+		pair.add_child(btn)
+		var strike: Button = UITheme.make_danger_button("Rache", Vector2(92.0, 42.0), "combat")
+		strike.pressed.connect(_avenge.bind(record))
+		pair.add_child(strike)
 
 
 func _fill_over(stars: int, percent: int) -> void:
 	_over_title.text = ["Abgewehrt!", "Guter Überfall", "Starker Überfall", "Volltreffer!"][clampi(stars, 0, 3)]
 	_over_text.text = "%d %% von %s zerstört." % [percent, str(village["name"])]
 	_retry_btn.visible = _record.get("defence") != true
+	_revenge_btn.visible = _can_avenge(_record)
 	if _record.get("defence") == true:
 		_over_title.text = ["Dein Dorf hat gehalten!", "Knapp verteidigt", "Das tat weh", "Überrannt!"][clampi(stars, 0, 3)]
 	if _shown_dna > 0:

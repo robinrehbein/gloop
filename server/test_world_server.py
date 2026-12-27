@@ -132,6 +132,30 @@ class TestGloopWorldServer(unittest.TestCase):
         raid = sync("ziel")[1]["raids"][0]
         self.assertEqual((raid["by"], raid["orders"], raid["stars"], raid["village"]["items"]), ("@Rauf", orders, 2, VILLAGE["items"]))
 
+    def test_a_raid_can_be_answered_once(self) -> None:
+        def sync(player: str) -> dict[str, Any]:
+            return self._post_json("/v1/raid/sync", {"player_id": player, "village": VILLAGE})[1]
+
+        def raid(player: str, target: str) -> bool:
+            body = {"player_id": player, "target_id": target, "rev": 1, "orders": [[0, "warrior", 1, 1]], "stars": 1, "percent": 40}
+            return self._post_json("/v1/raid/report", body)[1]["counted"]
+
+        sync("anna"), sync("ben")
+        self.assertEqual(sync("anna")["revenge"], [])
+        self.assertTrue(raid("anna", "ben"))
+        mine = sync("ben")
+        self.assertEqual([(t["id"], t["rev"]) for t in mine["revenge"]], [("anna", 1)])
+        self.assertEqual(mine["raids"][0]["from"], "anna")
+        self.assertEqual(sync("anna")["revenge"], [], "the attacker has nothing to answer")
+        self.assertFalse(raid("anna", "ben"), "no second raid on the same day")
+        self.assertTrue(raid("ben", "anna"))
+        mine = sync("ben")
+        self.assertEqual((mine["revenge"], mine["raids"][0]["from"]), ([], ""))
+        self.assertFalse(raid("ben", "anna"))
+        self.assertTrue(raid("anna", "ben"), "a raid may always be answered")
+        self._post_json("/v1/forget", {"player_id": "anna"})
+        self.assertEqual(sync("ben")["revenge"], [])
+
     def test_impossible_villages_are_refused(self) -> None:
         fire = ["fire", 17, 17]
         for items in ([], [fire, fire], [fire, ["hut", 18, 18]], [fire, ["hut", 1, 9]], [fire, ["hut", 30, 9]], [fire, ["castle", 9, 9]],
