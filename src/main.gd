@@ -18,9 +18,7 @@ var _gloopedia: GloopediaModal = null
 var _timeline: TimelineModal = null
 var _pause_tween: Tween = null
 var _transition_layer: CanvasLayer = null
-var _transition_rect: ColorRect = null
-var _transition_vignette: TextureRect = null
-var _transition_tween: Tween = null
+var _veil: LoadingVeil = null
 var _has_loaded_first_stage: bool = false
 var _prev_capture_state: bool = false
 var _is_transitioning: bool = false
@@ -73,11 +71,7 @@ func _exit_tree() -> void:
 	if _pause_tween != null and is_instance_valid(_pause_tween):
 		_pause_tween.kill()
 	_pause_tween = null
-	if _transition_tween != null and is_instance_valid(_transition_tween):
-		_transition_tween.kill()
-	_transition_tween = null
-	_transition_vignette = null
-	_transition_rect = null
+	_veil = null
 	_transition_layer = null
 	_clear_current_scene()
 	_gloopedia = null
@@ -145,84 +139,8 @@ func _build_transition_overlay() -> void:
 	_transition_layer.layer = 100
 	add_child(_transition_layer)
 
-	_transition_rect = ColorRect.new()
-	_transition_rect.name = "StageTransitionFade"
-	_transition_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_transition_rect.color = Color(0.03, 0.08, 0.16, 1.0)
-	_transition_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_transition_rect.visible = false
-	_transition_rect.modulate = Color(1.0, 1.0, 1.0, 0.0)
-	_transition_layer.add_child(_transition_rect)
-
-	var grad: Gradient = Gradient.new()
-	grad.set_color(0, Color(0.24, 0.86, 0.96, 0.0))
-	grad.add_point(0.62, Color(0.08, 0.34, 0.56, 0.24))
-	grad.set_color(grad.get_point_count() - 1, Color(0.016, 0.066, 0.079, 0.65))
-	var rtex: GradientTexture2D = GradientTexture2D.new()
-	rtex.gradient = grad
-	rtex.fill = GradientTexture2D.FILL_RADIAL
-	rtex.fill_from = Vector2(0.5, 0.5)
-	rtex.fill_to = Vector2(0.95, 0.5)
-	rtex.width = 128
-	rtex.height = 128
-
-	_transition_vignette = TextureRect.new()
-	_transition_vignette.name = "StageTransitionRadial"
-	_transition_vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_transition_vignette.texture = rtex
-	_transition_vignette.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_transition_vignette.stretch_mode = TextureRect.STRETCH_SCALE
-	_transition_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_transition_rect.add_child(_transition_vignette)
-
-	var loading: Label = Label.new()
-	loading.name = "LoadingLabel"
-	loading.text = "Die nächste Welt formt sich …"
-	loading.set_anchors_preset(Control.PRESET_FULL_RECT)
-	loading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	loading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	loading.add_theme_font_override("font", UITheme.get_display_font())
-	loading.add_theme_font_size_override("font_size", 30)
-	loading.add_theme_color_override("font_color", Color(0.80, 1.0, 0.95))
-	loading.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_transition_rect.add_child(loading)
-
-
-func _play_stage_transition() -> void:
-	if _transition_rect == null or not is_instance_valid(_transition_rect) or not is_inside_tree():
-		return
-	if _transition_tween != null and is_instance_valid(_transition_tween):
-		_transition_tween.kill()
-	_transition_tween = null
-	_transition_rect.visible = true
-	_transition_rect.modulate = Color(1.0, 1.0, 1.0, 0.92)
-	var tw: Tween = create_tween()
-	if tw == null:
-		_transition_rect.modulate = Color(1.0, 1.0, 1.0, 0.0)
-		_transition_rect.visible = false
-		return
-	_transition_tween = tw.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	_transition_tween.tween_property(_transition_rect, "modulate:a", 0.0, 0.20)
-	_transition_tween.tween_callback(func() -> void:
-		if _transition_tween == tw:
-			_transition_tween = null
-		if _transition_rect != null and is_instance_valid(_transition_rect):
-			_transition_rect.visible = false
-	)
-
-
-## Building a stage blocks the game for seconds on a phone, so the loading screen has to be
-## on the display before that starts.
-func _show_loading_screen() -> void:
-	if _transition_rect == null or not is_instance_valid(_transition_rect):
-		return
-	if _transition_tween != null and is_instance_valid(_transition_tween):
-		_transition_tween.kill()
-	_transition_tween = null
-	_transition_rect.visible = true
-	_transition_rect.modulate = Color.WHITE
-	for i: int in range(2):
-		await get_tree().process_frame
+	_veil = LoadingVeil.new()
+	_transition_layer.add_child(_veil)
 
 
 func _run_transition_queue(initial_request: Dictionary) -> void:
@@ -233,7 +151,8 @@ func _run_transition_queue(initial_request: Dictionary) -> void:
 		if not is_inside_tree():
 			break
 		if _has_loaded_first_stage and DisplayServer.get_name() != "headless":
-			await _show_loading_screen()
+			# Building a stage blocks the game for seconds on a phone, so the veil has to be up before.
+			await _veil.cover(LoadingVeil.STORY if str(req.get("kind", "stage")) == "cutscene" else int(req.get("stage", 0)))
 			if not is_inside_tree():
 				break
 			# A newer request that came in meanwhile wins.
@@ -292,7 +211,7 @@ func _execute_story_cutscene(cutscene_id: String, next_stage: int) -> void:
 	if _quick_layer != null and is_instance_valid(_quick_layer):
 		_quick_layer.visible = false
 	if _has_loaded_first_stage:
-		_play_stage_transition()
+		_veil.lift()
 	_has_loaded_first_stage = true
 
 
@@ -352,7 +271,7 @@ func _execute_switch_stage(stage: int, params: Dictionary) -> void:
 		return
 	_update_quick_bar(resolved_stage)
 	if _has_loaded_first_stage:
-		_play_stage_transition()
+		_veil.lift()
 	_has_loaded_first_stage = true
 
 
