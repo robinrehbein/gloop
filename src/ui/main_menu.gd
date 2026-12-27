@@ -673,7 +673,8 @@ func _build_ui() -> void:
 	var raid_btn: Button = UITheme.make_secondary_button("Dorf überfallen", Vector2(0.0, 48.0), "combat")
 	raid_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	raid_btn.pressed.connect(func() -> void:
-		_load_savegame_once()
+		if _load_savegame_once():
+			SharedWorldManager.mark_game_live()
 		GameState.go_to_stage(GameState.Stage.RAID)
 	)
 	_quiet_menu_button(raid_btn)
@@ -1888,12 +1889,16 @@ func _save_connection_settings() -> void:
 
 
 ## Studio and phase jump work on the existing game instead of replacing it with a new one.
-func _load_savegame_once() -> void:
-	if SharedWorldManager.is_game_live() or not SaveManager.has_save(0) or not SaveManager.load_game(0):
-		return
+## True if GameState holds the saved game now.
+func _load_savegame_once() -> bool:
+	if SharedWorldManager.is_game_live():
+		return true
+	if not SaveManager.has_save(0) or not SaveManager.load_game(0):
+		return false
 	if SharedWorldManager.apply_inbox_credit() > 0:
 		SaveManager.save_game(0)
 	GameState.current_stage = GameState.Stage.MAIN_MENU
+	return true
 
 
 func _on_shared_world_connect_pressed() -> void:

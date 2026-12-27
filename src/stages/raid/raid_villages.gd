@@ -72,7 +72,7 @@ static func count(village: Dictionary, kind: String) -> int:
 
 ## {"level": highest open level, "pick": next village, "raids": newest first}
 static func open_book() -> Dictionary:
-	var book: Dictionary = {"level": 1, "pick": 0, "raids": []}
+	var book: Dictionary = {"level": 1, "pick": 0, "raids": [], "defences": [], "shared": false}
 	if FileAccess.file_exists(book_path):
 		var raw: Variant = JSON.parse_string(FileAccess.get_file_as_string(book_path))
 		if raw is Dictionary:
@@ -80,6 +80,11 @@ static func open_book() -> Dictionary:
 			book["pick"] = maxi(0, int((raw as Dictionary).get("pick", 0)))
 			if (raw as Dictionary).get("raids") is Array:
 				book["raids"] = ((raw as Dictionary)["raids"] as Array).filter(is_record).slice(0, KEEP)
+			if (raw as Dictionary).get("defences") is Array:
+				book["defences"] = ((raw as Dictionary)["defences"] as Array).filter(is_record).slice(0, KEEP)
+			if (raw as Dictionary).get("home") is Array:
+				book["home"] = (raw as Dictionary)["home"]
+			book["shared"] = (raw as Dictionary).get("shared") is bool and bool((raw as Dictionary)["shared"])
 	return book
 
 

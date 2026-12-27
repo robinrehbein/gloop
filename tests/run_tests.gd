@@ -7758,6 +7758,7 @@ func _test_planet_looks() -> void:
 			pack_ok = pack_ok and pack_at.distance_to(pack_code.pack_place(k)) > 1.4
 	_assert(pack_ok, "R196: Das Rudel läuft neben dem Spieler und verdeckt nicht die Sicht")
 	_test_raids()
+	_test_own_village()
 
 
 func _test_raids() -> void:
@@ -7791,3 +7792,33 @@ func _test_raids() -> void:
 	_assert((mended["raids"] as Array).is_empty() and int(mended["level"]) == 10, "R202: Ein kaputtes Überfall-Buch schadet nicht")
 	DirAccess.remove_absolute("user://test_raids.json")
 	villages.set("book_path", path_before)
+
+
+func _test_own_village() -> void:
+	var villages: GDScript = load("res://src/stages/raid/raid_villages.gd")
+	var home: GDScript = load("res://src/stages/raid/raid_home.gd")
+	var rules: GDScript = load("res://src/stages/raid/raid_battle.gd")
+	var whole: bool = true
+	for level: int in range(1, 11):
+		var grown: Dictionary = home.call("village", {"level": level, "home": villages.call("make", 3, maxi(1, level - 1))["items"]})
+		var stock: Dictionary = home.call("stock", level)
+		var houses: int = 0
+		for kind: String in stock:
+			if kind != "fence":
+				houses += int(stock[kind])
+				whole = whole and int(villages.call("count", grown, kind)) == int(stock[kind])
+		# The server refuses anything above this number, see sanitize_village().
+		whole = whole and houses <= 7 + (level - 1) * 3 / 2 and (rules.new(grown).get("buildings") as Array).size() == (grown["items"] as Array).size()
+	_assert(whole, "R203: Eigenes Dorf: Jede neue Stufe behält den Aufbau und stellt neue Gebäude auf freien Boden")
+
+	var twice: Array = home.call("mend", [["fire", 17, 17], ["fire", 9, 9], ["hut", 17, 17], ["hut", 0, 0], ["castle", 9, 9], 7, ["hut", 9, 9]], 1)
+	_assert(twice.count(["fire", 17, 17]) == 1 and twice.count(["hut", 9, 9]) == 1 and int(villages.call("count", {"items": twice}, "fire")) == 1 and int(villages.call("count", {"items": twice}, "hut")) == 3, "R204: Eigenes Dorf: Doppeltes, Überlappendes und Unbekanntes fällt weg")
+
+	var own: Dictionary = home.call("village", {"level": 4})
+	var sent: Dictionary = home.call("plan", own)
+	var back: Dictionary = home.call("from_server", JSON.parse_string(JSON.stringify(sent)), {})
+	var raid: Dictionary = {"id": 4, "by": "@Rauf", "village": sent, "orders": [[0, "warrior", 100, 3500], [9, "stop"]], "stars": 3, "percent": 100, "at": 5}
+	var seen: Array = home.call("defences", [raid, 3, {"village": 4}, {"village": sent, "orders": "x"}])
+	var newer: Dictionary = sent.duplicate()
+	newer["v"] = 99
+	_assert(not sent.has("guard") and str(rules.new(back).get("buildings")) == str(rules.new(own).get("buildings")) and seen.size() == 1 and (rules.call("replay", seen[0]) as RefCounted).call("stars") == 0 and (home.call("from_server", newer, {}) as Dictionary).is_empty(), "R205: Dörfer und Angriffe vom Server: gleicher Kampf, Kaputtes und fremde Regelversionen fallen weg, falsche Sterne zählen nicht")
