@@ -9,6 +9,8 @@ const CELL: int = 128
 const COLUMNS: int = 8
 
 var _slots: Dictionary = {}
+var _cell: int = CELL
+var _columns: int = COLUMNS
 var _drawn_for: String = ""
 var _shelf: Node3D
 var _cam: Camera3D
@@ -45,29 +47,40 @@ func show_parts(mode: String, colors: Dictionary) -> void:
 	if wanted == _drawn_for:
 		return
 	_drawn_for = wanted
+	var parts: Array[Dictionary] = PartCatalog.get_parts_for_mode(mode)
+	_clear_shelf(parts.size(), CELL, COLUMNS)
+	var skin: Material = PartMeshFactory.make_membrane_material(colors) if mode == "cell" else PartMeshFactory.make_skin_material(colors)
+	for i: int in range(parts.size()):
+		var id: String = str(parts[i].get("id", ""))
+		_put(i, id, PartMeshFactory.create_part_node(id, skin, colors), Basis.from_euler(Vector3(0.36, -0.62, 0.0)))
+	render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+## An empty shelf with room for so many things, each on a square of so many pixels.
+func _clear_shelf(count: int, cell: int, columns: int) -> void:
 	_slots.clear()
+	_cell = cell
+	_columns = columns
 	if _shelf != null:
 		_shelf.queue_free()
 	_shelf = Node3D.new()
 	add_child(_shelf)
-	var parts: Array[Dictionary] = PartCatalog.get_parts_for_mode(mode)
-	var rows: int = maxi(1, ceili(float(parts.size()) / float(COLUMNS)))
-	size = Vector2i(COLUMNS * CELL, rows * CELL)
+	var rows: int = maxi(1, ceili(float(count) / float(columns)))
+	size = Vector2i(columns * cell, rows * cell)
 	_cam.size = float(rows)
-	_cam.position = Vector3(float(COLUMNS) * 0.5, -float(rows) * 0.5, 10.0)
-	var skin: Material = PartMeshFactory.make_membrane_material(colors) if mode == "cell" else PartMeshFactory.make_skin_material(colors)
-	for i: int in range(parts.size()):
-		var id: String = str(parts[i].get("id", ""))
-		_slots[id] = i
-		var part: Node3D = PartMeshFactory.create_part_node(id, skin, colors)
-		var turned: Basis = Basis.from_euler(Vector3(0.36, -0.62, 0.0))
-		var box: AABB = _bounds(part, Transform3D(turned, Vector3.ZERO))
-		var fit: float = 0.90 / maxf(0.05, maxf(box.size.x, box.size.y))
-		var frame: Node3D = Node3D.new()
-		frame.transform = Transform3D(turned.scaled(Vector3.ONE * fit), Vector3(float(i % COLUMNS) + 0.5, -float(i / COLUMNS) - 0.5, 0.0) - box.get_center() * fit)
-		frame.add_child(part)
-		_shelf.add_child(frame)
-	render_target_update_mode = SubViewport.UPDATE_ONCE
+	_cam.position = Vector3(float(columns) * 0.5, -float(rows) * 0.5, 10.0)
+
+
+## Puts one thing on its place, turned and scaled so that it fills the square.
+## Looking only at every n-th vertex is enough for things with many of them.
+func _put(slot: int, id: String, thing: Node3D, turned: Basis, every: int = 1) -> void:
+	_slots[id] = slot
+	var box: AABB = _bounds(thing, Transform3D(turned, Vector3.ZERO), every)
+	var fit: float = 0.90 / maxf(0.05, maxf(box.size.x, box.size.y))
+	var frame: Node3D = Node3D.new()
+	frame.transform = Transform3D(turned.scaled(Vector3.ONE * fit), Vector3(float(slot % _columns) + 0.5, -float(slot / _columns) - 0.5, 0.0) - box.get_center() * fit)
+	frame.add_child(thing)
+	_shelf.add_child(frame)
 
 
 ## The picture of one part, or null if the mode does not have it.
@@ -77,27 +90,27 @@ func picture(part_id: String) -> Texture2D:
 	var i: int = _slots[part_id]
 	var cut: AtlasTexture = AtlasTexture.new()
 	cut.atlas = get_texture()
-	cut.region = Rect2(float(i % COLUMNS * CELL), float(i / COLUMNS * CELL), CELL, CELL)
+	cut.region = Rect2(float(i % _columns * _cell), float(i / _columns * _cell), _cell, _cell)
 	return cut
 
 
 ## The space all visible pieces take up, seen through a transform.
-static func _bounds(node: Node, at: Transform3D) -> AABB:
+static func _bounds(node: Node, at: Transform3D, every: int = 1) -> AABB:
 	var box: AABB = AABB()
 	var empty: bool = true
 	var here: Transform3D = at * (node as Node3D).transform if node is Node3D else at
 	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null and (node as MeshInstance3D).visible:
 		# Turned box corners reach further out than the piece itself, so the vertices count.
 		var faces: PackedVector3Array = (node as MeshInstance3D).mesh.get_faces()
-		for v: Vector3 in faces:
-			var p: Vector3 = here * v
+		for k: int in range(0, faces.size(), every):
+			var p: Vector3 = here * faces[k]
 			if empty:
 				box = AABB(p, Vector3.ZERO)
 				empty = false
 			else:
 				box = box.expand(p)
 	for child: Node in node.get_children():
-		var more: AABB = _bounds(child, here)
+		var more: AABB = _bounds(child, here, every)
 		if more.size != Vector3.ZERO:
 			box = more if empty else box.merge(more)
 			empty = false

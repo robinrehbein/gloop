@@ -52,6 +52,7 @@ var _selected_dna: Dictionary = {}
 var _selected_mode: String = "creature"
 var _tab_buttons: Dictionary = {}
 var _entry_buttons: Array[Button] = []
+var _photos: CreaturePhotos
 var _entry_codes: Array[String] = []
 var _primary_btn_styles: Dictionary = {}
 var _secondary_btn_styles: Dictionary = {}
@@ -523,7 +524,7 @@ func _build_ui() -> void:
 	# Rounded Ocean-Glass 3D Preview frame matching SpaceDiplomacyDialog
 	_vp_frame = PanelContainer.new()
 	_vp_frame.name = "PreviewFrame"
-	_vp_frame.custom_minimum_size = Vector2(252.0, 148.0)
+	_vp_frame.custom_minimum_size = Vector2(252.0, 165.0)
 	_vp_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var vp_back_sb: StyleBoxFlat = StyleBoxFlat.new()
 	vp_back_sb.bg_color = Color(0.016, 0.077, 0.092, 0.96)
@@ -541,7 +542,7 @@ func _build_ui() -> void:
 
 	_vp_box = SubViewportContainer.new()
 	_vp_box.stretch = true
-	_vp_box.custom_minimum_size = Vector2(252.0, 148.0)
+	_vp_box.custom_minimum_size = Vector2(252.0, 165.0)
 	_vp_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_vp_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var vp_shader: Shader = Shader.new()
@@ -566,7 +567,7 @@ void fragment() {
 	var vp_mat: ShaderMaterial = ShaderMaterial.new()
 	vp_mat.shader = vp_shader
 	vp_mat.set_shader_parameter("radius_px", 12.0)
-	vp_mat.set_shader_parameter("rect_size", Vector2(252.0, 148.0))
+	vp_mat.set_shader_parameter("rect_size", Vector2(252.0, 165.0))
 	_vp_box.material = vp_mat
 	_vp_box.resized.connect(_update_vp_shader_size)
 	_vp_frame.add_child(_vp_box)
@@ -910,7 +911,7 @@ func _update_vp_shader_size() -> void:
 		if not sz.is_finite() or sz.x <= 1.0 or sz.y <= 1.0:
 			sz = _vp_box.custom_minimum_size
 		if not sz.is_finite() or sz.x <= 1.0 or sz.y <= 1.0:
-			sz = Vector2(252.0, 148.0)
+			sz = Vector2(252.0, 165.0)
 		sm.set_shader_parameter("rect_size", sz)
 
 
@@ -922,7 +923,7 @@ func _relayout() -> void:
 	if _card == null or not is_instance_valid(_card):
 		return
 	var stacked: bool = LayoutManager.is_narrow_phone() or LayoutManager.is_portrait
-	UITheme.clamp_modal_card(_card, Vector2(804.0, 724.0 if stacked else 526.0), 14.0)
+	UITheme.clamp_modal_card(_card, Vector2(804.0, 724.0) if stacked else Vector2(1180.0, 640.0), 14.0)
 	var vp_h: float = LayoutManager.viewport_size.y
 	var short_land: bool = (not stacked) and is_finite(vp_h) and (vp_h < 520.0)
 	if _card_style != null:
@@ -991,8 +992,8 @@ func _relayout() -> void:
 			_right_panel.custom_minimum_size = Vector2(280.0, 0.0)
 			_right_panel.size_flags_horizontal = Control.SIZE_SHRINK_END
 			if frame_valid:
-				_vp_frame.custom_minimum_size = Vector2(252.0, 148.0)
-			_vp_box.custom_minimum_size = Vector2(252.0, 148.0)
+				_vp_frame.custom_minimum_size = Vector2(252.0, 165.0)
+			_vp_box.custom_minimum_size = Vector2(252.0, 165.0)
 	call_deferred("_update_vp_shader_size")
 
 
@@ -1254,21 +1255,30 @@ func _populate_tab(mode: String) -> void:
 		})
 
 		# Add curated procedural Gloopedia species/blueprints for discovery
-		if safe_tab == "cell" or safe_tab == "creature":
-			var diets: Array[String] = ["herbivore", "omnivore", "carnivore", "herbivore", "carnivore", "omnivore"]
-			for i: int in range(6):
-				var sp_dna: Dictionary = CreatureDNA.generate_random_species(8100 + i * 73 + (1000 if safe_tab == "cell" else 0), safe_tab, diets[i])
-				var sp_title: String = str(sp_dna.get("name", "")).strip_edges()
-				if sp_title.is_empty():
-					sp_title = "Spezies"
-				var col: Color = UITheme.ACCENT_GREEN if diets[i] == "herbivore" else (UITheme.ACCENT_RED if diets[i] == "carnivore" else UITheme.ACCENT_BLUE)
-				entries.append({
-					"title": sp_title,
-					"dna": sp_dna,
-					"mode": safe_tab,
-					"creator": "@Gloopedia",
-					"accent": col,
-				})
+		var diets: Array[String] = ["herbivore", "omnivore", "carnivore", "herbivore", "carnivore", "omnivore"]
+		for i: int in range(14):
+			var sp_dna: Dictionary = CreatureDNA.generate_random_species(8100 + i * 73 + 1000 * [1, 0, 2, 3, 4, 5][_VALID_MODES.find(safe_tab)], safe_tab, diets[i % diets.size()])
+			var sp_title: String = str(sp_dna.get("name", "")).strip_edges()
+			if sp_title.is_empty():
+				sp_title = "Spezies"
+			var col: Color = UITheme.ACCENT_GREEN if diets[i % diets.size()] == "herbivore" else (UITheme.ACCENT_RED if diets[i % diets.size()] == "carnivore" else UITheme.ACCENT_BLUE)
+			entries.append({
+				"title": sp_title,
+				"dna": sp_dna,
+				"mode": safe_tab,
+				"creator": "@Gloopedia",
+				"accent": col,
+			})
+
+	if _photos == null:
+		_photos = CreaturePhotos.new()
+		add_child(_photos)
+	var portraits: Array[Dictionary] = []
+	for entry: Dictionary in entries:
+		var shown: Dictionary = (entry["dna"] as Dictionary).duplicate()
+		shown["mode"] = _normalize_mode(str(entry.get("mode", safe_tab)))
+		portraits.append(shown)
+	_photos.show_creatures(portraits)
 
 	for idx: int in range(entries.size()):
 		var item: Dictionary = entries[idx]
@@ -1285,17 +1295,7 @@ func _populate_tab(mode: String) -> void:
 				sub_txt = "%s · %s" % [item_creator, _diet_label_de(str(item_stats.get("diet", "omnivore")))]
 			else:
 				sub_txt = "%s · %s" % [item_creator, _mode_label_de(item_mode)]
-		var btn_txt: String = "%s\n%s" % [str(item.get("title", "Eintrag")), sub_txt]
-		var ic_name: String = _entry_icon_name(item_mode, item_dna)
-		var b: Button = UITheme.make_secondary_button(btn_txt, Vector2(142.0, 52.0), ic_name)
-		b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.add_theme_constant_override("icon_max_width", 16)
-		b.add_theme_constant_override("h_separation", 7)
-		b.add_theme_font_override("font", UITheme.get_ui_font(700))
-		b.add_theme_font_size_override("font_size", 11)
-		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		var b: Button = _make_entry_card(str(item.get("title", "Eintrag")), sub_txt, _entry_icon_name(item_mode, item_dna), _photos.picture(str(idx)))
 		_apply_button_styles(b, _entry_secondary_styles)
 		var captured_idx: int = _entry_buttons.size()
 		b.pressed.connect(func() -> void:
@@ -1315,6 +1315,52 @@ func _populate_tab(mode: String) -> void:
 		_select_entry(entries[0])
 	else:
 		_apply_empty_state(safe_tab)
+
+
+## A collector's card: portrait, name, and who made it.
+func _make_entry_card(title: String, sub: String, icon_name: String, portrait: Texture2D) -> Button:
+	var stacked: bool = LayoutManager.is_narrow_phone() or LayoutManager.is_portrait
+	var b: Button = UITheme.make_secondary_button("", Vector2(142.0 if stacked else 160.0, 150.0))
+	b.icon = null
+	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	b.tooltip_text = title
+	var box: VBoxContainer = VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	box.offset_left = 7.0
+	box.offset_right = -7.0
+	box.offset_top = 5.0
+	box.offset_bottom = -7.0
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 0)
+	b.add_child(box)
+	var pic: TextureRect = TextureRect.new()
+	pic.name = "EntryPortrait"
+	pic.texture = portrait
+	pic.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(pic)
+	for line: Array in [[title, 13, UITheme.TEXT_PRIMARY], [sub, 10, Color(0.70, 0.86, 0.92, 0.9)]]:
+		var lbl: Label = Label.new()
+		lbl.text = line[0]
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.clip_text = true
+		lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
+		lbl.add_theme_font_size_override("font_size", line[1])
+		lbl.add_theme_color_override("font_color", line[2])
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_child(lbl)
+	var badge: TextureRect = TextureRect.new()
+	badge.texture = AssetLib.icon(icon_name, 18)
+	badge.position = Vector2(9.0, 8.0)
+	badge.size = Vector2(18.0, 18.0)
+	badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	badge.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(badge)
+	return b
 
 
 func _apply_empty_state(tab: String) -> void:
@@ -1456,7 +1502,8 @@ func _select_entry(item: Dictionary) -> void:
 	if _creator_lbl != null and is_instance_valid(_creator_lbl):
 		_creator_lbl.text = creator_str
 	if _mode_diet_badge != null and is_instance_valid(_mode_diet_badge) and _mode_diet_lbl != null and is_instance_valid(_mode_diet_lbl):
-		_mode_diet_lbl.text = "%s · %s" % [_mode_label_de(_selected_mode), _diet_label_de(diet_str)]
+		var eats: bool = _selected_mode == "cell" or _selected_mode == "creature"
+		_mode_diet_lbl.text = "%s · %s" % [_mode_label_de(_selected_mode), _diet_label_de(diet_str)] if eats else _mode_label_de(_selected_mode)
 		var muted_rim: Color = Color(
 			lerpf(diet_col.r, 0.72, 0.45),
 			lerpf(diet_col.g, 0.88, 0.45),

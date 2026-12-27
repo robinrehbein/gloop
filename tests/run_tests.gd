@@ -2984,7 +2984,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 		if lm_r94 != null:
 			lm_r94.set("is_portrait", prev_port_r94)
 			lm_r94.set("viewport_size", prev_vp_r94)
-		gm_layout_ok = (port_h_r94 >= 700.0 and port_idx_r94 == 0 and port_vp_h_r94 == 112.0 and desk_h_r94 == 526.0 and desk_idx_r94 == 1)
+		gm_layout_ok = (port_h_r94 >= 700.0 and port_idx_r94 == 0 and port_vp_h_r94 == 112.0 and desk_h_r94 >= 526.0 and desk_idx_r94 == 1)
 	_assert(
 		gm_layout_ok
 		and gm_src_r94.contains("theme = UITheme.build_global_theme()")
@@ -7502,3 +7502,15 @@ func _test_planet_looks() -> void:
 	var left_yaw: float = TribeLife.facing(TribeLife.place(1, fire), fire)
 	var right_yaw: float = TribeLife.facing(TribeLife.place(2, fire), fire)
 	_assert(sin(left_yaw) > 0.7 and sin(right_yaw) < -0.7, "R181-C: Die beiden vor dem Feuer schauen zueinander statt weg vom Betrachter (%.2f, %.2f)" % [sin(left_yaw), sin(right_yaw)])
+	var album: CreaturePhotos = CreaturePhotos.new()
+	root.add_child(album)
+	var sitters: Array[Dictionary] = [CreatureDNA.generate_random_species(8, "creature", "random"), CreatureDNA.generate_random_species(9, "cell", "random")]
+	album.show_creatures(sitters)
+	var first_pic: AtlasTexture = album.picture("0") as AtlasTexture
+	var second_pic: AtlasTexture = album.picture("1") as AtlasTexture
+	_assert(first_pic != null and second_pic != null and first_pic.region != second_pic.region and album.picture("2") == null, "R182-A: Jede Karte der Gloopedia bekommt ihr eigenes Bild")
+	album._process(0.0)
+	var one_built: bool = album._shelf.get_child_count() == 1
+	album._process(0.0)
+	_assert(one_built and album._shelf.get_child_count() == 2, "R182-B: Pro Bild wird nur ein Tier gebaut, das Öffnen blockiert nicht")
+	album.free()
