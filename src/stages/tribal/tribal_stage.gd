@@ -27,9 +27,9 @@ const HUT_CATALOG: Array[Dictionary] = [
 var _live: LivePresence = null
 var _live_anchor: Node3D = null
 var _cam: Camera3D
-var _cam_focus: Vector3 = Vector3(0.0, 0.72, 4.0)
+var _cam_focus: Vector3 = Vector3(0.0, 1.2, 4.4)
 var _cam_yaw: float = 0.0
-var _cam_dist: float = 25.0
+var _cam_dist: float = 14.5
 
 var _nav: RefCounted = TribalNav.new()
 var _main_hut: Node3D
@@ -558,8 +558,7 @@ func _restore_run() -> void:
 			if (huts as Array).has(str(hut_info["id"])):
 				_raise_hut(hut_info)
 	for i: int in range(_members.size(), clampi(int(run.get("members", 4)), 4, MAX_MEMBERS)):
-		var ang: float = float(i) * 1.1
-		_spawn_member(CAMPFIRE_POS + Vector3(cos(ang) * 3.4, 0.0, sin(ang) * 3.4))
+		_spawn_member(TribeLife.place(i, CAMPFIRE_POS))
 	var saved: Variant = run.get("rivals", [])
 	if saved is Array:
 		for ri: int in range(mini((saved as Array).size(), _rivals.size())):
@@ -611,21 +610,10 @@ func _apply_ur_mutation_bonuses() -> void:
 
 
 func _spawn_tribe() -> void:
-	var arc_angles: Array[float] = [-0.95, -0.34, 0.34, 0.95]
-	var arc_radii: Array[float] = [2.45, 2.30, 2.35, 2.50]
-	var yaw_jit: Array[float] = [-0.14, 0.08, -0.09, 0.15]
 	for i: int in range(4):
-		var ang: float = arc_angles[i]
-		var rad: float = arc_radii[i]
-		var p: Vector3 = Vector3(CAMPFIRE_POS.x + sin(ang) * rad, 0.0, CAMPFIRE_POS.z + cos(ang) * rad)
-		p.y = TribalTerrain.get_surface_height(p.x, p.z)
-		_spawn_member(p)
+		_spawn_member(TribeLife.place(i, CAMPFIRE_POS))
 		if not _members.is_empty():
 			var m: Dictionary = _members[_members.size() - 1]
-			var actor: Node3D = m.get("node") as Node3D
-			if actor != null and is_instance_valid(actor):
-				var to_fire: Vector3 = CAMPFIRE_POS - actor.position
-				actor.rotation.y = atan2(to_fire.x, to_fire.z) + yaw_jit[i]
 			m["swing_phase"] = float(i) * 1.45
 			m["timer"] = float(i) * 0.22
 	_selected_indices = [0, 1, 2, 3]
@@ -636,9 +624,10 @@ func _spawn_member(pos: Vector3) -> void:
 		return
 	var actor: Node3D = PartMeshFactory.build_creature_actor(GameState.outfit_dna)
 	MeshFuse.fuse_creature(actor)
-	actor.scale = Vector3.ONE * 0.85
+	actor.scale = Vector3.ONE * 1.05
 	var grounded: Vector3 = Vector3(pos.x, TribalTerrain.get_surface_height(pos.x, pos.z), pos.z)
 	actor.position = grounded
+	actor.rotation.y = TribeLife.facing(grounded, CAMPFIRE_POS)
 	add_child(actor)
 
 	var body_root: Node3D = actor.get_node_or_null("BodyRoot") as Node3D
@@ -1057,7 +1046,7 @@ func _update_members(delta: float) -> void:
 			diff.y = 0.0
 			dist_to_goal = diff.length()
 
-		var arrived: bool = final_diff.is_finite() and final_diff.length() <= 1.25
+		var arrived: bool = final_diff.is_finite() and final_diff.length() <= TribeLife.reach(m, delta)
 		if not arrived and diff.is_finite() and dist_to_goal > 0.35:
 			var steer_in: Vector3 = _safe_norm(diff, Vector3.ZERO)
 			var steer_dir: Vector3 = _nav.steer_around_obstacles(node.position, steer_in, 0.6) if steer_in.length_squared() > 0.000001 else Vector3.ZERO
@@ -1085,7 +1074,14 @@ func _update_members(delta: float) -> void:
 			m["timer"] = float(m["timer"]) + delta
 			_animate_member_tool(m, delta, role)
 
-			if role == "gather":
+			if role == "idle" and _raiders.is_empty():
+				var stroll: Vector3 = TribeLife.idle(m, _members.find(m), _members, CAMPFIRE_POS, delta)
+				if stroll.is_finite():
+					stroll.y = TribalTerrain.get_surface_height(stroll.x, stroll.z)
+					m["target"] = stroll
+					m["path"] = _nav.find_path(node.position, stroll)
+					m["path_idx"] = 0
+			elif role == "gather":
 				if bool(m["carrying"]):
 					_complete_gather_delivery(m, node.position)
 				else:
@@ -2072,6 +2068,7 @@ func _send_selected(role: String, target: Vector3, target_idx: int) -> void:
 			m["path"] = _nav.find_path(node.position, dest)
 			m["path_idx"] = 0
 			m["role"] = role
+			m["stroll_time"] = 0.0
 			m["target_idx"] = target_idx
 			m["timer"] = 0.0
 			m["carrying"] = false
@@ -2369,14 +2366,17 @@ func _command_tame_nearest() -> void:
 func _update_camera() -> void:
 	if not is_instance_valid(_cam):
 		return
-	var offset: Vector3 = Vector3(sin(_cam_yaw) * _cam_dist * 0.72, _cam_dist * 0.72, cos(_cam_yaw) * _cam_dist * 0.72)
+	# Close up the view gets flatter, so faces show; far out it looks down on the valley.
+	var rise: float = lerpf(0.52, 0.80, clampf((_cam_dist - 10.0) / 30.0, 0.0, 1.0))
+	var back: float = sqrt(1.0 - rise * rise)
+	var offset: Vector3 = Vector3(sin(_cam_yaw) * back, rise, cos(_cam_yaw) * back) * _cam_dist
 	_cam.look_at_from_position(_cam_focus + offset, _cam_focus)
 
 
 func _on_pinch(d: float) -> void:
 	if not is_finite(d):
 		return
-	_cam_dist = clampf(_cam_dist - d * 3.5, 14.0, 44.0)
+	_cam_dist = clampf(_cam_dist - d * 3.5, 10.0, 44.0)
 
 
 func _on_orbit(dv: Vector2) -> void:

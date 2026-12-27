@@ -35,6 +35,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Fledermausflug im laufenden Spiel angesehen (Steigflug)
 - [x] Übergänge: Ladebildschirm in den Farben der nächsten Phase mit Tipp, blendet weich ein und aus
 - [x] Beine im Flug: vorn angezogen, hinten gestreckt; Gleitflug im laufenden Spiel angesehen
+- [x] Stamm: Kamera näher und flacher, Mitglieder sitzen ums Feuer, tanzen, singen und wechseln die Plätze
+- [x] Zivilisation: weiße statt bräunliche Wolken
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)
 
