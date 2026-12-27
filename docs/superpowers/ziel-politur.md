@@ -52,6 +52,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Controller: Laufen, Kamera, Zoom, Aktionen, alle Menüs und der Editor samt Ziehen von Teilen (`pad_input.gd`)
 - [ ] Controller mit einem echten Gerät am Handy ausprobieren
 - [x] Leistung: das Radar zeichnet nur noch seine Punkte neu, etwa 4 ms → 0,1 ms Rechenzeit je Bild (am Entwicklungsrechner), übrige Phasen im echten Fenster nachgemessen
+- [x] Stadtplanet: Bergketten und Haine statt einzelner großer Nadelbäume, weiche Küsten
+- [x] Licht am PC wie auf dem Handy: „Burley" verlor mit Schatten das Sonnenlicht, Prüfbilder waren deshalb zu dunkel
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)
 

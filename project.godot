@@ -43,6 +43,8 @@ pointing/emulate_mouse_from_touch=true
 
 [rendering]
 
+shading/overrides/force_lambert_over_burley=true
+
 renderer/rendering_method="mobile"
 renderer/rendering_method.mobile="mobile"
 rendering_device/fallback_to_opengl3=true

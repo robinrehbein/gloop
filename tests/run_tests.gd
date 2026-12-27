@@ -7709,3 +7709,17 @@ func _test_planet_looks() -> void:
 	var radar_turn: float = (quiet_radar.get_node("Arrow") as Node2D).rotation
 	quiet_radar.free()
 	_assert(not radar_draws.has("Glass") and not radar_draws.has("Rim") and not radar_draws.has("Cone") and not radar_draws.has("Arrow") and is_equal_approx(radar_turn, -0.5), "R192: Das Radar zeichnet Glas und Rand nicht in jedem Bild neu (%s)" % str(radar_draws))
+	# Mountains and groves of the city planet: a few draw calls, dry, and never inside a town.
+	const DecoNav: GDScript = preload("res://src/stages/civ/civ_globe_nav.gd")
+	var deco_town: Array[Vector3] = [DecoNav.find_nearest_land_point(Vector3(0.0, 0.16, 1.0))]
+	var deco_start: int = Time.get_ticks_msec()
+	var deco_all: Dictionary = DecoNav.place_nature(deco_town)
+	var deco_ms: int = Time.get_ticks_msec() - deco_start
+	var deco_counts: Array[int] = [(deco_all["rocks"] as Array).size(), (deco_all["trees"] as Array).size()]
+	var deco_wrong: int = 0
+	for deco_spot: Transform3D in (deco_all["rocks"] as Array) + (deco_all["trees"] as Array):
+		var deco_at: Vector3 = deco_spot.origin.normalized()
+		if not DecoNav.is_land(deco_at) or deco_at.angle_to(deco_town[0]) < 0.17:
+			deco_wrong += 1
+	_assert(deco_counts[0] > 20 and deco_counts[1] > 200 and deco_wrong == 0, "R193: Stadtplanet hat Bergketten und Haine, alle trocken und ausserhalb der Staedte (%s, falsch %d, %d ms)" % [str(deco_counts), deco_wrong, deco_ms])
+	_assert(bool(ProjectSettings.get_setting("rendering/shading/overrides/force_lambert_over_burley")), "R194: PC und Handy rechnen das Sonnenlicht gleich")
