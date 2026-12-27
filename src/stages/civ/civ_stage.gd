@@ -55,7 +55,7 @@ var _selection_ring_base_scale: float = 1.0
 var _selected_city_idx: int = 0
 var _selected_geyser_idx: int = -1
 var _selected_domain: String = "land"
-var _selected_approach: String = "military"
+var _glide_to: Vector2 = Vector2.INF # Turn and tilt the camera is on its way to.
 var _launch_plan: Dictionary = {}
 var _launch_plan_key: String = ""
 
@@ -116,16 +116,9 @@ var _radar_wrap: MarginContainer = null
 var _radar: GloopHUD.RadarMinimap = null
 var _dock_wrap: MarginContainer = null
 var _command_panel: PanelContainer = null
-var _order_box: VBoxContainer = null
 var _power_box: VBoxContainer = null
 var _powers_open: bool = false
-var _domain_btns: Dictionary = {}
-var _approach_btns: Dictionary = {}
-var _action_btn: Button = null
-var _action_icon: TextureRect = null
-var _action_title_lbl: Label = null
-var _action_sub_lbl: Label = null
-var _last_action_key: String = ""
+var _orders: CityOrders = null # Stand around the chosen foreign city or vent.
 var _power_toggle: Button = null
 var _power_state_lbls: Dictionary = {}
 var _power_btns: Dictionary = {}
@@ -1267,10 +1260,12 @@ func _process(delta: float) -> void:
 	# Rotate globe with virtual joystick / move vector
 	var mv: Vector2 = TouchInput.move_vector
 	if mv.is_finite() and mv.length() > 0.05 and not _is_modal_open():
+		_glide_to = Vector2.INF
 		_orbit_yaw -= mv.x * delta * 1.8
 		_orbit_pitch = clampf(_orbit_pitch + mv.y * delta * 1.4, -1.25, 1.25)
 		_update_camera()
 
+	_update_orders(delta)
 	_shake = GameFeel.shake(_cam, _shake, delta)
 
 	# Superweapon cooldown timers
@@ -1781,8 +1776,8 @@ func _note_step(c: Dictionary, path: String, route: String) -> void:
 
 
 ## Names and bubbles are drawn over everything, so they have to go behind the edge of the planet.
-func _faces_camera(n: Vector3) -> bool:
-	return n.dot(_globe_root.to_local(_cam.global_position).normalized()) > 0.42
+func _faces_camera(n: Vector3, least: float = 0.42) -> bool:
+	return n.dot(_globe_root.to_local(_cam.global_position).normalized()) > least
 
 
 func _update_town_news(delta: float) -> void:
@@ -2185,7 +2180,7 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 	var best_city_d: float = 2.6
 	for i: int in range(_cities.size()):
 		var c_node: Node3D = _cities[i].get("node") as Node3D
-		if c_node == null or not is_instance_valid(c_node):
+		if c_node == null or not is_instance_valid(c_node) or not _faces_camera(_cities[i]["normal"], 0.2):
 			continue
 		var p: Vector3 = c_node.global_position
 		var v: Vector3 = p - origin
@@ -2199,7 +2194,7 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 	var best_geyser_d: float = 2.1
 	for gi: int in range(_geysers.size()):
 		var g_node: Node3D = _geysers[gi].get("node") as Node3D
-		if g_node == null or not is_instance_valid(g_node):
+		if g_node == null or not is_instance_valid(g_node) or not _faces_camera(_geysers[gi]["normal"], 0.2):
 			continue
 		var gp: Vector3 = g_node.global_position
 		var gv: Vector3 = gp - origin
@@ -2215,22 +2210,20 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 		_update_selection_ring()
 		AudioSynth.play_click()
 		if str(_cities[best_city].get("owner", "")) == "player":
+			_orders.close()
 			_open_city_planner(best_city)
 		else:
-			_set_status("Ziel gewählt: %s (%s). Wähle unten rechts Weg und Vorgehen." % [
-				str(_cities[best_city].get("name", "Stadt")),
-				CivDiplomacy.status_label(str(_cities[best_city].get("diplomacy_status", "neutral"))),
-			])
+			_open_orders()
 	elif best_geyser >= 0:
 		_selected_geyser_idx = best_geyser
 		_update_selection_ring()
 		AudioSynth.play_click()
 		var g: Dictionary = _geysers[best_geyser]
-		_set_status("Gewählt: %s (%s, HP %d). Sende eine Einheit zum Erobern!" % [
-			str(g.get("name", "Glimmersalz-Schlot")),
-			_owner_label(str(g.get("owner", "neutral"))),
-			int(round(maxf(0.0, _sanitize_finite(g.get("hp", 0.0), 0.0)))),
-		])
+		_open_orders()
+		if str(g.get("owner", "")) != "player":
+			_set_status("Jede Einheit kann den Schlot erobern, Angriff geht am schnellsten.")
+	else:
+		_orders.close()
 
 
 func _update_selection_ring() -> void:
@@ -2272,6 +2265,7 @@ func _on_pinch(d: float) -> void:
 func _on_orbit(dv: Vector2) -> void:
 	if _is_modal_open() or _transitioning_to_space or _replay != null or not dv.is_finite():
 		return
+	_glide_to = Vector2.INF
 	_orbit_yaw -= dv.x * 0.006
 	_orbit_pitch = clampf(_orbit_pitch + dv.y * 0.006, -1.25, 1.25)
 	_update_camera()
@@ -2454,7 +2448,7 @@ func _build_ui() -> void:
 
 	_status_lbl = Label.new()
 	_status_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_status_lbl.text = "Tippe auf Stadt oder Schlot."
+	_status_lbl.text = "Tipp auf eine Stadt oder einen Schlot."
 	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_style_hud_label(_status_lbl, UITheme.TEXT_MUTED, 12)
 	card_vb.add_child(_status_lbl)
@@ -2474,7 +2468,10 @@ func _build_ui() -> void:
 	_radar = GloopHUD.RadarMinimap.new(LayoutManager.get_radar_size(), UITheme.ACCENT_BLUE)
 	_radar_wrap.add_child(_radar)
 
-	# Bottom-right order panel
+	_orders = CityOrders.new(self)
+	_hud_canvas.add_child(_orders)
+
+	# Bottom-right superpowers
 	_dock_wrap = MarginContainer.new()
 	_dock_wrap.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_dock_wrap.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -2642,7 +2639,7 @@ func _update_info_pill_layout() -> void:
 
 
 # ------------------------------------------------------------------------------
-# ORDER PANEL (way + approach -> one action; superpowers fold out in its place)
+# ORDERS (around the chosen place, see CityOrders) AND SUPERPOWERS (fold out of a button once there are any)
 # ------------------------------------------------------------------------------
 func _build_command_panel() -> void:
 	if _dock_wrap == null:
@@ -2650,11 +2647,8 @@ func _build_command_panel() -> void:
 	if _command_panel != null and is_instance_valid(_command_panel):
 		_dock_wrap.remove_child(_command_panel)
 		_command_panel.queue_free()
-	_domain_btns.clear()
-	_approach_btns.clear()
 	_power_btns.clear()
 	_power_state_lbls.clear()
-	_last_action_key = ""
 	var compact: bool = _last_is_narrow
 
 	_command_panel = PanelContainer.new()
@@ -2688,96 +2682,17 @@ func _build_command_panel() -> void:
 	)
 	root_vb.add_child(_power_toggle)
 
-	var body_h: float = 172.0
-	_order_box = VBoxContainer.new()
-	_order_box.name = "OrderBox"
-	_order_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_order_box.custom_minimum_size = Vector2(0.0, body_h)
-	_order_box.add_theme_constant_override("separation", 6)
-	root_vb.add_child(_order_box)
-	_add_segment_row(_order_box, DOMAINS, _domain_btns, _select_domain, compact)
-	_add_segment_row(_order_box, APPROACHES, _approach_btns, _select_approach, compact)
-	_build_action_button(compact)
-
 	_power_box = VBoxContainer.new()
 	_power_box.name = "PowerBox"
 	_power_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_power_box.custom_minimum_size = Vector2(0.0, body_h)
+	_power_box.custom_minimum_size = Vector2(0.0, 172.0)
 	_power_box.add_theme_constant_override("separation", 6)
 	root_vb.add_child(_power_box)
 	for sp: Array in SUPERPOWERS:
 		_add_power_row(sp, compact)
 
 	_update_command_layout()
-	_select_domain(_selected_domain)
-	_select_approach(_selected_approach)
 	_set_powers_open(_powers_open)
-
-
-func _add_segment_row(parent: Control, entries: Array[Array], store: Dictionary, on_pick: Callable, compact: bool) -> void:
-	var row: HBoxContainer = HBoxContainer.new()
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	row.add_theme_constant_override("separation", 6)
-	parent.add_child(row)
-	for e: Array in entries:
-		var id: String = str(e[0])
-		var btn: Button = Button.new()
-		btn.name = "Segment_" + id
-		btn.custom_minimum_size = Vector2(0.0, 50.0)
-		UITheme._set_bare_styles(btn, 4.0, 4.0)
-		UITheme.set_gel(btn, REST_GEL, 0.18, 18.0)
-		UITheme._attach_tactile_feedback(btn, 0.95, 8)
-		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var col: VBoxContainer = VBoxContainer.new()
-		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		col.set_anchors_preset(Control.PRESET_FULL_RECT)
-		col.alignment = BoxContainer.ALIGNMENT_CENTER
-		col.add_theme_constant_override("separation", 0)
-		btn.add_child(col)
-		var ic: TextureRect = _make_icon_rect(AssetLib.icon(str(e[2]), 20), 20.0)
-		ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		col.add_child(ic)
-		var lbl: Label = Label.new()
-		lbl.name = "SegmentLabel"
-		lbl.text = str(e[1])
-		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lbl.clip_text = true
-		lbl.add_theme_font_size_override("font_size", 12 if compact else 14)
-		col.add_child(lbl)
-		btn.pressed.connect(func() -> void:
-			AudioSynth.play_click()
-			on_pick.call(id)
-		)
-		row.add_child(btn)
-		store[id] = btn
-
-
-func _style_segments(entries: Array[Array], store: Dictionary, active_id: String) -> void:
-	for e: Array in entries:
-		var btn: Button = store.get(str(e[0])) as Button
-		if btn == null or not is_instance_valid(btn):
-			continue
-		var on: bool = str(e[0]) == active_id
-		UITheme.set_gel(btn, e[3] as Color if on else Color(0.14, 0.30, 0.36), 1.0 if on else 0.18)
-		var lbl: Label = btn.find_child("SegmentLabel", true, false) as Label
-		lbl.add_theme_font_override("font", UITheme.get_display_font(700 if on else 550))
-		lbl.add_theme_color_override("font_color", Color.WHITE if on else UITheme.TEXT_MUTED)
-
-
-func _build_action_button(compact: bool) -> void:
-	_action_btn = Button.new()
-	_action_btn.name = "ActionButton"
-	_action_btn.custom_minimum_size = Vector2(0.0, 60.0)
-	UITheme._set_bare_styles(_action_btn, 8.0, 4.0)
-	_action_btn.pressed.connect(func() -> void: _launch_vehicle(_selected_approach))
-	UITheme._attach_tactile_feedback(_action_btn, 0.96, 10)
-	_order_box.add_child(_action_btn)
-	var parts: Dictionary = _fill_two_line_button(_action_btn, 0.0 if compact else 26.0, 13 if compact else 15)
-	_action_icon = parts["icon"] as TextureRect
-	_action_title_lbl = parts["title"] as Label
-	_action_sub_lbl = parts["sub"] as Label
 
 
 ## Puts an optional icon, a title and a second line inside a button.
@@ -2841,21 +2756,69 @@ func _add_power_row(sp: Array, compact: bool) -> void:
 
 func _select_domain(did: String) -> void:
 	_selected_domain = did
-	_style_segments(DOMAINS, _domain_btns, did)
-	_update_action_button()
 
 
-func _select_approach(aid: String) -> void:
-	_selected_approach = aid
-	_style_segments(APPROACHES, _approach_btns, aid)
-	_update_action_button()
+## Ways on which a unit can reach the chosen place, the cheapest first.
+func _ways_to_target() -> Array[String]:
+	var kept: String = _selected_domain
+	var ways: Array[String] = []
+	for entry: Array in DOMAINS:
+		_selected_domain = str(entry[0])
+		if (_get_launch_plan()["path"] as Array).size() >= 2:
+			ways.append(_selected_domain)
+	_selected_domain = kept
+	ways.sort_custom(func(a: String, b: String) -> bool: return _unit_cost(a) < _unit_cost(b))
+	return ways
+
+
+func _send_order(kind: String) -> void:
+	_launch_vehicle(kind)
+	_orders.refresh()
+
+
+## The place that takes orders now, empty for the own ones.
+func _order_target() -> Dictionary:
+	var place: Dictionary = {}
+	if _selected_geyser_idx >= 0 and _selected_geyser_idx < _geysers.size():
+		place = _geysers[_selected_geyser_idx]
+	elif _selected_city_idx >= 0 and _selected_city_idx < _cities.size():
+		place = _cities[_selected_city_idx]
+	return place if not place.is_empty() and str(place.get("owner", "")) != "player" else {}
+
+
+func _open_orders() -> void:
+	var place: Dictionary = _order_target()
+	if place.is_empty():
+		_orders.close()
+		return
+	_orders.open()
+	var n: Vector3 = (place["normal"] as Vector3).normalized()
+	_glide_to = Vector2(atan2(n.x, n.z), clampf(asin(clampf(n.y, -1.0, 1.0)), -1.0, 1.0))
+
+
+func _update_orders(delta: float) -> void:
+	if _glide_to.is_finite():
+		_orbit_yaw = lerp_angle(_orbit_yaw, _glide_to.x, minf(1.0, delta * 5.0))
+		_orbit_pitch = lerpf(_orbit_pitch, _glide_to.y, minf(1.0, delta * 5.0))
+		_update_camera()
+		if absf(angle_difference(_orbit_yaw, _glide_to.x)) + absf(_orbit_pitch - _glide_to.y) < 0.01:
+			_glide_to = Vector2.INF
+	if not _orders.visible:
+		return
+	var place: Dictionary = _order_target()
+	if place.is_empty():
+		_orders.close()
+	else:
+		var n: Vector3 = place["normal"]
+		_orders.follow(_cam.unproject_position(_globe_root.to_global(n * CivGlobeNav.surface_radius_at(n))), _faces_camera(n) and not _is_modal_open(), delta)
+		_orders.refresh()
+	_refresh_hud_exclusion_rects()
 
 
 func _set_powers_open(open: bool) -> void:
 	_powers_open = open
-	if _order_box == null or not is_instance_valid(_order_box):
+	if _power_box == null or not is_instance_valid(_power_box):
 		return
-	_order_box.visible = not open
 	_power_box.visible = open
 	_update_power_rows()
 
@@ -2872,68 +2835,12 @@ func _update_command_layout() -> void:
 		_dock_wrap.set_offset(side, 0.0)
 
 
-func _update_action_button() -> void:
-	if _action_btn == null or not is_instance_valid(_action_btn) or _cities.is_empty():
-		return
-	var plan: Dictionary = _get_launch_plan()
-	var target_type: String = str(plan["type"])
-	var target_idx: int = int(plan["idx"])
-	var cost: int = _unit_cost(_selected_domain)
-	var missing: int = maxi(0, cost - GameState.sporebucks)
-	var fleet_full: bool = _player_vehicles_active() >= CivRules.fleet_limit(_count_player_cities())
-	var council_block: bool = target_type == "city" and _council_due()
-	var open_mult: float = 1.0
-	if target_type == "city" and target_idx >= 0 and target_idx < _cities.size():
-		open_mult = CivRules.openness(str(_cities[target_idx].get("style", "")), _selected_approach)
-	var open_tag: String = " · stark" if open_mult > 1.05 else (" · schwach" if open_mult < 0.95 else "")
-	var key: String = "%s|%s|%d|%d|%s|%s|%s" % [str(plan["key"]), _selected_approach, cost, missing, str(fleet_full), str(council_block), open_tag]
-	if key == _last_action_key:
-		return
-	_last_action_key = key
-
-	var target_name: String = str(plan["name"])
-	var title: String = "%s angreifen" % target_name
-	if target_type == "geyser":
-		title = "%s erobern" % target_name.trim_prefix("Glimmersalz-")
-	elif _selected_approach == "economic":
-		title = "Handel mit %s" % target_name
-	elif _selected_approach == "religious":
-		title = "%s bekehren" % target_name
-	var sub: String = "%s-Einheit · %d Lumen%s" % [_domain_label(_selected_domain), cost, open_tag]
-	var ready: bool = true
-	if target_idx < 0:
-		title = "Planet vereint"
-		sub = "Starte dein Raumschiff"
-		ready = false
-	elif council_block:
-		sub = "Erst der Weltrat"
-		ready = false
-	elif fleet_full:
-		sub = "Alle Einheiten unterwegs"
-		ready = false
-	elif (plan["path"] as Array).size() < 2:
-		sub = "Kein Landweg: See oder Luft" if _selected_domain == "land" else "Keine Route: nimm Luft"
-		ready = false
-	elif missing > 0:
-		sub = "Es fehlen %d Lumen" % missing
-		ready = false
-
-	var accent: Color = UITheme.ACCENT_AMBER
-	for e: Array in APPROACHES:
-		if str(e[0]) == _selected_approach:
-			accent = e[3] as Color
-			_action_icon.texture = AssetLib.icon(str(e[2]), 26)
-	_action_title_lbl.text = title
-	_action_sub_lbl.text = sub
-	UITheme.set_gel(_action_btn, accent if ready else REST_GEL, 0.95 if ready else 0.30, 24.0)
-	_action_sub_lbl.add_theme_color_override("font_color", Color.WHITE if ready else UITheme.ACCENT_AMBER)
-
-
 func _update_power_rows() -> void:
 	if _power_toggle == null or not is_instance_valid(_power_toggle):
 		return
 	var owned: int = _count_player_cities()
 	var unlocked: bool = owned >= SUPERWEAPON_UNLOCK_CITIES
+	_command_panel.visible = unlocked
 	var cooldowns: Dictionary = {"military": _cd_orbital, "economic": _cd_buyout, "religious": _cd_wave}
 	var ready_count: int = 0
 	var next_ready: float = INF
@@ -2956,7 +2863,7 @@ func _update_power_rows() -> void:
 
 	var txt: String = "Superkräfte ab %d Städten" % SUPERWEAPON_UNLOCK_CITIES
 	if _powers_open:
-		txt = "Zurück zu den Einheiten"
+		txt = "Superkräfte schließen"
 	elif ready_count > 0:
 		txt = "Superkräfte · %d bereit" % ready_count
 	elif unlocked:
@@ -2965,7 +2872,7 @@ func _update_power_rows() -> void:
 		return
 	_power_toggle.text = txt
 	var hot: bool = ready_count > 0 and not _powers_open
-	_power_toggle.icon = AssetLib.icon("undo" if _powers_open else "star", 18)
+	_power_toggle.icon = AssetLib.icon("close" if _powers_open else "star", 18)
 	UITheme.set_gel(_power_toggle, UITheme.ACCENT_AMBER if hot else REST_GEL, 0.74 if hot else 0.42)
 	_power_toggle.add_theme_color_override("font_color", Color.WHITE)
 
@@ -2994,6 +2901,8 @@ func _refresh_hud_exclusion_rects() -> void:
 		rects.append(_radar.get_global_rect().grow(6.0))
 	if _command_panel != null and is_instance_valid(_command_panel) and _command_panel.visible:
 		rects.append(_command_panel.get_global_rect().grow(6.0))
+	if _orders != null:
+		rects.append_array(_orders.rects())
 	TouchInput.set_hud_exclusion_rects(rects)
 
 
@@ -4242,14 +4151,14 @@ func _next_goal() -> String:
 	if GameState.sporebucks < min_unit:
 		return "Ziel: Sammle %d Lumen für die nächste Einheit." % min_unit
 	if _count_player_geysers() <= 1:
-		return "Ziel: Erobere einen Glimmersalz-Schlot für mehr Einkommen."
+		return "Ziel: Tipp einen Glimmersalz-Schlot an und erobere ihn für mehr Einkommen."
 	var ci: int = _selected_city_idx
 	if ci < 0 or ci >= _cities.size() or str(_cities[ci].get("owner", "")) == "player":
 		ci = _find_next_rival_city()
 	if ci >= 0:
 		var wants: String = _city_wants(ci)
 		var wants_lbl: String = CivDiplomacy.style_label(wants) if not wants.is_empty() else "Militär, Handel oder Religion"
-		return "Ziel: %s ist offen für %s (%d/%d)." % [str(_cities[ci].get("name", "Stadt")), wants_lbl, owned, _cities.size()]
+		return "Ziel: Tipp %s an, die Stadt ist offen für %s (%d/%d)." % [str(_cities[ci].get("name", "Stadt")), wants_lbl, owned, _cities.size()]
 	return "Ziel: Vereine alle Städte (%d/%d)." % [owned, _cities.size()]
 
 
@@ -4321,7 +4230,6 @@ func _update_hud() -> void:
 			cblips.append({"pos": Vector2(gn.x, gn.z) * 20.0, "color": UITheme.ACCENT_AMBER, "radius": 2.6})
 		_radar.set_radar_data(Vector2.ZERO, _orbit_yaw, cblips, 24.0)
 
-	_update_action_button()
 	_update_power_rows()
 	_update_target_card()
 

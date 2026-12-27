@@ -87,7 +87,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Stamm: Jedes Dorf trägt ein Schild mit dem Gesicht seines Häuptlings und seiner Stimmung statt der Textleiste oben; was außer Sicht ist, zeigt ein Pfeil am Rand. Erst schauen, zweiter Tipp schickt den Stamm los
 - [x] Zivilisation: Städte sind aus der Ferne lesbar: heller Platz, Stadtmauer mit Türmen, alle Dächer in der Farbe des Besitzers, Rathaus als höchster Bau
 - [ ] Zivilisation: Namensschilder fremder Städte am Planetenrand liegen über den Bauten und sind schlecht zu lesen
-- [ ] Zivilisation: Militär- und Geländeknöpfe stehen immer offen, auch ohne gewählte fremde Stadt
+- [x] Zivilisation: Befehle stehen erst nach dem Antippen direkt um die fremde Stadt oder den Schlot, ein Tipp schickt die Einheit; der günstigste Weg ist vorgewählt, Superkräfte erscheinen erst, wenn es sie gibt, und Orte hinter dem Planeten lassen sich nicht mehr treffen
+- [ ] Zivilisation: Der Stadtplaner ist ein Raster aus Knöpfen in einem Fenster, statt in der Stadt selbst zu bauen
 - [ ] Stamm: Am Boot ist noch nicht zu sehen, wenn das eigene Dorf angegriffen oder besucht wurde
 - [ ] Bündnisse und Ranglisten
 - [ ] Live-Anzeige anderer Spieler (Position in Echtzeit) durch asynchrone Spuren ersetzen: Der Multiplayer soll ganz asynchron sein
