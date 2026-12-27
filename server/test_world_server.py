@@ -76,6 +76,27 @@ class TestGloopWorldServer(unittest.TestCase):
             add_player(self.server, player_id, token)
         return self._post_raw(path, json.dumps(payload).encode("utf-8"), token)
 
+    def test_forget_deletes_everything_about_a_player(self) -> None:
+        def call(path: str, player: str, **more: Any) -> int:
+            body = json.dumps({"player_id": player, "handle": "@" + player, "species_name": "Art " + player,
+                               "stage": "creature", "dna_bundle": {}, **more}).encode()
+            return self._post_raw(path, body, "token of " + player)[0]
+
+        store = self.server.store
+        for player in ("weg", "bleibt"):
+            add_player(self.server, player, "token of " + player)
+            self.assertEqual(call("/v1/presence/sync", player), 200)
+        self.assertEqual(call("/v1/encounters", "weg", target_id="bleibt", kind="visited"), 200)
+        self.assertEqual(call("/v1/encounters", "bleibt", target_id="weg", kind="visited"), 200)
+        self.assertEqual(self._post_raw("/v1/forget", b'{"player_id": "weg"}', "token of bleibt")[0], 403)
+        self.assertEqual(call("/v1/forget", "weg"), 200)
+        self.assertEqual(call("/v1/forget", "weg"), 401)
+        with store._lock:
+            rows = [store._db.execute(f"SELECT * FROM {table}").fetchall() for table in ("players", "encounters")]
+            left = repr([rows, store._peers, store._live, store._events])
+        self.assertNotIn("weg", left)
+        self.assertEqual(len(rows[1]), 1)
+
     def test_health_with_seeded_demo_peers(self) -> None:
         req = Request(self.base_url + "/v1/health", method="GET")
         with urlopen(req, timeout=5.0) as resp:

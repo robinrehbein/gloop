@@ -98,7 +98,8 @@ var spaceship_dna: Dictionary = {}
 
 var control_mode: String = "drag" # "drag" or "joystick"
 var orientation_mode: String = "adaptive_landscape" # "adaptive_landscape", "auto_rotate", "portrait"
-var online_enabled: bool = true
+## Off until the player agrees, see OnlineConsent.
+var online_enabled: bool = false
 var player_handle: String = DEFAULT_PLAYER_HANDLE
 var player_id: String = ""
 var server_url: String = ""
@@ -1081,7 +1082,7 @@ func deserialize_state(data: Dictionary) -> void:
 	control_mode = str(data.get("control_mode", "drag"))
 	orientation_mode = str(data.get("orientation_mode", "adaptive_landscape"))
 	if data.has("online_enabled"):
-		online_enabled = _sanitize_bool(data.get("online_enabled", true), true)
+		online_enabled = _sanitize_bool(data.get("online_enabled", false), false)
 	if data.has("player_handle"):
 		var clean_handle: String = _sanitize_trimmed_string(data.get("player_handle", DEFAULT_PLAYER_HANDLE), DEFAULT_PLAYER_HANDLE, MAX_PLAYER_HANDLE_LEN)
 		player_handle = clean_handle if not clean_handle.is_empty() else DEFAULT_PLAYER_HANDLE

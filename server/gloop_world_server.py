@@ -580,6 +580,8 @@ def _connect(db_path: str) -> sqlite3.Connection:
     try:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA synchronous=NORMAL")
+        # Deleted players must not stay readable in unused pages of the file.
+        db.execute("PRAGMA secure_delete=ON")
         if db.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
             raise sqlite3.DatabaseError("quick_check failed")
         db.executescript(_SCHEMA)
@@ -846,6 +848,22 @@ class WorldStore:
             "dna": min(MAX_DNA_PER_INBOX, sum(row[3] for row in rows)),
             "from": list(dict.fromkeys(row[1] for row in rows))[:MAX_INBOX_HANDLES],
         }
+
+    def forget(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Delete everything about a player, on their own request."""
+        player_id = sanitize_player_id(payload.get("player_id"))
+        if not player_id:
+            raise ValueError("Missing or invalid 'player_id'")
+        with self._lock:
+            self._authorize_locked(player_id, token)
+            self._db.execute("DELETE FROM encounters WHERE recipient = ?", (player_id,))
+            # What others received still counts for their daily limit, but no longer says from whom.
+            self._db.execute("UPDATE encounters SET sender = '', sender_handle = '@Gloop' WHERE sender = ?", (player_id,))
+            self._db.execute("DELETE FROM players WHERE player_id = ?", (player_id,))
+            self._peers.pop(player_id, None)
+            self._live.pop(player_id, None)
+            self._events = [event for event in self._events if event["player_id"] != player_id]
+        return {"ok": True}
 
     def report_encounter(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
         """Record what the sender did with the creature of another player."""
@@ -1219,7 +1237,7 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
-        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live", "/v1/encounters", "/v1/register"):
+        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live", "/v1/encounters", "/v1/register", "/v1/forget"):
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
             return
 
@@ -1242,6 +1260,8 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
                 return store.sync_live(payload, token, client_ip)
             if route == "/v1/encounters":
                 return store.report_encounter(payload, token)
+            if route == "/v1/forget":
+                return store.forget(payload, token)
             return store.announce_event(payload, token)
 
         self._answer(handle)

@@ -65,6 +65,9 @@ var _new_planet_card: PanelContainer
 var _phases_modal: ColorRect
 var _phases_card: PanelContainer
 var _settings_modal: ColorRect
+var _consent: OnlineConsent
+var _forget_btn: Button
+var _forget_armed: bool = false
 var _settings_card: PanelContainer
 var _gloopedia_modal: GloopediaModal
 var _timeline_modal: TimelineModal
@@ -376,7 +379,7 @@ func _update_rising_drops(dt: float) -> void:
 
 
 func _any_modal_open() -> bool:
-	for modal: Control in [_new_planet_modal, _phases_modal, _settings_modal, _gloopedia_modal, _timeline_modal]:
+	for modal: Control in [_consent, _new_planet_modal, _phases_modal, _settings_modal, _gloopedia_modal, _timeline_modal]:
 		if modal != null and is_instance_valid(modal) and modal.visible:
 			return true
 	return false
@@ -399,7 +402,7 @@ func _hit_test_drop(screen_pos: Vector2) -> Vector3:
 func _unhandled_input(event: InputEvent) -> void:
 	var key: InputEventKey = event as InputEventKey
 	if key != null and key.pressed and not key.echo and key.keycode == KEY_ESCAPE:
-		for modal: Control in [_new_planet_modal, _phases_modal, _settings_modal]:
+		for modal: Control in [_consent, _new_planet_modal, _phases_modal, _settings_modal]:
 			if modal != null and is_instance_valid(modal) and modal.visible:
 				_close_modal(modal)
 		for sheet: Control in [_gloopedia_modal, _timeline_modal]:
@@ -702,6 +705,10 @@ func _build_ui() -> void:
 	_build_new_planet_modal(_canvas)
 	_build_phases_modal(_canvas)
 	_build_settings_modal(_canvas)
+	_consent = OnlineConsent.new()
+	_consent.answered.connect(_on_consent_answered)
+	_canvas.add_child(_consent)
+	SharedWorldManager.online_data_deleted.connect(_on_online_data_deleted)
 	_refresh_toggles()
 	refresh_idle_and_challenges()
 
@@ -1717,7 +1724,7 @@ func _build_settings_modal(canvas: CanvasLayer) -> void:
 	sw_hdr_row.add_child(sw_hdr_ic)
 
 	var sw_hdr: Label = Label.new()
-	sw_hdr.text = "SHARED WORLD"
+	sw_hdr.text = "MIT ANDEREN SPIELEN"
 	sw_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sw_hdr.add_theme_font_override("font", UITheme.get_display_font(650))
 	sw_hdr.add_theme_font_size_override("font_size", 12)
@@ -1729,14 +1736,10 @@ func _build_settings_modal(canvas: CanvasLayer) -> void:
 	_world_mode_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_world_mode_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_world_mode_btn.pressed.connect(func() -> void:
-		var next_online: bool = not GameState.online_enabled
-		GameState.online_enabled = next_online
-		var swm: Node = get_node_or_null("/root/SharedWorldManager")
-		if swm != null and is_instance_valid(swm) and swm.has_method("set_online_enabled"):
-			swm.call("set_online_enabled", next_online)
-		_save_connection_settings()
-		_refresh_toggles()
-		_refresh_shared_world_status()
+		if GameState.online_enabled:
+			_set_online(false)
+		else:
+			_consent.ask(SharedWorldManager.server_url)
 	)
 	v.add_child(_world_mode_btn)
 
@@ -1792,6 +1795,11 @@ func _build_settings_modal(canvas: CanvasLayer) -> void:
 	_sw_url_feedback_lbl.visible = false
 	v.add_child(_sw_url_feedback_lbl)
 
+	_forget_btn = UITheme.make_secondary_button("Meine Online-Daten löschen", Vector2(0.0, 46.0), "close")
+	_forget_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_forget_btn.pressed.connect(_on_forget_pressed)
+	v.add_child(_forget_btn)
+
 	v.add_child(_make_modal_divider())
 
 	var spike_btn: Button = UITheme.make_secondary_button("Entwickler: Orientierungs-Spike", Vector2(0.0, 46.0), "build")
@@ -1820,12 +1828,47 @@ func _refresh_toggles() -> void:
 			label = "Hochformat"
 		_orient_btn.text = "Ausrichtung: " + label
 	if _world_mode_btn != null and is_instance_valid(_world_mode_btn):
-		_world_mode_btn.text = "Welt-Modus: " + ("Online (Shared World)" if GameState.online_enabled else "Offline (Nur Bots)")
+		_world_mode_btn.text = "Online spielen: " + ("An" if GameState.online_enabled else "Aus (nur Bots)")
 	if _handle_edit != null and is_instance_valid(_handle_edit) and not _handle_edit.has_focus():
 		_handle_edit.text = GameState.player_handle
 	if _server_url_edit != null and is_instance_valid(_server_url_edit) and not _server_url_edit.has_focus():
 		_server_url_edit.text = GameState.server_url
+	if _forget_btn != null and is_instance_valid(_forget_btn):
+		_forget_armed = false
+		_forget_btn.text = "Meine Online-Daten löschen"
+		_forget_btn.visible = SharedWorldManager.has_online_data()
 	_refresh_shared_world_status()
+
+
+func _set_online(enabled: bool) -> void:
+	SharedWorldManager.set_online_enabled(enabled)
+	_save_connection_settings()
+	_refresh_toggles()
+
+
+func _on_consent_answered(agreed: bool) -> void:
+	if agreed:
+		_set_online(true)
+		_on_shared_world_connect_pressed()
+
+
+## The first press asks, the second deletes.
+func _on_forget_pressed() -> void:
+	if not _forget_armed:
+		_forget_armed = true
+		_forget_btn.text = "Wirklich löschen? Nochmal tippen"
+		return
+	_forget_btn.text = "Wird gelöscht …"
+	SharedWorldManager.delete_online_data()
+
+
+func _on_online_data_deleted(done: bool) -> void:
+	_save_connection_settings()
+	_refresh_toggles()
+	if _sw_url_feedback_lbl != null and is_instance_valid(_sw_url_feedback_lbl):
+		_sw_url_feedback_lbl.text = "Deine Online-Daten sind gelöscht." if done else "Server nicht erreichbar, bitte später nochmal löschen."
+		_sw_url_feedback_lbl.add_theme_color_override("font_color", UITheme.ACCENT_CYAN if done else UITheme.ACCENT_RED)
+		_sw_url_feedback_lbl.visible = true
 
 
 ## SharedWorldManager remembers the settings itself. Before a game is loaded,
@@ -1845,6 +1888,9 @@ func _load_savegame_once() -> void:
 
 
 func _on_shared_world_connect_pressed() -> void:
+	if not GameState.online_enabled:
+		_consent.ask(SharedWorldManager.server_url)
+		return
 	var handle_txt: String = _handle_edit.text.strip_edges() if (_handle_edit != null and is_instance_valid(_handle_edit)) else GameState.player_handle
 	if handle_txt.is_empty():
 		handle_txt = GameState.DEFAULT_PLAYER_HANDLE
