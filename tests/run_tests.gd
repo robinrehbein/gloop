@@ -7762,6 +7762,7 @@ func _test_planet_looks() -> void:
 	_test_village_visit()
 	_test_boss_bar()
 	_test_giant_camera()
+	_test_upright_space_hud()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -7995,4 +7996,38 @@ func _test_giant_camera() -> void:
 	for r: Dictionary in rivals:
 		(r["node"] as Node3D).free()
 	me.free()
+	stage.free()
+
+
+## Upright the space panels stay small, a tap opens the whole text, and landscape keeps its own layout.
+func _test_upright_space_hud() -> void:
+	var layout: Node = root.get_node("LayoutManager")
+	var before: Vector2 = layout.get("viewport_size")
+	var stage: Node = (load("res://src/stages/space/space_stage.gd") as GDScript).new() as Node
+	root.add_child(stage)
+	layout.set("viewport_size", Vector2(420, 909))
+	stage.call("_on_layout_changed", {})
+	var pill: Control = stage.get("_info_pill")
+	var place: Label = stage.get("_planet_lbl")
+	var orb: Button = (stage.get("_cat_orbs") as Dictionary)["terra"]
+	var info: Control = stage.get("_tool_info_row")
+	var small: bool = not place.visible and not (orb.get_node("OrbLabel") as Label).visible and info.get_parent() == stage.get("_dock_head")
+	var tap: InputEventMouseButton = InputEventMouseButton.new()
+	tap.button_index = MOUSE_BUTTON_LEFT
+	pill.gui_input.emit(tap)
+	var opened: bool = place.visible
+	pill.gui_input.emit(tap)
+	_assert(small and opened and not place.visible, "R220: Im Hochformat öffnet ein Tipp die Infotafel im Weltraum und schließt sie wieder")
+	(stage.get("_enemies") as Array).append({})
+	stage.call("_refresh_info_lines")
+	_assert(place.visible and place.text == "FEINDE: 1", "R221: Auch die geschlossene Tafel warnt vor Feinden")
+	(stage.get("_enemies") as Array).clear()
+	info.gui_input.emit(tap)
+	var told: bool = (stage.get("_status_lbl") as Label).text == str(info.get_meta("full"))
+	layout.set("viewport_size", Vector2(1558, 720))
+	stage.call("_on_layout_changed", {})
+	orb = (stage.get("_cat_orbs") as Dictionary)["terra"]
+	_assert(told and place.visible and (orb.get_node("OrbLabel") as Label).visible and info.get_parent() != stage.get("_dock_head"), "R222: Nach dem Drehen ins Querformat steht alles wieder am alten Platz")
+	layout.set("viewport_size", before)
+	root.remove_child(stage)
 	stage.free()

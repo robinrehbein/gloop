@@ -63,7 +63,7 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Kreaturphase: Rudel kleiner und in anderen Tönen, die eigene Kreatur ist sofort erkennbar
 - [x] Weltraum: sechs Arten Gasriesen mit eigenen Wolkenbändern, Sturm, Ringen und Schatten; in einem System gleicht keiner dem anderen
 - [x] Weltraum: Jede Ansicht zeigt nur Werkzeuge, die dort wirken, im System und in der Galaxie als eine flache Zeile; bei Gegnern liegen die Waffen bereit
-- [ ] Weltraum: Im Hochformat verdecken die Infotafel oben und das Werkzeugfeld zusammen fast die Hälfte des Bildes
+- [x] Weltraum: Im Hochformat zeigt die Infotafel nur den nächsten Schritt (Antippen öffnet den Rest), das Werkzeugfeld ist knapp ein Drittel flacher
 - [ ] Weltraum: Gaia-Planeten flimmern im Systemblick, ihre Wolken und Ringe sind aus der Ferne zu fein
 - [x] Kreaturphase: Lebensbalken des Riesen steht als feste Leiste oben am freien Platz (`boss_bar.gd`)
 - [x] Kreaturphase: Im Hochformat weicht die Kamera neben dem Riesen weiter zurück und nimmt ihn mit in die Bildmitte
