@@ -54,6 +54,7 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Leistung: das Radar zeichnet nur noch seine Punkte neu, etwa 4 ms → 0,1 ms Rechenzeit je Bild (am Entwicklungsrechner), übrige Phasen im echten Fenster nachgemessen
 - [x] Stadtplanet: Bergketten und Haine statt einzelner großer Nadelbäume, weiche Küsten
 - [x] Licht am PC wie auf dem Handy: „Burley" verlor mit Schatten das Sonnenlicht, Prüfbilder waren deshalb zu dunkel
+- [x] Nachtseite des Stadtplaneten: Mondlicht und Lichter rund um die Städte
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)
 
