@@ -102,7 +102,9 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [ ] Kreatur: Nest und Rudel anderer auf deren Insel besuchen, und Freundschaften als Wiederholung zeigen
 - [x] Zweikampf: Der Bericht wartet auf dem Gerät, bis der Server ihn hat
 - [x] Stamm: Dörfer besuchen, überfallen und rächen, mit dem Boot direkt aus der Stammesphase
-- [ ] Zivilisation: Die Stadt anderer steht auf dem eigenen Planeten und lässt sich wie jede andere durch Handel, Glaube oder Militär gewinnen; der andere sieht später den Verlauf und behält seine Stadt
+- [x] Zivilisation: Die Stadt anderer steht mit ihrem echten Bauplan und Rathaus auf dem eigenen Planeten und lässt sich durch Handel, Glaube oder Militär gewinnen; der andere sieht später den Verlauf an seiner Hauptstadt und behält sie
+- [ ] Zivilisation: Der eigene Stadtplan zählt nur in der Abwehr; Fabriken und Parks könnten Handel und Glauben der Besucher bremsen
+- [ ] Zelle, Kreatur, Stamm und Weltraum zeigen noch Live-Positionen anderer (`live_presence.gd`), dort sollen Spuren an ihre Stelle treten
 - [ ] Weltraum: Heimatplaneten anderer anfliegen, Geschenk dalassen, Bündnisse und Rangliste der Reiche
 
 ## Liste: Kreaturen

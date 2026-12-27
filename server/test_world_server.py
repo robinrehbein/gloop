@@ -179,6 +179,36 @@ class TestGloopWorldServer(unittest.TestCase):
         self._post_json("/v1/forget", {"player_id": "anna"})
         self.assertEqual(self._post_json("/v1/duel/list", {"player_id": "ben"})[1]["duels"], [])
 
+    def test_a_city_is_won_on_another_planet(self) -> None:
+        plan = ["house", "entertainment", "factory", "turret", "turret", "empty", "empty", "empty"]
+        steps = [["economic", "land", 40], ["economic", "power", 58], ["economic", "talk", 100]]
+
+        def sync(player: str, slots: Any = plan) -> tuple[int, dict[str, Any]]:
+            return self._post_json("/v1/town/sync", {"player_id": player, "slots": slots})
+
+        def report(player: str, target: str, course: Any = steps) -> tuple[int, dict[str, Any]]:
+            return self._post_json("/v1/town/report", {"player_id": player, "target_id": target, "steps": course})
+
+        for player in ("anna", "ben"):
+            self._post_json("/v1/presence/sync", {"player_id": player, "handle": "@" + player, "species_name": "A", "stage": "civ", "planet_name": "P" + player,
+                                                  "dna_bundle": {k: {"mode": k, "name": player} for k in ("vehicle", "building")}})
+            self.assertEqual(sync(player)[0], 200)
+        towns = sync("anna")[1]["towns"]
+        self.assertEqual([(t["id"], t["by"], t["name"], t["slots"], t["hall"]["name"]) for t in towns], [("ben", "@ben", "Pben", plan, "ben")])
+        self.assertTrue(report("anna", "ben")[1]["counted"])
+        self.assertFalse(report("anna", "ben")[1]["counted"], "only once a day")
+        self.assertFalse(report("anna", "niemand")[1]["counted"])
+        courses = sync("ben")[1]["courses"]
+        self.assertEqual([(c["by"], c["steps"], c["look"]["name"]) for c in courses], [("@anna", steps, "anna")])
+        self.assertEqual(sync("anna")[1]["courses"], [])
+        for bad in (None, [], [["economic", "land", 40]], [["love", "land", 100]], [["economic", "tunnel", 100]], [["economic", "land", 101]], [["economic", "land"]], [[["x"], "land", 100]], steps * 9):
+            self.assertEqual(report("ben", "anna", bad)[0], 400, bad)
+        for bad in (None, plan[:7], plan[:7] + ["bomb"], plan[:7] + [["x"]]):
+            self.assertEqual(sync("ben", bad)[0], 400, bad)
+        self._post_json("/v1/forget", {"player_id": "anna"})
+        left = sync("ben")[1]
+        self.assertEqual((left["courses"], left["towns"]), ([], []))
+
     def test_swimmers_race_against_stored_tracks(self) -> None:
         def track(ms: int, step: int = 10) -> list[int]:
             return [v for i in range(-(-ms // 250) + 1) for v in (i * step, 0)]

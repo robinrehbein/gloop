@@ -37,8 +37,10 @@ const INK_TEXT: Color = Color(0.02, 0.09, 0.11)
 var _nav: CivGlobeNav = CivGlobeNav.new()
 var _vfx: CivVfx = CivVfx.new()
 
-var _live: LivePresence = null
-var _live_anchor: Node3D = null
+var _replay: TownReplay = null
+var _town_news: Array[Dictionary] = [] # How others won the own capital, oldest first.
+var _town_mark: Node3D = null
+var _town_wait: float = 0.0 # Seconds until the server is asked again, below zero once it has answered.
 var _cam: Camera3D
 var _orbit_yaw: float = 0.22
 var _orbit_pitch: float = 0.24
@@ -251,13 +253,6 @@ func _ready() -> void:
 		var ev_cb: Callable = Callable(self, "_on_world_event_received")
 		if not swm.is_connected("world_event_received", ev_cb):
 			swm.connect("world_event_received", ev_cb)
-	_live_anchor = Node3D.new()
-	_globe_root.add_child(_live_anchor)
-	_live = LivePresence.new()
-	_live.use_marker = true
-	_live.on_globe = true
-	_live.setup("civ", _live_anchor)
-	_globe_root.add_child(_live)
 	_update_camera()
 
 
@@ -270,6 +265,9 @@ func store_run() -> void:
 		var entry: Dictionary = {"owner": str(c["owner"]), "slots": (c["slots"] as Array).duplicate()}
 		for key: String in CITY_STATE_KEYS:
 			entry[key] = c[key]
+		if not str(c["player_id"]).is_empty():
+			entry["guest"] = {"id": c["player_id"], "by": c["owner_handle"], "name": c["name"], "style": c["style"], "hall": c["guest_hall"], "slots": entry["slots"]}
+			entry["course"] = (c["course"] as Array).duplicate(true)
 		cities.append(entry)
 	var vents: Array = []
 	for g: Dictionary in _geysers:
@@ -302,6 +300,10 @@ func _restore_run() -> void:
 				continue
 			var saved: Dictionary = sv as Dictionary
 			var c: Dictionary = _cities[i]
+			var guest: Dictionary = TownRules.clean_guest(saved.get("guest"))
+			if i > 0 and not guest.is_empty():
+				_settle_guest(c, guest)
+				c["course"] = TownRules.clean_steps(saved.get("course"))
 			var slots: Array = c["slots"] as Array
 			var saved_slots: Variant = saved.get("slots", [])
 			if saved_slots is Array:
@@ -549,9 +551,6 @@ func _spawn_cities_and_geysers() -> void:
 	]
 	var trait_b: Dictionary = GameState.get_consequence_passive_bonuses()
 	var diplo_bonus: float = float(trait_b.get("diplomacy_bonus", 0.0))
-	var swm: Node = get_node_or_null("/root/SharedWorldManager")
-	var swm_online: bool = swm != null and bool(swm.get("is_online"))
-
 	for i: int in range(city_dirs.size()):
 		var n: Vector3 = CivGlobeNav.find_nearest_land_point(city_dirs[i].normalized())
 		var surf_r: float = CivGlobeNav.surface_radius_at(n)
@@ -563,35 +562,6 @@ func _spawn_cities_and_geysers() -> void:
 		var is_player: bool = (i == 0)
 		var city_name: String = city_names[i]
 		var city_style: String = styles[i]
-		var owner_handle: String = ""
-		var is_online_peer: bool = false
-		var online_id: String = ""
-		var peer_building_dna: Dictionary = {}
-		if not is_player and swm_online:
-			var online_v: Variant = swm.call("pick_stage_rival", "civ", i - 1)
-			if online_v is Dictionary and not (online_v as Dictionary).is_empty():
-				var online_pick: Dictionary = online_v as Dictionary
-				is_online_peer = true
-				online_id = str(online_pick.get("player_id", ""))
-				owner_handle = str(online_pick.get("handle", "")).strip_edges()
-				var pick_style: String = str(online_pick.get("city_style", "")).strip_edges()
-				if pick_style == "military" or pick_style == "economic" or pick_style == "religious":
-					city_style = pick_style
-				var peer_planet_name: String = str(online_pick.get("planet_name", "")).strip_edges()
-				if not peer_planet_name.is_empty():
-					city_name = peer_planet_name
-				var bundle_v: Variant = online_pick.get("dna_bundle", null)
-				if bundle_v is Dictionary:
-					var b_dna_v: Variant = (bundle_v as Dictionary).get("building", null)
-					if b_dna_v is Dictionary and not (b_dna_v as Dictionary).is_empty():
-						peer_building_dna = (b_dna_v as Dictionary).duplicate(true)
-				if peer_building_dna.is_empty():
-					var op_dna_v: Variant = online_pick.get("dna", null)
-					if op_dna_v is Dictionary and not (op_dna_v as Dictionary).is_empty():
-						var op_dna_dict: Dictionary = op_dna_v as Dictionary
-						if str(op_dna_dict.get("mode", "")) == "building":
-							peer_building_dna = op_dna_dict.duplicate(true)
-
 		var col: Color = _faction_color(is_player, city_style)
 		var ground: MeshInstance3D = CityKit.make_ground(col)
 		city_node.add_child(ground)
@@ -624,15 +594,7 @@ func _spawn_cities_and_geysers() -> void:
 		var hall_holder: Node3D = Node3D.new()
 		hall_holder.position.y = CityKit.GROUND_TOP + 0.07
 		city_node.add_child(hall_holder)
-		if is_online_peer and not peer_building_dna.is_empty():
-			var peer_hall: Node3D = PartMeshFactory.build_creature_actor(CreatureDNA.sanitize(peer_building_dna))
-			if peer_hall != null:
-				peer_hall.scale = Vector3.ONE * 0.42
-				hall_holder.add_child(peer_hall)
-			else:
-				_populate_city_hall(hall_holder, false, city_style)
-		else:
-			_populate_city_hall(hall_holder, is_player, city_style)
+		_populate_city_hall(hall_holder, is_player, city_style)
 
 		var slot_ring: Node3D = Node3D.new()
 		city_node.add_child(slot_ring)
@@ -642,9 +604,10 @@ func _spawn_cities_and_geysers() -> void:
 		var city_dict: Dictionary = {
 			"index": i,
 			"name": city_name,
-			"owner_handle": owner_handle,
-			"is_online_player": is_online_peer,
-			"player_id": online_id,
+			"owner_handle": "",
+			"player_id": "", # Set when this is the city of another player.
+			"guest_hall": {},
+			"course": [],
 			"normal": n,
 			"node": city_node,
 			"accent": col,
@@ -1294,6 +1257,10 @@ func _process(delta: float) -> void:
 	if _transitioning_to_space:
 		_process_space_transition(delta)
 		return
+	_update_town_news(delta)
+	if _replay != null:
+		_replay.run(delta)
+		return
 
 	# Rotate globe with virtual joystick / move vector
 	var mv: Vector2 = TouchInput.move_vector
@@ -1601,6 +1568,7 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 		if is_instance_valid(_globe_root):
 			_vfx.spawn_spark_burst(_globe_root, c_n, Color(1.0, 0.30, 0.22), 10)
 		AudioSynth.play_bite()
+		_note_step(c, "military", str(v["domain"]))
 		if new_hp <= 0.0:
 			_capture_city(idx, "military")
 		else:
@@ -1616,6 +1584,7 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 			_vfx.spawn_spark_burst(_globe_root, c_n, Color(1.0, 0.86, 0.24), 10)
 		_spawn_world_floating_text(c_top, "+Lumen", Color(1.0, 0.94, 0.42), 20, true)
 		AudioSynth.play_dna()
+		_note_step(c, "economic", str(v["domain"]))
 		if new_trade >= 100.0:
 			_capture_city(idx, "economic")
 		else:
@@ -1628,6 +1597,7 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 		if is_instance_valid(_globe_root):
 			_vfx.spawn_spark_burst(_globe_root, c_n, Color(0.32, 0.98, 0.66), 10)
 		AudioSynth.play_sing(1.2)
+		_note_step(c, "religious", str(v["domain"]))
 		if new_conv >= 100.0:
 			_capture_city(idx, "religious")
 		else:
@@ -1687,7 +1657,15 @@ func _paint_city(c: Dictionary) -> void:
 		ir.material_override = captured_mat
 	var hall_holder: Node3D = c.get("hall_holder") as Node3D
 	if hall_holder != null and is_instance_valid(hall_holder):
-		_populate_city_hall(hall_holder, is_player, str(c.get("style", "military")))
+		var guest_hall: Dictionary = c.get("guest_hall", {}) as Dictionary
+		if guest_hall.is_empty():
+			_populate_city_hall(hall_holder, is_player, str(c.get("style", "military")))
+		else:
+			for old: Node in hall_holder.get_children():
+				old.queue_free()
+			var hall: Node3D = MachineKit.baked(PartMeshFactory.build_creature_actor(guest_hall), str(guest_hall))
+			hall.scale = Vector3.ONE * 0.42
+			hall_holder.add_child(hall)
 
 
 func _paint_geyser(g: Dictionary) -> void:
@@ -1724,6 +1702,136 @@ func _lose_city(ci: int) -> void:
 	_set_status("%s ist gefallen! Erobere die Stadt zurück und baue Türme." % str(c.get("name", "Stadt")))
 
 
+# ------------------------------------------------------------------------------
+# CITIES OF OTHER PLAYERS
+# ------------------------------------------------------------------------------
+## Tells the server how the own capital is built and asks for cities of others and for visits to the own one.
+func _ask_towns() -> void:
+	_town_wait = 12.0
+	var answer: Dictionary = await SharedWorldManager.ask_server("/v1/town/sync", {"slots": _cities[0]["slots"]})
+	if not is_inside_tree() or not bool(answer.get("ok", false)):
+		return
+	_town_wait = -1.0
+	if answer.get("towns") is Array:
+		take_guests(answer["towns"])
+	if answer.get("courses") is Array:
+		_town_news = SharedWorldManager.fresh_courses(answer["courses"])
+		if not _town_news.is_empty():
+			_set_status("%s war bei deiner Hauptstadt! Tipp auf die Blase über ihr." % _town_news[0]["by"])
+
+
+## Cities of others move into places the player has not dealt with yet.
+func take_guests(raw: Array) -> void:
+	var settled: Array = _cities.map(func(c: Dictionary) -> String: return str(c["player_id"]))
+	var free: Array = TownRules.PLACES.filter(_is_untouched)
+	for item: Variant in raw:
+		var guest: Dictionary = TownRules.clean_guest(item)
+		if guest.is_empty() or settled.has(guest["id"]):
+			continue
+		if free.is_empty():
+			break
+		_settle_guest(_cities[free.pop_front()], guest)
+		settled.append(guest["id"])
+	_fortify_rival_cities()
+	_recompute_all_city_stats()
+
+
+func _is_untouched(ci: int) -> bool:
+	var c: Dictionary = _cities[ci]
+	if str(c["owner"]) == "player" or not str(c["player_id"]).is_empty() or int(c["gifts"]) > 0 or str(c["diplomacy_status"]) in ["war", "trade", "allied"]:
+		return false
+	for path: String in TownRules.PATHS:
+		if TownRules.progress(c, path) > 0:
+			return false
+	return not _vehicles.any(func(v: Dictionary) -> bool: return str(v.get("target_type", "")) == "city" and int(v.get("target_idx", -1)) == ci)
+
+
+func _settle_guest(c: Dictionary, guest: Dictionary) -> void:
+	c["player_id"] = guest["id"]
+	c["owner_handle"] = guest["by"]
+	c["name"] = guest["name"]
+	c["style"] = guest["style"]
+	c["slots"] = guest["slots"]
+	c["guest_hall"] = guest["hall"]
+	c["course"] = []
+	_paint_city(c)
+	var tag: Label3D = Label3D.new()
+	tag.text = guest["by"]
+	tag.font = UITheme.get_ui_font(700)
+	tag.font_size = 58
+	tag.outline_size = 14
+	tag.pixel_size = 0.0085
+	tag.modulate = Color(1.0, 0.95, 0.75)
+	tag.outline_modulate = Color(0.02, 0.08, 0.11, 0.9)
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.position.y = 0.6
+	tag.offset.y = 124.0
+	tag.no_depth_test = true
+	tag.render_priority = 6
+	tag.outline_render_priority = 5
+	c["tag"] = tag
+	(c["node"] as Node3D).add_child(tag)
+
+
+func _note_step(c: Dictionary, path: String, route: String) -> void:
+	if not str(c["player_id"]).is_empty():
+		TownRules.note(c["course"], path, route, TownRules.progress(c, path))
+
+
+## Names and bubbles are drawn over everything, so they have to go behind the edge of the planet.
+func _faces_camera(n: Vector3) -> bool:
+	return n.dot(_globe_root.to_local(_cam.global_position).normalized()) > 0.42
+
+
+func _update_town_news(delta: float) -> void:
+	for c: Dictionary in _cities:
+		if c.has("tag"):
+			(c["tag"] as Label3D).visible = _faces_camera(c["normal"])
+	if _town_wait >= 0.0 and SharedWorldManager.online_enabled:
+		_town_wait -= delta
+		if _town_wait < 0.0:
+			_ask_towns()
+	if _town_news.is_empty() or _replay != null:
+		if _town_mark != null:
+			_town_mark.queue_free()
+			_town_mark = null
+		return
+	if _town_mark == null:
+		_town_mark = RaidVisit.bubble(TownRules.ICONS[_town_news[0]["steps"][-1][0]], 0)
+		_town_mark.scale = Vector3.ONE * 0.85
+		_globe_root.add_child(_town_mark)
+	var n: Vector3 = _cities[0]["normal"]
+	_town_mark.position = n * (CivGlobeNav.surface_radius_at(n) + 0.8) + _globe_root.global_basis.inverse() * _cam.global_basis.y * (1.75 + 0.08 * sin(_ambient_time * 2.4))
+	_town_mark.visible = _faces_camera(n)
+
+
+func _is_town_news_at(screen_pos: Vector2) -> bool:
+	return _town_mark != null and _town_mark.visible and _cam.unproject_position(_town_mark.global_position).distance_to(screen_pos) < 46.0
+
+
+func _watch_town_news() -> void:
+	_replay = TownReplay.new()
+	add_child(_replay)
+	_replay.finished.connect(_on_replay_finished)
+	_replay.begin(self, _town_news[0])
+	_hud_canvas.visible = false
+	_selection_ring.visible = false
+	TouchInput.set_gameplay_capture(false)
+
+
+func _on_replay_finished() -> void:
+	SharedWorldManager.mark_course_seen(int(_town_news[0]["at"]))
+	_set_status("%s lässt %d Lumen für deine Stadt da." % [_town_news[0]["by"], TownRules.THANKS])
+	_town_news.pop_front()
+	_replay.queue_free()
+	_replay = null
+	GameState.add_sporebucks(TownRules.THANKS)
+	_hud_canvas.visible = true
+	_selection_ring.visible = true
+	TouchInput.set_gameplay_capture(true)
+	_sync_touch_input_layout()
+
+
 func _capture_city(ci: int, path_used: String) -> void:
 	if ci < 0 or ci >= _cities.size():
 		return
@@ -1731,7 +1839,10 @@ func _capture_city(ci: int, path_used: String) -> void:
 	if str(c.get("owner", "")) == "player":
 		return
 	c["owner"] = "player"
-	SharedWorldManager.report_encounter(str(c.get("player_id", "")), "defeated" if path_used == "military" else "befriended")
+	if not str(c["player_id"]).is_empty():
+		SharedWorldManager.report_encounter(str(c["player_id"]), "defeated" if path_used == "military" else "befriended")
+		SharedWorldManager.send_report("/v1/town/report", {"target_id": c["player_id"], "steps": TownRules.finish(c["course"], path_used)})
+		c["course"] = []
 	c["diplomacy_status"] = "captured"
 	c["relation"] = 100.0
 	c["ally_time"] = 0.0
@@ -1757,6 +1868,8 @@ func _capture_city(ci: int, path_used: String) -> void:
 	AudioSynth.play_evolve()
 	var owned: int = _count_player_cities()
 	var unlock_note: String = " · Superkräfte freigeschaltet!" if owned == SUPERWEAPON_UNLOCK_CITIES else ""
+	if not str(c["player_id"]).is_empty():
+		unlock_note += " %s behält die Stadt zu Hause und sieht, wie du es gemacht hast." % c["owner_handle"]
 	_set_status("Stadt %s übernommen (%s)!%s" % [str(c.get("name", "Stadt")), CivDiplomacy.style_label(path_used), unlock_note])
 	if _diplo_overlay != null and is_instance_valid(_diplo_overlay) and _diplo_overlay.visible:
 		_refresh_diplomacy_list()
@@ -1853,7 +1966,7 @@ func _launch_vehicle(kind: String) -> void:
 	_set_status("%s-%s von %s unterwegs nach %s!" % [_domain_label(_selected_domain), CivDiplomacy.style_label(kind), origin_name, target_name])
 
 
-func _build_vehicle_mesh(domain: String, kind: String, is_rival: bool) -> Node3D:
+func _build_vehicle_mesh(domain: String, kind: String, is_rival: bool, look: Dictionary = {}) -> Node3D:
 	# The outer node is turned along the path every frame, so the size sits on an inner one.
 	var unit: Node3D = Node3D.new()
 	var root: Node3D = Node3D.new()
@@ -1861,7 +1974,7 @@ func _build_vehicle_mesh(domain: String, kind: String, is_rival: bool) -> Node3D
 	root.scale = Vector3.ONE * UNIT_SIZE * (0.8 if domain == "air" else 1.0)
 	unit.add_child(root)
 	unit.add_child(_make_wake(domain, 0.80 if is_rival and domain == "sea" else 0.30))
-	var dna: Dictionary = GameState.vehicle_dna
+	var dna: Dictionary = GameState.vehicle_dna if look.is_empty() else look
 	if is_rival:
 		dna = MachineMaker.roll(_vehicles.size() * 31 + 7, "vehicle", {"sea": "sailer", "air": "hover"}.get(domain, "tank"))
 		dna["colors"] = {"base": "#e2473b", "coat": "#3a2230", "detail": "#ffc7a8", "pattern": 0}
@@ -1991,6 +2104,7 @@ func _trigger_superweapon(path: String) -> void:
 		c["last_hit"] = 0.0
 		c["relation"] = -100.0
 		c["diplomacy_status"] = "war"
+		_note_step(c, "military", "power")
 		if new_hp <= 0.0:
 			_capture_city(target_ci, "military")
 		else:
@@ -2011,6 +2125,7 @@ func _trigger_superweapon(path: String) -> void:
 			rival_norms.append(c["normal"] as Vector3)
 			var new_trade: float = clampf(_sanitize_finite(c.get("trade", 0.0), 0.0) + CivRules.POWER_TRADE, 0.0, 100.0)
 			c["trade"] = new_trade
+			_note_step(c, "economic", "power")
 			if new_trade >= 100.0:
 				_capture_city(i, "economic")
 				captured_any += 1
@@ -2034,6 +2149,7 @@ func _trigger_superweapon(path: String) -> void:
 				continue
 			var new_conv: float = clampf(_sanitize_finite(c.get("convert", 0.0), 0.0) + CivRules.POWER_FAITH, 0.0, 100.0)
 			c["convert"] = new_conv
+			_note_step(c, "religious", "power")
 			if new_conv >= 100.0:
 				_capture_city(i, "religious")
 				captured_any += 1
@@ -2055,7 +2171,10 @@ func _is_modal_open() -> bool:
 
 
 func _on_world_tap(screen_pos: Vector2) -> void:
-	if _cam == null or not is_instance_valid(_cam) or not screen_pos.is_finite() or _is_modal_open() or _transitioning_to_space:
+	if _cam == null or not is_instance_valid(_cam) or not screen_pos.is_finite() or _is_modal_open() or _transitioning_to_space or _replay != null:
+		return
+	if _is_town_news_at(screen_pos):
+		_watch_town_news()
 		return
 	var origin: Vector3 = _cam.project_ray_origin(screen_pos)
 	var dir: Vector3 = _cam.project_ray_normal(screen_pos)
@@ -2139,20 +2258,17 @@ func _update_camera() -> void:
 	var horiz: float = cos(_orbit_pitch) * _orbit_dist
 	var pos: Vector3 = Vector3(sin(_orbit_yaw) * horiz, sin(_orbit_pitch) * _orbit_dist, cos(_orbit_yaw) * horiz)
 	_cam.look_at_from_position(pos, Vector3.ZERO)
-	if _live_anchor != null and is_instance_valid(_live_anchor):
-		var face: Vector3 = _globe_root.to_local(pos).normalized()
-		_live_anchor.position = face * CivGlobeNav.surface_radius_at(face)
 
 
 func _on_pinch(d: float) -> void:
-	if _is_modal_open() or _transitioning_to_space or not is_finite(d):
+	if _is_modal_open() or _transitioning_to_space or _replay != null or not is_finite(d):
 		return
 	_orbit_dist = clampf(_orbit_dist - d * 3.5, 14.5, 34.0)
 	_update_camera()
 
 
 func _on_orbit(dv: Vector2) -> void:
-	if _is_modal_open() or _transitioning_to_space or not dv.is_finite():
+	if _is_modal_open() or _transitioning_to_space or _replay != null or not dv.is_finite():
 		return
 	_orbit_yaw -= dv.x * 0.006
 	_orbit_pitch = clampf(_orbit_pitch + dv.y * 0.006, -1.25, 1.25)
@@ -2477,8 +2593,8 @@ func _update_target_card() -> void:
 
 	var title: String = str(t.get("name", "Stadt"))
 	var handle: String = str(t.get("owner_handle", "")).strip_edges()
-	if bool(t.get("is_online_player", false)) and not handle.is_empty():
-		title += " · ● %s" % handle
+	if not handle.is_empty():
+		title += " · %s" % handle
 	_city_info_lbl.text = title
 
 	var badge: String = CivDiplomacy.status_label(status)
@@ -3217,6 +3333,8 @@ func _open_city_planner(city_idx: int) -> void:
 
 func _close_city_planner() -> void:
 	if _planner_overlay != null and is_instance_valid(_planner_overlay):
+		if _planner_overlay.visible and _planner_city_idx == 0 and SharedWorldManager.online_enabled and _town_wait < 0.0:
+			SharedWorldManager.ask_server("/v1/town/sync", {"slots": _cities[0]["slots"]})
 		_planner_overlay.visible = false
 	if not _is_modal_open() and not _transitioning_to_space:
 		TouchInput.set_gameplay_capture(true)
@@ -3557,7 +3675,7 @@ func _refresh_diplomacy_list() -> void:
 			top.add_child(n_ic)
 		var name_lbl: Label = Label.new()
 		var owner_handle: String = str(c.get("owner_handle", "")).strip_edges()
-		var owner_badge: String = " · ● %s" % owner_handle if (bool(c.get("is_online_player", false)) and not owner_handle.is_empty()) else ""
+		var owner_badge: String = " · %s" % owner_handle if not owner_handle.is_empty() else ""
 		name_lbl.text = "%s (%s)%s" % [str(c["name"]), CivDiplomacy.style_label(str(c["style"])), owner_badge]
 		name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		name_lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
