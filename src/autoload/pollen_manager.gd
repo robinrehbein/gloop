@@ -664,6 +664,9 @@ func _sanitize_pollen_dna(raw_dna: Dictionary, fallback_mode: String = "creature
 					var ld_norm: Vector3 = ld_raw.normalized()
 					if is_finite(ld_norm.x) and is_finite(ld_norm.y) and is_finite(ld_norm.z):
 						part_entry["local_dir"] = [ld_norm.x, ld_norm.y, ld_norm.z]
+			if pd.has("offset"):
+				var off: Vector3 = _clamp_vec3(_safe_vec3(pd.get("offset", null), Vector3.ZERO), Vector3.ONE * -10.0, Vector3.ONE * 10.0)
+				part_entry["offset"] = [off.x, off.y, off.z]
 			if pd.has("embed"):
 				var emb_raw: Variant = pd.get("embed", null)
 				if _is_number(emb_raw) and is_finite(float(emb_raw)):

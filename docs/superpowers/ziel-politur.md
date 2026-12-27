@@ -41,7 +41,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Malen: neun Muster und sechs fertige Looks als Bild der eigenen Kreatur
 - [x] Filme angesehen: erste Stadt, Weltraumstart, Meteor
 - [ ] Filme ansehen: erstes Feuer, Landgang
-- [ ] Generator für Gebäude und Schiffe: die Entwürfe ähneln sich zu sehr
+- [x] Maschinenteile ausgeformt statt roher Zylinder und Kästen (MachineKit), 20 Bauarten für Fahrzeuge, Gebäude und Schiffe (MachineMaker)
+- [x] Zivilisation: Rivalen fahren echte Fahrzeuge statt roter Kästen, eigene Einheiten haben Bootsrumpf und Flügel
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)
 

@@ -483,6 +483,8 @@ func _sanitize_dna(raw_var: Variant, fallback: Dictionary) -> Dictionary:
 				if ld_vec.is_finite() and ld_vec.length_squared() > 0.0001:
 					ld_vec = ld_vec.normalized()
 					entry["local_dir"] = [ld_vec.x, ld_vec.y, ld_vec.z]
+			if pd.get("offset", null) is Array:
+				entry["offset"] = _sanitize_vec3_array(pd["offset"], [0.0, 0.0, 0.0])
 			if pd.has("embed") and pd["embed"] != null:
 				entry["embed"] = clampf(_to_float(pd["embed"], 0.0), 0.0, 0.25)
 			parts_out.append(entry)

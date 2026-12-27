@@ -1785,6 +1785,7 @@ func _apply_socket_to_part_dict(pd: Dictionary, sock: Dictionary, want_mirror: b
 	pd["spine_t"] = clampf(spine_t, 0.0, 1.0)
 	pd["local_dir"] = [local_dir.x, local_dir.y, local_dir.z]
 	pd["embed"] = clampf(embed, 0.0, 0.5)
+	pd.erase("offset")
 	pd["mirrored"] = is_mir
 
 

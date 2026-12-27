@@ -7535,3 +7535,41 @@ func _test_planet_looks() -> void:
 	var plated: Dictionary = CreatureDNA.sanitize({"mode": "creature", "colors": {"pattern": 5}})
 	var too_far: Dictionary = CreatureDNA.sanitize({"mode": "creature", "colors": {"pattern": 99}})
 	_assert(plated["colors"]["pattern"] == 5 and too_far["colors"]["pattern"] == CreatureDNA.PATTERNS.size() - 1, "R183-C: Neue Muster bleiben beim Speichern erhalten, unbekannte werden begrenzt")
+
+	var short_of: Array[String] = []
+	var kinds_seen: Dictionary = {}
+	for shop: String in MachineMaker.TYPES:
+		for type: String in MachineMaker.TYPES[shop]:
+			var plan: Dictionary = CreatureDNA.sanitize(MachineMaker.roll(5, shop, type))
+			if plan["mode"] != shop or (plan["parts"] as Array).size() < 3:
+				short_of.append(type)
+			for bolt: Dictionary in plan["parts"]:
+				if str(PartCatalog.get_part(str(bolt["id"])).get("mode", "")) != shop:
+					short_of.append("%s:%s" % [type, bolt["id"]])
+		for i: int in range(40):
+			kinds_seen[str(MachineMaker.roll(i, shop)["title"])] = true
+	_assert(short_of.is_empty() and kinds_seen.size() == MachineMaker.TITLES.size(), "R184-A: Alle Bauarten von Fahrzeug, Gebäude und Schiff sind baubar und werden gewürfelt (%s)" % str(short_of))
+	var bare: Array[String] = []
+	for shop: String in MachineMaker.TYPES:
+		for part_info: Dictionary in PartCatalog.get_parts_for_mode(shop):
+			var bolt_node: Node3D = PartMeshFactory.create_part_node(str(part_info["id"]), PartMeshFactory.make_skin_material({}))
+			if bolt_node.get_child_count() < 3:
+				bare.append(str(part_info["id"]))
+			bolt_node.free()
+	_assert(bare.is_empty(), "R184-B: Jedes Maschinenteil ist ausgeformt, keines ist ein roher Grundkörper (%s)" % str(bare))
+	var parked: Dictionary = CreatureDNA.sanitize(MachineMaker.roll(5, "vehicle", "tank"))
+	var before_bind: Array = (parked["parts"] as Array).duplicate(true)
+	SpineMeshBuilder.rebind_all_parts_to_spine(parked)
+	parked = CreatureDNA.deserialize(CreatureDNA.serialize(parked))
+	SpineMeshBuilder.rebind_all_parts_to_spine(parked)
+	var drift: float = 0.0
+	for i: int in range(before_bind.size()):
+		var was: Array = before_bind[i]["pos"]
+		var now: Array = parked["parts"][i]["pos"]
+		drift = maxf(drift, Vector3(was[0], was[1], was[2]).distance_to(Vector3(now[0], now[1], now[2])))
+	_assert(drift < 0.01, "R184-C: Der Editor verschiebt die Teile einer Maschine nicht (%.3f)" % drift)
+	var garage: Node3D = PartMeshFactory.build_creature_actor(parked)
+	var loose: int = garage.find_children("*", "MeshInstance3D", true, false).size()
+	var welded: MeshInstance3D = MachineKit.baked(garage, "test-tank")
+	_assert(loose > 30 and welded.mesh.get_surface_count() < 14, "R184-D: Eine Einheit auf dem Globus ist zu einem Netz verschweißt (%d Teile, %d Flächen)" % [loose, welded.mesh.get_surface_count()])
+	welded.free()
