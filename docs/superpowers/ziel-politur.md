@@ -80,20 +80,22 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Eigenes Dorf aufstellen und auf dem Server ablegen, Dörfer anderer angreifen, Angriffe auf das eigene als Wiederholung ansehen (`raid_home.gd`, `/v1/raid/sync`, `/v1/raid/report`)
 - [x] Überfall: Rache-Taste nach einem Angriff auf das eigene Dorf, je Angriff einmal, +5 DNA (braucht die neue Serverversion)
 - [ ] Überfall: Gegner suchen sich nur nach der Stufe. Später auch nach Erfolg
-- [ ] Überfall: Nachschub an Truppenarten, Eingang auch aus der Stammesphase
+- [ ] Überfall: Eingang auch aus der Stammesphase (mehr Truppenarten sind zurückgestellt)
 - [ ] Bündnisse und Ranglisten
-- [ ] Prüfen, ob die Live-Anzeige anderer Spieler (Position in Echtzeit) zum asynchronen Ziel passt
+- [ ] Live-Anzeige anderer Spieler (Position in Echtzeit) durch asynchrone Spuren ersetzen: Der Multiplayer soll ganz asynchron sein
 
 ### Multiplayer je Phase
 
 Vorgabe: Jede Phase bekommt einen eigenen Multiplayer, der zu ihrem Spiel passt. Erreichbar ist er aus der Phase heraus, nicht nur aus dem Hauptmenü. Immer asynchron, Opt-in und offline mit Bots spielbar.
+
+Clash of Clans ist nur ein Sinnbild für „asynchron“: Man trifft auf das, was andere gespeichert haben, und sie sehen später, was geschah. Kein Nachbau mit Basisbau, Truppenlisten und Überfällen in jeder Phase. Der Multiplayer folgt dem, was man in der Phase ohnehin tut.
 
 Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, und Begegnungen kommen beim anderen als Post an. Eine eigene Aufgabe hat bisher nur der Stamm.
 
 - [ ] Zelle: Wettschwimmen gegen die gespeicherte Bahn einer anderen Zelle, Bestzeiten je Gewässer
 - [ ] Kreatur: Nest und Rudel anderer auf deren Insel besuchen, Freundschaft schließen oder die Kreatur im Zweikampf herausfordern, mit Wiederholung
 - [ ] Stamm: Dörfer besuchen, überfallen und rächen (fertig), es fehlt der Eingang aus der Stammesphase
-- [ ] Zivilisation: gespeicherte Stadt anderer mit Land, See oder Luft angreifen, Handelsweg oder Bündnis anbieten
+- [ ] Zivilisation: Die Stadt anderer steht auf dem eigenen Planeten und lässt sich wie jede andere durch Handel, Glaube oder Militär gewinnen; der andere sieht später den Verlauf und behält seine Stadt
 - [ ] Weltraum: Heimatplaneten anderer anfliegen, Geschenk dalassen, Bündnisse und Rangliste der Reiche
 
 ## Liste: Kreaturen
