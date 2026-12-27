@@ -493,12 +493,12 @@ func _sanitize_dna(raw_var: Variant, fallback: Dictionary) -> Dictionary:
 	var fb_cols: Dictionary = fb_cols_var as Dictionary if fb_cols_var is Dictionary else {}
 	var cols_var: Variant = raw_dna.get("colors", null)
 	var cols_in: Dictionary = cols_var as Dictionary if cols_var is Dictionary else {}
-	var fb_pattern: int = clampi(_to_int(fb_cols.get("pattern", 1), 1), 0, 3)
+	var fb_pattern: int = clampi(_to_int(fb_cols.get("pattern", 1), 1), 0, CreatureDNA.PATTERNS.size() - 1)
 	var clean_cols: Dictionary = {
 		"base": _to_hex_color(cols_in.get("base", ""), _to_hex_color(fb_cols.get("base", "#2ed9b8"), "#2ed9b8")),
 		"coat": _to_hex_color(cols_in.get("coat", ""), _to_hex_color(fb_cols.get("coat", "#167a8c"), "#167a8c")),
 		"detail": _to_hex_color(cols_in.get("detail", ""), _to_hex_color(fb_cols.get("detail", "#ffd166"), "#ffd166")),
-		"pattern": clampi(_to_int(cols_in.get("pattern", fb_pattern), fb_pattern), 0, 3),
+		"pattern": clampi(_to_int(cols_in.get("pattern", fb_pattern), fb_pattern), 0, CreatureDNA.PATTERNS.size() - 1),
 	}
 
 	return {

@@ -3134,13 +3134,13 @@ func test_round44_ui_and_retry_ramp() -> void:
 	var ed_src_r98: String = FileAccess.get_file_as_string("res://src/editor/unified_editor.gd")
 	_assert(
 		ed_src_r98.contains('paint_v.name = "PaintSections"')
-		and ed_src_r98.contains('pat_grid.name = "PatternGrid"')
-		and ed_src_r98.contains('pat_grid.columns = 2')
+		and ed_src_r98.contains('_make_coat_grid("PatternGrid")')
+		and ed_src_r98.contains('grid.columns = 3')
 		and ed_src_r98.contains('sw_grid.name = "SwatchGrid_" + slot_key')
 		and ed_src_r98.contains('sw_grid.columns = 6')
 		and ed_src_r98.contains("func _make_swatch_btn(hex: String, btn_size: float = 34.0, is_active: bool = false) -> Button:")
 		and ed_src_r98.contains('sb.add_theme_stylebox_override("normal", st_hi if is_active else st)'),
-		"R98: UnifiedEditor Paint tab uses structured 2x2 PatternGrid, 6x2 SwatchGrid_* & active Aqua-Mint swatch ring"
+		"R98: UnifiedEditor Paint tab uses structured 3x3 PatternGrid, 6x2 SwatchGrid_* & active Aqua-Mint swatch ring"
 	)
 
 	var mm_src_r98: String = FileAccess.get_file_as_string("res://src/ui/main_menu.gd")
@@ -7514,3 +7514,24 @@ func _test_planet_looks() -> void:
 	album._process(0.0)
 	_assert(one_built and album._shelf.get_child_count() == 2, "R182-B: Pro Bild wird nur ein Tier gebaut, das Öffnen blockiert nicht")
 	album.free()
+	var wardrobe: CreaturePhotos = CreaturePhotos.new()
+	root.add_child(wardrobe)
+	var wearer: Dictionary = CreatureDNA.generate_random_species(8, "creature", "random")
+	var red_blue: Array[Dictionary] = [{"base": "#ff0000", "pattern": 0}, {"base": "#0000ff", "pattern": 8}]
+	wardrobe.show_coats(wearer, red_blue)
+	var first_wearer: Node = wardrobe._shelf.get_child(0)
+	var dyes: Array[Color] = []
+	for frame_node: Node in wardrobe._shelf.get_children():
+		for piece: Node in frame_node.find_children("*", "MeshInstance3D", true, false):
+			var dye: ShaderMaterial = (piece as MeshInstance3D).get_active_material(0) as ShaderMaterial
+			if dye != null and dye.get_shader_parameter("pattern_type") != null:
+				dyes.append(dye.get_shader_parameter("base_color"))
+				break
+	_assert(dyes == ([Color("#ff0000"), Color("#0000ff")] as Array[Color]), "R183-A: Jedes Musterbild zeigt dieselbe Kreatur in eigenen Farben (%s)" % str(dyes))
+	red_blue.reverse()
+	wardrobe.show_coats(wearer, red_blue)
+	_assert(wardrobe._shelf.get_child(0) == first_wearer, "R183-B: Neue Farben färben nur um, die Kreatur wird nicht neu gebaut")
+	wardrobe.free()
+	var plated: Dictionary = CreatureDNA.sanitize({"mode": "creature", "colors": {"pattern": 5}})
+	var too_far: Dictionary = CreatureDNA.sanitize({"mode": "creature", "colors": {"pattern": 99}})
+	_assert(plated["colors"]["pattern"] == 5 and too_far["colors"]["pattern"] == CreatureDNA.PATTERNS.size() - 1, "R183-C: Neue Muster bleiben beim Speichern erhalten, unbekannte werden begrenzt")

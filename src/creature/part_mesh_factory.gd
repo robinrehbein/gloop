@@ -2,13 +2,18 @@ class_name PartMeshFactory
 extends RefCounted
 
 
-static func make_skin_material(colors: Dictionary) -> ShaderMaterial:
-	var mat: ShaderMaterial = ShaderMaterial.new()
-	mat.shader = load("res://src/shaders/clay_skin.gdshader")
+## The three colours and the pattern of a skin or membrane.
+static func dye_skin(mat: ShaderMaterial, colors: Dictionary) -> void:
 	mat.set_shader_parameter("base_color", Color.from_string(str(colors.get("base", "#2ed9b8")), Color(0.18, 0.85, 0.72)))
 	mat.set_shader_parameter("coat_color", Color.from_string(str(colors.get("coat", "#f77f54")), Color(0.95, 0.50, 0.33)))
 	mat.set_shader_parameter("detail_color", Color.from_string(str(colors.get("detail", "#ffe680")), Color(1.0, 0.88, 0.48)))
 	mat.set_shader_parameter("pattern_type", int(_safe_float(colors.get("pattern", 1), 1.0)))
+
+
+static func make_skin_material(colors: Dictionary) -> ShaderMaterial:
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = load("res://src/shaders/clay_skin.gdshader")
+	dye_skin(mat, colors)
 	mat.set_shader_parameter("part_tint", Color(1.0, 1.0, 1.0, 1.0))
 	mat.set_shader_parameter("part_tint_amount", 0.0)
 	return mat
@@ -17,10 +22,7 @@ static func make_skin_material(colors: Dictionary) -> ShaderMaterial:
 static func make_membrane_material(colors: Dictionary) -> ShaderMaterial:
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = load("res://src/shaders/cell_membrane.gdshader")
-	mat.set_shader_parameter("base_color", Color.from_string(str(colors.get("base", "#2ed9b8")), Color(0.18, 0.85, 0.72)))
-	mat.set_shader_parameter("coat_color", Color.from_string(str(colors.get("coat", "#f77f54")), Color(0.95, 0.50, 0.33)))
-	mat.set_shader_parameter("detail_color", Color.from_string(str(colors.get("detail", "#ffe680")), Color(1.0, 0.88, 0.48)))
-	mat.set_shader_parameter("pattern_type", int(_safe_float(colors.get("pattern", 1), 1.0)))
+	dye_skin(mat, colors)
 	mat.set_shader_parameter("part_tint", Color(1.0, 1.0, 1.0, 1.0))
 	mat.set_shader_parameter("part_tint_amount", 0.0)
 	return mat

@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_back, diffuse_lambert_wrap, specular_schlick_ggx;
 
+#include "res://src/shaders/include/coat_patterns.gdshaderinc"
+
 uniform vec4 base_color : source_color = vec4(0.18, 0.85, 0.72, 1.0);
 uniform vec4 coat_color : source_color = vec4(0.95, 0.50, 0.33, 1.0);
 uniform vec4 detail_color : source_color = vec4(1.0, 0.88, 0.48, 1.0);
@@ -68,6 +70,8 @@ void fragment() {
 	} else if (pattern_type == 3) {
 		float g = smoothstep(-0.38, 0.56, ln.y);
 		col = mix(detail_rgb, base_rgb, g);
+	} else if (pattern_type > 3) {
+		col = mix(col, coat_rgb, coat_cover(pattern_type, p, value_noise(p), ln.y, 1.0) * 0.62);
 	}
 
 	// Per-part paint override tint

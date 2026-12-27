@@ -141,6 +141,17 @@ var _category_row: HFlowContainer
 var _catalog_scroll: ScrollContainer
 var _catalog_flow: HFlowContainer
 var _photos: PartPhotos
+var _coat_photos: CreaturePhotos
+
+## Name, main colour, pattern colour, belly colour, pattern.
+const READY_LOOKS: Array[Array] = [
+	["Dschungel", "#e8a33d", "#3b2418", "#fff1cf", 4],
+	["Savanne", "#f0d9a0", "#a5572b", "#fff6e0", 5],
+	["Tiefsee", "#2a6fb0", "#12284f", "#7ff2e6", 6],
+	["Giftfrosch", "#ffd21f", "#1d1f2b", "#46c8ff", 1],
+	["Koralle", "#ff7b6b", "#fff0e2", "#ffd9c2", 7],
+	["Nachtblüte", "#5b3a8e", "#e86fc4", "#ffd3f1", 8],
+]
 var _inspector_box: VBoxContainer
 var _inspector_scroll: ScrollContainer
 var _bottom_dock_panel: PanelContainer
@@ -2955,6 +2966,57 @@ func _cat_display_name(cat: String) -> String:
 		_: return cat.capitalize()
 
 
+func _make_coat_grid(grid_name: String) -> GridContainer:
+	var grid: GridContainer = GridContainer.new()
+	grid.name = grid_name
+	grid.columns = 3
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 5)
+	grid.add_theme_constant_override("v_separation", 5)
+	return grid
+
+
+## One's own creature as it would look with these colours; a tap puts them on.
+func _make_coat_card(title: String, slot: int, coat: Dictionary, worn: bool) -> Button:
+	var b: Button = UITheme.make_secondary_button("", Vector2(72.0, 72.0))
+	b.icon = null
+	b.tooltip_text = title
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if worn:
+		_apply_glass_button_state(b, GLASS_ACTIVE_TEAL, RIM_AQUA_BRIGHT, GLASS_ACTIVE_TEAL_HOVER, PEARL_WHITE, GLASS_ACTIVE_TEAL_HOVER, PEARL_WHITE, 14, 2, 4, 4, PEARL_WHITE, 11)
+	else:
+		_apply_glass_button_state(b, GLASS_TILE_BG, RIM_ICE_HAIRLINE, GLASS_TILE_HOVER, RIM_ICE_SOFT, GLASS_TILE_PRESSED, RIM_AQUA_BRIGHT, 14, 1, 4, 4, SLATE_TEXT, 11)
+	var pic: TextureRect = TextureRect.new()
+	pic.name = "CoatPicture"
+	pic.texture = _coat_photos.picture(str(slot))
+	pic.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 3)
+	pic.offset_bottom = -15.0
+	pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(pic)
+	var lbl: Label = Label.new()
+	lbl.text = title
+	lbl.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	lbl.offset_top = -19.0
+	lbl.offset_bottom = -2.0
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.clip_text = true
+	lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
+	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_color_override("font_color", PEARL_WHITE)
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_child(lbl)
+	b.pressed.connect(func() -> void:
+		_push_undo()
+		_dna["colors"] = coat.duplicate()
+		AudioSynth.play_click()
+		_populate_left_panel()
+		_rebuild_actor()
+	)
+	return b
+
+
 func _make_part_catalog_button(p: Dictionary, unlocked: bool) -> Button:
 	var pid: String = str(p.get("id", ""))
 	var pname: String = str(p.get("name", pid))
@@ -3148,35 +3210,35 @@ func _populate_left_panel() -> void:
 		pat_hdr.add_theme_color_override("font_color", PEARL_WHITE)
 		pat_row.add_child(pat_hdr)
 
-		var pat_grid: GridContainer = GridContainer.new()
-		pat_grid.name = "PatternGrid"
-		pat_grid.columns = 2
-		pat_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		pat_grid.add_theme_constant_override("h_separation", 6)
-		pat_grid.add_theme_constant_override("v_separation", 6)
-		pat_sec.add_child(pat_grid)
-
-		var patterns: Array[String] = ["Glatt", "Flecken", "Streifen", "Verlauf"]
 		var cols_var: Variant = _dna.get("colors", {})
-		var cur_pat: int = int((cols_var as Dictionary).get("pattern", 0)) if cols_var is Dictionary else 0
-		for pi: int in range(patterns.size()):
-			var pb: Button = UITheme.make_secondary_button(patterns[pi], Vector2(108.0, 34.0))
-			pb.icon = null
-			pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			if pi == cur_pat:
-				_apply_glass_button_state(pb, GLASS_ACTIVE_TEAL, RIM_AQUA_BRIGHT, GLASS_ACTIVE_TEAL_HOVER, PEARL_WHITE, GLASS_ACTIVE_TEAL_HOVER, PEARL_WHITE, 14, 1, 10, 4, PEARL_WHITE, 12)
-			else:
-				_apply_glass_button_state(pb, GLASS_TILE_BG, RIM_ICE_HAIRLINE, GLASS_TILE_HOVER, RIM_ICE_SOFT, GLASS_TILE_PRESSED, RIM_AQUA_BRIGHT, 14, 1, 10, 4, SLATE_TEXT, 12)
-			pb.pressed.connect(func() -> void:
-				_push_undo()
-				if not (_dna.get("colors") is Dictionary):
-					_dna["colors"] = {}
-				(_dna["colors"] as Dictionary)["pattern"] = pi
-				AudioSynth.play_click()
-				_populate_left_panel()
-				_rebuild_actor()
-			)
-			pat_grid.add_child(pb)
+		var own: Dictionary = cols_var as Dictionary if cols_var is Dictionary else {}
+		if _coat_photos == null:
+			_coat_photos = CreaturePhotos.new()
+			add_child(_coat_photos)
+		var coats: Array[Dictionary] = []
+		for pi: int in range(CreatureDNA.PATTERNS.size()):
+			var coat: Dictionary = own.duplicate()
+			coat["pattern"] = pi
+			coats.append(coat)
+		for look: Array in READY_LOOKS:
+			coats.append({"base": look[1], "coat": look[2], "detail": look[3], "pattern": look[4]})
+		var sitter: Dictionary = _dna.duplicate()
+		sitter["mode"] = _mode
+		_coat_photos.show_coats(sitter, coats)
+
+		var pat_grid: GridContainer = _make_coat_grid("PatternGrid")
+		pat_sec.add_child(pat_grid)
+		for pi: int in range(CreatureDNA.PATTERNS.size()):
+			pat_grid.add_child(_make_coat_card(CreatureDNA.PATTERNS[pi], pi, coats[pi], pi == int(own.get("pattern", 1))))
+
+		var look_hdr: Label = pat_hdr.duplicate() as Label
+		look_hdr.text = "Fertige Looks"
+		pat_sec.add_child(look_hdr)
+		var look_grid: GridContainer = _make_coat_grid("LookGrid")
+		pat_sec.add_child(look_grid)
+		for li: int in range(READY_LOOKS.size()):
+			var slot: int = CreatureDNA.PATTERNS.size() + li
+			look_grid.add_child(_make_coat_card(READY_LOOKS[li][0], slot, coats[slot], coats[slot] == own))
 
 		var swatches: Array[String] = [
 			"#2ed9b8", "#f77f54", "#ffe680", "#44a6ff",

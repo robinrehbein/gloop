@@ -676,7 +676,7 @@ func _sanitize_pollen_dna(raw_dna: Dictionary, fallback_mode: String = "creature
 		"base": _safe_color_hex(cols.get("base", "#2ed9b8"), "#2ed9b8"),
 		"coat": _safe_color_hex(cols.get("coat", "#f77f54"), "#f77f54"),
 		"detail": _safe_color_hex(cols.get("detail", "#ffe680"), "#ffe680"),
-		"pattern": clampi(_safe_int(cols.get("pattern", 1), 1), 0, 3),
+		"pattern": clampi(_safe_int(cols.get("pattern", 1), 1), 0, CreatureDNA.PATTERNS.size() - 1),
 	}
 
 	return {
