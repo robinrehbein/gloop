@@ -919,7 +919,7 @@ func _test_responsive_bounds_portrait_and_tablet(lm: Node, gs: Node) -> void:
 			elif label == "CivStage":
 				inst.call("_open_city_planner", 0)
 				await process_frame
-				_assert(_collect_bounds_violations(inst, vp_sz, gear_clear, false).is_empty(), "G2 Bounds (%s): CivStage CityPlanner modal fits" % prof_name)
+				_assert(_collect_bounds_violations(inst, vp_sz, gear_clear, false).is_empty(), "G2 Bounds (%s): CivStage city builder fits" % prof_name)
 				inst.call("_close_city_planner")
 				inst.call("_open_diplomacy_panel")
 				await process_frame
@@ -1901,7 +1901,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 	var main_r60: String = FileAccess.get_file_as_string("res://src/main.gd")
 	var civ_r60: String = FileAccess.get_file_as_string("res://src/stages/civ/civ_stage.gd")
 	var sp_r60: String = FileAccess.get_file_as_string("res://src/stages/space/space_diplomacy_dialog.gd")
-	_assert(main_r60.contains("pause_scroll_pad") and civ_r60.contains("planner_scroll_pad") and civ_r60.contains("diplo_scroll_pad") and sp_r60.contains("space_scroll_pad"), "R60: All Pause, Civ Planner/Diplomacy, and Space Diplomacy modals add uniform 8px scrollbar padding")
+	_assert(main_r60.contains("pause_scroll_pad") and civ_r60.contains("diplo_scroll_pad") and sp_r60.contains("space_scroll_pad"), "R60: All Pause, Civ Diplomacy, and Space Diplomacy modals add uniform 8px scrollbar padding")
 
 	var mm_r61: String = FileAccess.get_file_as_string("res://src/ui/main_menu.gd")
 	_assert(mm_r61.contains("_sw_url_feedback_lbl") and mm_r61.contains("Ungültige URL"), "R61: MainMenu validates Server-URL inline before overwriting GameState.server_url")
@@ -2656,7 +2656,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 			"R83: Main Pause modal card expands fully without desktop scrollbar"
 		)
 
-	# R84: SpaceDiplomacyDialog active tab highlight & Portrait CivCityPlanner height
+	# R84: SpaceDiplomacyDialog active tab highlight
 	var sdd_scr_r84: GDScript = load("res://src/stages/space/space_diplomacy_dialog.gd") as GDScript
 	if sdd_scr_r84 != null:
 		var sdd_r84: Node = sdd_scr_r84.new() as Node
@@ -2683,29 +2683,6 @@ func test_round44_ui_and_retry_ramp() -> void:
 		_assert(
 			mis_ok and rank_ok,
 			"R84: SpaceDiplomacyDialog highlights only the active tab with Aqua-Mint"
-		)
-
-	var civ_scr_r84: GDScript = load("res://src/stages/civ/civ_stage.gd") as GDScript
-	if civ_scr_r84 != null:
-		var lm_r84: Node = root.get_node_or_null("LayoutManager")
-		var prev_port_r84: bool = bool(lm_r84.get("is_portrait")) if lm_r84 != null else false
-		var prev_vp_r84: Vector2 = lm_r84.get("viewport_size") if lm_r84 != null else Vector2(1280.0, 800.0)
-		if lm_r84 != null:
-			lm_r84.set("is_portrait", true)
-			lm_r84.set("viewport_size", Vector2(360.0, 780.0))
-		var civ_r84: Node = civ_scr_r84.new() as Node
-		var pl_card_r84: PanelContainer = PanelContainer.new()
-		civ_r84.set("_planner_card", pl_card_r84)
-		civ_r84.call("_update_planner_modal_layout")
-		var pl_sz_r84: Vector2 = pl_card_r84.custom_minimum_size
-		pl_card_r84.free()
-		civ_r84.free()
-		if lm_r84 != null:
-			lm_r84.set("is_portrait", prev_port_r84)
-			lm_r84.set("viewport_size", prev_vp_r84)
-		_assert(
-			pl_sz_r84.y >= 590.0,
-			"R84: CivStage Portrait CityPlanner card height avoids vertical scrollbar"
 		)
 
 	# R85: StoryCutscene emission clamping & twilight/launch lighting polish
@@ -3066,17 +3043,11 @@ func test_round44_ui_and_retry_ramp() -> void:
 		"R95: SpaceDiplomacyDialog renders earned badges as Ocean-Glass star-icon pills without raw unicode stars"
 	)
 
-	# R96: Deep-space galaxy backdrop contrast, City Planner factory gear icon & full-height Portrait SpaceDiplomacyDialog
+	# R96: Deep-space galaxy backdrop contrast & full-height Portrait SpaceDiplomacyDialog
 	var sp_src_r96: String = FileAccess.get_file_as_string("res://src/stages/space/space_stage.gd")
 	_assert(
 		sp_src_r96.contains("LookKit.make_galaxy_material(pm.size)") and (not sp_src_r96.contains("AssetLib.make_galaxy_material")),
 		"R96: SpaceStage draws the galaxy with Gloop's own droplet shader instead of a photo"
-	)
-
-	var civ_src_r96: String = FileAccess.get_file_as_string("res://src/stages/civ/civ_stage.gd")
-	_assert(
-		civ_src_r96.contains('["Fabrik (550)", "factory", "gear"') and (not civ_src_r96.contains('["Fabrik (550)", "factory", "build"')),
-		"R96: CivStage City Planner maps Fabrik (550) to distinct gear icon"
 	)
 
 	var spd_scr_r96: GDScript = load("res://src/stages/space/space_diplomacy_dialog.gd") as GDScript
@@ -3695,7 +3666,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 		"R108: SpaceStage Galaxy Core finale uses structured gold-rimmed FinaleRewardCard with galaxy.png icon"
 	)
 
-	# R109: Space CaptainRankCard + RankXpBar + semantic badge icons & Civ City Planner slot icons
+	# R109: Space CaptainRankCard + RankXpBar + semantic badge icons
 	var rank_ok_r109: bool = false
 	if spd_scr_r107 != null:
 		var dlg_r109: Control = spd_scr_r107.new() as Control
@@ -3728,17 +3699,6 @@ func test_round44_ui_and_retry_ramp() -> void:
 	_assert(
 		rank_ok_r109,
 		"R109: SpaceDiplomacyDialog renders CaptainRankCard with live RankXpBar & semantic badge icons (city/leaf/gold/combat)"
-	)
-
-	var civ_src_r109: String = FileAccess.get_file_as_string("res://src/stages/civ/civ_stage.gd")
-	_assert(
-		civ_src_r109.contains('hdr_ic.name = "PlannerHeaderIcon"')
-		and civ_src_r109.contains('AssetLib.icon("city", 22)')
-		and civ_src_r109.contains('"house": "city"')
-		and civ_src_r109.contains('"factory": "gear"')
-		and civ_src_r109.contains('"entertainment": "leaf"')
-		and civ_src_r109.contains('"turret": "shield"'),
-		"R109: CivStage City Planner adds PlannerHeaderIcon and semantic 3x3 slot icons (city/gear/leaf/shield)"
 	)
 
 	# R110: ActiveMissionCard + ActiveMissionBar, Civ Diplomacy header/nation style icons & Gloopedia header icon
@@ -4213,17 +4173,12 @@ func test_round44_ui_and_retry_ramp() -> void:
 		"R124: SpaceDiplomacyDialog mission Annehmen button uses play.png icon"
 	)
 
-	# R125: Civ City Planner Rathaus star icon, Gloopedia Pollen share dna icon & OrientationSpike icons
-	var civ_src_r125: String = FileAccess.get_file_as_string("res://src/stages/civ/civ_stage.gd")
+	# R125: Gloopedia Pollen share dna icon & OrientationSpike icons
 	var gm_src_r125: String = FileAccess.get_file_as_string("res://src/ui/gloopedia_modal.gd")
 	_assert(
-		civ_src_r125.contains('hall_vb.name = "PlannerHallBox"')
-		and civ_src_r125.contains('hall_ic.name = "PlannerHallIcon"')
-		and civ_src_r125.contains('AssetLib.icon("star", 18)')
-		and civ_src_r125.contains('_planner_hall_pill.find_child("Label", true, false)')
-		and gm_src_r125.contains('_pollen_share_btn = UITheme.make_secondary_button("Teilen / Code kopieren", Vector2(148.0, 34.0), "dna")')
+		gm_src_r125.contains('_pollen_share_btn = UITheme.make_secondary_button("Teilen / Code kopieren", Vector2(148.0, 34.0), "dna")')
 		and (not gm_src_r125.contains('UITheme.make_secondary_button("Teilen / Code kopieren", Vector2(148.0, 34.0), "star")')),
-		"R125: Civ City Planner adds PlannerHallIcon (star.png) & Gloopedia Pollen share button uses dna.png"
+		"R125: Gloopedia Pollen share button uses dna.png"
 	)
 
 	var os_src_r125: String = FileAccess.get_file_as_string("res://src/spike/orientation_spike.gd")
@@ -4580,22 +4535,6 @@ func test_round44_ui_and_retry_ramp() -> void:
 	_assert(
 		rs_ok_r136,
 		"R136: RhythmSocialUI wraps title in RhythmTitleRow with non-null RhythmHeaderIcon (diplomacy.png)"
-	)
-
-	# R137: CivStage PlannerMetricsRow/PlannerSynergyIcon & MainMenu procedural SwStatusDot
-	var cv_src_r137: String = FileAccess.get_file_as_string("res://src/stages/civ/civ_stage.gd")
-	_assert(
-		cv_src_r137.contains('_planner_metrics_flow.name = "PlannerMetricsRow"')
-		and cv_src_r137.contains('m_ic.name = "PlannerMetricIcon_" + mk')
-		and cv_src_r137.contains('syn_row.name = "PlannerSynergyRow"')
-		and cv_src_r137.contains('syn_ic.name = "PlannerSynergyIcon"')
-		and cv_src_r137.contains('var m_vals: Dictionary = {')
-		and AssetLib.icon("gear", 14) != null
-		and AssetLib.icon("charm", 14) != null
-		and AssetLib.icon("shield", 14) != null
-		and AssetLib.icon("gold", 14) != null
-		and AssetLib.icon("star", 14) != null,
-		"R137: CivStage City Planner adds 4-icon PlannerMetricsRow & PlannerSynergyIcon (star.png)"
 	)
 
 	var mm_src_r137: String = FileAccess.get_file_as_string("res://src/ui/main_menu.gd")
@@ -6272,25 +6211,6 @@ func test_round44_ui_and_retry_ramp() -> void:
 		"R165-B: UnifiedEditor spaceship studio adds rotating StudioPlanetOrbitRing & pulsing ShipHoverHalo"
 	)
 
-	# R166-A: CivStage City Planner Ocean-Glass Dashboard (PlannerMetricsCard + PlannerSynergyPill)
-	var civ_ok_r166: bool = false
-	var civ_scr_r166: GDScript = load("res://src/stages/civ/civ_stage.gd") as GDScript
-	if civ_scr_r166 != null:
-		var civ_r166: Node = civ_scr_r166.new() as Node
-		root.add_child(civ_r166)
-		civ_r166.call("_open_city_planner", 0)
-		var mc_n: Node = civ_r166.find_child("PlannerMetricsCard", true, false)
-		var mr_n: Node = mc_n.find_child("PlannerMetricsRow", true, false) if mc_n != null else null
-		var sp_n: Node = civ_r166.find_child("PlannerSynergyPill", true, false)
-		var sr_n: Node = sp_n.find_child("PlannerSynergyRow", true, false) if sp_n != null else null
-		civ_ok_r166 = (mc_n != null and mr_n != null and sp_n != null and sr_n != null)
-		root.remove_child(civ_r166)
-		civ_r166.free()
-	_assert(
-		civ_ok_r166,
-		"R166-A: CivStage CityPlanner wraps metrics in PlannerMetricsCard & synergy in PlannerSynergyPill"
-	)
-
 	# R166-B: SpaceStage Galaxy Core Finale Trophy Cards (FinaleRewardPill + FinaleStatChip_*)
 	var fin_ok_r166: bool = false
 	var sp_scr_r166: GDScript = load("res://src/stages/space/space_stage.gd") as GDScript
@@ -7758,6 +7678,7 @@ func _test_planet_looks() -> void:
 	_test_system_view()
 	_test_city_orders()
 	_test_traces()
+	await _test_city_builder()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -8514,3 +8435,45 @@ func _test_traces() -> void:
 	_assert(checked and stays and one and greets == [["@Mia", true], ["@Mia", false]] and walked and rests and jumped, "R245: Ways of others are checked, walked again and answer a greeting; the own way is kept without standing around or leaps %s" % [[checked, stays, one, greets, walked, rests, jumped, own.get("track", []).size()]])
 	traces.queue_free()
 	hero.queue_free()
+
+
+func _test_city_builder() -> void:
+	# R246: buildings are placed, moved and torn down in the city itself.
+	var gs: Node = root.get_node("GameState")
+	var lumen: int = gs.sporebucks
+	var stage: Node = load("res://src/stages/civ/civ_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	var b: Control = stage._builder
+	gs.sporebucks = 1000
+	stage._open_city_planner(0)
+	var slots: Array = stage._cities[0]["slots"]
+	slots.assign(["house", "entertainment", "factory", "empty", "turret", "empty", "empty", "empty"])
+	b.refresh()
+	for i: int in range(120):
+		stage._process(0.05)
+	gs.sporebucks = 1000
+	_assert(b.visible and stage._is_modal_open() and b._in >= 1.0 and not stage._top_orbs[0].visible, "R246: The camera reaches the city and the planet controls step aside")
+	_assert(b.pairs(slots) == [[0, "joy"]] and b._links.size() == 1, "R246: Neighbours that work together are joined")
+	var hp: float = stage._cities[0]["hp"]
+	b._on_card("factory")
+	var guess: Array = b._effects[7]
+	var kept: bool = slots[7] == "empty" and is_equal_approx(stage._cities[0]["hp"], hp)
+	var before: Array = b._numbers(stage._cities[0])
+	b._on_spot(7)
+	var after: Array = b._numbers(stage._cities[0])
+	_assert(kept and slots[7] == "factory" and gs.sporebucks == 450 and [after[0] - before[0], after[1] - before[1], after[2] - before[2]] == guess, "R246: The numbers at a place tell what building there really brings")
+	_assert(b.hand.is_empty(), "R246: The hand empties once the money is gone")
+	_assert(not b.build(6, "factory") and slots[6] == "empty" and gs.sporebucks == 450, "R246: Nothing is built without enough Lumen")
+	_assert(b.move(1, 4) and slots[4] == "entertainment" and slots[1] == "turret" and gs.sporebucks == 450, "R246: Moving is free and swaps with what stands there")
+	_assert(b.build(1, "house") and gs.sporebucks == 250 and b.tear_down(1) and gs.sporebucks == 400 and not b.tear_down(1), "R246: Replacing and tearing down give the same part back")
+	b._take("house", 0)
+	stage._lose_city(0)
+	stage._process(0.05)
+	_assert(not b.visible and b.hand.is_empty() and stage._top_orbs[0].visible, "R246: Building ends when the city is lost")
+	for i: int in range(60):
+		stage._process(0.05)
+	_assert(is_equal_approx((stage._cities[0]["hall_holder"] as Node3D).scale.x, 1.0) and not b.is_away(), "R246: Hall and camera are back to normal afterwards")
+	root.remove_child(stage)
+	stage.free()
+	gs.sporebucks = lumen

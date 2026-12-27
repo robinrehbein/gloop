@@ -131,18 +131,7 @@ var _last_ur_income_mult: float = 1.0
 
 # Modal overlays
 var _modal_layer: CanvasLayer
-var _planner_overlay: Control = null
-var _planner_card: PanelContainer = null
-var _planner_grid: GridContainer = null
-var _planner_hall_pill: PanelContainer = null
-var _planner_city_idx: int = 0
-var _planner_selected_slot: int = 0
-var _planner_slot_btns: Array[Button] = []
-var _planner_title_lbl: Label = null
-var _planner_stats_lbl: Label = null
-var _planner_metrics_flow: HFlowContainer = null
-var _planner_metric_lbls: Dictionary = {}
-var _planner_synergy_lbl: Label = null
+var _builder: CityBuilder = null # Builds in the city itself.
 var _diplo_overlay: Control = null
 var _diplo_card: PanelContainer = null
 var _diplo_scroll: ScrollContainer = null
@@ -1266,6 +1255,7 @@ func _process(delta: float) -> void:
 		_update_camera()
 
 	_update_orders(delta)
+	_builder.run(delta)
 	_shake = GameFeel.shake(_cam, _shake, delta)
 
 	# Superweapon cooldown timers
@@ -2158,7 +2148,7 @@ func _trigger_superweapon(path: String) -> void:
 # INPUT & SELECTION
 # ------------------------------------------------------------------------------
 func _is_modal_open() -> bool:
-	if _planner_overlay != null and is_instance_valid(_planner_overlay) and _planner_overlay.visible:
+	if _builder != null and _builder.visible:
 		return true
 	if _diplo_overlay != null and is_instance_valid(_diplo_overlay) and _diplo_overlay.visible:
 		return true
@@ -2486,7 +2476,8 @@ func _build_ui() -> void:
 	_modal_layer = CanvasLayer.new()
 	_modal_layer.layer = 20
 	add_child(_modal_layer)
-	_build_city_planner_modal()
+	_builder = CityBuilder.new(self)
+	_modal_layer.add_child(_builder)
 	_build_diplomacy_modal()
 	_build_council_modal()
 	_build_transition_banner()
@@ -2907,451 +2898,49 @@ func _refresh_hud_exclusion_rects() -> void:
 
 
 # ------------------------------------------------------------------------------
-# CITY SLOT PLANNER MODAL (8-Slot Ring with Adjacency Synergies)
+# BUILDING IN THE CITY (see CityBuilder)
 # ------------------------------------------------------------------------------
-func _build_city_planner_modal() -> void:
-	var backdrop: ColorRect = ColorRect.new()
-	backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
-	backdrop.color = Color(0.02, 0.05, 0.10, 0.74)
-	backdrop.visible = false
-	_modal_layer.add_child(backdrop)
-	_planner_overlay = backdrop
-
-	var center: CenterContainer = CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	backdrop.add_child(center)
-
-	_planner_card = PanelContainer.new()
-	_planner_card.add_theme_stylebox_override("panel", CivCityPlanner.make_modal_panel_style())
-	UITheme.clamp_modal_card(_planner_card, Vector2(560.0, 600.0 if LayoutManager.is_portrait else 480.0), 16.0)
-	center.add_child(_planner_card)
-
-	var root_vb: VBoxContainer = VBoxContainer.new()
-	root_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	root_vb.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	root_vb.add_theme_constant_override("separation", 8)
-	_planner_card.add_child(root_vb)
-
-	var hdr: HBoxContainer = HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 8)
-	root_vb.add_child(hdr)
-
-	var hdr_ic_tex: Texture2D = AssetLib.icon("city", 22)
-	if hdr_ic_tex != null:
-		var hdr_ic: TextureRect = TextureRect.new()
-		hdr_ic.name = "PlannerHeaderIcon"
-		hdr_ic.texture = hdr_ic_tex
-		hdr_ic.custom_minimum_size = Vector2(22.0, 22.0)
-		hdr_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		hdr_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		hdr_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		hdr_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		hdr.add_child(hdr_ic)
-
-	_planner_title_lbl = Label.new()
-	_planner_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_planner_title_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_planner_title_lbl.add_theme_font_override("font", UITheme.get_display_font(650))
-	_planner_title_lbl.add_theme_font_size_override("font_size", 19)
-	_planner_title_lbl.add_theme_color_override("font_color", Color(0.84, 0.98, 1.0))
-	hdr.add_child(_planner_title_lbl)
-
-	var hdr_close_btn: Button = UITheme.make_action_orb("close", "", UITheme.ACCENT_RED, 36.0)
-	hdr_close_btn.tooltip_text = "Schließen"
-	hdr_close_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	hdr_close_btn.pressed.connect(_close_city_planner)
-	hdr.add_child(hdr_close_btn)
-
-	root_vb.add_child(CivCityPlanner.make_header_divider())
-
-	var scroll: ScrollContainer = ScrollContainer.new()
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
-	root_vb.add_child(scroll)
-
-	var planner_scroll_pad: MarginContainer = MarginContainer.new()
-	planner_scroll_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	planner_scroll_pad.add_theme_constant_override("margin_left", 2)
-	planner_scroll_pad.add_theme_constant_override("margin_right", 8)
-	planner_scroll_pad.add_theme_constant_override("margin_bottom", 4)
-	scroll.add_child(planner_scroll_pad)
-
-	var vb: VBoxContainer = VBoxContainer.new()
-	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vb.add_theme_constant_override("separation", 8)
-	planner_scroll_pad.add_child(vb)
-
-	_planner_stats_lbl = Label.new()
-	_planner_stats_lbl.visible = false
-	_planner_stats_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_planner_stats_lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
-	_planner_stats_lbl.add_theme_font_size_override("font_size", 13)
-	_planner_stats_lbl.add_theme_color_override("font_color", Color(0.80, 0.93, 0.99))
-	vb.add_child(_planner_stats_lbl)
-
-	var metrics_card: PanelContainer = PanelContainer.new()
-	metrics_card.name = "PlannerMetricsCard"
-	metrics_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var mc_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.024, 0.099, 0.119, 0.74), Color(0.36, 0.88, 0.94, 0.26), 11, 1)
-	mc_sb.border_blend = true
-	mc_sb.corner_detail = 10
-	mc_sb.anti_aliasing = true
-	mc_sb.content_margin_left = 10
-	mc_sb.content_margin_right = 10
-	mc_sb.content_margin_top = 5
-	mc_sb.content_margin_bottom = 5
-	metrics_card.add_theme_stylebox_override("panel", mc_sb)
-	vb.add_child(metrics_card)
-
-	_planner_metrics_flow = HFlowContainer.new()
-	_planner_metrics_flow.name = "PlannerMetricsRow"
-	_planner_metrics_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_planner_metrics_flow.add_theme_constant_override("h_separation", 12)
-	_planner_metrics_flow.add_theme_constant_override("v_separation", 4)
-	metrics_card.add_child(_planner_metrics_flow)
-
-	_planner_metric_lbls.clear()
-	var metric_specs: Array = [
-		["income", "gear", "+0 LM/s"],
-		["happy", "charm", "0% Glück"],
-		["def", "shield", "0 HP"],
-		["sb", "gold", "0 LM"],
-	]
-	for ms: Array in metric_specs:
-		var mk: String = str(ms[0])
-		var m_ic_name: String = str(ms[1])
-		var m_def: String = str(ms[2])
-		var m_row: HBoxContainer = HBoxContainer.new()
-		m_row.name = "PlannerMetric_" + mk
-		m_row.add_theme_constant_override("separation", 5)
-		_planner_metrics_flow.add_child(m_row)
-
-		var m_ic: TextureRect = TextureRect.new()
-		m_ic.name = "PlannerMetricIcon_" + mk
-		m_ic.texture = AssetLib.icon(m_ic_name, 14)
-		m_ic.custom_minimum_size = Vector2(14.0, 14.0)
-		m_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		m_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		m_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		m_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		m_row.add_child(m_ic)
-
-		var m_lbl: Label = Label.new()
-		m_lbl.name = "PlannerMetricLabel_" + mk
-		m_lbl.text = m_def
-		m_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-		m_lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
-		m_lbl.add_theme_font_size_override("font_size", 13)
-		m_lbl.add_theme_color_override("font_color", Color(0.84, 0.95, 1.0))
-		m_row.add_child(m_lbl)
-		_planner_metric_lbls[mk] = m_lbl
-
-	var syn_pill: PanelContainer = PanelContainer.new()
-	syn_pill.name = "PlannerSynergyPill"
-	syn_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var sp_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.056, 0.154, 0.185, 0.78), Color(0.95, 0.78, 0.36, 0.34), 10, 1)
-	sp_sb.border_blend = true
-	sp_sb.corner_detail = 10
-	sp_sb.anti_aliasing = true
-	sp_sb.content_margin_left = 9
-	sp_sb.content_margin_right = 9
-	sp_sb.content_margin_top = 4
-	sp_sb.content_margin_bottom = 4
-	syn_pill.add_theme_stylebox_override("panel", sp_sb)
-	vb.add_child(syn_pill)
-
-	var syn_row: HBoxContainer = HBoxContainer.new()
-	syn_row.name = "PlannerSynergyRow"
-	syn_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	syn_row.add_theme_constant_override("separation", 6)
-	syn_pill.add_child(syn_row)
-
-	var syn_ic: TextureRect = TextureRect.new()
-	syn_ic.name = "PlannerSynergyIcon"
-	syn_ic.texture = AssetLib.icon("star", 14)
-	syn_ic.custom_minimum_size = Vector2(14.0, 14.0)
-	syn_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	syn_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	syn_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	syn_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	syn_row.add_child(syn_ic)
-
-	_planner_synergy_lbl = Label.new()
-	_planner_synergy_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_planner_synergy_lbl.add_theme_font_override("font", UITheme.get_ui_font(600))
-	_planner_synergy_lbl.add_theme_font_size_override("font_size", 12)
-	_planner_synergy_lbl.add_theme_color_override("font_color", Color(0.46, 0.92, 0.84))
-	_planner_synergy_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	syn_row.add_child(_planner_synergy_lbl)
-
-	# 3x3 ring grid around City Hall:
-	# [0] [1] [2]
-	# [7] [H] [3]
-	# [6] [5] [4]
-	_planner_grid = GridContainer.new()
-	_planner_grid.columns = 3
-	_planner_grid.add_theme_constant_override("h_separation", 6)
-	_planner_grid.add_theme_constant_override("v_separation", 6)
-	_planner_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	vb.add_child(_planner_grid)
-
-	_planner_slot_btns.clear()
-	for _k: int in range(CivCityPlanner.SLOT_COUNT):
-		_planner_slot_btns.append(null)
-
-	var cell_sz: Vector2 = CivCityPlanner.compute_slot_cell_size(_planner_card.custom_minimum_size.x)
-	var ring_map: Array[int] = [0, 1, 2, 7, -1, 3, 6, 5, 4]
-	for cell_slot: int in ring_map:
-		if cell_slot == -1:
-			_planner_hall_pill = PanelContainer.new()
-			_planner_hall_pill.name = "PlannerHallPill"
-			_planner_hall_pill.custom_minimum_size = cell_sz
-			var hall_sb: StyleBoxFlat = UITheme.make_panel_style(Color(0.048, 0.154, 0.185, 0.92), Color(0.42, 0.88, 0.96, 0.50), 14, 1)
-			var hall_pad_h: int = 6 if cell_sz.x < 105.0 else 8
-			hall_sb.content_margin_left = hall_pad_h
-			hall_sb.content_margin_right = hall_pad_h
-			hall_sb.content_margin_top = 4
-			hall_sb.content_margin_bottom = 4
-			_planner_hall_pill.add_theme_stylebox_override("panel", hall_sb)
-			var hall_vb: VBoxContainer = VBoxContainer.new()
-			hall_vb.name = "PlannerHallBox"
-			hall_vb.alignment = BoxContainer.ALIGNMENT_CENTER
-			hall_vb.add_theme_constant_override("separation", 2)
-			hall_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			_planner_hall_pill.add_child(hall_vb)
-			var hall_ic_tex: Texture2D = AssetLib.icon("star", 18)
-			if hall_ic_tex != null:
-				var hall_ic: TextureRect = TextureRect.new()
-				hall_ic.name = "PlannerHallIcon"
-				hall_ic.texture = hall_ic_tex
-				hall_ic.custom_minimum_size = Vector2(18.0, 18.0)
-				hall_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-				hall_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-				hall_ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-				hall_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
-				hall_vb.add_child(hall_ic)
-			var h_lbl: Label = Label.new()
-			h_lbl.name = "Label"
-			h_lbl.text = "RATHAUS"
-			h_lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
-			h_lbl.add_theme_font_size_override("font_size", 12 if cell_sz.x < 105.0 else 14)
-			h_lbl.add_theme_color_override("font_color", Color(0.84, 0.98, 1.0))
-			h_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			h_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-			h_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			hall_vb.add_child(h_lbl)
-			_planner_grid.add_child(_planner_hall_pill)
-		else:
-			var sb: Button = UITheme.make_button("Slot %d" % (cell_slot + 1), UITheme.ACCENT_CYAN, cell_sz)
-			sb.clip_text = true
-			CivCityPlanner.apply_glass_button_style(sb, "empty", false, 8, 6)
-			var captured_idx: int = cell_slot
-			sb.pressed.connect(func() -> void:
-				_planner_selected_slot = captured_idx
-				_refresh_city_planner()
-			)
-			_planner_grid.add_child(sb)
-			_planner_slot_btns[cell_slot] = sb
-
-	# Building Palette Row
-	var pal_row: HFlowContainer = HFlowContainer.new()
-	pal_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pal_row.add_theme_constant_override("h_separation", 5)
-	pal_row.add_theme_constant_override("v_separation", 6)
-	vb.add_child(pal_row)
-
-	var pal_specs: Array[Array] = [
-		["Haus (350)", "house", "city", Vector2(92.0, 44.0)],
-		["Fabrik (550)", "factory", "gear", Vector2(98.0, 44.0)],
-		["Park (450)", "entertainment", "leaf", Vector2(90.0, 44.0)],
-		["Turm (400)", "turret", "shield", Vector2(90.0, 44.0)],
-		["Abriss (+150)", "empty", "close", Vector2(100.0, 44.0)],
-	]
-	for spec: Array in pal_specs:
-		var p_txt: String = str(spec[0])
-		var p_kind: String = str(spec[1])
-		var p_icon: String = str(spec[2])
-		var p_sz: Vector2 = spec[3] as Vector2
-		var p_style_key: String = "demolish" if p_kind == "empty" else p_kind
-		var pb: Button = UITheme.make_secondary_button(p_txt, p_sz, p_icon)
-		pb.add_theme_font_override("font", UITheme.get_ui_font(700))
-		pb.add_theme_font_size_override("font_size", 12)
-		pb.add_theme_constant_override("h_separation", 4)
-		CivCityPlanner.apply_glass_button_style(pb, p_style_key, false, 7, 5)
-		pb.pressed.connect(func() -> void: _place_slot_building(p_kind))
-		pal_row.add_child(pb)
-
-	# Footer
-	var foot: HFlowContainer = HFlowContainer.new()
-	foot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	foot.add_theme_constant_override("h_separation", 8)
-	foot.add_theme_constant_override("v_separation", 6)
-	vb.add_child(foot)
-
-	var ed_btn: Button = UITheme.make_primary_button("Gebäude-Editor", Vector2(150.0, 44.0), "build")
-	ed_btn.add_theme_font_override("font", UITheme.get_ui_font(700))
-	ed_btn.add_theme_font_size_override("font_size", 14)
-	ed_btn.pressed.connect(func() -> void: GameState.open_editor("building", GameState.Stage.CIV))
-	foot.add_child(ed_btn)
-
-	var close_btn: Button = UITheme.make_secondary_button("Schließen", Vector2(120.0, 44.0), "close")
-	close_btn.add_theme_font_override("font", UITheme.get_ui_font(700))
-	close_btn.add_theme_font_size_override("font_size", 14)
-	close_btn.pressed.connect(_close_city_planner)
-	foot.add_child(close_btn)
-
-	_update_planner_modal_layout()
-
-
-func _update_planner_modal_layout() -> void:
-	if _planner_card == null or not is_instance_valid(_planner_card):
-		return
-	UITheme.clamp_modal_card(_planner_card, Vector2(560.0, 600.0 if LayoutManager.is_portrait else 480.0), 16.0)
-	var cell_sz: Vector2 = CivCityPlanner.compute_slot_cell_size(_planner_card.custom_minimum_size.x)
-	var slot_font_sz: int = 12 if cell_sz.x < 105.0 else 14
-	if _planner_hall_pill != null and is_instance_valid(_planner_hall_pill):
-		_planner_hall_pill.custom_minimum_size = cell_sz
-		var hall_sb: StyleBoxFlat = _planner_hall_pill.get_theme_stylebox("panel") as StyleBoxFlat
-		if hall_sb != null:
-			var hall_pad_h: int = 6 if cell_sz.x < 105.0 else 8
-			hall_sb.content_margin_left = hall_pad_h
-			hall_sb.content_margin_right = hall_pad_h
-		var h_lbl: Label = _planner_hall_pill.find_child("Label", true, false) as Label
-		if h_lbl != null and is_instance_valid(h_lbl):
-			h_lbl.add_theme_font_size_override("font_size", slot_font_sz)
-	for sb: Button in _planner_slot_btns:
-		if sb != null and is_instance_valid(sb):
-			sb.custom_minimum_size = cell_sz
-			sb.add_theme_font_size_override("font_size", slot_font_sz)
-
-
 func _open_city_planner(city_idx: int) -> void:
-	if city_idx < 0 or city_idx >= _cities.size() or not is_instance_valid(_planner_overlay):
+	if city_idx < 0 or city_idx >= _cities.size() or _builder == null:
 		return
 	if _diplo_overlay != null and is_instance_valid(_diplo_overlay):
 		_diplo_overlay.visible = false
 	if _council_overlay != null and is_instance_valid(_council_overlay):
 		_council_overlay.visible = false
-	_planner_city_idx = city_idx
-	_planner_selected_slot = 0
-	_planner_overlay.visible = true
+	_selected_city_idx = city_idx
+	_selected_geyser_idx = -1
+	_orders.close()
+	_set_powers_open(false)
 	TouchInput.set_gameplay_capture(false)
-	_update_planner_modal_layout()
-	_refresh_city_planner()
+	_show_planet_controls(false)
+	var n: Vector3 = (_cities[city_idx]["normal"] as Vector3).normalized()
+	_glide_to = Vector2(atan2(n.x, n.z), clampf(asin(clampf(n.y, -1.0, 1.0)), -1.0, 1.0))
+	_builder.open(city_idx)
+	_set_status(CityBuilder.HINT)
 
 
 func _close_city_planner() -> void:
-	if _planner_overlay != null and is_instance_valid(_planner_overlay):
-		if _planner_overlay.visible and _planner_city_idx == 0 and SharedWorldManager.online_enabled and _town_wait < 0.0:
+	if _builder != null and _builder.visible:
+		if _builder.city_idx == 0 and SharedWorldManager.online_enabled and _town_wait < 0.0:
 			SharedWorldManager.ask_server("/v1/town/sync", {"slots": _cities[0]["slots"]})
-		_planner_overlay.visible = false
+		_builder.close()
+		_show_planet_controls(true)
+		_update_selection_ring()
+		_status_ms = 0
 	if not _is_modal_open() and not _transitioning_to_space:
 		TouchInput.set_gameplay_capture(true)
 		_sync_touch_input_layout()
 
 
-func _refresh_city_planner() -> void:
-	if _planner_city_idx < 0 or _planner_city_idx >= _cities.size():
-		return
-	if not is_instance_valid(_planner_title_lbl) or not is_instance_valid(_planner_stats_lbl) or not is_instance_valid(_planner_synergy_lbl):
-		return
-	_recompute_all_city_stats()
-	var c: Dictionary = _cities[_planner_city_idx]
-	var slots_v: Variant = c.get("slots", [])
-	var slots: Array = slots_v as Array if slots_v is Array else []
-	_planner_selected_slot = clampi(_planner_selected_slot, 0, maxi(0, CivCityPlanner.SLOT_COUNT - 1))
-	var turrets: int = maxi(0, int(c.get("turrets", 0)))
-	_planner_title_lbl.text = "Stadtplaner: %s (Slot %d)" % [str(c.get("name", "Stadt")), _planner_selected_slot + 1]
-	var inc_i: int = int(round(maxf(0.0, _sanitize_finite(c.get("income_per_sec", 0.0), 0.0))))
-	var hap_i: int = int(round(clampf(_sanitize_finite(c.get("happiness", 0.0), 0.0), 0.0, 1.0) * 100.0))
-	var hp_i: int = int(round(maxf(0.0, _sanitize_finite(c.get("max_hp", 0.0), 0.0))))
-	var t_lbl: String = _turret_label(turrets)
-	_planner_stats_lbl.text = "Einkommen: +%d LM/s · Glück: %d%% · Abwehr: %d HP (%s) · LM: %d" % [
-		inc_i, hap_i, hp_i, t_lbl, GameState.sporebucks
-	]
-	var is_narrow_m: bool = LayoutManager.is_narrow_phone()
-	var m_vals: Dictionary = {
-		"income": "+%d LM/s" % inc_i,
-		"happy": "%d%% Glück" % hap_i,
-		"def": "%d HP (%s)" % [hp_i, t_lbl],
-		"sb": "%d LM" % GameState.sporebucks,
-	}
-	for mk: String in m_vals.keys():
-		var ml: Label = _planner_metric_lbls.get(mk, null) as Label
-		if ml != null and is_instance_valid(ml):
-			ml.text = str(m_vals[mk])
-			ml.add_theme_font_size_override("font_size", 12 if is_narrow_m else 13)
-	_planner_synergy_lbl.text = "Synergien: %s" % str(c.get("synergy_text", ""))
-	_planner_synergy_lbl.add_theme_color_override("font_color", CivCityPlanner.get_synergy_color(c))
-
-	var slot_icons: Dictionary = {
-		"house": "city",
-		"factory": "gear",
-		"entertainment": "leaf",
-		"turret": "shield",
-	}
-	var is_narrow: bool = LayoutManager.is_narrow_phone()
-	var ic_sz: int = 14 if is_narrow else 16
-	for i: int in range(CivCityPlanner.SLOT_COUNT):
-		if i >= _planner_slot_btns.size() or i >= slots.size():
-			break
-		var btn: Button = _planner_slot_btns[i]
-		if btn == null or not is_instance_valid(btn):
-			continue
-		var kind: String = str(slots[i])
-		var lbl: String = str(CivCityPlanner.BUILDING_LABELS.get(kind, "Frei"))
-		var ic_name: String = str(slot_icons.get(kind, ""))
-		btn.text = "%d: %s" % [i + 1, lbl]
-		btn.icon = AssetLib.icon(ic_name, ic_sz) if not ic_name.is_empty() else null
-		btn.expand_icon = false
-		btn.add_theme_constant_override("h_separation", 4)
-		btn.add_theme_font_size_override("font_size", 11 if is_narrow else 13)
-		btn.modulate = Color.WHITE
-		CivCityPlanner.apply_glass_button_style(btn, kind, i == _planner_selected_slot, 5 if is_narrow else 8, 6)
-
-
-func _place_slot_building(kind: String) -> void:
-	if _planner_city_idx < 0 or _planner_city_idx >= _cities.size():
-		return
-	var c: Dictionary = _cities[_planner_city_idx]
-	var slots_v: Variant = c.get("slots", [])
-	if not (slots_v is Array):
-		return
-	var slots: Array = slots_v as Array
-	if _planner_selected_slot < 0 or _planner_selected_slot >= slots.size():
-		return
-	var cur: String = str(slots[_planner_selected_slot])
-	if cur == kind:
-		return
-	if kind == "empty":
-		if cur != "empty":
-			slots[_planner_selected_slot] = "empty"
-			GameState.add_sporebucks(150)
-			AudioSynth.play_click()
-	else:
-		var cost: int = maxi(0, int(CivCityPlanner.BUILDING_COSTS.get(kind, 400)))
-		if GameState.sporebucks < cost:
-			_set_status("Nicht genug Lumen (%d benötigt)!" % cost)
-			return
-		GameState.add_sporebucks(-cost)
-		slots[_planner_selected_slot] = kind
-		AudioSynth.play_build()
-		var b_col: Color = CivCityPlanner.BUILDING_COLORS.get(kind, UITheme.ACCENT_CYAN) as Color
-		if is_instance_valid(_globe_root):
-			_vfx.spawn_spark_burst(_globe_root, c["normal"] as Vector3, b_col, 8)
-	CivCityPlanner.rebuild_city_slot_meshes(c, _planner_selected_slot)
-	if _planner_selected_slot >= 0 and _planner_selected_slot < _planner_slot_btns.size():
-		var sbtn: Button = _planner_slot_btns[_planner_selected_slot]
-		if sbtn != null and is_instance_valid(sbtn) and sbtn.is_inside_tree():
-			sbtn.pivot_offset = sbtn.size * 0.5
-			var btw: Tween = sbtn.create_tween()
-			sbtn.scale = Vector2(0.86, 0.86)
-			btw.tween_property(sbtn, "scale", Vector2(1.09, 1.09), 0.11).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-			btw.tween_property(sbtn, "scale", Vector2.ONE, 0.10).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	_recompute_all_city_stats()
-	_refresh_city_planner()
+## Everything that belongs to the planet steps aside while a city is being built.
+func _show_planet_controls(shown: bool) -> void:
+	for orb: Button in _top_orbs:
+		orb.visible = shown
+	for part: Control in [_radar_wrap, _dock_wrap]:
+		if part != null and is_instance_valid(part):
+			part.visible = shown
+	if _selection_ring != null and is_instance_valid(_selection_ring):
+		_selection_ring.visible = shown
 
 
 # ------------------------------------------------------------------------------
@@ -3513,8 +3102,7 @@ func _update_diplo_modal_layout() -> void:
 func _open_diplomacy_panel() -> void:
 	if not is_instance_valid(_diplo_overlay):
 		return
-	if _planner_overlay != null and is_instance_valid(_planner_overlay):
-		_planner_overlay.visible = false
+	_close_city_planner()
 	if _council_overlay != null and is_instance_valid(_council_overlay):
 		_council_overlay.visible = false
 	_diplo_overlay.visible = true
@@ -3920,8 +3508,7 @@ func _set_council_panel_open(open: bool) -> void:
 	var show: bool = open and _council_due() and not _transitioning_to_space
 	if _council_overlay != null and is_instance_valid(_council_overlay):
 		if show:
-			if _planner_overlay != null and is_instance_valid(_planner_overlay):
-				_planner_overlay.visible = false
+			_close_city_planner()
 			if _diplo_overlay != null and is_instance_valid(_diplo_overlay):
 				_diplo_overlay.visible = false
 			_update_council_modal_layout()
@@ -4056,8 +3643,7 @@ func _finish_civ_stage() -> void:
 		_set_status("Der Start kostet %d Lumen. Dir fehlen noch %d." % [CivRules.LAUNCH_COST, CivRules.LAUNCH_COST - GameState.sporebucks])
 		return
 	GameState.add_sporebucks(-CivRules.LAUNCH_COST)
-	if _planner_overlay != null and is_instance_valid(_planner_overlay):
-		_planner_overlay.visible = false
+	_close_city_planner()
 	if _diplo_overlay != null and is_instance_valid(_diplo_overlay):
 		_diplo_overlay.visible = false
 	if _council_overlay != null and is_instance_valid(_council_overlay):
@@ -4136,6 +3722,8 @@ func _refresh_goal() -> void:
 
 
 func _next_goal() -> String:
+	if _builder != null and _builder.visible:
+		return CityBuilder.HINT
 	var owned: int = _count_player_cities()
 	if owned >= _cities.size():
 		if GameState.sporebucks < CivRules.LAUNCH_COST:
@@ -4263,7 +3851,8 @@ func _on_layout_changed(_info: Dictionary) -> void:
 		_build_command_panel()
 	_update_command_layout()
 	_update_info_pill_layout()
-	_update_planner_modal_layout()
+	if _builder != null:
+		_builder.layout()
 	_update_diplo_modal_layout()
 	_update_council_modal_layout()
 	_update_transition_banner_layout()

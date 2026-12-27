@@ -88,7 +88,9 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Zivilisation: Städte sind aus der Ferne lesbar: heller Platz, Stadtmauer mit Türmen, alle Dächer in der Farbe des Besitzers, Rathaus als höchster Bau
 - [ ] Zivilisation: Namensschilder fremder Städte am Planetenrand liegen über den Bauten und sind schlecht zu lesen
 - [x] Zivilisation: Befehle stehen erst nach dem Antippen direkt um die fremde Stadt oder den Schlot, ein Tipp schickt die Einheit; der günstigste Weg ist vorgewählt, Superkräfte erscheinen erst, wenn es sie gibt, und Orte hinter dem Planeten lassen sich nicht mehr treffen
-- [ ] Zivilisation: Der Stadtplaner ist ein Raster aus Knöpfen in einem Fenster, statt in der Stadt selbst zu bauen
+- [x] Zivilisation: Gebaut wird in der Stadt selbst. Die Kamera fliegt hin, Gebäude zieht man auf leuchtende Plätze oder von Platz zu Platz, Zahlen zeigen vorher die Wirkung, Lichtbögen verbinden gute Nachbarn
+- [ ] Zivilisation: Stadt drehen und bauen mit Finger und Controller am Gerät ausprobieren
+- [ ] Zivilisation: Aus der Nähe wirken Wald und Schlote grob, dort fehlen Details
 - [ ] Stamm: Am Boot ist noch nicht zu sehen, wenn das eigene Dorf angegriffen oder besucht wurde
 - [ ] Bündnisse und Ranglisten
 - [x] Live-Anzeige anderer Spieler (Position in Echtzeit) durch asynchrone Spuren ersetzt, die Route `/v1/live` gibt es nicht mehr
