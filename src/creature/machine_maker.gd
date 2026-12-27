@@ -263,7 +263,7 @@ func _cruiser() -> void:
 
 func _scout() -> void:
 	_hull([Vector2(0.40, 0.42), Vector2(0.0, 0.52), Vector2(-0.52, 0.30)])
-	_add("ship_cockpit", Vector3(0.0, 1.06, 0.34), 1.15, false, Vector3(0.45, 0.0, 0.0))
+	_add("ship_cockpit", Vector3(0.0, 1.13, 0.42), 1.15, false, Vector3(0.45, 0.0, 0.0))
 	_add("ship_thruster", Vector3(0.0, 0.80, -0.86), 1.4)
 	_add("ship_wings", Vector3(0.40, 0.72, -0.20), 0.72, true, Vector3(0.0, 0.0, 0.35))
 	_add("ship_radar_dish", Vector3(0.0, 1.36, -0.20), 0.62)

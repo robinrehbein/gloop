@@ -853,7 +853,7 @@ func _build_3d_universe() -> void:
 
 	# Iron Swarm Patrols guarding the Galactic Core
 	for pi: int in range(6):
-		var patrol_ship: Node3D = _make_enemy_ship_mesh(true)
+		var patrol_ship: Node3D = _make_enemy_ship_mesh(true, pi)
 		patrol_ship.scale = Vector3.ONE * 0.58
 		_galaxy_group.add_child(patrol_ship)
 		_core_patrols.append({
@@ -916,14 +916,13 @@ func _build_3d_universe() -> void:
 	_vfx_group = Node3D.new()
 	add_child(_vfx_group)
 
-	# 5. Player Spaceship (+ sleek Hero Escort Drone accent)
+	# 5. Player Spaceship (+ escort drone)
 	_ship = PartMeshFactory.build_creature_actor(GameState.spaceship_dna)
 	_ship.scale = Vector3.ONE * 0.75
-	var hero_accent: Node3D = AssetLib.spawn_model("spaceship_hero", 0.24, Color(0.76, 0.94, 1.0))
-	if hero_accent != null:
-		_apply_space_prop_rim(hero_accent, 0.42, 0.36, 0.95)
-		hero_accent.position = Vector3(1.18, 0.36, -0.32)
-		_ship.add_child(hero_accent)
+	# A small drone in the player's own colours keeps it company.
+	var drone: Node3D = _make_fleet_ship("trader", 1, 0.62, GameState.spaceship_dna.get("colors", {}))
+	drone.position = Vector3(1.25, 0.42, -0.42)
+	_ship.add_child(drone)
 	var drive_halo: MeshInstance3D = MeshInstance3D.new()
 	drive_halo.name = "ShipDriveHalo"
 	var dh_torus: TorusMesh = TorusMesh.new()
@@ -1386,104 +1385,44 @@ func _make_wormhole_visual(col: Color) -> Node3D:
 	return root
 
 
-func _style_enemy_saucer_materials(node: Node, is_iron_swarm: bool) -> void:
-	var accent_col: Color = Color(1.0, 0.30, 0.22) if is_iron_swarm else Color(1.0, 0.64, 0.24)
-	var hull_albedo: Color = Color(0.72, 0.38, 0.40, 1.0) if is_iron_swarm else Color(0.74, 0.62, 0.48, 1.0)
-	var hull_emit: Color = Color(0.74, 0.24, 0.26, 1.0) if is_iron_swarm else Color(0.56, 0.40, 0.24, 1.0)
-	var hull_emit_energy: float = 0.58 if is_iron_swarm else 0.42
-	if node is MeshInstance3D:
-		var mi: MeshInstance3D = node as MeshInstance3D
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var mesh_name: String = mi.name.to_lower()
-		if mi.mesh != null:
-			for s: int in range(mi.mesh.get_surface_count()):
-				var raw_mat: Material = mi.get_surface_override_material(s)
-				if raw_mat == null:
-					raw_mat = mi.mesh.surface_get_material(s)
-				var mat_name: String = raw_mat.resource_name.to_lower().strip_edges() if raw_mat != null else ""
-				var dup: StandardMaterial3D = StandardMaterial3D.new()
-				dup.albedo_texture = null
-				dup.emission_texture = null
-				dup.vertex_color_use_as_albedo = false
-				var is_engine: bool = (mat_name.find("engine") != -1 or mesh_name.find("engine") != -1 or mesh_name.find("rimpod") != -1)
-				var is_cupola: bool = (mat_name.find("cupola") != -1 or mesh_name.find("cupola") != -1)
-				if is_engine:
-					dup.albedo_color = accent_col
-					dup.metallic = 0.08
-					dup.roughness = 0.24
-					dup.emission_enabled = true
-					dup.emission = accent_col
-					dup.emission_energy_multiplier = 1.05
-				elif is_cupola:
-					dup.albedo_color = Color(1.0, 0.44, 0.28, 1.0) if is_iron_swarm else accent_col
-					dup.metallic = 0.12
-					dup.roughness = 0.22
-					dup.emission_enabled = true
-					dup.emission = accent_col
-					dup.emission_energy_multiplier = 0.96
-				else:
-					dup.albedo_color = hull_albedo
-					dup.metallic = 0.22
-					dup.roughness = 0.36
-					dup.emission_enabled = true
-					dup.emission = hull_emit
-					dup.emission_energy_multiplier = hull_emit_energy
-				mi.set_surface_override_material(s, dup)
-	for ch: Node in node.get_children():
-		_style_enemy_saucer_materials(ch, is_iron_swarm)
+## Ship types and paint of everyone who flies here: main colour, second colour, trim, glow.
+const FLEETS: Dictionary = {
+	"pirate": {"types": ["fighter", "scout", "manta"], "paint": ["#d98a3d", "#5a3a2b", "#f6e3bd"], "glow": Color(1.0, 0.66, 0.20)},
+	"swarm": {"types": ["cruiser", "saucer", "fighter"], "paint": ["#b3323a", "#33262f", "#c9b8b4"], "glow": Color(1.0, 0.26, 0.18)},
+	"trader": {"types": ["freighter", "scout", "freighter"], "paint": ["#f4f1e6", "#2a8f8a", "#ffc93c"], "glow": Color(0.35, 0.95, 1.0)},
+	"ally": {"types": ["manta", "fighter", "scout"], "paint": ["#7bc86c", "#2f5d50", "#ffe59a"], "glow": Color.TRANSPARENT},
+}
 
 
-func _make_enemy_ship_mesh(is_iron_swarm: bool) -> Node3D:
-	var accent_col: Color = Color(1.0, 0.30, 0.22) if is_iron_swarm else Color(1.0, 0.64, 0.24)
-	var saucer: Node3D = AssetLib.spawn_model("enemy_saucer", 0.72 if is_iron_swarm else 0.62, Color(1.0, 1.0, 1.0))
-	if saucer != null:
-		_style_enemy_saucer_materials(saucer, is_iron_swarm)
-		if is_iron_swarm:
-			var halo: MeshInstance3D = _make_halo_ring(1.92, 0.085, Color(1.0, 0.34, 0.24, 0.56), 48)
-			var halo_mat: StandardMaterial3D = halo.material_override as StandardMaterial3D
-			if halo_mat != null:
-				halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-			saucer.add_child(halo)
-		return saucer
+## One ship of a fleet, nose towards +Z, `span` long or wide, welded into a single mesh.
+static func _make_fleet_ship(fleet: String, which: int, span: float, paint: Dictionary = {}) -> Node3D:
+	var info: Dictionary = FLEETS[fleet]
+	var types: Array = info["types"]
+	var plan: Dictionary = MachineMaker.roll(3 + which % types.size(), "spaceship", str(types[which % types.size()]))
+	var paints: Array = info["paint"]
+	plan["colors"] = paint if not paint.is_empty() else {"base": paints[0], "coat": paints[1], "detail": paints[2], "pattern": 0}
+	return _fit_machine(plan, span, info["glow"])
 
+
+static func _fit_machine(plan: Dictionary, span: float, glow: Color = Color.TRANSPARENT) -> Node3D:
+	var hull: MeshInstance3D = MachineKit.baked(PartMeshFactory.build_creature_actor(plan), str(plan), glow)
+	var box: AABB = hull.get_aabb()
+	hull.scale = Vector3.ONE * span / maxf(0.01, maxf(box.size.x, box.size.z))
+	hull.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var root: Node3D = Node3D.new()
-	var body_col: Color = Color(0.36, 0.18, 0.20) if is_iron_swarm else Color(0.50, 0.36, 0.26)
-	var hull_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(body_col, 0.46, 0.42, body_col * 0.55)
-	hull_mat.emission_energy_multiplier = 0.28 if is_iron_swarm else 0.22
-	var hull: MeshInstance3D = PartMeshFactory._sphere(0.65, hull_mat)
-	hull.scale = Vector3(1.2, 0.55, 1.65)
 	root.add_child(hull)
-	var eye_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(accent_col, 0.22, 0.12, accent_col)
-	eye_mat.emission_energy_multiplier = 0.96
-	var eye: MeshInstance3D = PartMeshFactory._sphere(0.28, eye_mat)
-	eye.position = Vector3(0.0, 0.25, 0.35)
-	root.add_child(eye)
-	var wing_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(body_col, 0.46, 0.42, body_col * 0.50)
-	wing_mat.emission_energy_multiplier = 0.24 if is_iron_swarm else 0.20
-	for side: float in [-1.0, 1.0]:
-		var wing: MeshInstance3D = MeshInstance3D.new()
-		var bm: BoxMesh = BoxMesh.new()
-		bm.size = Vector3(0.95, 0.14, 0.55)
-		wing.mesh = bm
-		wing.material_override = wing_mat
-		wing.position = Vector3(side * 0.95, 0.0, -0.15)
-		wing.rotation_degrees = Vector3(0.0, side * -18.0, side * -12.0)
-		root.add_child(wing)
-	if is_iron_swarm:
-		var fb_halo: MeshInstance3D = _make_halo_ring(1.38, 0.045, Color(1.0, 0.26, 0.20, 0.38), 48)
-		var fb_halo_mat: StandardMaterial3D = fb_halo.material_override as StandardMaterial3D
-		if fb_halo_mat != null:
-			fb_halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		root.add_child(fb_halo)
 	return root
 
 
-func _orient_to_normal(node: Node3D, n: Vector3) -> void:
+func _make_enemy_ship_mesh(is_iron_swarm: bool, which: int = 0) -> Node3D:
+	return _make_fleet_ship("swarm" if is_iron_swarm else "pirate", which, 2.9 if is_iron_swarm else 2.4)
+
+
+static func _orient_to_normal(node: Node3D, n: Vector3) -> void:
 	var up: Vector3 = n.normalized()
 	var ref: Vector3 = Vector3.RIGHT if absf(up.dot(Vector3.UP)) > 0.92 else Vector3.UP
 	var x_ax: Vector3 = ref.cross(up).normalized()
-	var z_ax: Vector3 = up.cross(x_ax).normalized()
-	node.basis = Basis(x_ax, up, z_ax)
+	node.basis = Basis(x_ax, up, x_ax.cross(up).normalized())
 
 
 func _get_planet_kind(p: Dictionary) -> String:
@@ -1730,18 +1669,12 @@ func _rebuild_system_view() -> void:
 				"tumble": Vector3(srng.randf_range(-0.5, 0.5), srng.randf_range(-0.7, 0.7), srng.randf_range(-0.4, 0.4)),
 			})
 
-	# 3 Ambient Trade Shuttles (civ_airship, nose aimed -Z forward) arcing between planets/station
+	# 3 Ambient Trade Shuttles (nose towards +Z) arcing between planets/station
 	if planets.size() >= 2:
 		var shuttle_count: int = 3 if has_station else 2
-		var shuttle_tints: Array[Color] = [
-			Color(1.0, 1.0, 1.0),
-			Color(0.86, 0.96, 1.0),
-			Color(1.0, 0.94, 0.80),
-		]
 		for shi: int in range(shuttle_count):
-			var sh_glb: Node3D = AssetLib.spawn_model("civ_airship", 0.34, shuttle_tints[shi % shuttle_tints.size()])
+			var sh_glb: Node3D = _make_fleet_ship("trader", shi, 0.95)
 			if sh_glb != null:
-				_apply_space_prop_rim(sh_glb, 0.42, 0.36, 0.92)
 				_system_group.add_child(sh_glb)
 				var from_i: int = shi % planets.size()
 				var to_i: int = (shi + 1) % planets.size()
@@ -2043,7 +1976,6 @@ func _refresh_planet_visuals() -> void:
 
 	var col_lvl: int = int(p.get("colony_level", 0))
 	if col_lvl > 0:
-		var dome_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.95, 0.82, 0.32), 0.25, 0.35, Color(0.98, 0.78, 0.25) * 0.4)
 		var col_ring_mesh: TorusMesh = TorusMesh.new()
 		col_ring_mesh.inner_radius = 0.56
 		col_ring_mesh.outer_radius = 0.68
@@ -2072,6 +2004,7 @@ func _refresh_planet_visuals() -> void:
 			holder.name = "ColonyHub_%d" % ci
 			holder.position = c_dir * 6.45
 			_orient_to_normal(holder, c_dir)
+			holder.scale = Vector3.ONE * 1.8
 			var base_ring: MeshInstance3D = MeshInstance3D.new()
 			base_ring.name = "ColonyBaseRing"
 			base_ring.mesh = col_ring_mesh
@@ -2086,14 +2019,9 @@ func _refresh_planet_visuals() -> void:
 			shield_aura.position.y = 0.22
 			shield_aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			holder.add_child(shield_aura)
-			var dome_glb: Node3D = AssetLib.spawn_model("colony_dome", 0.45, Color(1.0, 0.95, 0.82))
-			if dome_glb != null:
-				_apply_space_prop_rim(dome_glb, 0.46, 0.34, 0.92)
-				holder.add_child(dome_glb)
-			else:
-				var dome: MeshInstance3D = PartMeshFactory._sphere(0.62, dome_mat)
-				dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				holder.add_child(dome)
+			var plan: Dictionary = MachineMaker.roll(ci + 2, "building", ["garden", "observatory", "hall", "wind"][ci % 4])
+			plan["colors"] = GameState.spaceship_dna.get("colors", plan["colors"])
+			holder.add_child(_fit_machine(plan, 1.35))
 			# Animated glowing colony beacon
 			var beacon_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(UITheme.ACCENT_CYAN, 0.1, 0.0, UITheme.ACCENT_CYAN)
 			beacon_mat.emission_energy_multiplier = 0.95
@@ -2418,7 +2346,7 @@ func _tick_system_landmarks(delta: float, planets: Array) -> void:
 		var tumble: Vector3 = ast["tumble"] as Vector3
 		anode.rotation += tumble * delta
 
-	# Ambient Trade Shuttles (civ_airship, nose aimed -Z forward) gracefully arcing between planets
+	# Ambient Trade Shuttles (nose towards +Z) gracefully arcing between planets
 	if planets.size() >= 2:
 		for shi: int in range(_shuttles.size()):
 			var sh: Dictionary = _shuttles[shi]
@@ -2447,7 +2375,7 @@ func _tick_system_landmarks(delta: float, planets: Array) -> void:
 				var tang: Vector3 = 2.0 * u * (mid - p_a) + 2.0 * t_val * (p_b - mid)
 				snode.position = cur_p
 				if tang.length_squared() > 0.001:
-					snode.look_at(cur_p + tang.normalized(), Vector3.UP)
+					snode.look_at(cur_p + tang.normalized(), Vector3.UP, true)
 
 
 func _tick_galaxy_visuals(delta: float) -> void:
@@ -2472,7 +2400,7 @@ func _tick_galaxy_visuals(delta: float) -> void:
 		var pn: Node3D = cp.get("node") as Node3D
 		if pn != null:
 			pn.position = Vector3(cos(ang) * rad, 1.2, sin(ang) * rad)
-			pn.rotation.y = -ang
+			pn.rotation.y = -ang + (PI if float(cp["speed"]) < 0.0 else 0.0)
 
 	# Twinkling galaxy stars
 	for ti: int in range(_galaxy_twinkle_stars.size()):
@@ -2573,7 +2501,7 @@ func _spawn_enemy_wave(count: int, is_iron_swarm: bool) -> void:
 	for i: int in range(count):
 		var ang: float = randf_range(0.0, TAU)
 		var dist: float = randf_range(10.0, 15.0)
-		var e_node: Node3D = _make_enemy_ship_mesh(is_iron_swarm)
+		var e_node: Node3D = _make_enemy_ship_mesh(is_iron_swarm, i)
 		e_node.position = _ship_pos + Vector3(cos(ang) * dist, 0.0, sin(ang) * dist)
 		_combat_group.add_child(e_node)
 		var max_hp: float = (95.0 if is_iron_swarm else 65.0) * GameState.get_difficulty_health_mult()
@@ -2595,13 +2523,7 @@ func _spawn_ally_wingmen(count: int, duration: float, mini_player: bool) -> void
 			a_node = PartMeshFactory.build_creature_actor(GameState.spaceship_dna)
 			a_node.scale = Vector3.ONE * 0.42
 		else:
-			var ally_tint: Color = UITheme.ACCENT_AMBER.lerp(Color.WHITE, 0.42)
-			a_node = AssetLib.spawn_model("spaceship_hero", 0.52, ally_tint)
-			if a_node != null:
-				_apply_space_prop_rim(a_node, 0.44, 0.38, 0.95)
-			else:
-				a_node = _make_enemy_ship_mesh(false)
-				a_node.scale = Vector3.ONE * 0.65
+			a_node = _make_fleet_ship("ally", i, 1.9)
 		a_node.position = _ship_pos + Vector3(cos(float(i) * 2.1) * 3.0, 0.5, sin(float(i) * 2.1) * 3.0)
 		_combat_group.add_child(a_node)
 		_allies.append({
@@ -2826,7 +2748,7 @@ func _tick_combat(delta: float) -> void:
 				en.queue_free()
 			_on_enemy_destroyed(bool(e.get("is_swarm", false)))
 			continue
-		GameFeel.update_hp_bar(en, float(e["hp"]) / maxf(1.0, float(e["max_hp"])), 1.6, 2.4)
+		GameFeel.update_hp_bar(en, float(e["hp"]) / maxf(1.0, float(e["max_hp"])), 1.3, 1.8)
 		var stasis: float = maxf(0.0, float(e.get("stasis", 0.0)) - delta)
 		e["stasis"] = stasis
 		if stasis <= 0.0:
