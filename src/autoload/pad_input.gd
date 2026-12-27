@@ -249,6 +249,7 @@ func _process(delta: float) -> void:
 
 
 func _refresh_mark(playing: bool) -> void:
+	var before: Array = [_mark.frame, _mark.at, _mark.show_pointer, _mark.pressed, _mark.hint_alpha]
 	_mark.frame = snapped.get_global_rect() if snapped != null else Rect2()
 	_mark.at = pointer
 	_mark.show_pointer = snapped == null and (not playing or _picks())
@@ -257,7 +258,8 @@ func _refresh_mark(playing: bool) -> void:
 	# The pause window needs the room itself.
 	var fits: bool = playing or GameState.current_stage in [GameState.Stage.MAIN_MENU, GameState.Stage.EDITOR]
 	_mark.hint_alpha = clampf(_hint_left * 1.5, 0.0, 1.0) if fits else 0.0
-	_mark.queue_redraw()
+	if before != [_mark.frame, _mark.at, _mark.show_pointer, _mark.pressed, _mark.hint_alpha]:
+		_mark.queue_redraw()
 
 
 func _hints(playing: bool) -> Array:

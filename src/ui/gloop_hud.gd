@@ -2,6 +2,8 @@ class_name GloopHUD
 extends RefCounted
 
 
+## Redrawing round shapes is dear, so the radar draws them once: glass and rim stand still, the view
+## cone and the player only turn, and the blips share one small picture.
 class RadarMinimap extends Control:
 	var radar_color: Color = Color(0.22, 0.88, 0.78, 1.0)
 	var bg_color: Color = Color(0.032, 0.121, 0.145, 0.84)
@@ -10,128 +12,166 @@ class RadarMinimap extends Control:
 	var player_yaw: float = 0.0
 	var blips: Array[Dictionary] = []
 
+	static var _dot: Texture2D = null
+
+	var _glass: Control
+	var _cone: Node2D
+	var _dots: Control
+	var _rim: Control
+	var _arrow: Node2D
+
 	static func _safe_color(c: Color, fallback: Color) -> Color:
 		if is_finite(c.r) and is_finite(c.g) and is_finite(c.b) and is_finite(c.a):
 			return c
 		return fallback
 
+	static func dot_picture() -> Texture2D:
+		if _dot == null:
+			var img: Image = Image.create(64, 64, false, Image.FORMAT_RGBA8)
+			for y: int in range(64):
+				for x: int in range(64):
+					var d: float = Vector2(float(x) - 31.5, float(y) - 31.5).length()
+					img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf(30.0 - d, 0.0, 1.0)))
+			img.generate_mipmaps()
+			_dot = ImageTexture.create_from_image(img)
+		return _dot
+
 	func _init(sz: Vector2 = Vector2(124.0, 124.0), accent: Color = Color(0.22, 0.88, 0.78, 1.0)) -> void:
 		var safe_sz: Vector2 = sz if (sz.is_finite() and sz.x > 0.0 and sz.y > 0.0) else Vector2(124.0, 124.0)
 		custom_minimum_size = safe_sz
-		size = safe_sz
 		radar_color = _safe_color(accent, Color(0.22, 0.88, 0.78, 1.0))
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_glass = _add_layer("Glass", _draw_glass)
+		_cone = _add_turning("Cone", _draw_cone)
+		_dots = _add_layer("Dots", _draw_dots)
+		_dots.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		_rim = _add_layer("Rim", _draw_rim)
+		_arrow = _add_turning("Arrow", _draw_arrow)
+		resized.connect(_fit)
+		size = safe_sz
+		_fit()
+
+	func _add_layer(title: String, painter: Callable) -> Control:
+		var layer: Control = Control.new()
+		layer.name = title
+		layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		layer.draw.connect(painter)
+		add_child(layer)
+		return layer
+
+	## A Control is drawn again whenever it turns, a Node2D is not. Painted around its own origin.
+	func _add_turning(title: String, painter: Callable) -> Node2D:
+		var layer: Node2D = Node2D.new()
+		layer.name = title
+		layer.draw.connect(painter)
+		add_child(layer)
+		return layer
+
+	func _fit() -> void:
+		for layer: Control in [_glass, _dots, _rim]:
+			layer.size = size
+			layer.queue_redraw()
+		for layer: Node2D in [_cone, _arrow]:
+			layer.position = _middle()
+			layer.queue_redraw()
 
 	func set_radar_data(p_pos: Vector2, p_yaw: float, new_blips: Array[Dictionary], w_radius: float = 55.0) -> void:
 		player_pos = p_pos if p_pos.is_finite() else Vector2.ZERO
 		player_yaw = p_yaw if is_finite(p_yaw) else 0.0
 		blips = new_blips
 		world_radius = maxf(1.0, w_radius) if is_finite(w_radius) else 55.0
-		queue_redraw()
+		# Both are drawn for a view along the lower edge, which is yaw 0.
+		_cone.rotation = -player_yaw
+		_arrow.rotation = -player_yaw
+		_dots.queue_redraw()
 
-	func _draw() -> void:
-		if not size.is_finite() or size.x <= 0.0 or size.y <= 0.0:
-			return
-		var c: Vector2 = size * 0.5
+	func _middle() -> Vector2:
+		return size * 0.5
+
+	func _reach() -> float:
 		var r: float = minf(size.x, size.y) * 0.47
-		if not is_finite(r) or r <= 6.0:
+		return r if is_finite(r) and r > 6.0 else 0.0
+
+	## Bioluminescent aqua-mint, tinted toward the stage accent.
+	func _rim_color(alpha: float) -> Color:
+		var tone: Color = _safe_color(radar_color, Color(0.22, 0.88, 0.78, 1.0))
+		return Color(lerpf(0.32, tone.r, 0.34), lerpf(0.92, tone.g, 0.34), lerpf(0.88, tone.b, 0.34), alpha)
+
+	func _draw_glass() -> void:
+		var c: Vector2 = _middle()
+		var r: float = _reach()
+		if r <= 0.0:
 			return
+		# Drop shadow and soft outer halo stay within the control even at 84 px.
+		_glass.draw_circle(c + Vector2(0.0, 1.0), r + 1.4, Color(0.01, 0.04, 0.09, 0.42), true, -1.0, true)
+		_glass.draw_arc(c, r + 0.9, 0.0, TAU, 72, _rim_color(0.16), 2.8, true)
+		_glass.draw_circle(c, r, _safe_color(bg_color, Color(0.032, 0.121, 0.145, 0.84)), true, -1.0, true)
+		_glass.draw_circle(c, r * 0.96, Color(0.03, 0.08, 0.15, 0.30), true, -1.0, true)
+		_glass.draw_circle(c + Vector2(0.0, -r * 0.18), r * 0.62, _rim_color(0.055), true, -1.0, true)
+		_glass.draw_arc(c, r * 0.55, 0.0, TAU, 56, _rim_color(0.16), 1.6, true)
 
-		var safe_radar_col: Color = _safe_color(radar_color, Color(0.22, 0.88, 0.78, 1.0))
-		var safe_bg_col: Color = _safe_color(bg_color, Color(0.032, 0.121, 0.145, 0.84))
-		var safe_player_pos: Vector2 = player_pos if player_pos.is_finite() else Vector2.ZERO
-		var safe_yaw: float = player_yaw if is_finite(player_yaw) else 0.0
-		var safe_world_radius: float = maxf(1.0, world_radius) if is_finite(world_radius) else 55.0
+	func _draw_cone() -> void:
+		var r: float = _reach()
+		if r <= 0.0:
+			return
+		var far: float = maxf(1.0, r - 2.0)
+		_draw_wedge(0.44, far, _rim_color(0.085))
+		_draw_wedge(0.21, far * 0.96, Color(0.68, 0.98, 0.96, 0.095))
+		_cone.draw_arc(Vector2.ZERO, far, PI * 0.5 - 0.44, PI * 0.5 + 0.44, 16, _rim_color(0.28), 1.4, true)
 
-		# Bioluminescent Deep-Ocean Glass Aqua-Mint rim subtly tinted toward stage accent
-		var aqua_rim: Color = Color(
-			lerpf(0.32, safe_radar_col.r, 0.34),
-			lerpf(0.92, safe_radar_col.g, 0.34),
-			lerpf(0.88, safe_radar_col.b, 0.34),
-			1.0
-		)
+	func _draw_wedge(half: float, far: float, tone: Color) -> void:
+		var pts: PackedVector2Array = PackedVector2Array([Vector2.ZERO])
+		for i: int in range(13):
+			pts.append(Vector2.from_angle(PI * 0.5 + lerpf(-half, half, float(i) / 12.0)) * far)
+		_cone.draw_colored_polygon(pts, tone)
 
-		# Grounded drop shadow & soft outer halo (stays within control bounds even at 84px)
-		draw_circle(c + Vector2(0.0, 1.0), r + 1.4, Color(0.01, 0.04, 0.09, 0.42), true, -1.0, true)
-		draw_arc(c, r + 0.9, 0.0, TAU, 72, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.16), 2.8, true)
-
-		# Deep-Ocean Glass disc background + subtle radial sheen
-		draw_circle(c, r, safe_bg_col, true, -1.0, true)
-		draw_circle(c, r * 0.96, Color(0.03, 0.08, 0.15, 0.30), true, -1.0, true)
-		draw_circle(c + Vector2(0.0, -r * 0.18), r * 0.62, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.055), true, -1.0, true)
-
-		# Soft translucent sweep wedge / heading indicator cone
-		var raw_fwd: Vector2 = Vector2(sin(safe_yaw), cos(safe_yaw))
-		var fwd: Vector2 = raw_fwd.normalized() if (raw_fwd.is_finite() and raw_fwd.length_squared() > 1e-6) else Vector2(0.0, 1.0)
-		var right: Vector2 = Vector2(-fwd.y, fwd.x)
-		var heading_ang: float = fwd.angle()
-		var cone_r: float = maxf(1.0, r - 2.0)
-		var cone_segs: int = 12
-		var wide_half: float = 0.44
-		var wide_pts: PackedVector2Array = PackedVector2Array()
-		wide_pts.append(c)
-		for i: int in range(cone_segs + 1):
-			var t: float = float(i) / float(cone_segs)
-			var ang: float = lerpf(heading_ang - wide_half, heading_ang + wide_half, t)
-			wide_pts.append(c + Vector2(cos(ang), sin(ang)) * cone_r)
-		draw_colored_polygon(wide_pts, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.085))
-		var inner_half: float = 0.21
-		var inner_pts: PackedVector2Array = PackedVector2Array()
-		inner_pts.append(c)
-		for i: int in range(cone_segs + 1):
-			var t: float = float(i) / float(cone_segs)
-			var ang: float = lerpf(heading_ang - inner_half, heading_ang + inner_half, t)
-			inner_pts.append(c + Vector2(cos(ang), sin(ang)) * (cone_r * 0.96))
-		draw_colored_polygon(inner_pts, Color(0.68, 0.98, 0.96, 0.095))
-		draw_arc(c, cone_r, heading_ang - wide_half, heading_ang + wide_half, 16, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.28), 1.4, true)
-
-		# One soft range ring; north is marked by a small drop on the rim
-		draw_arc(c, r * 0.55, 0.0, TAU, 56, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.16), 1.6, true)
-
-		# Radar blips with subtle bioluminescent halo
-		var blip_max_r: float = maxf(0.5, r - 5.0)
+	func _draw_dots() -> void:
+		var r: float = _reach()
+		if r <= 0.0:
+			return
+		var dot: Texture2D = dot_picture()
 		for b: Dictionary in blips:
-			var raw_pos: Variant = b.get("pos", Vector2.ZERO)
-			if not (raw_pos is Vector2):
+			var at: Variant = b.get("pos", Vector2.ZERO)
+			if not (at is Vector2) or not (at as Vector2).is_finite():
 				continue
-			var bpos: Vector2 = raw_pos as Vector2
-			if not bpos.is_finite():
-				continue
-			var rel: Vector2 = (bpos - safe_player_pos) / safe_world_radius
-			if not rel.is_finite():
-				continue
-			var rel_len_sq: float = rel.length_squared()
-			if not is_finite(rel_len_sq):
-				continue
-			if rel_len_sq > 0.92 * 0.92:
-				var rel_dir: Vector2 = rel.normalized()
-				if not rel_dir.is_finite() or rel_dir.length_squared() <= 1e-6:
-					continue
-				rel = rel_dir * 0.92
-			var dp: Vector2 = c + rel * blip_max_r
-			if not dp.is_finite():
-				continue
+			# Far things sit on the rim.
+			var rel: Vector2 = (((at as Vector2) - player_pos) / world_radius).limit_length(0.92)
 			var raw_col: Variant = b.get("color", Color.WHITE)
-			var bcol: Color = _safe_color(raw_col as Color, Color.WHITE) if raw_col is Color else Color.WHITE
+			var tone: Color = _safe_color(raw_col as Color, Color.WHITE) if raw_col is Color else Color.WHITE
 			var raw_rad: Variant = b.get("radius", 3.5)
-			var brad: float = float(raw_rad) if (raw_rad is float or raw_rad is int) else 3.5
-			if not is_finite(brad) or brad <= 0.0:
+			var rad: float = float(raw_rad) if (raw_rad is float or raw_rad is int) else 3.5
+			if not rel.is_finite() or not is_finite(rad) or rad <= 0.0:
 				continue
-			brad = clampf(brad, 0.5, maxf(0.5, r * 0.35))
-			draw_circle(dp, brad + 1.4, Color(bcol.r, bcol.g, bcol.b, 0.24), true, -1.0, true)
-			draw_circle(dp, brad, bcol, true, -1.0, true)
+			rad = clampf(rad, 0.5, maxf(0.5, r * 0.35))
+			var p: Vector2 = _middle() + rel * maxf(0.5, r - 5.0)
+			_put_dot(dot, p, rad + 1.4, Color(tone, 0.24))
+			_put_dot(dot, p, rad, tone)
 
-		# Membrane: dark skin with light gathered along the lower edge
-		draw_arc(c, r - 1.2, 0.0, TAU, 72, Color(0.012, 0.070, 0.090, 0.95), 4.0, true)
-		draw_arc(c, r - 4.2, PI * 0.08, PI * 0.92, 44, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.80), 2.4, true)
-		draw_arc(c, r - 4.2, PI * 0.92, PI * 2.08, 44, Color(aqua_rim.r, aqua_rim.g, aqua_rim.b, 0.26), 1.3, true)
-		draw_circle(c + Vector2(-r * 0.56, -r * 0.60), maxf(1.4, r * 0.05), Color(0.95, 1.0, 0.98, 0.70), true, -1.0, true)
-		draw_colored_polygon(UITheme.drop_points(c + Vector2(0.0, -r + 9.0), 3.0, Vector2.UP), Color(1.0, 0.72, 0.29, 0.95))
+	func _put_dot(dot: Texture2D, p: Vector2, rad: float, tone: Color) -> void:
+		# The disc fills 30 of the 32 pixels from the middle to the edge of the picture.
+		var half: Vector2 = Vector2.ONE * rad * 32.0 / 29.5
+		_dots.draw_texture_rect(dot, Rect2(p - half, half * 2.0), false, tone)
 
-		# The player is a drop whose tip shows the heading
+	## Membrane: dark skin with light gathered along the lower edge. A small drop marks north.
+	func _draw_rim() -> void:
+		var c: Vector2 = _middle()
+		var r: float = _reach()
+		if r <= 0.0:
+			return
+		_rim.draw_arc(c, r - 1.2, 0.0, TAU, 72, Color(0.012, 0.070, 0.090, 0.95), 4.0, true)
+		_rim.draw_arc(c, r - 4.2, PI * 0.08, PI * 0.92, 44, _rim_color(0.80), 2.4, true)
+		_rim.draw_arc(c, r - 4.2, PI * 0.92, PI * 2.08, 44, _rim_color(0.26), 1.3, true)
+		_rim.draw_circle(c + Vector2(-r * 0.56, -r * 0.60), maxf(1.4, r * 0.05), Color(0.95, 1.0, 0.98, 0.70), true, -1.0, true)
+		_rim.draw_colored_polygon(UITheme.drop_points(c + Vector2(0.0, -r + 9.0), 3.0, Vector2.UP), Color(1.0, 0.72, 0.29, 0.95))
+
+	## The player is a drop whose tip shows the heading.
+	func _draw_arrow() -> void:
+		var r: float = _reach()
+		if r <= 0.0:
+			return
 		var drop_r: float = clampf(r / 52.0, 0.78, 1.05) * 4.6
-		draw_colored_polygon(UITheme.drop_points(c, drop_r + 1.6, fwd), Color(0.012, 0.070, 0.090, 0.95))
-		draw_colored_polygon(UITheme.drop_points(c, drop_r, fwd), Color(0.96, 1.0, 0.97, 1.0))
+		_arrow.draw_colored_polygon(UITheme.drop_points(Vector2.ZERO, drop_r + 1.6, Vector2.DOWN), Color(0.012, 0.070, 0.090, 0.95))
+		_arrow.draw_colored_polygon(UITheme.drop_points(Vector2.ZERO, drop_r, Vector2.DOWN), Color(0.96, 1.0, 0.97, 1.0))
 
 
 static func _sanitize_color(c: Color, fallback: Color) -> Color:

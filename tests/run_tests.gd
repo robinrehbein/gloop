@@ -64,7 +64,7 @@ func _run_all() -> void:
 	_test_civ_rules()
 	_test_cell_world_and_graphics(gs)
 	_test_species_maker()
-	_test_planet_looks()
+	await _test_planet_looks()
 	_test_goals_and_kept_progress(gs, sm)
 	await _test_responsive_bounds_portrait_and_tablet(lm, gs)
 	test_round42_adversarial_regressions()
@@ -7694,3 +7694,18 @@ func _test_planet_looks() -> void:
 	pad_in.set("_axes", {})
 	pad_layer.free()
 	_assert(pad_skips and pad_finds and pad_calm, "R191: Controller springt zwischen sichtbaren Tasten und ignoriert Stick-Rauschen")
+	# New radar data may only touch the blips, round shapes are dear to redraw.
+	var quiet_radar: Control = load("res://src/ui/gloop_hud.gd").RadarMinimap.new(Vector2(120.0, 120.0))
+	root.add_child(quiet_radar)
+	await process_frame
+	await process_frame
+	var radar_draws: Dictionary = {}
+	for layer: CanvasItem in quiet_radar.get_children():
+		layer.draw.connect(func() -> void: radar_draws[str(layer.name)] = int(radar_draws.get(str(layer.name), 0)) + 1)
+	var radar_blips: Array[Dictionary] = [{"pos": Vector2(500.0, 0.0), "color": Color.RED, "radius": 3.0}, {"pos": Vector2.INF}]
+	for i: int in range(3):
+		quiet_radar.set_radar_data(Vector2(float(i), 0.0), 0.5, radar_blips, 55.0)
+		await process_frame
+	var radar_turn: float = (quiet_radar.get_node("Arrow") as Node2D).rotation
+	quiet_radar.free()
+	_assert(not radar_draws.has("Glass") and not radar_draws.has("Rim") and not radar_draws.has("Cone") and not radar_draws.has("Arrow") and is_equal_approx(radar_turn, -0.5), "R192: Das Radar zeichnet Glas und Rand nicht in jedem Bild neu (%s)" % str(radar_draws))
