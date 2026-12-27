@@ -7679,6 +7679,7 @@ func _test_planet_looks() -> void:
 	_test_city_orders()
 	_test_traces()
 	await _test_city_builder()
+	await _test_planet_flight()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -8477,3 +8478,57 @@ func _test_city_builder() -> void:
 	root.remove_child(stage)
 	stage.free()
 	gs.sporebucks = lumen
+
+
+func _test_planet_flight() -> void:
+	# R247: the ship flies around a planet, and every star has a name of its own.
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.SPACE).duplicate(true)
+	gs.set_stage_run(gs.Stage.SPACE, {"systems": {"30": {"relation": 61, "planets": [{"name": "Planet-31-1", "scanned": true}, {"name": "Neuheim"}]}}})
+	var stage: Node = load("res://src/stages/space/space_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	var names: Dictionary = {}
+	for sys: Dictionary in stage._systems:
+		names[sys["name"]] = true
+	var old: Array = stage._systems[30]["planets"]
+	_assert(names.size() == stage._systems.size() and not str(names.keys()).contains("Stern "), "R247: Every star has its own name")
+	_assert(old[0]["name"] == "%s I" % stage._systems[30]["name"] and old[0]["scanned"] and old[1]["name"] == "Neuheim", "R247: Old saves lose the numbers and keep everything else")
+	stage._current_planet_idx = 0
+	stage._refresh_planet_visuals()
+	stage._set_zoom_tier(stage.ZoomTier.PLANET)
+	var fl: RefCounted = stage._flight
+	var p: Dictionary = stage._get_current_planet()
+	p["spice_stored"] = 3
+	stage._spice_cargo = 0
+	fl.go(fl.nearest_vent())
+	for i: int in range(240):
+		stage._process(0.03)
+	_assert(fl.up.angle_to(fl.nearest_vent()) < 0.05 and not fl.is_flying_to() and stage._spice_cargo >= 3, "R247: The ship flies to a vent and draws up what lies there")
+	stage._spice_cargo = stage._spice_cargo_cap
+	p["spice_stored"] = 5
+	for i: int in range(40):
+		stage._process(0.03)
+	_assert(int(p["spice_stored"]) >= 5 and stage._spice_cargo == stage._spice_cargo_cap, "R247: A full hold leaves the rest in the ground")
+	var from: Vector3 = fl.up
+	var apart: float = 0.0
+	for i: int in range(300):
+		fl.fly(Vector2(1.0, 0.0), 1.0, 0.05)
+		apart = maxf(apart, from.angle_to(fl.up))
+	_assert(apart > 3.0 and is_equal_approx(fl.height().length(), fl.GROUND + fl.HEIGHT), "R247: The stick leads all the way around at the same height")
+	fl.go(-fl.up)
+	for i: int in range(200):
+		fl.fly(Vector2.ZERO, 1.0, 0.05)
+	_assert(not fl.is_flying_to(), "R247: Even the far side is reached")
+	stage._spawn_enemy_wave(2, false)
+	for i: int in range(30):
+		stage._process(0.03)
+	var level: bool = true
+	for e: Dictionary in stage._enemies:
+		level = level and absf((e["node"] as Node3D).position.length() - stage._ship_pos.length()) < 0.1
+	_assert(level, "R247: Nobody flies through the ground")
+	stage._set_zoom_tier(stage.ZoomTier.SYSTEM)
+	_assert(is_equal_approx(stage._ship.scale.x, 0.75) and stage._ship.basis.y.normalized().is_equal_approx(Vector3.UP) and not stage._moon.visible, "R247: In the system the ship is level again")
+	root.remove_child(stage)
+	stage.free()
+	gs.set_stage_run(gs.Stage.SPACE, run)

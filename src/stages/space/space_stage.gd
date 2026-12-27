@@ -45,6 +45,8 @@ var _core_reached: bool = false
 ## The swarm guards the core: the captain needs this rank and has to win these waves.
 const CORE_RANK: int = 5
 const CORE_RANGE: float = 6.5
+const STAR_TAGS: int = 14
+const MOON_POWER: float = 0.85
 const PLANET_TILT: Vector3 = Vector3(-72.0, 0.0, 14.0)
 const CORE_WAVES: Array[int] = [3, 4, 6]
 var _core_fight: bool = false
@@ -53,6 +55,11 @@ var _core_hint_cd: float = 0.0
 var _shake: float = 0.0
 var _status_ms: int = 0
 var _galaxy_blank: Array[int] = []
+var _flight: PlanetFlight = PlanetFlight.new()
+## Follows the ship on the night side of a planet, by day it is off.
+var _moon: DirectionalLight3D
+var _star_tags: Array[Label3D] = []
+var _star_tag_wait: float = 0.0
 
 # Captain progression & badges
 var _captain_xp: int = 0
@@ -325,7 +332,7 @@ func _restore_run() -> void:
 			"type": "spice_delivery",
 			"icon": "gold",
 			"title": "Erste Ernte",
-			"desc": "Ernte 4 Glimmersalz auf dem Heimatplaneten und verkauf es im System an der Station „Handel“.",
+			"desc": "Flieg auf dem Heimatplaneten über einen Schlot, hol 4 Glimmersalz und verkauf es im System an der Station „Handel“.",
 			"target": 4,
 			"progress": 0,
 			"reward_sb": 1200,
@@ -365,7 +372,10 @@ func _restore_run() -> void:
 			if saved_planets is Array:
 				for pi: int in range(mini(planets.size(), (saved_planets as Array).size())):
 					if (saved_planets as Array)[pi] is Dictionary:
+						var fresh: String = str(planets[pi]["name"])
 						GameState.merge_run(planets[pi] as Dictionary, (saved_planets as Array)[pi] as Dictionary)
+						if StarNames.is_number(str(planets[pi]["name"])):
+							planets[pi]["name"] = fresh
 
 
 func _exit_tree() -> void:
@@ -438,6 +448,8 @@ func _generate_galaxy() -> void:
 
 	var total_systems: int = 64
 	_home_sys_idx = 22
+	var swarm_reach: Callable = func(i: int) -> bool: return 8.5 + float(i) / float(total_systems) * 54.0 < 17.5
+	var star_names: Array[String] = StarNames.all(total_systems, swarm_reach)
 	for i: int in range(total_systems):
 		var arm: int = i % 4
 		var t_arm: float = float(i) / float(total_systems)
@@ -486,7 +498,7 @@ func _generate_galaxy() -> void:
 					var kind_pool: Array[String] = ["desert", "ice", "lava", "gas"]
 					p_kind = kind_pool[(i + pi) % kind_pool.size()]
 			planets.append({
-				"name": (GameState.planet_name if is_home_planet else "Planet-%d-%d" % [i + 1, pi + 1]),
+				"name": (GameState.planet_name if is_home_planet else StarNames.planet(star_names[i], pi)),
 				"planet_kind": p_kind,
 				"orbit_r": 5.5 + float(pi) * 4.6,
 				"orbit_ang": rng.randf_range(0.0, TAU),
@@ -509,7 +521,7 @@ func _generate_galaxy() -> void:
 
 		var s_col: Color = Color(0.96, 0.25, 0.30) if is_iron_swarm else (Color(0.32, 0.96, 0.62) if is_home else star_palette[i % star_palette.size()])
 		var sys_dict: Dictionary = {
-			"name": ("Heimatsystem" if is_home else ("Schwarm-Sektor %d" % (i + 1) if is_iron_swarm else "Stern %d" % (i + 1))),
+			"name": ("Heimatsystem" if is_home else star_names[i]),
 			"pos": gpos,
 			"star_color": s_col,
 			"owner": owner_name,
@@ -576,6 +588,11 @@ func _build_3d_universe() -> void:
 	var sun: DirectionalLight3D = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-42.0, 28.0, 0.0)
 	_sun_way = sun.basis.z
+	_moon = DirectionalLight3D.new()
+	_moon.name = "Moonlight"
+	_moon.light_color = Color(0.56, 0.72, 1.0)
+	_moon.visible = false
+	add_child(_moon)
 	sun.light_color = Color(1.0, 0.96, 0.90)
 	LookKit.apply_sun(sun, "space", false)
 	add_child(sun)
@@ -1464,7 +1481,7 @@ func _rebuild_system_view() -> void:
 		pm.position = Vector3(cos(ang) * orb_r, 0.0, sin(ang) * orb_r)
 		_system_group.add_child(pm)
 		p["sys_node"] = pm
-		var title: String = str(p["name"]) if _is_home_world(pi) else str(WORLD_TITLES.get(p_kind, "Planet"))
+		var title: String = str(p["name"])
 		pm.add_child(_make_system_tag("Trümmer" if is_dest else title, -p_rad - 0.75, Color(1.0, 0.92, 0.66) if _is_home_world(pi) else Color(0.80, 0.93, 0.96)))
 
 		if not is_dest and (p_kind == "gaia" or t_sc >= 2):
@@ -1597,6 +1614,7 @@ func _refresh_planet_visuals() -> void:
 
 	# Rebuild surface vegetation, colonies, gas ring & orbital turret props
 	_planet_beacons.clear()
+	_flight.forget_vents()
 	_uber_turret_orbit = null
 	for group: Node3D in [_planet_props_group, _planet_orbit_group]:
 		for c: Node in group.get_children():
@@ -1705,6 +1723,7 @@ func _refresh_planet_visuals() -> void:
 				"is_geyser": true,
 			})
 			_planet_props_group.add_child(g_holder)
+			_flight.add_vent(g_holder)
 
 	var col_lvl: int = int(p.get("colony_level", 0))
 	if col_lvl > 0:
@@ -1899,9 +1918,14 @@ func _set_zoom_tier(tier: int) -> void:
 	if tier == ZoomTier.GALAXY:
 		_ship_pos = (_systems[_current_sys_idx]["pos"] as Vector3) + Vector3(0.0, 2.5, 0.0)
 	elif tier == ZoomTier.PLANET:
-		_ship_pos = Vector3(0.0, 9.2, 3.0)
+		_flight.arrive()
+		_moon.visible = false
+		_ship_pos = _flight.height()
 	else:
 		_ship_pos = Vector3(0.0, 2.5, 9.0)
+	if tier != ZoomTier.PLANET and _ship != null:
+		_moon.visible = false
+		_ship.basis = Basis(Vector3.UP, PI).scaled(Vector3.ONE * 0.75)
 	_apply_tier_tools()
 	call_deferred("_sync_hud_geometry")
 
@@ -1990,15 +2014,19 @@ func _process(delta: float) -> void:
 	var spd_mult: float = float(bon.get("speed_mult", 1.0)) * (1.75 if _speed_boost_timer > 0.0 else 1.0)
 	var spd: float = ((20.0 if _zoom_tier == ZoomTier.GALAXY and not _core_fight else 11.5) + float(_drive_level) * 2.5) * spd_mult
 	var is_moving: bool = mv.length() > 0.05
-	if is_moving:
+	if _zoom_tier == ZoomTier.PLANET:
+		_flight.fly(mv, spd_mult * (0.92 + 0.08 * float(_drive_level)), delta)
+		_ship_pos = _flight.height()
+		is_moving = is_moving or _flight.is_flying_to()
+	elif is_moving:
 		var step: Vector3 = Vector3(mv.x, 0.0, mv.y).normalized() * spd * delta
 		_ship_pos += step
-		_ship.rotation.y = lerpf(_ship.rotation.y, atan2(step.x, step.z), delta * 8.0)
+		_ship.rotation.y = lerp_angle(_ship.rotation.y, atan2(step.x, step.z), delta * 8.0)
 
 	_warp_trail_timer -= delta
 	if is_moving and _warp_trail_timer <= 0.0:
 		_warp_trail_timer = 0.045
-		var fwd: Vector3 = Vector3(sin(_ship.rotation.y), 0.0, cos(_ship.rotation.y))
+		var fwd: Vector3 = _ship.basis.z.normalized()
 		var trail_col: Color = UITheme.ACCENT_AMBER if _speed_boost_timer > 0.0 else UITheme.ACCENT_CYAN
 		_spawn_warp_trail_puff(_ship_pos - fwd * 0.95, trail_col)
 
@@ -2045,8 +2073,6 @@ func _process(delta: float) -> void:
 		_cam.look_at_from_position(_ship_pos + Vector3(0.0, 16.5, 14.5) * (1.3 if LayoutManager.is_portrait else 1.0), _ship_pos)
 		_tick_combat(delta)
 	else:
-		if not _giant_shown:
-			_active_planet_mesh.rotation.y += delta * 0.14
 		if _active_clouds_mesh != null and _active_clouds_mesh.visible:
 			_active_clouds_mesh.rotation.y += delta * 0.07
 		if _uber_turret_orbit != null and is_instance_valid(_uber_turret_orbit):
@@ -2071,8 +2097,14 @@ func _process(delta: float) -> void:
 					if snode != null and is_instance_valid(snode):
 						var spulse: float = 0.97 + 0.05 * sin(_anim_time * 2.4 + phase)
 						snode.scale = Vector3.ONE * spulse
-		_ship.position = _ship_pos
-		_cam.look_at_from_position(_ship_pos + Vector3(0.0, 8.5, 11.5), Vector3(0.0, 3.0, 0.0))
+		_flight.place_ship(_ship, _anim_time)
+		_flight.place_camera(_cam, LayoutManager.is_portrait)
+		var night: float = smoothstep(0.75, 0.0, _flight.up.dot(_sun_way))
+		_moon.visible = night > 0.02
+		_moon.light_energy = MOON_POWER * night
+		_moon.basis = _cam.basis * Basis.from_euler(Vector3(-0.55, 0.45, 0.0))
+		if _flight.draws(delta) and int(_get_current_planet().get("spice_stored", 0)) > 0 and _spice_cargo < _spice_cargo_cap:
+			_harvest(_get_current_planet(), 1)
 		_tick_combat(delta)
 
 	# Jump range ring and glow thread updates
@@ -2094,8 +2126,8 @@ func _process(delta: float) -> void:
 		if _tractor_beam_timer > 0.0 and _zoom_tier == ZoomTier.PLANET:
 			_tractor_beam_timer -= delta
 			_tractor_beam_mesh.visible = true
-			_tractor_beam_mesh.position = _ship_pos + Vector3(0.0, -2.3, 0.0)
-			_tractor_beam_mesh.rotation.y += delta * 3.5
+			_tractor_beam_mesh.basis = _ship_frame() * Basis.from_scale(Vector3(0.55, PlanetFlight.HEIGHT / 4.2, 0.55))
+			_tractor_beam_mesh.position = _ship_pos - _ship_frame().y * PlanetFlight.HEIGHT * 0.5
 		else:
 			_tractor_beam_mesh.visible = false
 
@@ -2212,7 +2244,32 @@ func _tick_system_landmarks(delta: float, planets: Array) -> void:
 					snode.look_at(cur_p + tang.normalized(), Vector3.UP, true)
 
 
+## Names for the stars around the ship; more of them at once would only be noise.
+func _tick_star_names(delta: float) -> void:
+	_star_tag_wait -= delta
+	if _star_tag_wait > 0.0:
+		return
+	_star_tag_wait = 0.25
+	var near: Array = []
+	for i: int in range(_systems.size()):
+		if _visits == null or not _visits.homes.has(i):
+			near.append([(_systems[i]["pos"] as Vector3).distance_squared_to(_ship_pos), i])
+	near.sort()
+	for n: int in range(STAR_TAGS):
+		if n >= _star_tags.size():
+			var made: Label3D = HomeVisits.make_tag("", 0.026)
+			made.name = "StarName_%d" % n
+			_galaxy_group.add_child(made)
+			_star_tags.append(made)
+		var sys: Dictionary = _systems[near[n][1]]
+		var tag: Label3D = _star_tags[n]
+		tag.text = str(sys["name"])
+		tag.position = (sys["pos"] as Vector3) + Vector3(0.0, 0.5, 2.5)
+		tag.modulate = Color(1.0, 0.62, 0.58) if bool(sys["hostile"]) else (Color(1.0, 0.95, 0.75) if near[n][1] == _home_sys_idx else Color(0.80, 0.93, 0.96))
+
+
 func _tick_galaxy_visuals(delta: float) -> void:
+	_tick_star_names(delta)
 	if _home_star_inner_ring != null and is_instance_valid(_home_star_inner_ring):
 		_home_star_inner_ring.rotation.y += delta * 0.45
 	if _home_star_outer_ring != null and is_instance_valid(_home_star_outer_ring):
@@ -2336,7 +2393,10 @@ func _spawn_enemy_wave(count: int, is_iron_swarm: bool) -> void:
 		var ang: float = randf_range(0.0, TAU)
 		var dist: float = randf_range(10.0, 15.0)
 		var e_node: Node3D = _make_enemy_ship_mesh(is_iron_swarm, i)
-		e_node.position = _ship_pos + Vector3(cos(ang) * dist, 0.0, sin(ang) * dist)
+		e_node.position = _ship_pos + _ship_frame() * Vector3(cos(ang) * dist, 0.0, sin(ang) * dist)
+		if _zoom_tier == ZoomTier.PLANET:
+			e_node.position = e_node.position.normalized() * _ship_pos.length()
+			e_node.scale *= 0.62
 		_combat_group.add_child(e_node)
 		var max_hp: float = (95.0 if is_iron_swarm else 65.0) * GameState.get_difficulty_health_mult()
 		_enemies.append({
@@ -2358,7 +2418,7 @@ func _spawn_ally_wingmen(count: int, duration: float, mini_player: bool) -> void
 			a_node.scale = Vector3.ONE * 0.42
 		else:
 			a_node = _make_fleet_ship("ally", i, 1.9)
-		a_node.position = _ship_pos + Vector3(cos(float(i) * 2.1) * 3.0, 0.5, sin(float(i) * 2.1) * 3.0)
+		a_node.position = _ship_pos + _ship_frame() * Vector3(cos(float(i) * 2.1) * 3.0, 0.5, sin(float(i) * 2.1) * 3.0)
 		_combat_group.add_child(a_node)
 		_allies.append({
 			"node": a_node,
@@ -2404,6 +2464,8 @@ func _spawn_projectile(from_pos: Vector3, dir: Vector3, from_player: bool, dmg: 
 
 
 func _spawn_vfx_burst(pos: Vector3, col: Color, max_scale: float = 3.2, dur: float = 0.55) -> void:
+	if _zoom_tier == ZoomTier.PLANET:
+		max_scale *= 0.45
 	var sphere: MeshInstance3D = PartMeshFactory._sphere(0.45, PartMeshFactory.make_solid_material(col, 0.1, 0.0, col))
 	sphere.position = pos
 	_vfx_group.add_child(sphere)
@@ -2439,7 +2501,9 @@ func _spawn_terraform_ring(col: Color, start_scale: float = 0.9, end_scale: floa
 			center_pos = sn.position
 		start_scale *= 0.22
 		end_scale *= 0.26
-	ring.position = center_pos + Vector3(0.0, 2.2 if _zoom_tier == ZoomTier.PLANET else 0.8, 0.0)
+	var from_y: float = 2.2 if _zoom_tier == ZoomTier.PLANET else 0.8
+	ring.basis = _ship_frame()
+	ring.position = center_pos + ring.basis.y * from_y
 	_vfx_group.add_child(ring)
 	_vfx.append({
 		"node": ring,
@@ -2449,8 +2513,10 @@ func _spawn_terraform_ring(col: Color, start_scale: float = 0.9, end_scale: floa
 		"dur": dur,
 		"start_scale": start_scale,
 		"max_scale": end_scale,
-		"start_y": ring.position.y,
-		"end_y": center_pos.y - (1.8 if _zoom_tier == ZoomTier.PLANET else 0.4),
+		"center": center_pos,
+		"way": ring.basis.y,
+		"start_y": from_y,
+		"end_y": -1.8 if _zoom_tier == ZoomTier.PLANET else -0.4,
 		"kind": "ring",
 	})
 
@@ -2523,7 +2589,7 @@ func _tick_vfx(delta: float) -> void:
 		if str(v.get("kind", "burst")) == "ring":
 			var sc_r: float = lerpf(float(v.get("start_scale", 0.9)), float(v["max_scale"]), prog)
 			vn.scale = Vector3(sc_r, 1.0, sc_r)
-			vn.position.y = lerpf(float(v.get("start_y", 0.0)), float(v.get("end_y", 0.0)), prog)
+			vn.position = (v["center"] as Vector3) + (v["way"] as Vector3) * lerpf(float(v["start_y"]), float(v["end_y"]), prog)
 			var rmat: StandardMaterial3D = v.get("mat") as StandardMaterial3D
 			if rmat != null:
 				var bc: Color = v["base_col"] as Color
@@ -2560,8 +2626,8 @@ func _tick_combat(delta: float) -> void:
 		a["life"] = life
 		var ang: float = float(a["angle"]) + delta * 1.9
 		a["angle"] = ang
-		an.position = _ship_pos + Vector3(cos(ang) * 3.4, 0.6, sin(ang) * 3.4)
-		an.rotation.y = -ang
+		an.position = _ship_pos + _ship_frame() * Vector3(cos(ang) * 3.4, 0.6, sin(ang) * 3.4)
+		an.basis = (_ship_frame() * Basis(Vector3.UP, -ang)).scaled_local(an.scale)
 		var fcd: float = float(a["fire_cd"]) - delta
 		if fcd <= 0.0 and not _enemies.is_empty():
 			fcd = 0.8
@@ -2590,12 +2656,16 @@ func _tick_combat(delta: float) -> void:
 			var dist: float = to_ship.length()
 			var move_dir: Vector3 = to_ship.normalized()
 			if dist < 6.5:
-				move_dir = Vector3(-move_dir.z, 0.0, move_dir.x) * float(e["orbit_dir"])
+				move_dir = -_ship_frame().y.cross(move_dir) * float(e["orbit_dir"])
 			en.position += move_dir * (6.2 if bool(e["is_swarm"]) else 5.2) * delta
-			en.rotation.y = atan2(to_ship.x, to_ship.z)
+			# Around a planet everybody keeps to the height of the ship.
+			if _zoom_tier == ZoomTier.PLANET:
+				en.position = en.position.normalized() * _ship_pos.length()
+			var seen: Vector3 = _ship_frame().inverse() * to_ship
+			en.basis = (_ship_frame() * Basis(Vector3.UP, atan2(seen.x, seen.z))).scaled_local(en.scale)
 
 			var fcd: float = float(e["fire_cd"]) - delta
-			if fcd <= 0.0 and dist < 24.0:
+			if fcd <= 0.0 and dist < (9.0 if _zoom_tier == ZoomTier.PLANET else 24.0):
 				fcd = 1.65 if bool(e["is_swarm"]) else 2.2
 				var dmg: float = (14.0 if bool(e["is_swarm"]) else 9.0) * GameState.get_difficulty_damage_mult()
 				if bool(cur_p.get("bio_protected", false)):
@@ -2734,6 +2804,11 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 				_jump_to_system(best_i)
 			else:
 				_set_status("Zu weit (Max %.0f LJ)! Verbessere Antrieb oder Kapitäns-Rang." % max_jump)
+	elif _zoom_tier == ZoomTier.PLANET:
+		var way: Vector3 = PlanetFlight.touched(_cam, screen_pos)
+		if way != Vector3.ZERO:
+			_flight.go(way)
+			_spawn_vfx_burst(way * 6.7, UITheme.ACCENT_CYAN, 0.7, 0.35)
 	elif _zoom_tier == ZoomTier.SYSTEM:
 		if is_instance_valid(_space_station):
 			var to_st: Vector3 = _space_station.position - origin
@@ -2835,7 +2910,7 @@ func _use_tool(tool_id: String) -> void:
 	var spent: bool = false
 	var old_raw_t: int = compute_t_score(float(p["temp"]), float(p["atmo"]))
 	var old_stab_t: int = compute_stabilized_t_score(p)
-	var float_anchor: Vector3 = Vector3(0.0, 4.2, 0.0) if _zoom_tier == ZoomTier.PLANET else _ship_pos + Vector3(0.0, 1.8, 0.0)
+	var float_anchor: Vector3 = _ship_pos + _ship_frame().y * (0.9 if _zoom_tier == ZoomTier.PLANET else 1.8)
 	match tool_id:
 		# --- TERRAFORMING ---
 		"heater":
@@ -3017,20 +3092,12 @@ func _use_tool(tool_id: String) -> void:
 			_set_status("Bio-Protektor schützt %s vor Öko-Katastrophen & Piraten!" % str(p["name"]))
 			spent = true
 		"spice_harvester":
-			var stored: int = maxi(0, int(p.get("spice_stored", 0)))
-			var take: int = maxi(1, stored)
-			_spice_cargo = maxi(0, _spice_cargo)
-			_spice_cargo_cap = maxi(0, _spice_cargo_cap)
-			var space_left: int = maxi(0, _spice_cargo_cap - _spice_cargo)
-			if space_left <= 0:
+			if _spice_cargo >= _spice_cargo_cap:
 				_set_status("Frachtraum voll (%d/%d)! Verkaufe Glimmersalz zuerst." % [_spice_cargo, _spice_cargo_cap])
 			else:
-				var gained: int = mini(take, space_left)
-				_spice_cargo += gained
-				p["spice_stored"] = maxi(0, stored - gained)
-				AudioSynth.play_dna()
-				_spawn_world_float(float_anchor, "+%d Glimmersalz" % gained, UITheme.ACCENT_PURPLE, 18)
-				_set_status("%d %s geerntet! Fracht: %d/%d." % [gained, str(p["spice"]), _spice_cargo, _spice_cargo_cap])
+				if _zoom_tier == ZoomTier.PLANET and _flight.nearest_vent() != Vector3.ZERO:
+					_flight.go(_flight.nearest_vent())
+				_harvest(p, maxi(1, int(p.get("spice_stored", 0))))
 				spent = true
 
 		# --- ERKUNDUNG & DIPLOMATIE / EXPLORE ---
@@ -3211,8 +3278,27 @@ func _fill_next_eco_slot(p: Dictionary) -> bool:
 	return false
 
 
+## Brings Glimmersalz aboard, as much as there is room for.
+func _harvest(p: Dictionary, wanted: int) -> void:
+	_spice_cargo = maxi(0, _spice_cargo)
+	var gained: int = mini(wanted, maxi(0, _spice_cargo_cap - _spice_cargo))
+	if gained <= 0:
+		return
+	_spice_cargo += gained
+	p["spice_stored"] = maxi(0, int(p.get("spice_stored", 0)) - gained)
+	_tractor_beam_timer = 0.8
+	AudioSynth.play_dna()
+	_spawn_world_float(_ship_pos + _ship_frame().y * 0.9, "+%d Glimmersalz" % gained, Color(1.0, 0.74, 0.96), 18)
+	_set_status("%d %s geerntet! Fracht: %d/%d." % [gained, str(p["spice"]), _spice_cargo, _spice_cargo_cap])
+
+
+## What is up, right and down for the ship: level in open space, turned with the ground around a planet.
+func _ship_frame() -> Basis:
+	return _flight.beside_frame() if _zoom_tier == ZoomTier.PLANET else Basis.IDENTITY
+
+
 func _fire_player_weapon(dmg: float, speed: float, col: Color, homing: bool, aoe: float) -> void:
-	var dir: Vector3 = Vector3(sin(_ship.rotation.y), 0.0, cos(_ship.rotation.y))
+	var dir: Vector3 = _ship.basis.z.normalized()
 	if not _enemies.is_empty():
 		var best_e: Node3D = _enemies[0].get("node") as Node3D
 		if best_e != null:
@@ -4773,6 +4859,13 @@ func _update_hud() -> void:
 				var col: Color = UITheme.ACCENT_RED if bool(s_i["hostile"]) else (UITheme.ACCENT_GREEN if str(s_i["owner"]) == GameState.species_name else UITheme.ACCENT_AMBER)
 				sblips.append({"pos": Vector2(sp.x, sp.z), "color": col, "radius": 2.4})
 			_radar.set_radar_data(Vector2(_ship_pos.x, _ship_pos.z), _ship.rotation.y, sblips, 55.0)
+		elif _zoom_tier == ZoomTier.PLANET:
+			for info: Dictionary in _planet_beacons:
+				var place: Vector3 = (info["node"] as Node3D).global_position.normalized()
+				sblips.append({"pos": _flight.on_radar(place), "color": UITheme.ACCENT_PURPLE if bool(info.get("is_geyser", false)) else UITheme.ACCENT_CYAN, "radius": 3.0})
+			for en: Dictionary in _enemies:
+				sblips.append({"pos": _flight.on_radar((en["node"] as Node3D).position.normalized()), "color": UITheme.ACCENT_RED, "radius": 3.5})
+			_radar.set_radar_data(Vector2.ZERO, _flight.heading(), sblips, PI)
 		else:
 			var pls: Array = sys["planets"]
 			for pl: Dictionary in pls:
