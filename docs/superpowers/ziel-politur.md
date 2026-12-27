@@ -74,7 +74,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Online ist aus, bis man auf dem Gerät zustimmt; das Fenster nennt, was übertragen wird
 - [x] Eigene Daten auf dem Server löschen (`/v1/forget`)
 - [ ] Öffentlicher Server: läuft bald auf dem eigenen Coolify-Server (Anleitung im README). Danach die Adresse als `gloop/online/server_url` in `project.godot` eintragen
-- [ ] Welten anderer als Gast besuchen
+- [x] Dörfer anderer als Gast besuchen: Wünsche der Bewohner erfüllen, Fest am Feuer, Geschenk dalassen; offline in Bot-Dörfern (`raid_visit.gd`)
+- [ ] Besuch auch für die Kreatureninsel und den Stadtplaneten anderer
 - [x] Überfall auf gespeicherte Dörfer mit genauer Wiederholung, offline gegen Bot-Dörfer in 10 Stufen (`src/stages/raid`)
 - [x] Eigenes Dorf aufstellen und auf dem Server ablegen, Dörfer anderer angreifen, Angriffe auf das eigene als Wiederholung ansehen (`raid_home.gd`, `/v1/raid/sync`, `/v1/raid/report`)
 - [ ] Überfall: Gegner suchen sich nur nach der Stufe. Später auch nach Erfolg, und eine Rache-Taste beim Angriff auf das eigene Dorf

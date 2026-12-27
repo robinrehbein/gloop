@@ -7759,6 +7759,7 @@ func _test_planet_looks() -> void:
 	_assert(pack_ok, "R196: Das Rudel läuft neben dem Spieler und verdeckt nicht die Sicht")
 	_test_gas_giants()
 	_test_view_tools()
+	_test_village_visit()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -7899,3 +7900,49 @@ func _test_view_tools() -> void:
 	(stage.get("_enemies") as Array).clear()
 	root.remove_child(stage)
 	stage.free()
+
+
+## A guest can reach every local in every village, makes friends by wishes and is paid once a day.
+func _test_village_visit() -> void:
+	var villages: GDScript = load("res://src/stages/raid/raid_villages.gd")
+	var rules: GDScript = load("res://src/stages/raid/raid_battle.gd")
+	var visits: GDScript = load("res://src/stages/raid/raid_visit.gd")
+	var reachable: bool = true
+	for level: int in [1, 4, 7, 10]:
+		var fight: RefCounted = rules.new(villages.call("make", level * 3, level))
+		var grid: AStarGrid2D = visits.call("ways", fight)
+		var gate: Vector2i = visits.call("free_near", grid, Vector2i(18, 33))
+		for b: Dictionary in fight.get("buildings"):
+			var spot: Vector2i = visits.call("free_near", grid, b["cell"])
+			reachable = reachable and not grid.is_point_solid(spot) and not grid.get_id_path(gate, spot).is_empty()
+	_assert(reachable, "R213: Besuch: Gäste kommen in jedem Dorf zu jedem Haus, auch hinter Zäune")
+
+	var visit: Node3D = visits.new()
+	root.add_child(visit)
+	visit.call("begin", rules.new(villages.call("make", 3, 6)), root.get_node("GameState").get("outfit_dna"))
+	var hosts: Array = visit.get("hosts")
+	var alone: String = str(visit.call("show_off", "sing"))
+	var answers: Array = []
+	for host: Dictionary in hosts:
+		(visit.get("guest")["node"] as Node3D).position = (host["node"] as Node3D).position
+		visit.set("_pause", 0.0)
+		answers.append(visit.call("show_off", "dance" if host["wish"] != "dance" else "sing"))
+		while int(host["left"]) > 0:
+			visit.set("_pause", 0.0)
+			answers.append(visit.call("show_off", host["wish"]))
+	_assert(alone.is_empty() and answers.count("no") == 5 and answers.count("yes") == 5 and answers.back() == "feast" and visit.call("friends") == 5, "R214: Besuch: Nur der richtige Wunsch macht Freunde, mit allen beginnt das Fest")
+	root.remove_child(visit)
+	visit.free()
+
+	var path_before: String = str(villages.get("book_path"))
+	villages.set("book_path", "user://test_visits.json")
+	var book: Dictionary = {"level": 2, "pick": 0, "raids": []}
+	var before: bool = visits.call("is_noted", book, "gift", "p_a", 7)
+	visits.call("note", book, "gift", "p_a", 7)
+	villages.call("save_book", book)
+	book = villages.call("open_book")
+	var today: bool = visits.call("is_noted", book, "gift", "p_a", 7) and not visits.call("is_noted", book, "friends", "p_a", 7)
+	visits.call("note", book, "gift", "p_b", 8)
+	_assert(not before and today and (book["visits"] as Dictionary).size() == 1, "R215: Besuch: Geschenk und Fest zählen je Dorf einmal am Tag, alte Einträge fallen weg")
+	DirAccess.remove_absolute(str(villages.get("book_path")))
+	villages.set("book_path", path_before)
