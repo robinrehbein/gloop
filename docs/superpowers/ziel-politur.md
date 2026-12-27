@@ -55,6 +55,7 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Stadtplanet: Bergketten und Haine statt einzelner großer Nadelbäume, weiche Küsten
 - [x] Licht am PC wie auf dem Handy: „Burley" verlor mit Schatten das Sonnenlicht, Prüfbilder waren deshalb zu dunkel
 - [x] Nachtseite des Stadtplaneten: Mondlicht und Lichter rund um die Städte
+- [x] Kreaturphase: Kamera näher und mit engerem Blickwinkel, Rudel läuft neben statt hinter der Kreatur
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)
 
