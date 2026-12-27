@@ -40,6 +40,7 @@ var _obstacles: Array[Vector4] = []
 # The wide world
 ## How deep a swimming creature lies in the water.
 const SWIM_DRAFT: float = 0.62
+const TRACE_DNA: int = 3
 const POLLEN_SHARE: float = 0.35
 var _world: WildWorld = null
 var _life: WildLife = WildLife.new()
@@ -60,7 +61,7 @@ var _day_phase_name: String = "Morgen"
 
 # Player physics & survival
 var _player: Node3D
-var _live: LivePresence = null
+var _traces: Traces = null # Others on the ways they once took.
 var _player_vel: Vector3 = Vector3.ZERO
 var _player_vy: float = 0.0
 var _is_grounded: bool = true
@@ -248,9 +249,11 @@ func _ready() -> void:
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
 	if swm != null and swm.has_signal("world_event_received") and not swm.is_connected("world_event_received", _on_world_event):
 		swm.connect("world_event_received", _on_world_event)
-	_live = LivePresence.new()
-	_live.setup("creature", _player, island_height)
-	add_child(_live)
+	_traces = Traces.new()
+	_traces.setup("creature", _player, func(x: float, z: float) -> float: return _footing(island_height(x, z)), _can_stand)
+	_traces.greeted.connect(_on_trace_greeted)
+	_traces.called.connect(func(kind: String, at: Vector3) -> void: _spawn_social_vfx(at + Vector3(0.0, 1.9, 0.0), kind, 2, false))
+	add_child(_traces)
 	_ask_duels()
 
 
@@ -1272,6 +1275,7 @@ func _open_duel(rival: Dictionary, near: Vector3, rounds: Array) -> void:
 	TouchInput.set_gameplay_capture(false)
 	_canvas.visible = false
 	_tap.visible = false
+	_traces.active = false
 	_player_vel = Vector3.ZERO
 	_duel = CreatureDuel.new()
 	add_child(_duel)
@@ -1286,10 +1290,28 @@ func _duel_ground(x: float, z: float) -> float:
 func _close_duel() -> void:
 	_duel.queue_free()
 	_duel = null
+	_traces.active = true
 	_canvas.visible = true
 	_tap.visible = true
 	_tap.deselect()
 	TouchInput.set_gameplay_capture(true)
+
+
+## Dry ground without a trunk or boulder on it.
+func _can_stand(at: Vector2) -> bool:
+	if island_height(at.x, at.y) < IslandBuilder.WATER_LEVEL + 0.35 or at.distance_to(Vector2(_nest_pos.x, _nest_pos.z)) < 4.0:
+		return false
+	var solids: Array[Vector4] = _obstacles.duplicate()
+	if _world != null:
+		solids.append_array(_world.flora.solids_near(at.x, at.y))
+	return not solids.any(func(o: Vector4) -> bool: return Vector2(o.x, o.y).distance_to(at) < o.z + 0.7)
+
+
+func _on_trace_greeted(who: String, at: Vector3, first: bool) -> void:
+	_spawn_social_vfx(at + Vector3(0.0, 1.9, 0.0), "charm", 4, true)
+	AudioSynth.play_sing(1.3)
+	if first:
+		_spawn_world_float(at + Vector3(0.0, 2.8, 0.0), "%s grüßt zurück! +%d DNA" % [who, _grant_dna(TRACE_DNA)], Color(0.62, 1.0, 0.88), 18)
 
 
 func _on_duel_finished(result: Dictionary, r: Dictionary) -> void:
@@ -2778,8 +2800,8 @@ func _trigger_wheel_action(idx: int) -> void:
 		var act: String = acts[idx]
 		if anim != null:
 			anim.trigger_emote(act, 0.85)
-		if _live != null:
-			_live.send_emote(["Sing!", "Tanz!", "Charm!", "Pose!"][idx])
+		if _traces != null:
+			_traces.call_out(idx)
 		AudioSynth.play_sing(1.0 + float(idx) * 0.15)
 		_spawn_social_vfx(_player.position + Vector3(0.0, 1.9, 0.0), act, 3, false)
 
@@ -3651,6 +3673,8 @@ func _update_hud() -> void:
 				b_rad = 3.6 * blip_pulse
 				b_col = Color(0.55, 1.0, 1.0)
 			blips.append({"pos": Vector2(bn.position.x, bn.position.z), "color": b_col, "radius": b_rad})
+		for spot: Vector2 in (_traces.places() if _traces != null else []):
+			blips.append({"pos": spot, "color": Color(0.56, 1.0, 0.88), "radius": 3.5})
 		_radar.set_radar_data(Vector2(_player.position.x, _player.position.z), _player.rotation.y, blips, sense_rad)
 
 	if _migration_panel != null and is_instance_valid(_migration_panel):

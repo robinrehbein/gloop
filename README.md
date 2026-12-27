@@ -11,7 +11,7 @@ Clean-Room 3D-Mobile-Evolutionsspiel in **Godot 4.8** (GDScript, Forward Mobile 
   4. **Zivilisationsphase** — Drehbare 3D-Planetenkugel mit Stadtplaner, Land-/See-/Luft-Fahrzeugen, Glimmersalz-Schloten & Diplomatie.
   5. **Weltraumphase** — Nahtloser Zoom (Planet ↔ Sonnensystem ↔ Galaxie aus leuchtenden Adern), Terraforming, Kolonien, Missionen, Ränge & dem Finale „Das Erste Leuchten“.
 - **Einheitlicher 3D-Editor (6 Modi):** Zell-, Kreaturen-, Stammes-Outfit-, Fahrzeug-, Gebäude- und Raumschiff-Editor mit Drehteller, Spiegel-Symmetrie, Bemalung, Telemetrie & Testlauf.
-- **Live-Mitspieler:** In Zelle, Kreatur und Stamm sind andere Spieler mit Namen und Position in Echtzeit sichtbar, in der Kreaturenphase auch mit Emotes (`src/net/live_presence.gd`, Route `/v1/live`).
+- **Fährten:** In Zelle und Kreatur ziehen andere Spieler durch deine Welt, auf Wegen, die sie irgendwann gegangen sind, mit leuchtenden Spuren hinter sich. Sing oder tanz in ihrer Nähe (als Zelle: berühr sie), dann grüßen sie zurück, und der andere bekommt Post. Nie in Echtzeit; offline spazieren Stammgäste (`src/net/traces.gd`, Route `/v1/trace/sync`).
 - **Asynchroner Multiplayer:** Deine Kreatur bleibt in der gemeinsamen Welt, auch wenn du offline bist. Andere können sie befreunden, beschenken, besuchen oder besiegen; beim nächsten Start siehst du das im Menü und bekommst DNA dafür. Ohne Server übernehmen lokale Bots.
 - **Ziele & Einsatz:** Jede Phase zeigt das nächste Ziel. Kämpfe können verloren gehen, drei Schwierigkeitsgrade ändern Schaden und Lebenspunkte. Der Fortschritt jeder Phase bleibt beim Wechseln und Speichern erhalten.
 - **Prozedurale 3D-Kreaturen:** Verformbare Wirbelsäule, modulare Rigblocks und JSON-DNA-Format.

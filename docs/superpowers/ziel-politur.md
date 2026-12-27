@@ -91,7 +91,7 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [ ] Zivilisation: Der Stadtplaner ist ein Raster aus Knöpfen in einem Fenster, statt in der Stadt selbst zu bauen
 - [ ] Stamm: Am Boot ist noch nicht zu sehen, wenn das eigene Dorf angegriffen oder besucht wurde
 - [ ] Bündnisse und Ranglisten
-- [ ] Live-Anzeige anderer Spieler (Position in Echtzeit) durch asynchrone Spuren ersetzen: Der Multiplayer soll ganz asynchron sein
+- [x] Live-Anzeige anderer Spieler (Position in Echtzeit) durch asynchrone Spuren ersetzt, die Route `/v1/live` gibt es nicht mehr
 
 ### Multiplayer je Phase
 
@@ -111,7 +111,8 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [x] Stamm: Dörfer besuchen, überfallen und rächen, mit dem Boot direkt aus der Stammesphase
 - [x] Zivilisation: Die Stadt anderer steht mit ihrem echten Bauplan und Rathaus auf dem eigenen Planeten und lässt sich durch Handel, Glaube oder Militär gewinnen; der andere sieht später den Verlauf an seiner Hauptstadt und behält sie
 - [ ] Zivilisation: Der eigene Stadtplan zählt nur in der Abwehr; Fabriken und Parks könnten Handel und Glauben der Besucher bremsen
-- [ ] Zelle, Kreatur und Stamm zeigen noch Live-Positionen anderer (`live_presence.gd`), dort sollen Spuren an ihre Stelle treten
+- [x] Zelle und Kreatur: Andere ziehen auf ihren gespeicherten Wegen durch die Welt, mit Pfotenabdrücken oder Ringen hinter sich. Singen, Tanzen oder Berühren wird erwidert, der andere bekommt Post. Offline spazieren Stammgäste. Im Stamm übernimmt das Boot diese Rolle
+- [ ] Kreatur: Aus einem erwiderten Gruß könnte mehr werden (Nest des anderen besuchen, gemeinsam tanzen)
 - [x] Weltraum: Heimatplaneten anderer liegen in der eigenen Galaxie, man lässt ein Geschenk da, und der andere sieht im Film, wie es gebracht wird. Die Live-Positionen sind hier weg
 - [ ] Weltraum: Bündnisse und Rangliste der Reiche
 - [ ] Weltraum: Das eigene Schiff steht im Planetenblick immer am Nordpol und verdeckt, was dort steht

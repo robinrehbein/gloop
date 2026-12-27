@@ -103,7 +103,7 @@ class TestGloopWorldServer(unittest.TestCase):
         self.assertEqual(call("/v1/forget", "weg"), 401)
         with store._lock:
             rows = [store._db.execute(f"SELECT * FROM {table}").fetchall() for table in ("players", "encounters", "villages", "raids")]
-            left = repr([rows, store._peers, store._live, store._events])
+            left = repr([rows, store._peers, store._events])
         self.assertNotIn("weg", left)
         self.assertEqual([len(found) for found in rows], [1, 1, 1, 1])
 
@@ -405,33 +405,6 @@ class TestGloopWorldServer(unittest.TestCase):
         eva_peer = next(p for p in sync_data["peers"] if p["player_id"] == "p_ev")
         self.assertEqual(eva_peer["stage"], "creature")
 
-    def test_live_pose_is_shared_within_a_stage(self) -> None:
-        for pid in ("live_a", "live_b", "live_c"):
-            self._post_json("/v1/presence/sync", {"player_id": pid, "handle": "@" + pid, "stage": "creature"})
-        self._post_json("/v1/live", {"player_id": "live_c", "stage": "cell", "pos": [0, 0, 0]})
-        self._post_json(
-            "/v1/live",
-            {"player_id": "live_a", "stage": "creature", "pos": [3.5, 1, -2], "yaw": 0.5, "emote": "Tanz", "emote_seq": 1},
-        )
-        status, body = self._post_json("/v1/live", {"player_id": "live_b", "stage": "creature", "pos": [0, 0, 0]})
-        self.assertEqual(status, 200)
-        self.assertEqual([p["player_id"] for p in body["players"]], ["live_a"])
-        self.assertEqual(body["players"][0]["pos"], [3.5, 1.0, -2.0])
-        self.assertEqual(body["players"][0]["emote"], "Tanz")
-
-    def test_live_pose_is_separated_by_room(self) -> None:
-        for pid in ("room_a", "room_b"):
-            self._post_json("/v1/presence/sync", {"player_id": pid, "handle": "@" + pid, "stage": "space"})
-        self._post_json("/v1/live", {"player_id": "room_a", "stage": "space", "room": "1:sol", "pos": [0, 0, 0]})
-        _, other = self._post_json("/v1/live", {"player_id": "room_b", "stage": "space", "room": "1:vega", "pos": [0, 0, 0]})
-        self.assertEqual(other["players"], [])
-        _, same = self._post_json("/v1/live", {"player_id": "room_b", "stage": "space", "room": "1:sol", "pos": [0, 0, 0]})
-        self.assertEqual([p["player_id"] for p in same["players"]], ["room_a"])
-
-    def test_live_pose_requires_known_player(self) -> None:
-        status, _ = self._post_json("/v1/live", {"player_id": "stranger", "stage": "cell", "pos": [0, 0, 0]})
-        self.assertEqual(status, 400)
-
     def test_malformed_json_returns_400(self) -> None:
         status, data = self._post_raw("/v1/presence/sync", b"{bad json")
         self.assertEqual(status, 400)
@@ -604,8 +577,6 @@ class TestAsyncMultiplayer(unittest.TestCase):
         self.assertEqual(mia["species_name"], "Mia")
         self.assertEqual(mia["dna_bundle"]["creature"]["colors"]["base"], "#112233")
 
-        _, live = self.request("/v1/live", {"player_id": "tom", "stage": "creature", "pos": [0, 0, 0]}, TOKEN_B)
-        self.assertEqual(live["players"], [])
         self.sync("mia", TOKEN_A)
         self.assertIs(self.sync("tom", TOKEN_B)["peers"][0]["online"], True)
 
@@ -614,12 +585,6 @@ class TestAsyncMultiplayer(unittest.TestCase):
         with mock.patch.object(gws, "PEER_TTL_SEC", -1):
             body = self.sync("tom", TOKEN_B)
         self.assertEqual([(p["player_id"], p["online"]) for p in body["peers"]], [("mia", False)])
-
-    def test_live_works_right_after_restart(self) -> None:
-        self.sync("mia", TOKEN_A)
-        self.restart()
-        status, _ = self.request("/v1/live", {"player_id": "mia", "stage": "creature", "pos": [0, 0, 0]}, TOKEN_A)
-        self.assertEqual(status, 200)
 
     def test_register_creates_random_players(self) -> None:
         first, second = self.register(), self.register()
@@ -650,7 +615,7 @@ class TestAsyncMultiplayer(unittest.TestCase):
             for path, payload in (
                 ("/v1/presence/sync", {"player_id": "mia", "handle": "@Dieb"}),
                 ("/v1/presence/sync", {"player_id": "mia", "observe": True}),
-                ("/v1/live", {"player_id": "mia", "stage": "creature", "pos": [0, 0, 0]}),
+                ("/v1/trace/sync", {"player_id": "mia", "stage": "creature", "at": [0, 0]}),
                 ("/v1/events/announce", {"player_id": "mia", "text": "Hallo"}),
                 ("/v1/encounters", {"player_id": "mia", "target_id": "tom", "kind": "visited"}),
             ):
@@ -814,17 +779,35 @@ class TestAsyncMultiplayer(unittest.TestCase):
         codes = [self.request("/v1/events/announce", event, TOKEN_A)[0] for _ in range(6)]
         self.assertEqual(codes, [200] * 5 + [429])
 
-    def test_live_players_per_ip_are_limited(self) -> None:
-        pose = {"stage": "creature", "pos": [0, 0, 0]}
-        with mock.patch.object(gws, "MAX_LIVE_PER_IP", 1):
-            self.sync("mia", TOKEN_A)
-            self.sync("tom", TOKEN_B)
-            self.assertEqual(self.request("/v1/live", {"player_id": "mia", **pose}, TOKEN_A)[0], 200)
-            self.assertEqual(self.request("/v1/live", {"player_id": "tom", **pose}, TOKEN_B)[0], 429)
-            self.assertEqual(self.request("/v1/live", {"player_id": "mia", **pose}, TOKEN_A)[0], 200)
-        _, body = self.request("/v1/live", {"player_id": "tom", **pose}, TOKEN_B)
-        self.assertEqual([p["player_id"] for p in body["players"]], ["mia"])
-        self.assertNotIn("ip", body["players"][0])
+    def test_ways_of_others_come_nearest_first(self) -> None:
+        def way(x: int) -> list[int]:
+            return [v for i in range(30) for v in (x + i * 20, 0)]
+
+        look = {"creature": {"mode": "creature", "name": "Mia"}}
+        self.sync("mia", TOKEN_A, dna_bundle=look)
+        self.sync("tom", TOKEN_B)
+        ask = {"stage": "creature", "at": [900, 0]}
+        self.assertEqual(self.request("/v1/trace/sync", {"player_id": "tom", **ask}, TOKEN_B)[1]["traces"], [])
+        status, _ = self.request("/v1/trace/sync", {"player_id": "mia", **ask, "track": way(1000), "calls": [[4, 1]]}, TOKEN_A)
+        self.assertEqual(status, 200)
+        for number, x in enumerate((0, 1200, 9000)):
+            pid, token = self.register()
+            self.sync(pid, token, handle=f"@W{number}")
+            self.request("/v1/trace/sync", {"player_id": pid, **ask, "track": way(x)}, token)
+        self.restart()
+        _, body = self.request("/v1/trace/sync", {"player_id": "tom", **ask}, TOKEN_B)
+        self.assertEqual([t["by"] for t in body["traces"]], ["@mia", "@W1", "@W0"])
+        self.assertEqual((body["traces"][0]["calls"], body["traces"][0]["look"]["name"]), ([[4, 1]], "Mia"))
+        self.assertEqual(self.request("/v1/trace/sync", {"player_id": "tom", **ask, "stage": "cell"}, TOKEN_B)[1]["traces"], [])
+
+        leap = way(0)
+        leap[20] = 9000
+        for wrong in ({"track": way(0)[:20]}, {"track": leap}, {"track": way(0), "calls": [[99, 0]]}, {"track": way(0), "calls": [[0, 7]]},
+                      {"stage": "civ"}, {"at": [1]}, {"at": ["x", 0]}, {"track": ["1"] * 60}):
+            self.assertEqual(self.request("/v1/trace/sync", {"player_id": "tom", **ask, **wrong}, TOKEN_B)[0], 400, wrong)
+        self.request("/v1/forget", {"player_id": "mia"}, TOKEN_A)
+        _, body = self.request("/v1/trace/sync", {"player_id": "tom", **ask}, TOKEN_B)
+        self.assertNotIn("@mia", [t["by"] for t in body["traces"]])
 
     def test_too_many_parallel_requests_are_dropped(self) -> None:
         with mock.patch.object(gws, "MAX_CONCURRENT_REQUESTS", 1):
@@ -864,12 +847,6 @@ class TestAsyncMultiplayer(unittest.TestCase):
         with mock.patch("sys.stderr"):
             self.assertEqual(self.request("/v1/presence/sync", {"player_id": "mia"}, TOKEN_A)[0], 503)
             self.assertEqual(self.request("/v1/health")[0], 503)
-
-    def test_default_limits_allow_live_play(self) -> None:
-        self.sync("mia", TOKEN_A)
-        pose = {"player_id": "mia", "stage": "creature", "pos": [0, 0, 0]}
-        codes = {self.request("/v1/live", pose, TOKEN_A)[0] for _ in range(40)}
-        self.assertEqual(codes, {200})
 
     def test_sigterm_stops_cleanly_and_keeps_data(self) -> None:
         self.stop()

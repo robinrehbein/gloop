@@ -1,5 +1,6 @@
 extends Node3D
 
+const TRACE_DNA: int = 3
 const GameFeel: Script = preload("res://src/visual/game_feel.gd")
 const MeshFuse: Script = preload("res://src/visual/mesh_fuse.gd")
 
@@ -10,7 +11,7 @@ const FLOOR_SIZE: float = 620.0
 
 var _cam: Camera3D
 var _player: Node3D
-var _live: LivePresence = null
+var _traces: Traces = null # Others on the ways they once swam.
 var _race: SwimRace = null
 var _race_marks: Dictionary = {} # water -> the starting sign that stands in it
 var _race_near: int = -1
@@ -189,9 +190,10 @@ func _ready() -> void:
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
 	if swm != null and swm.has_signal("world_event_received") and not swm.is_connected("world_event_received", _on_world_event):
 		swm.connect("world_event_received", _on_world_event)
-	_live = LivePresence.new()
-	_live.setup("cell", _player)
-	add_child(_live)
+	_traces = Traces.new()
+	_traces.setup("cell", _player, func(_x: float, _z: float) -> float: return 0.0, func(at: Vector2) -> bool: return at.length() < ARENA_RADIUS - 16.0)
+	_traces.greeted.connect(_on_trace_greeted)
+	add_child(_traces)
 	_ask_swim_news()
 
 
@@ -611,6 +613,7 @@ func _update_surroundings(delta: float) -> void:
 	var at: Vector3 = _player.position
 	_water.update(delta, at, _player_base_scale, _player_vel.length())
 	_garden.follow(at, _cam_height * 1.9 + 24.0)
+	_update_traces()
 	var here: Vector2i = Vector2i(roundi(at.x / CellRegions.WHIRL_CELL), roundi(at.z / CellRegions.WHIRL_CELL))
 	for key: Vector2i in _whirls.keys():
 		if maxi(absi(key.x - here.x), absi(key.y - here.y)) > 1:
@@ -643,6 +646,22 @@ func _update_surroundings(delta: float) -> void:
 			_greet_region()
 		elif not _regions_seen.has(_region):
 			_regions_seen.append(_region)
+
+
+func _update_traces() -> void:
+	_traces.player = _player
+	_traces.size = _player_base_scale
+	_traces.active = _race == null and not _intro_active and not _landfall_active
+	if _traces.active:
+		_traces.greet_touching(1.9 * _player_base_scale)
+
+
+func _on_trace_greeted(who: String, at: Vector3, first: bool) -> void:
+	_vfx.spawn_sparkle_burst(at, Color(0.60, 1.0, 0.88), 12, 4.0, 0.8)
+	_water.wave(at, 0.9)
+	if first:
+		AudioSynth.play_sing(1.4)
+		_spawn_world_popup(_player.position + Vector3(0.0, 0.8, -1.6 * _player_base_scale), "%s grüßt zurück! +%d DNA" % [who, _grant_dna(TRACE_DNA)], Color(0.62, 1.0, 0.88), 18)
 
 
 func _greet_region() -> void:
@@ -2136,6 +2155,8 @@ func _update_radar() -> void:
 		if start.distance_to(p_pos) <= _sense_radius * 2.0:
 			blips.append({"pos": Vector2(start.x, start.z), "color": SwimRace.NEXT, "radius": 3.6})
 
+	for spot: Vector2 in (_traces.places() if _traces != null else []):
+		blips.append({"pos": spot, "color": Color(0.56, 1.0, 0.88), "radius": 3.5})
 	_radar.set_radar_data(p2, _player.rotation.y, blips, maxf(18.0, _sense_radius * 1.15))
 
 
