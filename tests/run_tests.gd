@@ -7753,6 +7753,7 @@ func _test_planet_looks() -> void:
 	_test_far_planets()
 	_test_towns()
 	_test_village_signs()
+	_test_city_shape()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -8320,3 +8321,16 @@ func _test_village_signs() -> void:
 	_assert(on_boat and stage._selected_rival_idx == other, "R240: A sign in front of the boat gets the tap")
 	stage.free()
 	gs.call("set_stage_run", gs.Stage.TRIBAL, kept)
+
+
+func _test_city_shape() -> void:
+	var kit: GDScript = load("res://src/visual/city_kit.gd") as GDScript
+	var homes: AABB = (kit.make_homes(Color.RED) as MeshInstance3D).mesh.get_aabb()
+	var ground: AABB = (kit.make_ground(Color.RED) as MeshInstance3D).mesh.get_aabb()
+	var hall: AABB = (kit.make_hall(Color.RED) as MeshInstance3D).mesh.get_aabb()
+	_assert(
+		homes.size.x > ground.size.x * 0.8 and homes.position.x > ground.position.x and homes.end.x < ground.end.x
+		and homes.position.z > ground.position.z and homes.end.z < ground.end.z,
+		"R241: The city wall follows the rim and stays on the ground of the city"
+	)
+	_assert(hall.end.y > homes.end.y * 1.8, "R241: The hall stands far above homes and wall")
