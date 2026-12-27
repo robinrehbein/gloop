@@ -7,6 +7,7 @@ extends Node3D
 
 signal bite_wanted(r: Dictionary)
 signal sing_wanted()
+signal duel_wanted(r: Dictionary)
 
 const IslandBuilder = preload("res://src/stages/creature/island_world_builder.gd")
 
@@ -34,6 +35,7 @@ var _goal_ring: MeshInstance3D
 var _pick_ring: MeshInstance3D
 var _menu: Control
 var _name: Label
+var _duel: Button
 
 
 func setup(canvas: CanvasLayer) -> void:
@@ -65,6 +67,10 @@ func setup(canvas: CanvasLayer) -> void:
 	sing.position = Vector2(ORB + 14.0, 22.0)
 	sing.pressed.connect(command.bind("sing"))
 	_menu.add_child(sing)
+	_duel = UITheme.make_action_orb("combat", "Duell", UITheme.ACCENT_AMBER, ORB)
+	_duel.position = Vector2((ORB + 14.0) * 2.0, 22.0)
+	_duel.pressed.connect(command.bind("duel"))
+	_menu.add_child(_duel)
 
 
 func _exit_tree() -> void:
@@ -78,7 +84,7 @@ func stop() -> void:
 
 
 func deselect() -> void:
-	if order == "bite" or order == "sing":
+	if order in ["bite", "sing", "duel"]:
 		stop()
 	selected = {}
 
@@ -118,6 +124,11 @@ func _set_order(what: String) -> void:
 
 static func is_live(r: Dictionary) -> bool:
 	return not r.is_empty() and not bool(r.get("extinct", false)) and not bool(r.get("allied", false)) and is_instance_valid(r.get("node"))
+
+
+## The leaders of all nests can be challenged to a duel, only alphas and giants do not bother.
+static func can_duel(r: Dictionary) -> bool:
+	return not bool(r.get("is_alpha", false)) and not bool(r.get("is_epic", false))
 
 
 ## What lies under the finger: {"rival"}, {"food"}, {"at"} or nothing. Near things win over the ground behind.
@@ -203,7 +214,7 @@ func steer(at: Vector3, solids: Array[Vector4], delta: float) -> Vector3:
 				return Vector3.ZERO
 			goal = (_food["node"] as Node3D).position
 			near = 0.8
-		"bite", "sing":
+		"bite", "sing", "duel":
 			if not is_live(selected):
 				deselect()
 				return Vector3.ZERO
@@ -217,6 +228,8 @@ func steer(at: Vector3, solids: Array[Vector4], delta: float) -> Vector3:
 		stop()
 		if done == "bite":
 			bite_wanted.emit(selected)
+		elif done == "duel":
+			duel_wanted.emit(selected)
 		return Vector3.ZERO
 
 	# An animal may run away, but a place that never comes closer cannot be reached.
@@ -281,6 +294,9 @@ func show_state(cam: Camera3D, player_at: Vector3, delta: float) -> void:
 			if Rect2(Vector2.ZERO, view).has_point(on):
 				var side: float = clampf(on.distance_to(cam.unproject_position(mid + cam.global_basis.x * n.scale.x * 1.4)), 30.0, view.x * 0.22)
 				_name.text = str(selected.get("name", ""))
+				_duel.visible = can_duel(selected)
+				_menu.size.x = (ORB + 14.0) * (3.0 if _duel.visible else 2.0) - 14.0
+				_name.size.x = _menu.size.x + 60.0
 				var to: Vector2 = on + Vector2(side, -_menu.size.y * 0.6)
 				# The right thumb has its buttons there, so the menu changes sides.
 				if to.x + _menu.size.x > view.x * 0.72:
