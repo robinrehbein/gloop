@@ -1446,6 +1446,10 @@ func _sanitize_server_url(raw_url: String) -> String:
 
 
 func _default_server_url() -> String:
+	# The address of the public server is built in with this one project setting.
+	var built_in: String = _sanitize_server_url(str(ProjectSettings.get_setting("gloop/online/server_url", "")))
+	if not built_in.is_empty():
+		return built_in
 	return DEFAULT_ANDROID_URL if OS.get_name() == "Android" else DEFAULT_DESKTOP_URL
 
 
