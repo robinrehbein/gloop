@@ -4404,11 +4404,8 @@ func test_round44_ui_and_retry_ramp() -> void:
 	# R132: Tribal rival mood icons (zero raw ▶) & TimelineModal section header icons
 	var tr_src_r132: String = FileAccess.get_file_as_string("res://src/stages/tribal/tribal_stage.gd")
 	_assert(
-		tr_src_r132.contains("func _rival_mood_icon_name(")
-		and tr_src_r132.contains('r_btn_i.set_meta("mood_ic", next_ic)')
-		and tr_src_r132.contains("UITheme.set_gel(r_btn_i, base_rim, 0.95 if is_sel_r else 0.42)")
-		and (not tr_src_r132.contains('var prefix: String = "▶ "')),
-		"R132: TribalStage adds dynamic _rival_mood_icon_name & brighter gel for the selected rival with zero raw ▶ prefix"
+		tr_src_r132.contains("func _rival_mood_icon_name(") and tr_src_r132.contains("one.icon = AssetLib.icon(_rival_mood_icon_name(r), 24)"),
+		"R132: TribalStage shows the mood of every village as an icon on its sign"
 	)
 
 	var tm_ok_r132: bool = false
@@ -4742,7 +4739,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 		"R141-A: CivStage builds sculpted CityStonePlaza/CityWallRim/CityInnerRing & hollow Torus SelectionHaloRing"
 	)
 
-	# R141-B: TribalStage natural campfire gathering arc & clean Stämme toggle
+	# R141-B: TribalStage natural campfire gathering arc & signs above the villages
 	var tri_ok_r141: bool = false
 	var tri_scr_r141: GDScript = load("res://src/stages/tribal/tribal_stage.gd") as GDScript
 	if tri_scr_r141 != null:
@@ -4770,27 +4767,13 @@ func test_round44_ui_and_retry_ramp() -> void:
 				arc_ok = false
 		if max_z - min_z <= 0.35:
 			arc_ok = false
-		var dip_btn: Button = tri_r141.get("_dip_toggle_btn") as Button
-		var toggle_ok: bool = dip_btn != null
-		if toggle_ok:
-			tri_r141.set("_tribes_expanded", true)
-			tri_r141.call("_apply_tribes_strip_state")
-			var txt_open: String = dip_btn.text
-			tri_r141.set("_tribes_expanded", false)
-			tri_r141.call("_apply_tribes_strip_state")
-			var txt_closed: String = dip_btn.text
-			toggle_ok = (
-				(not txt_open.contains("▾")) and (not txt_open.contains("▸"))
-				and (not txt_closed.contains("▾")) and (not txt_closed.contains("▸"))
-				and txt_open == "Stämme"
-				and txt_closed.begins_with("Stämme (")
-			)
-		tri_ok_r141 = arc_ok and toggle_ok
+		var signs_ok: bool = (tri_r141.get("_signs").signs as Array).size() == 6
+		tri_ok_r141 = arc_ok and signs_ok
 		root.remove_child(tri_r141)
 		tri_r141.free()
 	_assert(
 		tri_ok_r141,
-		"R141-B: TribalStage gathers 4 members in campfire arc & removes raw Unicode triangles from Stämme toggle"
+		"R141-B: TribalStage gathers 4 members in campfire arc & has a sign for each village and the boat"
 	)
 
 	# R142-A: CivStage slate-sandstone plaza contrast & single-draw-call CivRouteArcs MultiMesh
@@ -7769,6 +7752,7 @@ func _test_planet_looks() -> void:
 	_test_swim_race()
 	_test_far_planets()
 	_test_towns()
+	_test_village_signs()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -8283,3 +8267,56 @@ func _test_towns() -> void:
 	_assert(stage._cities[1]["owner"] == "player" and (stage._cities[1]["course"] as Array).is_empty(), "R239: A won city starts a new course")
 	stage.free()
 	gs.call("set_stage_run", gs.Stage.CIV, kept)
+
+
+func _test_village_signs() -> void:
+	var gs: Node = root.get_node("GameState")
+	var kept: Dictionary = (gs.call("get_stage_run", gs.Stage.TRIBAL) as Dictionary).duplicate(true)
+	gs.call("set_stage_run", gs.Stage.TRIBAL, {})
+	var stage: Node3D = (load("res://src/stages/tribal/tribal_stage.gd") as GDScript).new()
+	root.add_child(stage)
+	stage.set_process(false)
+	var signs: Control = stage._signs
+	var view: Vector2 = signs.get_viewport_rect().size
+	signs.blockers = [Rect2(view - Vector2(240.0, 240.0), Vector2(240.0, 240.0))] as Array[Rect2]
+	var inside: bool = true
+	var apart: bool = true
+	var free: bool = true
+	var arrows: int = 0
+	for turn: int in range(8):
+		stage._cam_yaw = float(turn) * TAU / 8.0
+		stage.call("_update_camera")
+		for step: int in range(90):
+			stage.call("_update_signs", 1.0 / 30.0)
+		var spots: Array = []
+		for one: Variant in signs.signs:
+			if not one.shown:
+				continue
+			arrows += int(one.way != Vector2.ZERO)
+			inside = inside and Rect2(Vector2.ZERO, view).has_point(one.at)
+			free = free and not signs.blockers[0].has_point(one.at)
+			if one.way != Vector2.ZERO:
+				for other: Vector2 in spots:
+					apart = apart and other.distance_to(one.at) > 40.0
+			spots.append(one.at)
+	_assert(inside and free and apart and arrows > 0, "R240: Every village sign stays on the screen, away from the buttons and from the other signs")
+	var target: int = 0
+	for i: int in range(5):
+		if signs.signs[i].way != Vector2.ZERO:
+			target = i
+	stage.call("_on_world_tap", signs.signs[target].at)
+	var roles: Array = stage._members.map(func(m: Dictionary) -> String: return str(m["role"]))
+	_assert(stage._selected_rival_idx == target and stage._glide.is_finite() and not roles.has("raid") and not roles.has("music"), "R240: The first tap on a sign only looks at the village")
+	stage.call("_on_world_tap", signs.signs[target].at)
+	roles = stage._members.map(func(m: Dictionary) -> String: return str(m["role"]))
+	_assert(roles.has("raid") or roles.has("music"), "R240: The second tap sends the tribe there")
+	var other: int = (target + 1) % 5
+	stage._cam_focus = Vector3(-12.6, 0.72, -1.0)
+	stage.call("_update_camera")
+	signs.signs[other].at = stage._cam.unproject_position(stage._travel_boat.position)
+	signs.signs[other].shown = true
+	var on_boat: bool = stage._travel_boat.is_hit(stage._cam, signs.signs[other].at)
+	stage.call("_on_world_tap", signs.signs[other].at)
+	_assert(on_boat and stage._selected_rival_idx == other, "R240: A sign in front of the boat gets the tap")
+	stage.free()
+	gs.call("set_stage_run", gs.Stage.TRIBAL, kept)

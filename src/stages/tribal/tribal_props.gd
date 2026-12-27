@@ -941,15 +941,6 @@ static func build_gift_basket() -> Node3D:
 	return root
 
 
-static func build_mood_marker(col: Color) -> MeshInstance3D:
-	var safe_col: Color = _safe_color(col, Color.WHITE)
-	var mi: MeshInstance3D = PartMeshFactory._cone(
-		0.42, 0.85, _make_clay_mat(safe_col, 0.26, 0.08, safe_col * 0.45, 0.52, 0.36, 0.20)
-	)
-	mi.rotation_degrees = Vector3(180.0, 0.0, 0.0)
-	return mi
-
-
 static func build_city_hall() -> Node3D:
 	var hall: Node3D = Node3D.new()
 	hall.name = "CityHall"
