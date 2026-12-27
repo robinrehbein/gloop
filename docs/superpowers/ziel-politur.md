@@ -59,7 +59,10 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Kreaturphase: Kamera näher und mit engerem Blickwinkel, Rudel läuft neben statt hinter der Kreatur
 - [x] Kreaturphase mit der neuen Kamera: vor dem Riesen (Kamera geht zurück), in der Luft und beim Schwimmen angesehen
 - [ ] iOS-Bau prüfen: Die Exportvorlage ist da, gebaut und getestet wurde sie noch nie (braucht einen Mac und ein Apple-Konto)
-- [ ] Kreaturphase: rote Warnung vor dem Riesen verschwindet links hinter der Zielkarte
+- [x] Kreaturphase: Warnung steht mittig unter der Kreatur und zeigt mit einem Pfeil zur Gefahr, auch bei Jägern und Alphas (`threat_pill.gd`)
+- [x] Kreaturphase: Rudel kleiner und in anderen Tönen, die eigene Kreatur ist sofort erkennbar
+- [ ] Weltraum: zwei große Ringplaneten sehen sich zu ähnlich
+- [ ] Kreaturphase: Lebensbalken des Riesen ist aus der Nähe riesig, besser oben am Rand
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)
 
