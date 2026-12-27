@@ -293,6 +293,8 @@ func _get_stage_script_path(stage: int) -> String:
 			return "res://src/stages/civ/civ_stage.gd"
 		GameState.Stage.SPACE:
 			return "res://src/stages/space/space_stage.gd"
+		GameState.Stage.RAID:
+			return "res://src/stages/raid/raid_stage.gd"
 		_:
 			return "res://src/ui/main_menu.gd"
 
@@ -747,6 +749,8 @@ func _stage_icon_name(stage: int) -> String:
 			return "galaxy"
 		GameState.Stage.EDITOR:
 			return "build"
+		GameState.Stage.RAID:
+			return "combat"
 		_:
 			return "planet"
 

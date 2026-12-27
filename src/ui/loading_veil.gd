@@ -17,6 +17,7 @@ const LOOKS: Dictionary = {
 	GameState.Stage.CIV: ["Eine Welt voller Städte", "Erobern, bekehren oder kaufen: Du hast die Wahl.", Color(0.05, 0.07, 0.16), Color(0.80, 0.62, 0.30)],
 	GameState.Stage.SPACE: ["Zu den Sternen", "Wärme, Luft und Leben machen aus Wüsten grüne Welten.", Color(0.03, 0.02, 0.10), Color(0.42, 0.34, 0.86)],
 	GameState.Stage.EDITOR: ["In die Werkstatt", "Zieh an den goldenen Tropfen, um den Körper zu verlängern.", Color(0.02, 0.10, 0.14), Color(0.16, 0.70, 0.62)],
+	GameState.Stage.RAID: ["Zum Überfall", "Kämpfer voran, Heiler hinterher.", Color(0.14, 0.05, 0.04), Color(0.90, 0.40, 0.22)],
 }
 
 var _title: Label

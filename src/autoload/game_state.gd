@@ -13,6 +13,7 @@ enum Stage {
 	CIV,
 	SPACE,
 	EDITOR,
+	RAID,
 }
 
 enum TraitColor {
@@ -43,6 +44,7 @@ const STAGE_NAMES: Dictionary = {
 	Stage.CIV: "Phase 4: Zivilisation",
 	Stage.SPACE: "Phase 5: Weltraumphase",
 	Stage.EDITOR: "3D-Editor",
+	Stage.RAID: "Überfall",
 }
 
 const MAX_IDLE_ELAPSED_SEC: int = 86400
@@ -250,6 +252,8 @@ func stage_from_slug(slug: String) -> int:
 			return Stage.SPACE
 		"editor":
 			return Stage.EDITOR
+		"raid":
+			return Stage.RAID
 		_:
 			return Stage.MAIN_MENU
 

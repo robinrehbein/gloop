@@ -670,6 +670,15 @@ func _build_ui() -> void:
 	_quiet_menu_button(editor_btn)
 	_menu_cta_v.add_child(editor_btn)
 
+	var raid_btn: Button = UITheme.make_secondary_button("Dorf überfallen", Vector2(0.0, 48.0), "combat")
+	raid_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	raid_btn.pressed.connect(func() -> void:
+		_load_savegame_once()
+		GameState.go_to_stage(GameState.Stage.RAID)
+	)
+	_quiet_menu_button(raid_btn)
+	_menu_cta_v.add_child(raid_btn)
+
 	var phases_btn: Button = UITheme.make_secondary_button("Direkt in Phase 1–5 springen", Vector2(0.0, 48.0), "galaxy")
 	phases_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	phases_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
