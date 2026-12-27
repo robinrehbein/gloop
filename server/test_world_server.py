@@ -34,6 +34,12 @@ def add_player(server: Any, player_id: str, token: str) -> None:
         )
 
 
+VILLAGE: dict[str, Any] = {
+    "name": "Moor", "chief": "Orra", "color": "e06040", "looks": 7, "level": 1,
+    "items": [["fire", 17, 17], ["hut", 9, 9], ["tower", 13, 17]],
+}
+
+
 class TestGloopWorldServer(unittest.TestCase):
     def setUp(self) -> None:
         self.server = gws.create_server("127.0.0.1", 0, seed_demo=True)
@@ -88,14 +94,50 @@ class TestGloopWorldServer(unittest.TestCase):
             self.assertEqual(call("/v1/presence/sync", player), 200)
         self.assertEqual(call("/v1/encounters", "weg", target_id="bleibt", kind="visited"), 200)
         self.assertEqual(call("/v1/encounters", "bleibt", target_id="weg", kind="visited"), 200)
+        for player in ("weg", "bleibt"):
+            self.assertEqual(call("/v1/raid/sync", player, village=VILLAGE), 200)
+        for player, target in (("weg", "bleibt"), ("bleibt", "weg")):
+            self.assertEqual(call("/v1/raid/report", player, target_id=target, rev=1, orders=[[0, "warrior", 100, 100]]), 200)
         self.assertEqual(self._post_raw("/v1/forget", b'{"player_id": "weg"}', "token of bleibt")[0], 403)
         self.assertEqual(call("/v1/forget", "weg"), 200)
         self.assertEqual(call("/v1/forget", "weg"), 401)
         with store._lock:
-            rows = [store._db.execute(f"SELECT * FROM {table}").fetchall() for table in ("players", "encounters")]
+            rows = [store._db.execute(f"SELECT * FROM {table}").fetchall() for table in ("players", "encounters", "villages", "raids")]
             left = repr([rows, store._peers, store._live, store._events])
         self.assertNotIn("weg", left)
-        self.assertEqual(len(rows[1]), 1)
+        self.assertEqual([len(found) for found in rows], [1, 1, 1, 1])
+
+    def test_raids_reach_the_defender(self) -> None:
+        def sync(player: str, village: Any = VILLAGE) -> tuple[int, dict[str, Any]]:
+            return self._post_json("/v1/raid/sync", {"player_id": player, "village": village})
+
+        orders = [[0, "warrior", 100, 200], [12, "shaman", 300, 200], [90, "stop"]]
+        self._post_json("/v1/presence/sync", {"player_id": "angreifer", "handle": "@Rauf", "species_name": "A", "stage": "tribal", "dna_bundle": {}})
+        self.assertEqual(sync("angreifer")[1]["targets"], [])
+        sync("ziel")
+        targets = sync("angreifer")[1]["targets"]
+        self.assertEqual([(t["id"], t["village"]["items"]) for t in targets], [("ziel", VILLAGE["items"])])
+
+        def report(**more: Any) -> tuple[int, dict[str, Any]]:
+            body = {"player_id": "angreifer", "target_id": "ziel", "rev": targets[0]["rev"], "orders": orders, "stars": 2, "percent": 61}
+            return self._post_json("/v1/raid/report", {**body, **more})
+
+        self.assertFalse(report(rev=9)[1]["counted"])
+        self.assertEqual(report(target_id="angreifer")[0], 400)
+        self.assertEqual(report(orders=[[0, "shaman", 1, 1]] * 3)[0], 400)
+        self.assertEqual(report(orders=[[5, "warrior", 1, 1], [4, "warrior", 1, 1]])[0], 400)
+        self.assertTrue(report()[1]["counted"])
+        self.assertFalse(report()[1]["counted"], "only one raid a day on the same village")
+        self.assertEqual(sync("angreifer")[1]["targets"], [])
+        raid = sync("ziel")[1]["raids"][0]
+        self.assertEqual((raid["by"], raid["orders"], raid["stars"], raid["village"]["items"]), ("@Rauf", orders, 2, VILLAGE["items"]))
+
+    def test_impossible_villages_are_refused(self) -> None:
+        fire = ["fire", 17, 17]
+        for items in ([], [fire, fire], [fire, ["hut", 18, 18]], [fire, ["hut", 1, 9]], [fire, ["hut", 30, 9]], [fire, ["castle", 9, 9]],
+                      [fire, ["fence", 9, 9]], [fire] + [["tower", 5 + 3 * i, 5] for i in range(8)], [fire, ["hut", None, 9]], "x"):
+            status = self._post_json("/v1/raid/sync", {"player_id": "bauer", "village": {**VILLAGE, "items": items}})[0]
+            self.assertEqual(status, 400, items)
 
     def test_health_with_seeded_demo_peers(self) -> None:
         req = Request(self.base_url + "/v1/health", method="GET")

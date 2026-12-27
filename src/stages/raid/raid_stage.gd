@@ -23,7 +23,7 @@ const VIEW: Vector3 = Vector3(0.0, 0.7, 1.6)
 
 var battle: RaidBattle = null
 var village: Dictionary = {}
-var mode: String = "choose" # choose, fight, replay, over
+var mode: String = "choose" # choose, home, fight, replay, over
 var chosen: String = "warrior"
 
 var _book: Dictionary = {}
@@ -32,6 +32,30 @@ var _next_order: int = 0
 var _owed: float = 0.0
 var _speed: float = 1.0
 var _shown_dna: int = 0
+
+## Where the village on show comes from: bot, online, home (a trial against the own one).
+var _source: String = "bot"
+var _targets: Array = []
+var _target: Dictionary = {}
+var _online_note: String = ""
+var _asking: bool = false
+var _news: int = 0
+
+var _drawing: bool = false # The finger draws or removes fences.
+var _erase: bool = false
+var _held: int = -1
+var _held_off: Vector2 = Vector2.ZERO
+var _held_at: Vector2i = Vector2i.ZERO
+var _last_cell: Vector2i = Vector2i(-1, -1)
+var _plate: MeshInstance3D = null
+var _home_bar: HFlowContainer = null
+var _fence_btn: Button = null
+var _go_btn: Button = null
+var _other_btn: Button = null
+var _menu_btn: Button = null
+var _source_btn: Button = null
+var _retry_btn: Button = null
+var _consent: OnlineConsent = null
 
 var _land: Node3D = null
 var _houses: Array[Dictionary] = []
@@ -78,6 +102,8 @@ func _ready() -> void:
 	_build_ui()
 	_book = RaidVillages.open_book()
 	_choose(int(_book["pick"]))
+	if bool(_book["shared"]) and SharedWorldManager.online_enabled:
+		_ask_villages()
 	LayoutManager.layout_changed.connect(_on_layout_changed)
 	_on_layout_changed({})
 
@@ -139,31 +165,49 @@ func _set_up(new_village: Dictionary) -> void:
 	for fx: Node in _effects.get_children():
 		fx.queue_free()
 	var color: Color = Color.from_string(str(village.get("color", "")), Color(0.9, 0.4, 0.3))
-	var guard_dna: Dictionary = CreatureDNA.generate_random_species(int(village.get("looks", 1)), "creature", "random")
 	for b: Dictionary in battle.buildings:
-		var along: bool = false
-		if b["kind"] == "fence":
-			var c: Vector2i = b["cell"]
-			along = battle._standing(c + Vector2i(0, 1)) >= 0 and battle.buildings[battle._standing(c + Vector2i(0, 1))]["kind"] == "fence" \
-				or battle._standing(c - Vector2i(0, 1)) >= 0 and battle.buildings[battle._standing(c - Vector2i(0, 1))]["kind"] == "fence"
-		var node: Node3D = RaidProps.build(str(b["kind"]), color, along)
-		node.position = RaidProps.world(battle._middle(b))
-		if b["kind"] == "hut" or b["kind"] == "sling":
-			# Doors look at the fire, slings look outward.
-			var turn: float = atan2(-node.position.x, -node.position.z)
-			node.rotation.y = turn if b["kind"] == "hut" else turn + PI
-		add_child(node)
-		var guard: Node3D = null
-		var place: Vector3 = RaidProps.guard_place(str(b["kind"]))
-		if place.is_finite():
-			guard = PartMeshFactory.build_creature_actor(guard_dna)
-			MeshFuse.fuse_creature(guard)
-			guard.position = place
-			guard.scale = Vector3.ONE * 0.75
-			node.add_child(guard)
-			_give_tool(guard, "drum" if b["kind"] == "drum" else "spear" if b["kind"] == "tower" else "")
-		_houses.append({"node": node, "guard": guard, "hp": int(b["hp"]), "shake": 0.0})
+		_add_house(b, color, _guard_dna())
 	_make_border()
+
+
+func _guard_dna() -> Dictionary:
+	if village.get("guard") is Dictionary and not (village["guard"] as Dictionary).is_empty():
+		return CreatureDNA.sanitize((village["guard"] as Dictionary).duplicate(true))
+	return CreatureDNA.generate_random_species(int(village.get("looks", 1)), "creature", "random")
+
+
+func _add_house(b: Dictionary, color: Color, guard_dna: Dictionary) -> void:
+	var node: Node3D = RaidProps.build(str(b["kind"]), color)
+	add_child(node)
+	_stand(node, b)
+	var guard: Node3D = null
+	var place: Vector3 = RaidProps.guard_place(str(b["kind"]))
+	if place.is_finite():
+		guard = PartMeshFactory.build_creature_actor(guard_dna)
+		MeshFuse.fuse_creature(guard)
+		guard.position = place
+		guard.scale = Vector3.ONE * 0.75
+		node.add_child(guard)
+		_give_tool(guard, "drum" if b["kind"] == "drum" else "spear" if b["kind"] == "tower" else "")
+	_houses.append({"node": node, "guard": guard, "hp": int(b["hp"]), "shake": 0.0})
+
+
+func _is_fence(cell: Vector2i) -> bool:
+	var index: int = battle._standing(cell)
+	return index >= 0 and battle.buildings[index]["kind"] == "fence"
+
+
+func _stand(node: Node3D, b: Dictionary) -> void:
+	node.position = RaidProps.world(battle._middle(b))
+	var c: Vector2i = b["cell"]
+	match str(b["kind"]):
+		"fence":
+			node.rotation.y = PI * 0.5 if _is_fence(c + Vector2i(0, 1)) or _is_fence(c - Vector2i(0, 1)) else 0.0
+		"hut":
+			# Doors look at the fire, slings look outward.
+			node.rotation.y = atan2(-node.position.x, -node.position.z)
+		"sling":
+			node.rotation.y = atan2(-node.position.x, -node.position.z) + PI
 
 
 static func _give_tool(actor: Node3D, tool_id: String) -> void:
@@ -213,13 +257,300 @@ func _choose(pick: int) -> void:
 	_book["pick"] = pick
 	# Every third village is one step easier, the others test the highest open level.
 	var level: int = maxi(1, int(_book["level"]) - int(pick % 3 == 2))
+	_source = "bot"
 	_set_up(RaidVillages.make(pick, level))
 	_go("choose")
+
+
+## Back to where the fight was started from.
+func _next() -> void:
+	if _source == "home":
+		_open_home()
+	elif _source == "online":
+		_show_target()
+	else:
+		_choose(int(_book["pick"]))
+
+
+func _on_go() -> void:
+	if _source == "online" and _target.is_empty():
+		_join()
+	else:
+		_attack()
 
 
 func _attack() -> void:
 	_set_up(village)
 	_go("fight")
+
+
+# --- Villages of others ------------------------------------------------------
+
+func _show_target() -> void:
+	_source = "online"
+	_target = _targets[0] if not _targets.is_empty() and bool(_book["shared"]) and SharedWorldManager.online_enabled else {}
+	_set_up(_target["village"] if not _target.is_empty() else RaidHome.village(_book))
+	_go("choose")
+
+
+func _other_village() -> void:
+	if _source == "bot":
+		_choose(int(_book["pick"]) + 1)
+	elif _targets.size() > 1:
+		_targets.push_back(_targets.pop_front())
+		_show_target()
+	else:
+		_ask_villages()
+
+
+func _switch_source() -> void:
+	if _source == "online":
+		_choose(int(_book["pick"]))
+		return
+	_online_note = ""
+	_show_target()
+	if bool(_book["shared"]) and SharedWorldManager.online_enabled and _targets.is_empty():
+		_ask_villages()
+
+
+## The own village only goes to the server after this tap.
+func _join() -> void:
+	if not SharedWorldManager.is_game_live():
+		_online_note = "Fang zuerst ein Spiel an, dann kannst du mitmachen."
+		_fill_choose()
+		return
+	if not SharedWorldManager.online_enabled:
+		if _consent == null:
+			_consent = OnlineConsent.new()
+			_hud.add_child(_consent)
+			_consent.answered.connect(func(agreed: bool) -> void:
+				if agreed:
+					SharedWorldManager.set_online_enabled(true)
+					_join()
+			)
+		_consent.ask(SharedWorldManager.server_url)
+		return
+	_book["shared"] = true
+	RaidVillages.save_book(_book)
+	_ask_villages()
+
+
+func _ask_villages() -> void:
+	if _asking:
+		return
+	_asking = true
+	_online_note = "Suche Dörfer …"
+	if mode == "choose":
+		_fill_choose()
+	# The first contact with a server needs a moment until there is an account.
+	for i: int in range(40):
+		if SharedWorldManager.has_online_data():
+			break
+		await get_tree().create_timer(0.25).timeout
+		if not is_inside_tree():
+			return
+	var question: Dictionary = {"village": RaidHome.plan(RaidHome.village(_book))}
+	var answer: Dictionary = await SharedWorldManager.ask_server("/v1/raid/sync", question)
+	if int(answer.get("code", 0)) == 401 and is_inside_tree():
+		# The server forgot this account: the normal sync gets a new one.
+		SharedWorldManager.sync_now()
+		await get_tree().create_timer(3.0).timeout
+		if is_inside_tree():
+			answer = await SharedWorldManager.ask_server("/v1/raid/sync", question)
+	if not is_inside_tree():
+		return
+	_asking = false
+	if answer.get("ok") != true:
+		_online_note = "Der Server antwortet nicht. Bot-Dörfer gehen immer."
+	else:
+		_take_villages(answer)
+	if mode == "choose" and _source == "online":
+		_show_target()
+	elif mode == "choose":
+		_fill_choose()
+
+
+func _take_villages(answer: Dictionary) -> void:
+	_targets.clear()
+	for raw: Variant in answer.get("targets", []) as Array if answer.get("targets") is Array else []:
+		if raw is Dictionary:
+			var theirs: Dictionary = RaidHome.from_server((raw as Dictionary).get("village"), (raw as Dictionary).get("look"))
+			if not theirs.is_empty():
+				_targets.append({"id": str((raw as Dictionary).get("id", "")), "rev": int((raw as Dictionary).get("rev", 0)),
+					"handle": str((raw as Dictionary).get("handle", "@Gloop")).left(32), "village": theirs})
+	_online_note = "Gerade ist kein anderes Dorf frei. Schau später wieder vorbei." if _targets.is_empty() else ""
+	var known: int = 0
+	for record: Dictionary in _book["defences"] as Array:
+		known = maxi(known, int(record.get("id", 0)))
+	var attacks: Array = RaidHome.defences(answer.get("raids")).slice(0, RaidVillages.KEEP)
+	_news = attacks.filter(func(r: Dictionary) -> bool: return int(r["id"]) > known).size()
+	_book["defences"] = attacks
+	RaidVillages.save_book(_book)
+
+
+# --- Own village -------------------------------------------------------------
+
+func _open_home() -> void:
+	_source = "home"
+	_drawing = false
+	_set_up(RaidHome.village(_book))
+	_go("home")
+
+
+func _close_home() -> void:
+	if bool(_book["shared"]) and SharedWorldManager.online_enabled:
+		_ask_villages()
+	_choose(int(_book["pick"]))
+
+
+func _keep_home() -> void:
+	_book["home"] = village["items"]
+	RaidVillages.save_book(_book)
+
+
+func _shuffle_home() -> void:
+	_book["home"] = RaidVillages.make(randi_range(1, 99999), int(_book["level"]))["items"]
+	RaidVillages.save_book(_book)
+	_set_up(RaidHome.village(_book))
+	_refresh_home()
+	AudioSynth.play_build()
+
+
+func _refresh_home() -> void:
+	var spare: int = int(RaidHome.stock(int(village["level"]))["fence"]) - RaidVillages.count(village, "fence")
+	_fence_btn.visible = int(RaidHome.stock(int(village["level"]))["fence"]) > 0
+	_fence_btn.text = "Häuser rücken" if _drawing else "Zaun ziehen"
+	_hint.text = "Zieh Gebäude mit dem Finger an ihren Platz."
+	if _drawing:
+		_hint.text = "Zieh einen Zaun. Auf einem Zaun beginnen nimmt ihn weg. Übrig: %d" % spare
+
+
+func _house_at(screen: Vector2) -> int:
+	var at: Vector2i = _field_pos(screen)
+	var hit: int = battle._standing(battle._cell(at)) if mini(at.x, at.y) >= 0 and maxi(at.x, at.y) < RaidBattle.GRID * RaidBattle.CELL else -1
+	if hit >= 0 and battle.buildings[hit]["kind"] != "fence":
+		return hit
+	# Tall buildings are also taken by what is seen of them.
+	var best: float = 40.0
+	hit = -1
+	for i: int in range(battle.buildings.size()):
+		if battle.buildings[i]["kind"] == "fence":
+			continue
+		var gap: float = _cam.unproject_position((_houses[i]["node"] as Node3D).position + Vector3.UP * 1.2).distance_to(screen)
+		if gap < best:
+			best = gap
+			hit = i
+	return hit
+
+
+func _home_press(screen: Vector2) -> void:
+	var at: Vector2i = _field_pos(screen)
+	if _drawing:
+		_last_cell = battle._cell(at)
+		_erase = _is_fence_safe(_last_cell)
+		_draw_fence(_last_cell)
+		return
+	_held = _house_at(screen)
+	if _held < 0:
+		return
+	var b: Dictionary = battle.buildings[_held]
+	_held_at = b["cell"]
+	_held_off = Vector2(at) - Vector2(battle._middle(b))
+	_show_plate()
+	AudioSynth.play_snap()
+
+
+func _is_fence_safe(cell: Vector2i) -> bool:
+	return mini(cell.x, cell.y) >= 0 and maxi(cell.x, cell.y) < RaidBattle.GRID and _is_fence(cell)
+
+
+func _home_drag(screen: Vector2) -> void:
+	var at: Vector2i = _field_pos(screen)
+	if _drawing:
+		var cell: Vector2i = battle._cell(at)
+		var steps: int = maxi(absi(cell.x - _last_cell.x), absi(cell.y - _last_cell.y))
+		var from: Vector2i = _last_cell
+		for i: int in range(1, steps + 1):
+			_draw_fence(Vector2i((Vector2(from).lerp(Vector2(cell), float(i) / float(steps))).round()))
+		_last_cell = cell
+		return
+	var kind: String = str(battle.buildings[_held]["kind"])
+	var size: int = RaidHome.size_of(kind)
+	var corner: Vector2 = (Vector2(at) - _held_off) / float(RaidBattle.CELL) - Vector2.ONE * float(size) * 0.5
+	var limit: int = RaidBattle.GRID - RaidHome.MARGIN - size
+	_held_at = Vector2i(corner.round()).clamp(Vector2i.ONE * RaidHome.MARGIN, Vector2i.ONE * limit)
+	_show_plate()
+
+
+func _home_release() -> void:
+	if _drawing:
+		_keep_home()
+		return
+	if _held < 0:
+		return
+	var item: Array = (village["items"] as Array)[_held]
+	if _held_at != Vector2i(int(item[1]), int(item[2])):
+		if RaidHome.fits(village["items"] as Array, str(item[0]), _held_at, _held):
+			(village["items"] as Array)[_held] = [item[0], _held_at.x, _held_at.y]
+			_puff(RaidProps.world((_held_at * 2 + Vector2i.ONE * RaidHome.size_of(str(item[0]))) * RaidBattle.CELL / 2) + Vector3.UP * 0.2, Color(0.90, 0.84, 0.66, 0.7), 6, 0.9)
+			AudioSynth.play_build()
+			_keep_home()
+		else:
+			_hint.text = "Dort ist kein Platz."
+			TouchInput.vibrate(12)
+	_rebuild_plan()
+	_held = -1
+	_plate.visible = false
+
+
+## The items changed, the houses stay: only their places are set again.
+func _rebuild_plan() -> void:
+	battle = RaidBattle.new(village)
+	for i: int in range(_houses.size()):
+		_stand(_houses[i]["node"] as Node3D, battle.buildings[i])
+
+
+func _draw_fence(cell: Vector2i) -> void:
+	var items: Array = village["items"]
+	if _erase:
+		if not _is_fence_safe(cell):
+			return
+		var index: int = battle._standing(cell)
+		items.remove_at(index)
+		(_houses[index]["node"] as Node3D).queue_free()
+		_houses.remove_at(index)
+	else:
+		if RaidVillages.count(village, "fence") >= int(RaidHome.stock(int(village["level"]))["fence"]) or not RaidHome.fits(items, "fence", cell):
+			return
+		items.append(["fence", cell.x, cell.y])
+		battle = RaidBattle.new(village)
+		_add_house(battle.buildings[battle.buildings.size() - 1], Color.from_string(str(village["color"]), Color.WHITE), {})
+	_rebuild_plan()
+	_refresh_home()
+	AudioSynth.play_snap()
+
+
+func _show_plate() -> void:
+	if _plate == null:
+		_plate = MeshInstance3D.new()
+		var plane: PlaneMesh = PlaneMesh.new()
+		plane.size = Vector2.ONE
+		_plate.mesh = plane
+		_plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_plate.material_override = mat
+		add_child(_plate)
+	var kind: String = str(battle.buildings[_held]["kind"])
+	var size: int = RaidHome.size_of(kind)
+	var free: bool = RaidHome.fits(village["items"] as Array, kind, _held_at, _held)
+	var middle: Vector3 = RaidProps.world((_held_at * 2 + Vector2i.ONE * size) * RaidBattle.CELL / 2)
+	_plate.visible = true
+	_plate.position = middle + Vector3.UP * 0.1
+	_plate.scale = Vector3(size, 1.0, size) * 1.05
+	(_plate.material_override as StandardMaterial3D).albedo_color = Color(0.35, 1.0, 0.55, 0.55) if free else Color(1.0, 0.30, 0.25, 0.6)
+	(_houses[_held]["node"] as Node3D).position = middle + Vector3.UP * 0.35
 
 
 func _watch(record: Dictionary) -> void:
@@ -234,16 +565,22 @@ func _go(new_mode: String) -> void:
 	_choose_box.visible = mode == "choose"
 	_over_box.visible = mode == "over"
 	_top.visible = mode == "fight" or mode == "replay"
+	_home_bar.visible = mode == "home"
+	_held = -1
+	if _plate != null:
+		_plate.visible = false
 	_party.visible = mode == "fight"
-	_hint.visible = _top.visible
+	_hint.visible = _top.visible or mode == "home"
 	_border.visible = mode == "fight"
 	_speed_btn.visible = mode == "replay"
 	_leave_btn.text = "Rückzug" if mode == "fight" else "Beenden"
 	# While fighting, the ground in front of the village stays clear of the buttons.
 	_focus = VIEW if mode == "choose" or mode == "over" or LayoutManager.is_portrait else VIEW + Vector3(0.0, 0.0, 2.0)
-	_dist = 31.0 if _focus == VIEW else 34.0
+	_dist = 36.0 if mode == "home" else 31.0 if _focus == VIEW else 34.0
 	if mode == "choose":
 		_fill_choose()
+	elif mode == "home":
+		_refresh_home()
 	elif mode == "fight":
 		_select("warrior")
 	elif mode == "replay":
@@ -255,17 +592,28 @@ func _leave_fight() -> void:
 	if mode == "replay":
 		_finish()
 	elif not battle.started():
-		_go("choose")
+		_next()
 	else:
 		battle.give_up()
 		_finish()
 
 
 func _finish() -> void:
-	if mode == "fight":
+	if mode == "fight" and _source == "home":
+		# A trial against the own village counts for nothing.
+		_shown_dna = 0
+		_record = {"v": RaidBattle.VERSION, "village": village, "orders": battle.orders.duplicate(true), "by": str(GameState.player_handle), "stars": battle.stars(), "percent": battle.percent()}
+	elif mode == "fight":
 		_record = RaidVillages.note(battle, village, str(GameState.player_handle))
 		_book = RaidVillages.open_book()
-		_shown_dna = RaidVillages.reward(battle.stars(), battle.percent()) if SharedWorldManager.is_game_live() else 0
+		var counts: bool = _source == "bot" or not _target.is_empty()
+		_shown_dna = RaidVillages.reward(battle.stars(), battle.percent()) if counts and SharedWorldManager.is_game_live() else 0
+		if _source == "online" and counts:
+			# The defender gets the orders and can watch the raid. Each village only counts once.
+			SharedWorldManager.ask_server("/v1/raid/report", {"target_id": _target["id"], "rev": _target["rev"],
+				"orders": battle.orders, "stars": battle.stars(), "percent": battle.percent()})
+			_targets.erase(_target)
+			_target = {}
 		if _shown_dna > 0:
 			GameState.add_dna(_shown_dna)
 			SaveManager.save_game(GameState.active_save_slot)
@@ -280,7 +628,8 @@ func _finish() -> void:
 	else:
 		_shown_dna = 0
 	_go("over")
-	_fill_over(int(_record.get("stars", 0)), int(_record.get("percent", 0)))
+	# What was calculated here counts, not what somebody else claims.
+	_fill_over(battle.stars(), battle.percent())
 
 
 func _process(delta: float) -> void:
@@ -303,7 +652,8 @@ func _process(delta: float) -> void:
 			_show_all(1.0, delta)
 			_finish()
 	if battle != null:
-		_show_all(clampf(_owed / STEP, 0.0, 1.0), delta)
+		if mode != "home":
+			_show_all(clampf(_owed / STEP, 0.0, 1.0), delta)
 	_place_camera(1.0 - exp(-8.0 * delta))
 	_quake = GameFeel.shake(_cam, _quake, delta)
 
@@ -381,7 +731,7 @@ func _show_all(part: float, delta: float) -> void:
 
 
 func _add_fighter(t: Dictionary) -> void:
-	var node: Node3D = PartMeshFactory.build_creature_actor(GameState.outfit_dna)
+	var node: Node3D = PartMeshFactory.build_creature_actor(_record["look"] if mode == "replay" and _record.get("look") is Dictionary else GameState.outfit_dna)
 	MeshFuse.fuse_creature(node)
 	_give_tool(node, str(TOOLS[t["kind"]]))
 	node.position = RaidProps.world(t["pos"])
@@ -432,8 +782,7 @@ func _show_fighter(f: Dictionary, t: Dictionary, part: float, delta: float) -> v
 
 
 func _over_fence(pos: Vector2i) -> bool:
-	var index: int = battle._standing(battle._cell(pos))
-	return index >= 0 and battle.buildings[index]["kind"] == "fence"
+	return _is_fence(battle._cell(pos))
 
 
 func _show_house(h: Dictionary, b: Dictionary, delta: float) -> void:
@@ -595,17 +944,23 @@ func _unhandled_input(event: InputEvent) -> void:
 			_zoom(1.08)
 		elif click.button_index == MOUSE_BUTTON_LEFT:
 			if click.pressed:
+				if mode == "home":
+					_home_press(click.position)
 				_press_at = click.position
 				_press_for = 0.0
 				_rain = 0.0
 				_dragged = false
 			else:
+				if mode == "home":
+					_home_release()
 				if _press_at.is_finite() and not _dragged and _press_for < 0.32 and mode == "fight":
 					_drop_troop(click.position)
 				_press_at = Vector2.INF
 	elif event is InputEventMouseMotion and _press_at.is_finite():
 		var move: InputEventMouseMotion = event
-		if _press_for >= 0.32 and not _dragged:
+		if mode == "home" and (_drawing or _held >= 0):
+			_home_drag(move.position)
+		elif _press_for >= 0.32 and not _dragged:
 			# Already dropping troops: the finger draws the line they land on.
 			_press_at = move.position
 		elif _dragged or move.position.distance_to(_press_at) > 14.0:
@@ -649,18 +1004,31 @@ func _build_ui() -> void:
 	_facts = _label("", 14, UITheme.TEXT_MUTED)
 	rows.add_child(_facts)
 	var go: Button = UITheme.make_primary_button("Angreifen", Vector2(0.0, 52.0), "combat")
-	go.pressed.connect(_attack)
+	go.pressed.connect(_on_go)
+	_go_btn = go
 	rows.add_child(go)
 	var pair: HBoxContainer = HBoxContainer.new()
 	pair.add_theme_constant_override("separation", 8)
 	rows.add_child(pair)
 	var other: Button = UITheme.make_secondary_button("Anderes Dorf", Vector2(0.0, 46.0))
 	other.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	other.pressed.connect(func() -> void: _choose(int(_book["pick"]) + 1))
+	other.pressed.connect(_other_village)
+	_other_btn = other
 	pair.add_child(other)
 	var home: Button = UITheme.make_secondary_button("Menü", Vector2(84.0, 46.0))
 	home.pressed.connect(func() -> void: GameState.go_to_stage(GameState.Stage.MAIN_MENU))
 	pair.add_child(home)
+	_menu_btn = home
+	var ways: HBoxContainer = HBoxContainer.new()
+	ways.add_theme_constant_override("separation", 8)
+	rows.add_child(ways)
+	var mine: Button = UITheme.make_secondary_button("Mein Dorf", Vector2(0.0, 46.0))
+	mine.pressed.connect(_open_home)
+	_source_btn = UITheme.make_secondary_button("Dörfer anderer", Vector2(0.0, 46.0))
+	_source_btn.pressed.connect(_switch_source)
+	for b: Button in [mine, _source_btn]:
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ways.add_child(b)
 	_past = VBoxContainer.new()
 	_past.add_theme_constant_override("separation", 6)
 	rows.add_child(_past)
@@ -701,6 +1069,25 @@ func _build_ui() -> void:
 	_party.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_party.add_theme_constant_override("separation", 14)
 	foot.add_child(_party)
+	_home_bar = HFlowContainer.new()
+	_home_bar.alignment = FlowContainer.ALIGNMENT_CENTER
+	_home_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_home_bar.add_theme_constant_override("h_separation", 8)
+	_home_bar.add_theme_constant_override("v_separation", 8)
+	foot.add_child(_home_bar)
+	_fence_btn = UITheme.make_secondary_button("Zaun ziehen", Vector2(124.0, 48.0))
+	_fence_btn.pressed.connect(func() -> void:
+		_drawing = not _drawing
+		_refresh_home()
+	)
+	var mix: Button = UITheme.make_secondary_button("Neu mischen", Vector2(124.0, 48.0))
+	mix.pressed.connect(_shuffle_home)
+	var trial: Button = UITheme.make_secondary_button("Probe", Vector2(96.0, 48.0), "combat")
+	trial.pressed.connect(_attack)
+	var done: Button = UITheme.make_primary_button("Fertig", Vector2(110.0, 48.0))
+	done.pressed.connect(_close_home)
+	for b: Button in [_fence_btn, mix, trial, done]:
+		_home_bar.add_child(b)
 	for kind: String in RaidBattle.PARTY:
 		var look: Array = SHOW[kind]
 		var cell: VBoxContainer = VBoxContainer.new()
@@ -745,7 +1132,7 @@ func _build_ui() -> void:
 	_over_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	over.add_child(_over_text)
 	var again: Button = UITheme.make_primary_button("Weiter", Vector2(0.0, 50.0), "play")
-	again.pressed.connect(func() -> void: _choose(int(_book["pick"])))
+	again.pressed.connect(_next)
 	over.add_child(again)
 	var both: HBoxContainer = HBoxContainer.new()
 	both.add_theme_constant_override("separation", 8)
@@ -754,6 +1141,7 @@ func _build_ui() -> void:
 	repeat.pressed.connect(func() -> void: _watch(_record))
 	var retry: Button = UITheme.make_secondary_button("Nochmal", Vector2(0.0, 46.0))
 	retry.pressed.connect(_attack)
+	_retry_btn = retry
 	for b: Button in [repeat, retry]:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		both.add_child(b)
@@ -778,27 +1166,56 @@ static func _label(line: String, font_size: int, tone: Color, display: bool = fa
 
 
 func _fill_choose() -> void:
-	_title.text = str(village["name"])
-	var parts: PackedStringArray = PackedStringArray()
-	for entry: Array in [["tower", "Turm", "Türme"], ["sling", "Schleuder", "Schleudern"], ["drum", "Trommel", "Trommeln"], ["store", "Vorrat", "Vorräte"]]:
-		var n: int = RaidVillages.count(village, str(entry[0]))
-		if n > 0:
-			parts.append("%d %s" % [n, entry[1] if n == 1 else entry[2]])
-	_facts.text = "Stufe %d · Häuptling %s\n%s\nBeute: bis zu %d DNA. Niemand verliert dabei etwas." % [int(village["level"]), str(village["chief"]), ", ".join(parts), RaidVillages.reward(3, 100)]
+	var waits: bool = _source == "online" and _target.is_empty()
+	var joined: bool = bool(_book["shared"]) and SharedWorldManager.online_enabled
+	_go_btn.visible = not waits or not joined
+	_go_btn.text = "Mitmachen" if waits else "Angreifen"
+	_other_btn.visible = not waits or joined
+	_menu_btn.size_flags_horizontal = Control.SIZE_FILL if _other_btn.visible else Control.SIZE_EXPAND_FILL
+	_other_btn.text = "Neu suchen" if waits else "Anderes Dorf"
+	_other_btn.disabled = _asking and _source == "online"
+	_source_btn.text = "Bot-Dörfer" if _source == "online" else "Dörfer anderer"
+	if waits:
+		_title.text = "Dörfer anderer"
+		_facts.text = _online_note
+		if _online_note.is_empty() and not joined:
+			_facts.text = "Greif Dörfer anderer an und sieh dir an, wer deins angreift. Dafür schickt Gloop dein Dorf und deine Überfälle an den Server. Niemand verliert etwas."
+	else:
+		_title.text = str(village["name"])
+		var parts: PackedStringArray = PackedStringArray()
+		for entry: Array in [["tower", "Turm", "Türme"], ["sling", "Schleuder", "Schleudern"], ["drum", "Trommel", "Trommeln"], ["store", "Vorrat", "Vorräte"]]:
+			var n: int = RaidVillages.count(village, str(entry[0]))
+			if n > 0:
+				parts.append("%d %s" % [n, entry[1] if n == 1 else entry[2]])
+		var chief: String = "von " + str(_target["handle"]) if _source == "online" else "Häuptling " + str(village["chief"])
+		_facts.text = "Stufe %d · %s\n%s\nBeute: bis zu %d DNA. Niemand verliert dabei etwas." % [int(village["level"]), chief, ", ".join(parts), RaidVillages.reward(3, 100)]
+	if _news > 0:
+		_facts.text += "\n" + ("Dein Dorf wurde angegriffen!" if _news == 1 else "%d neue Angriffe auf dein Dorf!" % _news)
 	for old: Node in _past.get_children():
 		old.queue_free()
-	var raids: Array = _book["raids"]
-	var room: int = 1 if get_viewport().get_visible_rect().size.y < 420.0 else 2
-	for record: Dictionary in raids.slice(0, room):
-		var line: String = "%s · %d★ · %d %%" % [str((record["village"] as Dictionary).get("name", "Dorf")), int(record.get("stars", 0)), int(record.get("percent", 0))]
-		var btn: Button = UITheme.make_secondary_button(line, Vector2(0.0, 42.0), "play")
-		btn.pressed.connect(_watch.bind(record))
+	# New attacks on the own village come first, then whatever happened last.
+	var fights: Array = (_book["raids"] as Array) + (_book["defences"] as Array)
+	fights.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.get("at", 0)) > int(b.get("at", 0)))
+	if _news > 0:
+		fights = _book["defences"]
+	var room: int = 1 if get_viewport().get_visible_rect().size.y < 480.0 else 3
+	for record: Dictionary in fights.slice(0, room):
+		var who: String = "Angriff von " + str(record.get("by", "")) if record.get("defence") == true else str((record["village"] as Dictionary).get("name", "Dorf"))
+		var btn: Button = UITheme.make_secondary_button("%s · %d★" % [who, int(record.get("stars", 0))], Vector2(0.0, 42.0), "play")
+		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		btn.pressed.connect(func() -> void:
+			_news = 0
+			_watch(record)
+		)
 		_past.add_child(btn)
 
 
 func _fill_over(stars: int, percent: int) -> void:
 	_over_title.text = ["Abgewehrt!", "Guter Überfall", "Starker Überfall", "Volltreffer!"][clampi(stars, 0, 3)]
 	_over_text.text = "%d %% von %s zerstört." % [percent, str(village["name"])]
+	_retry_btn.visible = _record.get("defence") != true
+	if _record.get("defence") == true:
+		_over_title.text = ["Dein Dorf hat gehalten!", "Knapp verteidigt", "Das tat weh", "Überrannt!"][clampi(stars, 0, 3)]
 	if _shown_dna > 0:
 		_over_text.text += " +%d DNA" % _shown_dna
 	for i: int in range(3):

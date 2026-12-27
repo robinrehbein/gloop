@@ -53,6 +53,19 @@ MAX_PENDING_ENCOUNTERS: int = 200
 MAX_SENT_PER_DAY: int = 100
 MAX_INBOX_HANDLES: int = 5
 
+# Raids, same numbers as in src/stages/raid. The server stores them, the game calculates them.
+RAID_GRID: int = 36
+RAID_MARGIN: int = 4
+RAID_TICKS: int = 1200
+RAID_TROOPS: dict[str, int] = {"warrior": 7, "thrower": 5, "runner": 4, "shaman": 2}
+# Size in cells and how many a village may have.
+RAID_BUILDINGS: dict[str, tuple[int, int]] = {
+    "fire": (3, 1), "hut": (3, 8), "store": (2, 8), "tower": (2, 9), "sling": (2, 5), "drum": (2, 4), "fence": (1, 64),
+}
+MAX_RAID_LEVEL: int = 10
+MAX_RAID_TARGETS: int = 5
+MAX_RAIDS_KEPT: int = 10
+
 # Requests per second and burst. One player sends about 6 live poses per second.
 IP_RATE: tuple[float, float] = (120.0, 300.0)
 PLAYER_RATE: tuple[float, float] = (15.0, 60.0)
@@ -256,6 +269,69 @@ def sanitize_dna_bundle(raw: Any) -> dict[str, dict[str, Any]]:
         if sanitized is not None:
             bundle[key] = sanitized
     return bundle
+
+
+def sanitize_village(raw: Any) -> dict[str, Any] | None:
+    """Check a village plan. Anything the game could not have built is refused as a whole."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("items"), list) or len(raw["items"]) > 120:
+        return None
+    level = _safe_int(raw.get("level"), 1, 1, MAX_RAID_LEVEL)
+    counts: dict[str, int] = {}
+    taken: set[tuple[int, int]] = set()
+    items: list[list[Any]] = []
+    for item in raw["items"]:
+        if not isinstance(item, list) or len(item) != 3 or not isinstance(item[0], str) or item[0] not in RAID_BUILDINGS:
+            return None
+        kind = item[0]
+        size, most = RAID_BUILDINGS[kind]
+        x = _safe_int(item[1], -1, -1, RAID_GRID)
+        z = _safe_int(item[2], -1, -1, RAID_GRID)
+        if min(x, z) < RAID_MARGIN or max(x, z) + size > RAID_GRID - RAID_MARGIN:
+            return None
+        cells = {(cx, cz) for cx in range(x, x + size) for cz in range(z, z + size)}
+        counts[kind] = counts.get(kind, 0) + 1
+        if cells & taken or counts[kind] > most:
+            return None
+        taken |= cells
+        items.append([kind, x, z])
+    houses = len(items) - counts.get("fence", 0)
+    if counts.get("fire") != 1 or houses > 7 + (level - 1) * 3 // 2 or (level < 2 and "fence" in counts):
+        return None
+    return {
+        "name": sanitize_name(raw.get("name"), fallback="Dorf"),
+        "chief": sanitize_name(raw.get("chief"), fallback="Gloop"),
+        "color": _sanitize_hex(raw.get("color"), "e06040"),
+        "looks": _safe_int(raw.get("looks"), 1, 1, 99999),
+        # Version of the fighting rules, the game only shows villages it can replay.
+        "v": _safe_int(raw.get("v"), 1, 1, 9999),
+        "level": level,
+        "items": items,
+    }
+
+
+def sanitize_orders(raw: Any) -> list[list[Any]] | None:
+    """Check the orders of a raid: nobody sends more troops than there are."""
+    if not isinstance(raw, list) or not raw or len(raw) > sum(RAID_TROOPS.values()) + 1:
+        return None
+    left = dict(RAID_TROOPS)
+    orders: list[list[Any]] = []
+    last = 0
+    for order in raw:
+        if not isinstance(order, list) or len(order) < 2 or not isinstance(order[1], str):
+            return None
+        tick = _safe_int(order[0], -1, -1, RAID_TICKS)
+        if tick < last:
+            return None
+        last = tick
+        if order[1] == "stop":
+            orders.append([tick, "stop"])
+            break
+        if len(order) != 4 or left.get(order[1], 0) <= 0:
+            return None
+        left[order[1]] -= 1
+        most = RAID_GRID * 100 - 1
+        orders.append([tick, order[1], _safe_int(order[2], 0, 0, most), _safe_int(order[3], 0, 0, most)])
+    return orders
 
 
 def _reject_non_finite(token: str) -> Any:
@@ -572,6 +648,27 @@ CREATE TABLE IF NOT EXISTS encounters (
 );
 CREATE INDEX IF NOT EXISTS encounters_recipient ON encounters (recipient, delivered);
 CREATE INDEX IF NOT EXISTS encounters_sender ON encounters (sender, created);
+CREATE TABLE IF NOT EXISTS villages (
+    player_id TEXT PRIMARY KEY,
+    village TEXT NOT NULL,
+    level INTEGER NOT NULL,
+    rev INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS villages_level ON villages (level);
+CREATE TABLE IF NOT EXISTS raids (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    defender TEXT NOT NULL,
+    attacker TEXT NOT NULL,
+    attacker_handle TEXT NOT NULL,
+    look TEXT NOT NULL,
+    village TEXT NOT NULL,
+    orders TEXT NOT NULL,
+    stars INTEGER NOT NULL,
+    percent INTEGER NOT NULL,
+    created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS raids_defender ON raids (defender, id);
+CREATE INDEX IF NOT EXISTS raids_attacker ON raids (attacker, created);
 """
 
 
@@ -659,6 +756,8 @@ class WorldStore:
             " OR recipient NOT IN (SELECT player_id FROM players)",
             (cutoff, now - DAY_SEC),
         )
+        self._db.execute("DELETE FROM villages WHERE player_id NOT IN (SELECT player_id FROM players)")
+        self._db.execute("DELETE FROM raids WHERE created < ? OR defender NOT IN (SELECT player_id FROM players)", (cutoff,))
 
     def register(self, payload: dict[str, Any], client_ip: str = "") -> dict[str, Any]:
         """Create a player for a device. The token is only ever sent in this answer.
@@ -859,6 +958,9 @@ class WorldStore:
             self._db.execute("DELETE FROM encounters WHERE recipient = ?", (player_id,))
             # What others received still counts for their daily limit, but no longer says from whom.
             self._db.execute("UPDATE encounters SET sender = '', sender_handle = '@Gloop' WHERE sender = ?", (player_id,))
+            self._db.execute("DELETE FROM villages WHERE player_id = ?", (player_id,))
+            self._db.execute("DELETE FROM raids WHERE defender = ?", (player_id,))
+            self._db.execute("UPDATE raids SET attacker = '', attacker_handle = '@Gloop', look = '' WHERE attacker = ?", (player_id,))
             self._db.execute("DELETE FROM players WHERE player_id = ?", (player_id,))
             self._peers.pop(player_id, None)
             self._live.pop(player_id, None)
@@ -905,6 +1007,96 @@ class WorldStore:
             self._db.execute(
                 "INSERT INTO encounters (recipient, sender, sender_handle, kind, dna, created) VALUES (?, ?, ?, ?, ?, ?)",
                 (recipient, sender, str(profile.get("handle", "@Gloop")), kind, dna, now),
+            )
+        return {"ok": True, "counted": True}
+
+    def raid_sync(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Store the own village, return villages to attack and what happened to the own one."""
+        player_id = sanitize_player_id(payload.get("player_id"))
+        if not player_id:
+            raise ValueError("Missing or invalid 'player_id'")
+        village = sanitize_village(payload.get("village"))
+        if village is None:
+            raise ValueError("Invalid 'village'")
+        now = time.time()
+        plan = json.dumps(village, ensure_ascii=False)
+        with self._lock:
+            self._authorize_locked(player_id, token)
+            old = self._db.execute("SELECT village, rev FROM villages WHERE player_id = ?", (player_id,)).fetchone()
+            if old is None or old[0] != plan:
+                rev = int(old[1]) + 1 if old else 1
+                self._db.execute(
+                    "INSERT OR REPLACE INTO villages (player_id, village, level, rev) VALUES (?, ?, ?, ?)",
+                    (player_id, plan, village["level"], rev),
+                )
+            rows = self._db.execute(
+                "SELECT v.player_id, v.village, v.rev, p.profile FROM villages v JOIN players p ON p.player_id = v.player_id"
+                " WHERE v.player_id != ? AND v.player_id NOT IN (SELECT defender FROM raids WHERE attacker = ? AND created > ?)"
+                " ORDER BY ABS(v.level - ?), RANDOM() LIMIT ?",
+                (player_id, player_id, now - DAY_SEC, village["level"], MAX_RAID_TARGETS),
+            ).fetchall()
+            log = self._db.execute(
+                "SELECT id, attacker_handle, look, village, orders, stars, percent, created FROM raids"
+                " WHERE defender = ? ORDER BY id DESC LIMIT ?",
+                (player_id, MAX_RAIDS_KEPT),
+            ).fetchall()
+        targets = []
+        for target_id, their_plan, rev, profile_text in rows:
+            profile = json.loads(profile_text) if profile_text else {}
+            targets.append({
+                "id": target_id,
+                "rev": rev,
+                "handle": str(profile.get("handle", "@Gloop")),
+                "look": self._raid_look(profile),
+                "village": json.loads(their_plan),
+            })
+        raids = [
+            {
+                "id": row[0], "by": row[1], "look": json.loads(row[2]) if row[2] else {}, "village": json.loads(row[3]),
+                "orders": json.loads(row[4]), "stars": row[5], "percent": row[6], "at": int(row[7]),
+            }
+            for row in log
+        ]
+        return {"ok": True, "targets": targets, "raids": raids}
+
+    @staticmethod
+    def _raid_look(profile: dict[str, Any]) -> dict[str, Any]:
+        bundle = profile.get("dna_bundle") or {}
+        return bundle.get("tribal") or bundle.get("creature") or {}
+
+    def report_raid(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Write a raid down for the defender. They watch the orders again, so a false result would show."""
+        attacker = sanitize_player_id(payload.get("player_id"))
+        defender = sanitize_player_id(payload.get("target_id"))
+        orders = sanitize_orders(payload.get("orders"))
+        if not attacker or not defender or attacker == defender or orders is None:
+            raise ValueError("Invalid raid")
+        now = time.time()
+        with self._lock:
+            self._authorize_locked(attacker, token)
+            row = self._db.execute("SELECT village, rev FROM villages WHERE player_id = ?", (defender,)).fetchone()
+            today = self._db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(defender = ?), 0) FROM raids WHERE attacker = ? AND created > ?",
+                (defender, attacker, now - DAY_SEC),
+            ).fetchone()
+            # A village that was rebuilt in the meantime would show another fight.
+            if row is None or row[1] != payload.get("rev") or today[1] > 0 or today[0] >= MAX_SENT_PER_DAY:
+                return {"ok": True, "counted": False}
+            profile = self._stored_profile_locked(attacker) or {}
+            look = self._raid_look(profile)
+            self._db.execute(
+                "INSERT INTO raids (defender, attacker, attacker_handle, look, village, orders, stars, percent, created)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    defender, attacker, str(profile.get("handle", "@Gloop")), json.dumps(look, ensure_ascii=False) if look else "",
+                    row[0], json.dumps(orders), _safe_int(payload.get("stars"), 0, 0, 3), _safe_int(payload.get("percent"), 0, 0, 100), now,
+                ),
+            )
+            # Raids of the last day stay longer, because the daily limits count them.
+            self._db.execute(
+                "DELETE FROM raids WHERE defender = ? AND created < ? AND id NOT IN"
+                " (SELECT id FROM raids WHERE defender = ? ORDER BY id DESC LIMIT ?)",
+                (defender, now - DAY_SEC, defender, MAX_RAIDS_KEPT),
             )
         return {"ok": True, "counted": True}
 
@@ -1237,7 +1429,7 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
-        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live", "/v1/encounters", "/v1/register", "/v1/forget"):
+        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report"):
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
             return
 
@@ -1262,6 +1454,10 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
                 return store.report_encounter(payload, token)
             if route == "/v1/forget":
                 return store.forget(payload, token)
+            if route == "/v1/raid/sync":
+                return store.raid_sync(payload, token)
+            if route == "/v1/raid/report":
+                return store.report_raid(payload, token)
             return store.announce_event(payload, token)
 
         self._answer(handle)

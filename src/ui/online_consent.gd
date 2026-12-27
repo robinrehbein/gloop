@@ -9,6 +9,7 @@ const SHARED: Array = [
 	["dna", "Aussehen deiner Kreaturen, Gebäude und Schiffe, deine Phase und dein Spielstil"],
 	["radar", "Wo du in der Welt bist und welche Gesten du machst, solange du online spielst"],
 	["heart", "Begegnungen und Geschenke zwischen dir und anderen"],
+	["combat", "Dein Dorf und deine Überfälle, aber erst, wenn du dort auf „Mitmachen“ tippst"],
 ]
 const PRIVATE: String = "Nicht dabei: E-Mail, Kontakte, Standort und dein Spielstand. Ohne Online-Spiel bleibt alles spielbar. Du kannst jederzeit abschalten und deine Daten in den Einstellungen löschen."
 

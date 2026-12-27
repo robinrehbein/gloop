@@ -201,6 +201,34 @@ func is_game_live() -> bool:
 	return _game_live
 
 
+## For places outside the stages that have loaded the savegame themselves.
+func mark_game_live() -> void:
+	if not _game_live:
+		_game_live = true
+		_sync_timer = 0.0
+
+
+## Sends one request and waits for the answer. {"ok": false, "code": ...} if there is none.
+func ask_server(route: String, body: Dictionary) -> Dictionary:
+	if _exiting or is_headless or not online_enabled or not has_online_data() or not is_inside_tree():
+		return {"ok": false, "code": 0}
+	var http: HTTPRequest = HTTPRequest.new()
+	http.timeout = REQUEST_TIMEOUT_SEC * 2.0
+	http.body_size_limit = MAX_RESPONSE_BYTES
+	add_child(http)
+	var message: Dictionary = body.duplicate()
+	message["player_id"] = player_id
+	if http.request(server_url + route, auth_headers(), HTTPClient.METHOD_POST, JSON.stringify(message)) != OK:
+		http.queue_free()
+		return {"ok": false, "code": 0}
+	var answer: Array = await http.request_completed
+	http.queue_free()
+	var data: Variant = null
+	if int(answer[0]) == HTTPRequest.RESULT_SUCCESS and int(answer[1]) == 200:
+		data = JSON.parse_string((answer[3] as PackedByteArray).get_string_from_utf8())
+	return data if data is Dictionary else {"ok": false, "code": int(answer[1])}
+
+
 ## Headers for every request; the token proves that the player ID is ours.
 func auth_headers() -> PackedStringArray:
 	var headers: PackedStringArray = PackedStringArray(["Content-Type: application/json"])
