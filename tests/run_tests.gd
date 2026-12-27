@@ -7573,3 +7573,25 @@ func _test_planet_looks() -> void:
 	var welded: MeshInstance3D = MachineKit.baked(garage, "test-tank")
 	_assert(loose > 30 and welded.mesh.get_surface_count() < 14, "R184-D: Eine Einheit auf dem Globus ist zu einem Netz verschweißt (%d Teile, %d Flächen)" % [loose, welded.mesh.get_surface_count()])
 	welded.free()
+	var space_code: GDScript = load("res://src/stages/space/space_stage.gd")
+	var armada: Array[String] = []
+	var plain: Array[String] = []
+	for fleet: String in ["pirate", "swarm", "trader", "ally"]:
+		for i: int in range(3):
+			var flyer: Node3D = space_code.call("_make_fleet_ship", fleet, i, 2.0)
+			var skin_of: MeshInstance3D = flyer.get_child(0) as MeshInstance3D
+			if skin_of.mesh.get_surface_count() > 14 or absf(maxf(skin_of.get_aabb().size.x, skin_of.get_aabb().size.z) * skin_of.scale.x - 2.0) > 0.01:
+				plain.append("%s%d" % [fleet, i])
+			if not armada.has(str(skin_of.mesh.get_rid())):
+				armada.append(str(skin_of.mesh.get_rid()))
+			flyer.free()
+	_assert(plain.is_empty() and armada.size() >= 11, "R185: Piraten, Schwarm, Händler und Verbündete fliegen eigene Schiffe (%d Entwürfe, %s)" % [armada.size(), str(plain)])
+	var tipped: int = 0
+	for way: Vector3 in [Vector3.UP, Vector3(0.6, 0.5, 0.6), Vector3(-0.7, -0.5, 0.2)]:
+		var plot: Node3D = Node3D.new()
+		space_code.call("_orient_to_normal", plot, way)
+		plot.scale = Vector3.ONE * 1.8
+		if plot.basis.determinant() < 0.0 or plot.basis.y.normalized().distance_to(way.normalized()) > 0.01:
+			tipped += 1
+		plot.free()
+	_assert(tipped == 0, "R186: Kolonien stehen aufrecht auf dem Planeten")

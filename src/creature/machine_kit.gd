@@ -234,7 +234,9 @@ static var _baked: Dictionary = {}
 
 ## Welds all pieces of a finished machine into one mesh with a surface per material. The pieces
 ## no longer move, but dozens of draw calls become a handful. Frees the original.
-static func baked(machine: Node3D, design: String) -> MeshInstance3D:
+## A glow colour recolours lamps, glass and drives, so friend and foe differ at a glance.
+static func baked(machine: Node3D, design: String, glow: Color = Color.TRANSPARENT) -> MeshInstance3D:
+	design += str(glow)
 	if not _baked.has(design):
 		if _baked.size() > 24:
 			_baked.clear()
@@ -248,7 +250,7 @@ static func baked(machine: Node3D, design: String) -> MeshInstance3D:
 			arrays[Mesh.ARRAY_NORMAL] = heap["normals"]
 			arrays[Mesh.ARRAY_INDEX] = heap["order"]
 			whole.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-			whole.surface_set_material(whole.get_surface_count() - 1, heap["material"])
+			whole.surface_set_material(whole.get_surface_count() - 1, _tuned(heap["material"], glow))
 		_baked[design] = whole
 	machine.free()
 	var mi: MeshInstance3D = MeshInstance3D.new()
@@ -292,6 +294,17 @@ static func _collect(node: Node, at: Transform3D, heaps: Dictionary) -> void:
 			heap["order"] = order
 	for child: Node in node.get_children():
 		_collect(child, here, heaps)
+
+
+static func _tuned(mat: Material, glow: Color) -> Material:
+	var lamp: StandardMaterial3D = mat as StandardMaterial3D
+	if glow.a <= 0.0 or lamp == null or not lamp.emission_enabled or absf(lamp.albedo_color.h - 0.52) > 0.08 or lamp.albedo_color.s < 0.45:
+		return mat
+	lamp = lamp.duplicate() as StandardMaterial3D
+	lamp.albedo_color = Color(Color.from_hsv(glow.h, glow.s, maxf(0.7, lamp.albedo_color.v)), lamp.albedo_color.a)
+	if lamp.emission_enabled:
+		lamp.emission = Color.from_hsv(glow.h, glow.s, lamp.emission.v)
+	return lamp
 
 
 static func _look(mat: StandardMaterial3D) -> String:

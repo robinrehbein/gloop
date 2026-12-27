@@ -40,8 +40,9 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Gloopedia: Sammelkarten mit Porträt statt Textliste, auch für Stamm, Fahrzeuge, Gebäude und Schiffe
 - [x] Malen: neun Muster und sechs fertige Looks als Bild der eigenen Kreatur
 - [x] Filme angesehen: erste Stadt, Weltraumstart, Meteor
-- [ ] Filme ansehen: erstes Feuer, Landgang
+- [x] Filme angesehen: erstes Feuer, Landgang
 - [x] Maschinenteile ausgeformt statt roher Zylinder und Kästen (MachineKit), 20 Bauarten für Fahrzeuge, Gebäude und Schiffe (MachineMaker)
+- [x] Weltraum: Piraten, Eisenschwarm, Händler und Verbündete fliegen eigene Schiffe, Kolonien sind echte Gebäude
 - [x] Zivilisation: Rivalen fahren echte Fahrzeuge statt roter Kästen, eigene Einheiten haben Bootsrumpf und Flügel
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)
