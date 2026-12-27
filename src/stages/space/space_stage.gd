@@ -103,6 +103,7 @@ var _warp_trail_timer: float = 0.0
 var _asteroids: Array[Dictionary] = []
 var _shuttles: Array[Dictionary] = []
 var _space_station: Node3D = null
+var _station_reach: float = 3.0
 var _station_planet_idx: int = 0
 var _station_orbit_ang: float = 0.0
 var _corona_nodes: Array[Node3D] = []
@@ -274,6 +275,8 @@ func _ready() -> void:
 			swm.connect("world_event_received", ev_cb)
 
 
+const WORLD_TITLES: Dictionary = {"gaia": "Grüne Welt", "gas": "Gasriese", "ice": "Eiswelt", "lava": "Lavawelt", "desert": "Wüstenwelt"}
+
 const RUN_KEYS: Array[String] = [
 	"_ship_hp", "_ship_shield", "_drive_level", "_spice_cargo", "_spice_cargo_cap", "_bio_samples",
 	"_staff_charges", "_wormhole_unlocked", "_core_reached", "_captain_xp", "_badges",
@@ -322,7 +325,7 @@ func _restore_run() -> void:
 			"type": "spice_delivery",
 			"icon": "gold",
 			"title": "Erste Ernte",
-			"desc": "Verkaufe 4 Einheiten Glimmersalz. Ernte sie auf dem Heimatplaneten, dann öffne „Bündnis“.",
+			"desc": "Ernte 4 Glimmersalz auf dem Heimatplaneten und verkauf es im System an der Station „Handel“.",
 			"target": 4,
 			"progress": 0,
 			"reward_sb": 1200,
@@ -1443,6 +1446,8 @@ func _rebuild_system_view() -> void:
 	for pi: int in range(planets.size()):
 		var p: Dictionary = planets[pi]
 		var orb_r: float = float(p["orbit_r"])
+		# A golden angle apart, so the planets never bunch up behind the sun or behind each other.
+		p["orbit_ang"] = 0.05 - float(_current_sys_idx % 5) * 0.12 + float(pi) * 2.39996
 		max_orbit_r = maxf(max_orbit_r, orb_r)
 		# Refined translucent pearl-aqua hairline orbital ring
 		var orbit_ring: MeshInstance3D = _make_orbit_ring(orb_r)
@@ -1452,13 +1457,15 @@ func _rebuild_system_view() -> void:
 		var t_sc: int = compute_stabilized_t_score(p)
 		var is_dest: bool = bool(p.get("destroyed", false))
 		var p_kind: String = _get_planet_kind(p)
-		var p_rad: float = 1.45 * float(GasGiant.STYLES[_giant_style(p)]["size"]) if p_kind == "gas" else (1.58 if p_kind == "gaia" else 1.42)
+		var p_rad: float = 1.6 * float(GasGiant.STYLES[_giant_style(p)]["size"]) if p_kind == "gas" else (2.1 if p_kind == "gaia" else 1.85)
 		var pmat: Material = _make_planet_look(p, p_kind)
 		var pm: MeshInstance3D = _make_hi_sphere(p_rad, pmat, 48, 24)
 		var ang: float = float(p["orbit_ang"])
 		pm.position = Vector3(cos(ang) * orb_r, 0.0, sin(ang) * orb_r)
 		_system_group.add_child(pm)
 		p["sys_node"] = pm
+		var title: String = str(p["name"]) if _is_home_world(pi) else str(WORLD_TITLES.get(p_kind, "Planet"))
+		pm.add_child(_make_system_tag("Trümmer" if is_dest else title, -p_rad - 0.75, Color(1.0, 0.92, 0.66) if _is_home_world(pi) else Color(0.80, 0.93, 0.96)))
 
 		if not is_dest and (p_kind == "gaia" or t_sc >= 2):
 			var c_shell: MeshInstance3D = PartMeshFactory._sphere(p_rad * 1.045, AssetLib.make_clouds_material())
@@ -1485,16 +1492,19 @@ func _rebuild_system_view() -> void:
 			if not station_found:
 				_station_planet_idx = pi
 				station_found = true
+		if pi == _station_planet_idx:
+			_station_reach = p_rad + 2.0
 
 	# Choose allied home planet for space station if player hasn't colonized here
 	var sys_owner: String = str(sys.get("owner", "Unbesiedelt"))
 	var has_station: bool = station_found or (sys_owner != "Unbesiedelt" and not bool(sys.get("hostile", false)) and planets.size() > 0)
 	if has_station:
-		var st_glb: Node3D = AssetLib.spawn_model("space_station", 0.56, Color(1.0, 1.0, 1.0))
+		var st_glb: Node3D = AssetLib.spawn_model("space_station", 1.15, Color(1.0, 1.0, 1.0))
 		if st_glb != null:
 			_apply_space_prop_rim(st_glb, 0.38, 0.36, 0.90)
 			_space_station = st_glb
 			_system_group.add_child(_space_station)
+			_space_station.add_child(_make_system_tag("Handel", 1.5, UITheme.ACCENT_AMBER))
 			_station_orbit_ang = 0.4
 
 	# Outer Asteroid Belt of tumbling cratered rocks with ore veins & crystal clusters
@@ -1523,9 +1533,10 @@ func _rebuild_system_view() -> void:
 	if planets.size() >= 2:
 		var shuttle_count: int = 3 if has_station else 2
 		for shi: int in range(shuttle_count):
-			var sh_glb: Node3D = _make_fleet_ship("trader", shi, 0.95)
+			var sh_glb: Node3D = _make_fleet_ship("trader", shi, 1.7)
 			if sh_glb != null:
 				_system_group.add_child(sh_glb)
+				sh_glb.add_child(_make_exhaust())
 				var from_i: int = shi % planets.size()
 				var to_i: int = (shi + 1) % planets.size()
 				_shuttles.append({
@@ -2009,8 +2020,8 @@ func _process(delta: float) -> void:
 	if _zoom_tier == ZoomTier.PLANET and LayoutManager.viewport_size.x > LayoutManager.viewport_size.y * 1.6:
 		_cam.h_offset -= 4.4
 	if _zoom_tier == ZoomTier.SYSTEM and LayoutManager.viewport_size.x > LayoutManager.viewport_size.y * 1.6:
-		_cam.h_offset -= 3.4
-		_cam.v_offset -= 1.0
+		_cam.h_offset -= 4.6
+		_cam.v_offset -= 0.4
 	if _zoom_tier == ZoomTier.GALAXY:
 		_ship.position = _ship_pos
 		_cam.look_at_from_position(_ship_pos + (Vector3(0.0, 21.0, 15.0) if _core_fight else Vector3(0.0, 34.0, 20.0)), _ship_pos)
@@ -2020,7 +2031,7 @@ func _process(delta: float) -> void:
 		var planets: Array = _systems[_current_sys_idx]["planets"]
 		for pi: int in range(planets.size()):
 			var p: Dictionary = planets[pi]
-			p["orbit_ang"] = float(p["orbit_ang"]) + delta * 0.14
+			p["orbit_ang"] = float(p["orbit_ang"]) + delta * 0.05
 			var sn: Node3D = p.get("sys_node") as Node3D
 			if sn != null and is_instance_valid(sn):
 				sn.position = Vector3(cos(float(p["orbit_ang"])) * float(p["orbit_r"]), 0.0, sin(float(p["orbit_ang"])) * float(p["orbit_r"]))
@@ -2031,7 +2042,7 @@ func _process(delta: float) -> void:
 				path.rotation.y = -float(p["orbit_ang"])
 		_tick_system_landmarks(delta, planets)
 		_ship.position = _ship_pos
-		_cam.look_at_from_position(_ship_pos + Vector3(0.0, 16.5, 14.5), _ship_pos)
+		_cam.look_at_from_position(_ship_pos + Vector3(0.0, 16.5, 14.5) * (1.3 if LayoutManager.is_portrait else 1.0), _ship_pos)
 		_tick_combat(delta)
 	else:
 		if not _giant_shown:
@@ -2092,6 +2103,53 @@ func _process(delta: float) -> void:
 	_update_hud()
 
 
+## The planet other peoples or the player call home, it carries its own name.
+func _is_home_world(pi: int) -> bool:
+	return pi == 0 and (_current_sys_idx == _home_sys_idx or (_visits != null and _visits.homes.has(_current_sys_idx)))
+
+
+## Written below (negative) or above a thing in the system view, whichever way the thing turns.
+static func _make_system_tag(text: String, away: float, color: Color) -> Label3D:
+	var tag: Label3D = HomeVisits.make_tag(text, 0.0165)
+	tag.name = "SystemTag"
+	tag.modulate = color
+	tag.offset.y = away / tag.pixel_size
+	tag.no_depth_test = true
+	tag.render_priority = 6
+	tag.outline_render_priority = 5
+	return tag
+
+
+## A glowing trail behind the traders (nose towards +Z).
+static func _make_exhaust() -> MeshInstance3D:
+	var cone: CylinderMesh = CylinderMesh.new()
+	cone.top_radius = 0.0
+	cone.bottom_radius = 0.20
+	cone.height = 2.4
+	cone.radial_segments = 10
+	cone.rings = 1
+	cone.cap_bottom = false
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.76, 0.36, 0.55)
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.name = "Exhaust"
+	mi.mesh = cone
+	mi.material_override = mat
+	mi.rotation.x = -PI * 0.5
+	mi.position.z = -1.9
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+func _open_trade() -> void:
+	if _dip_dialog != null:
+		TouchInput.set_gameplay_capture(false)
+		_dip_dialog.open_with_state(_build_diplomacy_state(), "diplomacy")
+
+
 func _tick_system_landmarks(delta: float, planets: Array) -> void:
 	# Soft pulsing Solar Corona Fresnel plasma shells
 	for ci: int in range(_corona_nodes.size()):
@@ -2105,8 +2163,8 @@ func _tick_system_landmarks(delta: float, planets: Array) -> void:
 		var host_idx: int = clampi(_station_planet_idx, 0, planets.size() - 1)
 		var host_node: Node3D = (planets[host_idx] as Dictionary).get("sys_node") as Node3D
 		if host_node != null and is_instance_valid(host_node):
-			_station_orbit_ang += delta * 0.55
-			_space_station.position = host_node.position + Vector3(cos(_station_orbit_ang) * 2.55, 0.85, sin(_station_orbit_ang) * 2.55)
+			_station_orbit_ang += delta * 0.22
+			_space_station.position = host_node.position + Vector3(cos(_station_orbit_ang) * _station_reach, 0.9, sin(_station_orbit_ang) * _station_reach)
 			_space_station.rotation.y += delta * 0.65
 
 	# Tumbling outer Asteroid Belt
@@ -2677,6 +2735,12 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 			else:
 				_set_status("Zu weit (Max %.0f LJ)! Verbessere Antrieb oder Kapitäns-Rang." % max_jump)
 	elif _zoom_tier == ZoomTier.SYSTEM:
+		if is_instance_valid(_space_station):
+			var to_st: Vector3 = _space_station.position - origin
+			if _space_station.position.distance_to(origin + dir * maxf(0.0, to_st.dot(dir))) < 1.5:
+				AudioSynth.play_click()
+				_open_trade()
+				return
 		# Tap a planet to zoom into it
 		var planets: Array = _systems[_current_sys_idx]["planets"]
 		for pi: int in range(planets.size()):
@@ -2685,7 +2749,7 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 			if sn != null:
 				var vp: Vector3 = sn.position - origin
 				var dp: float = sn.position.distance_to(origin + dir * maxf(0.0, vp.dot(dir)))
-				if dp < 2.2:
+				if dp < 2.9:
 					_current_planet_idx = pi
 					_refresh_planet_visuals()
 					_set_zoom_tier(ZoomTier.PLANET)
@@ -4288,11 +4352,7 @@ func _rebuild_responsive_orbs(orb_d: float) -> void:
 
 		var dip_btn: Button = UITheme.make_action_orb("diplomacy", "Bündnis", UITheme.ACCENT_CYAN, orb_d)
 		dip_btn.tooltip_text = "Diplomatie, Missionen & Kapitäns-Rang"
-		dip_btn.pressed.connect(func() -> void:
-			if _dip_dialog != null:
-				TouchInput.set_gameplay_capture(false)
-				_dip_dialog.open_with_state(_build_diplomacy_state(), "diplomacy")
-		)
+		dip_btn.pressed.connect(_open_trade)
 		_quick_orb_bar.add_child(dip_btn)
 
 		var ship_ed: Button = UITheme.make_action_orb("ufo", "Schiff", UITheme.ACCENT_AMBER, orb_d)
@@ -4369,21 +4429,21 @@ func _update_info_pill_layout() -> void:
 	info_sb.shadow_offset = Vector2(0.0, 2.0)
 	_info_pill.add_theme_stylebox_override("panel", info_sb)
 	_info_pill.queue_redraw()
-	# Upright the pill lies below the gear, so it may take the whole width. Closed it only names the next step.
+	# Closed the pill only names the next step, a tap opens the rest.
+	# Upright it lies below the gear, so it may take the whole width.
 	var upright: bool = _is_upright_phone()
 	if upright:
 		gear_clear = 18.0
 	_info_margin.add_theme_constant_override("margin_right", 0 if upright else int(gear_clear))
-	_info_pill.mouse_filter = Control.MOUSE_FILTER_STOP if upright else Control.MOUSE_FILTER_IGNORE
+	_info_pill.mouse_filter = Control.MOUSE_FILTER_STOP
 	if _info_more != null:
-		_info_more.visible = upright
 		_info_more.text = "–" if _info_open else "+"
-	_status_lbl.max_lines_visible = 3 if upright and not _info_open else -1
-	_status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS if upright and not _info_open else TextServer.OVERRUN_NO_TRIMMING
+	_status_lbl.max_lines_visible = 3 if not _info_open else -1
+	_status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS if not _info_open else TextServer.OVERRUN_NO_TRIMMING
 	_refresh_info_lines()
 	var avail_inner_w: float = maxf(140.0, vp.x - safe_left - safe_right - root_pad * 2.0 - gear_clear - float(h_pad) * 2.0 - 28.0)
 	var max_w: float = avail_inner_w if is_narrow else (560.0 if is_short_land else 680.0)
-	var target_inner_w: float = minf(avail_inner_w, max_w)
+	var target_inner_w: float = minf(avail_inner_w, max_w if upright or _info_open else 330.0)
 	_planet_lbl.custom_minimum_size = Vector2(target_inner_w, 0.0)
 	_status_lbl.custom_minimum_size = Vector2(target_inner_w, 0.0)
 	if _mission_lbl != null:
@@ -4392,7 +4452,7 @@ func _update_info_pill_layout() -> void:
 
 ## The closed pill hides place and mission, but never that enemies are here.
 func _refresh_info_lines() -> void:
-	var full: bool = _info_open or not _is_upright_phone()
+	var full: bool = _info_open
 	_planet_lbl.visible = full or not _enemies.is_empty()
 	if not full and not _enemies.is_empty():
 		_planet_lbl.text = "FEINDE: %d" % _enemies.size()
@@ -4761,7 +4821,7 @@ func _sync_hud_geometry() -> void:
 	if TouchInput.is_gameplay_capture_enabled():
 		TouchInput.set_joystick_bottom_clearance(clearance)
 		var rects: Array[Rect2] = []
-		for c: Control in [_top_bar, _quick_orb_bar, _bot_panel, _eco_bar_panel, _radar, _info_pill if _is_upright_phone() else null, _visits.gift_row() if _visits != null else null]:
+		for c: Control in [_top_bar, _quick_orb_bar, _bot_panel, _eco_bar_panel, _radar, _info_pill, _visits.gift_row() if _visits != null else null]:
 			if c != null and c.visible and c.size.x > 1.0 and c.size.y > 1.0:
 				rects.append(c.get_global_rect())
 		TouchInput.set_hud_exclusion_rects(rects)

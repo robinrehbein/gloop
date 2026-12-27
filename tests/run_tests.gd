@@ -7755,6 +7755,7 @@ func _test_planet_looks() -> void:
 	_test_village_signs()
 	_test_city_shape()
 	_test_home_visits()
+	_test_system_view()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -7991,7 +7992,7 @@ func _test_giant_camera() -> void:
 	stage.free()
 
 
-## Upright the space panels stay small, a tap opens the whole text, and landscape keeps its own layout.
+## Upright the space panels stay small, a tap opens the whole text, and landscape keeps its own tools.
 func _test_upright_space_hud() -> void:
 	var layout: Node = root.get_node("LayoutManager")
 	var before: Vector2 = layout.get("viewport_size")
@@ -8019,7 +8020,7 @@ func _test_upright_space_hud() -> void:
 	layout.set("viewport_size", Vector2(1558, 720))
 	stage.call("_on_layout_changed", {})
 	orb = (stage.get("_cat_orbs") as Dictionary)["terra"]
-	_assert(told and place.visible and (orb.get_node("OrbLabel") as Label).visible and info.get_parent() != stage.get("_dock_head"), "R222: Nach dem Drehen ins Querformat steht alles wieder am alten Platz")
+	_assert(told and not place.visible and (orb.get_node("OrbLabel") as Label).visible and info.get_parent() != stage.get("_dock_head"), "R222: Nach dem Drehen ins Querformat steht alles wieder am alten Platz")
 	layout.set("viewport_size", before)
 	root.remove_child(stage)
 	stage.free()
@@ -8395,3 +8396,30 @@ func _test_home_visits() -> void:
 	_assert(stage._visits.homes.is_empty() and str(stage._systems[idx]["owner"]) == "Unbesiedelt", "R242: A save from before the visits still opens")
 	stage.free()
 	gs.call("set_stage_run", gs.Stage.SPACE, kept)
+
+
+func _test_system_view() -> void:
+	var stage: Node3D = (load("res://src/stages/space/space_stage.gd") as GDScript).new()
+	root.add_child(stage)
+	stage.set_process(false)
+	var apart: bool = true
+	var named: bool = true
+	for idx: int in range(stage._systems.size()):
+		stage._current_sys_idx = idx
+		stage.call("_rebuild_system_view")
+		var spots: Array = []
+		for p: Dictionary in stage._systems[idx]["planets"]:
+			var node: Node3D = p["sys_node"]
+			named = named and node.has_node("SystemTag")
+			for other: Vector3 in spots:
+				apart = apart and other.distance_to(node.position) > 6.0
+			spots.append(node.position)
+	_assert(apart and named, "R243: Planets of a system stand apart and carry a name")
+	stage.call("_jump_to_system", stage._home_sys_idx)
+	stage.call("_process", 0.016)
+	stage.call("_on_world_tap", stage._cam.unproject_position(stage._space_station.position))
+	_assert(stage._dip_dialog.visible and stage._zoom_tier == stage.ZoomTier.SYSTEM, "R243: A tap on the station opens the trade")
+	stage._dip_dialog.visible = false
+	stage.call("_on_world_tap", stage._cam.unproject_position(stage._systems[stage._home_sys_idx]["planets"][1]["sys_node"].position))
+	_assert(stage._zoom_tier == stage.ZoomTier.PLANET and stage._current_planet_idx == 1, "R243: A tap on a planet still flies there")
+	stage.free()

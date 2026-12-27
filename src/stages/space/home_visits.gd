@@ -443,7 +443,7 @@ func _tick_news_mark(time: float) -> void:
 			_news_mark.visible = at_home
 			var node: Node3D = _stage._systems[_stage._home_sys_idx]["planets"][0].get("sys_node") as Node3D
 			if at_home and is_instance_valid(node):
-				_news_mark.position = node.position + Vector3(0.0, 2.4 + sway, 0.0)
+				_news_mark.position = node.position + Vector3(0.0, 3.3 + sway, 0.0)
 		_:
 			_news_mark.visible = _is_own_home()
 			_news_mark.position = Vector3(0.0, 8.6 + sway, 0.0)
