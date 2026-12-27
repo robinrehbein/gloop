@@ -1,6 +1,9 @@
 class_name CreatureDNA
 extends RefCounted
 
+## Coat patterns by number. New ones go to the end, saved creatures keep only the number.
+const PATTERNS: Array[String] = ["Glatt", "Flecken", "Streifen", "Verlauf", "Rosetten", "Schollen", "Sattel", "Ringe", "Tupfen"]
+
 const VALID_MODES: Array[String] = ["cell", "creature", "outfit", "vehicle", "building", "spaceship"]
 const _ADDITIVE_STAT_KEYS: Array[String] = [
 	"health",
@@ -127,7 +130,7 @@ static func sanitize(raw: Dictionary) -> Dictionary:
 		"base": _to_hex_default(cols.get("base", "#2ed9b8"), "#2ed9b8", true),
 		"coat": _to_hex_default(cols.get("coat", "#f77f54"), "#f77f54", true),
 		"detail": _to_hex_default(cols.get("detail", "#ffe680"), "#ffe680", true),
-		"pattern": clampi(_safe_int(cols.get("pattern", 1), 1), 0, 3),
+		"pattern": clampi(_safe_int(cols.get("pattern", 1), 1), 0, PATTERNS.size() - 1),
 	}
 	return out
 
@@ -357,7 +360,7 @@ static func generate_random_species(seed_val: int, mode: String = "creature", di
 				{"id": wheel_choices[rng.randi_range(0, wheel_choices.size() - 1)], "pos": [0.46, 0.24, -0.45], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": true},
 				{"id": top_choices[rng.randi_range(0, top_choices.size() - 1)], "pos": [0.0, 0.88, 0.05], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": false},
 			],
-			"colors": {"base": pal[0], "coat": pal[1], "detail": pal[2], "pattern": rng.randi_range(0, 3)},
+			"colors": {"base": pal[0], "coat": pal[1], "detail": pal[2], "pattern": rng.randi_range(0, PATTERNS.size() - 1)},
 		})
 
 	if clean_mode == "building":
@@ -375,7 +378,7 @@ static func generate_random_species(seed_val: int, mode: String = "creature", di
 				{"id": b_top, "pos": [0.0, 1.85, 0.0], "rot": [0.0, 0.0, 0.0], "scale": 0.9, "mirrored": false},
 				{"id": "bld_solar_wing", "pos": [0.55, 0.95, 0.0], "rot": [0.0, 0.0, 0.0], "scale": 0.9, "mirrored": true},
 			],
-			"colors": {"base": pal[0], "coat": pal[1], "detail": pal[2], "pattern": rng.randi_range(0, 3)},
+			"colors": {"base": pal[0], "coat": pal[1], "detail": pal[2], "pattern": rng.randi_range(0, PATTERNS.size() - 1)},
 		})
 
 	if clean_mode == "spaceship":
@@ -396,7 +399,7 @@ static func generate_random_species(seed_val: int, mode: String = "creature", di
 				{"id": se_choices[rng.randi_range(0, se_choices.size() - 1)], "pos": [0.22, 0.82, -0.95], "rot": [0.0, 0.0, 0.0], "scale": 0.95, "mirrored": true},
 				{"id": "ship_beam", "pos": [0.0, 0.42, 0.0], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": false},
 			],
-			"colors": {"base": pal[0], "coat": pal[1], "detail": pal[2], "pattern": rng.randi_range(0, 3)},
+			"colors": {"base": pal[0], "coat": pal[1], "detail": pal[2], "pattern": rng.randi_range(0, PATTERNS.size() - 1)},
 		})
 
 	return sanitize({"mode": clean_mode})

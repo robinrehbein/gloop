@@ -1,10 +1,12 @@
 shader_type spatial;
 render_mode cull_back, diffuse_lambert_wrap, specular_schlick_ggx;
 
+#include "res://src/shaders/include/coat_patterns.gdshaderinc"
+
 uniform vec4 base_color : source_color = vec4(0.18, 0.78, 0.68, 1.0);
 uniform vec4 coat_color : source_color = vec4(0.10, 0.44, 0.56, 1.0);
 uniform vec4 detail_color : source_color = vec4(0.94, 0.76, 0.40, 1.0);
-uniform int pattern_type = 1; // 0=Smooth, 1=Spots, 2=Stripes, 3=Gradient
+uniform int pattern_type = 1; // Order of CreatureDNA.PATTERNS
 uniform float rim_strength : hint_range(0.0, 1.5) = 0.24;
 uniform float metallic_val : hint_range(0.0, 1.0) = 0.03;
 uniform float roughness_val : hint_range(0.0, 1.0) = 0.54;
@@ -89,6 +91,9 @@ void fragment() {
 		g = mix(0.05, g, v_body);
 		col = mix(detail_rgb, base_rgb, g);
 		pattern_mask = 1.0 - g;
+	} else if (pattern_type > 3) {
+		pattern_mask = coat_cover(pattern_type, p, n_org + 0.06, ln.y, v_body);
+		col = mix(col, coat_rgb, pattern_mask);
 	}
 
 	// Soft balanced underside belly shading (never washes out bright white!)

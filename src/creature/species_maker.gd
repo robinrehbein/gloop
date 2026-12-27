@@ -477,5 +477,5 @@ func _colors() -> Dictionary:
 		detail = Color.from_hsv(_r(0.09, 0.14), _r(0.20, 0.55), 0.98)
 	return {
 		"base": "#" + base.to_html(false), "coat": "#" + coat.to_html(false), "detail": "#" + detail.to_html(false),
-		"pattern": [1, 1, 2, 2, 3, 0][_rng.randi_range(0, 5)],
+		"pattern": [1, 2, 3, 0, 4, 4, 5, 6, 6, 7, 8][_rng.randi_range(0, 10)],
 	}
