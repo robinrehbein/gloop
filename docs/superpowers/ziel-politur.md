@@ -29,8 +29,9 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Zivilisation: Küsten mit Buchten, klare Wolken, sauberer Rand, größerer Planet
 - [x] Sonnensystem: Sonnenlicht, Staub, durchgehende Bahnen, Planeten nicht unter dem Werkzeugfeld
 - [x] Steuerung: Boden, Futter und Tiere auf der Insel antippen, der Stick bleibt
-- [ ] Editor: gelbe Kegel als Griffe, leere untere Hälfte der rechten Leiste
-- [ ] Weltraum: Planeten- und Galaxieansicht ansehen
+- [x] Editor: kleine Tropfen statt gelber Kegel als Griffe, rechte Karte endet mit ihrem Inhalt
+- [x] Weltraum: Planeten mit eigenen Meeren, Küsten und Bergen, größer im Bild; Terraforming verändert sie sichtbar
+- [x] Weltraum: Galaxieansicht angesehen
 - [ ] Fledermausflug im laufenden Spiel ansehen
 - [ ] Klang und Übergänge zwischen den Phasen prüfen
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)

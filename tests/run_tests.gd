@@ -64,6 +64,7 @@ func _run_all() -> void:
 	_test_civ_rules()
 	_test_cell_world_and_graphics(gs)
 	_test_species_maker()
+	_test_planet_looks()
 	_test_goals_and_kept_progress(gs, sm)
 	await _test_responsive_bounds_portrait_and_tablet(lm, gs)
 	test_round42_adversarial_regressions()
@@ -7441,3 +7442,19 @@ func _test_species_maker() -> void:
 	_assert(cost[1] < cost[0], "R172-F: kleines Budget lässt teuren Schmuck weg (%d < %d)" % [cost[1], cost[0]])
 	var shore: Script = load("res://src/stages/creature/creature_stage.gd")
 	_assert(float(shore.call("_footing", -9.0)) < 0.0 and float(shore.call("_footing", 3.0)) == 3.0, "R172-G: Kreaturen liegen im Wasser und stehen an Land")
+
+
+func _test_planet_looks() -> void:
+	var sp: Object = _space_script.new()
+	var garden: Dictionary = {"name": "A", "temp": 0.0, "atmo": 1.0}
+	var one: ShaderMaterial = sp.call("_make_planet_look", garden, "gaia") as ShaderMaterial
+	var again: ShaderMaterial = sp.call("_make_planet_look", garden, "gaia") as ShaderMaterial
+	var other: ShaderMaterial = sp.call("_make_planet_look", {"name": "B", "temp": 0.0, "atmo": 1.0}, "gaia") as ShaderMaterial
+	_assert(one.get_shader_parameter("seed") == again.get_shader_parameter("seed") and one.get_shader_parameter("seed") != other.get_shader_parameter("seed"), "R178-A: Jeder Planet hat eigene Kontinente und behält sie")
+	var dry: ShaderMaterial = sp.call("_make_planet_look", {"name": "C", "temp": 1.0, "atmo": -1.0}, "desert") as ShaderMaterial
+	var wetter: ShaderMaterial = sp.call("_make_planet_look", {"name": "C", "temp": 0.0, "atmo": 0.0}, "desert") as ShaderMaterial
+	var t_dry: int = int(sp.call("compute_t_score", 1.0, -1.0))
+	var t_wet: int = int(sp.call("compute_t_score", 0.0, 0.0))
+	_assert(t_wet > t_dry and float(wetter.get_shader_parameter("sea")) > float(dry.get_shader_parameter("sea")), "R178-B: Terraforming bringt sichtbar Wasser (T%d %.2f, T%d %.2f)" % [t_dry, dry.get_shader_parameter("sea"), t_wet, wetter.get_shader_parameter("sea")])
+	_assert(sp.call("_make_planet_look", garden, "gas") is StandardMaterial3D and sp.call("_make_planet_look", {"destroyed": true}, "gaia") is StandardMaterial3D, "R178-C: Gasriesen und zerstörte Welten behalten ihr eigenes Aussehen")
+	sp.free()
