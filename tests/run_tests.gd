@@ -2842,7 +2842,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 	# R89: SpaceStage sleek translucent orbital halo rings, axial tilt & monolith emission clamp
 	var sp_src_r89: String = FileAccess.get_file_as_string("res://src/stages/space/space_stage.gd")
 	_assert(
-		sp_src_r89.contains("_active_planet_mesh.rotation_degrees = Vector3(-72.0, 0.0, 14.0)") and sp_src_r89.contains("StoryCutscene._clamp_model_emission(mono_glb, 0.65)"),
+		sp_src_r89.contains("_active_planet_mesh.rotation_degrees = PLANET_TILT") and sp_src_r89.contains("PLANET_TILT: Vector3 = Vector3(-72.0, 0.0, 14.0)") and sp_src_r89.contains("StoryCutscene._clamp_model_emission(mono_glb, 0.65)"),
 		"R89: SpaceStage tilts planet axis & clamps monolith GLB emission"
 	)
 	_assert(
@@ -7595,3 +7595,21 @@ func _test_planet_looks() -> void:
 			tipped += 1
 		plot.free()
 	_assert(tipped == 0, "R186: Kolonien stehen aufrecht auf dem Planeten")
+	var wet_feet: int = 0
+	var crowded: int = 0
+	var lands: int = 0
+	for i: int in range(12):
+		var land_seed: Vector3 = PlanetLand.seed_of({"name": "Welt %d" % i, "orbit_r": 5.0 + float(i)})
+		var towns: Array[Vector3] = []
+		for k: int in range(4):
+			var town: Vector3 = PlanetLand.dry_spot(Vector3(cos(float(k) * 1.57), 0.3, sin(float(k) * 1.57)), land_seed, towns, 0.42, 0.14)
+			lands += 1
+			wet_feet += 1 if PlanetLand.height(town, land_seed) < 0.0 else 0
+			for near_town: Vector3 in towns:
+				crowded += 1 if town.angle_to(near_town) < 0.41 else 0
+			towns.append(town)
+	_assert(wet_feet <= lands / 12 and crowded <= lands / 12, "R187-A: Kolonien stehen an Land und mit Abstand (%d im Wasser, %d zu eng von %d)" % [wet_feet, crowded, lands])
+	var bare_spots: Array[Vector3] = []
+	var woods: MultiMeshInstance3D = PlanetLand.forest(PlanetLand.seed_of({"name": "Gloopia"}), 20, 6.48, Color.GREEN, bare_spots)
+	_assert(woods.multimesh.instance_count > 80, "R187-B: Auf belebten Planeten wachsen Wälder (%d Bäume)" % woods.multimesh.instance_count)
+	woods.free()
