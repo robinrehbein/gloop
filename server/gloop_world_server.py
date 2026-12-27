@@ -65,6 +65,9 @@ RAID_BUILDINGS: dict[str, tuple[int, int]] = {
 MAX_RAID_LEVEL: int = 10
 MAX_RAID_TARGETS: int = 5
 MAX_RAIDS_KEPT: int = 10
+DUEL_MOVES: tuple[str, ...] = ("bite", "strike", "spit", "charge")
+MAX_DUEL_ROUNDS: int = 8
+MAX_DUELS_KEPT: int = 5
 
 # Requests per second and burst. One player sends about 6 live poses per second.
 IP_RATE: tuple[float, float] = (120.0, 300.0)
@@ -332,6 +335,25 @@ def sanitize_orders(raw: Any) -> list[list[Any]] | None:
         most = RAID_GRID * 100 - 1
         orders.append([tick, order[1], _safe_int(order[2], 0, 0, most), _safe_int(order[3], 0, 0, most)])
     return orders
+
+
+def sanitize_duel(raw: Any) -> list[list[Any]] | None:
+    """Check the rounds of a duel: [move, answer, own life, other life], and life only ever goes down."""
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_DUEL_ROUNDS:
+        return None
+    rounds: list[list[Any]] = []
+    left = [100, 100]
+    for row in raw:
+        if not isinstance(row, list) or len(row) != 4 or min(left) <= 0:
+            return None
+        if row[0] not in DUEL_MOVES or row[1] not in DUEL_MOVES:
+            return None
+        life = [_safe_int(value, -1, -1, 101) for value in row[2:]]
+        if not all(0 <= now <= before for now, before in zip(life, left)):
+            return None
+        left = life
+        rounds.append([row[0], row[1], *life])
+    return rounds
 
 
 def _reject_non_finite(token: str) -> Any:
@@ -669,6 +691,17 @@ CREATE TABLE IF NOT EXISTS raids (
 );
 CREATE INDEX IF NOT EXISTS raids_defender ON raids (defender, id);
 CREATE INDEX IF NOT EXISTS raids_attacker ON raids (attacker, created);
+CREATE TABLE IF NOT EXISTS duels (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target TEXT NOT NULL,
+    challenger TEXT NOT NULL,
+    challenger_handle TEXT NOT NULL,
+    look TEXT NOT NULL,
+    log TEXT NOT NULL,
+    created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS duels_target ON duels (target, id);
+CREATE INDEX IF NOT EXISTS duels_challenger ON duels (challenger, created);
 """
 
 
@@ -758,6 +791,7 @@ class WorldStore:
         )
         self._db.execute("DELETE FROM villages WHERE player_id NOT IN (SELECT player_id FROM players)")
         self._db.execute("DELETE FROM raids WHERE created < ? OR defender NOT IN (SELECT player_id FROM players)", (cutoff,))
+        self._db.execute("DELETE FROM duels WHERE created < ? OR target NOT IN (SELECT player_id FROM players)", (cutoff,))
 
     def register(self, payload: dict[str, Any], client_ip: str = "") -> dict[str, Any]:
         """Create a player for a device. The token is only ever sent in this answer.
@@ -961,6 +995,8 @@ class WorldStore:
             self._db.execute("DELETE FROM villages WHERE player_id = ?", (player_id,))
             self._db.execute("DELETE FROM raids WHERE defender = ?", (player_id,))
             self._db.execute("UPDATE raids SET attacker = '', attacker_handle = '@Gloop', look = '' WHERE attacker = ?", (player_id,))
+            # A duel is nothing without the look of the challenger, so it goes on both sides.
+            self._db.execute("DELETE FROM duels WHERE target = ? OR challenger = ?", (player_id, player_id))
             self._db.execute("DELETE FROM players WHERE player_id = ?", (player_id,))
             self._peers.pop(player_id, None)
             self._live.pop(player_id, None)
@@ -1009,6 +1045,52 @@ class WorldStore:
                 (recipient, sender, str(profile.get("handle", "@Gloop")), kind, dna, now),
             )
         return {"ok": True, "counted": True}
+
+    def report_duel(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Write a duel down, so the owner of the other creature can watch it."""
+        challenger = sanitize_player_id(payload.get("player_id"))
+        target = sanitize_player_id(payload.get("target_id"))
+        rounds = sanitize_duel(payload.get("log"))
+        if not challenger or not target or challenger == target or rounds is None:
+            raise ValueError("Invalid duel")
+        now = time.time()
+        with self._lock:
+            self._authorize_locked(challenger, token)
+            look = ((self._stored_profile_locked(challenger) or {}).get("dna_bundle") or {}).get("creature")
+            today = self._db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(target = ?), 0) FROM duels WHERE challenger = ? AND created > ?",
+                (target, challenger, now - DAY_SEC),
+            ).fetchone()
+            if not look or self._stored_profile_locked(target) is None or today[1] > 0 or today[0] >= MAX_SENT_PER_DAY:
+                return {"ok": True, "counted": False}
+            handle = str((self._stored_profile_locked(challenger) or {}).get("handle", "@Gloop"))
+            self._db.execute(
+                "INSERT INTO duels (target, challenger, challenger_handle, look, log, created) VALUES (?, ?, ?, ?, ?, ?)",
+                (target, challenger, handle, json.dumps(look, ensure_ascii=False), json.dumps(rounds), now),
+            )
+            # Duels of the last day stay longer, because the daily limits count them.
+            self._db.execute(
+                "DELETE FROM duels WHERE target = ? AND created < ? AND id NOT IN"
+                " (SELECT id FROM duels WHERE target = ? ORDER BY id DESC LIMIT ?)",
+                (target, now - DAY_SEC, target, MAX_DUELS_KEPT),
+            )
+        return {"ok": True, "counted": True}
+
+    def list_duels(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """The latest duels others fought against the creature of this player."""
+        player_id = sanitize_player_id(payload.get("player_id"))
+        if not player_id:
+            raise ValueError("Missing or invalid 'player_id'")
+        with self._lock:
+            self._authorize_locked(player_id, token)
+            rows = self._db.execute(
+                "SELECT challenger_handle, look, log, created FROM duels WHERE target = ? ORDER BY id DESC LIMIT ?",
+                (player_id, MAX_DUELS_KEPT),
+            ).fetchall()
+        # Milliseconds, so two duels in the same second are still two.
+        return {"ok": True, "duels": [
+            {"by": row[0], "look": json.loads(row[1]), "log": json.loads(row[2]), "at": int(row[3] * 1000)} for row in rows
+        ]}
 
     def raid_sync(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
         """Store the own village, return villages to attack and what happened to the own one."""
@@ -1450,7 +1532,7 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
-        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report"):
+        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/duel/report", "/v1/duel/list"):
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
             return
 
@@ -1479,6 +1561,10 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
                 return store.raid_sync(payload, token)
             if route == "/v1/raid/report":
                 return store.report_raid(payload, token)
+            if route == "/v1/duel/report":
+                return store.report_duel(payload, token)
+            if route == "/v1/duel/list":
+                return store.list_duels(payload, token)
             return store.announce_event(payload, token)
 
         self._answer(handle)

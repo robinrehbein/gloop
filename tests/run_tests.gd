@@ -7765,6 +7765,7 @@ func _test_planet_looks() -> void:
 	_test_upright_space_hud()
 	_test_revenge()
 	_test_travel_boat()
+	_test_duel()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -8104,3 +8105,60 @@ func _test_travel_boat() -> void:
 		raid.free()
 	gs.set("previous_stage", was)
 	_assert(words == ["Heim", "Menü"], "R228: Whoever came by boat goes home to the tribe, everybody else to the menu")
+
+
+func _test_duel() -> void:
+	var rules: GDScript = load("res://src/stages/creature/duel_rules.gd")
+	var weak: Dictionary = {"health": 60}
+	var strong: Dictionary = {"health": 60, "bite": 5}
+	var beaten: Array = []
+	for m: String in rules.MOVES:
+		beaten.append(rules.BEATS[m])
+	beaten.sort()
+	var all: Array = (rules.MOVES as Array).duplicate()
+	all.sort()
+	_assert(beaten == all, "R229: Every move of a duel beats exactly one other and is beaten by one")
+	var counter: float = rules.harm(weak, weak, "strike", "bite")
+	var even: float = rules.harm(weak, weak, "strike", "strike")
+	var beat: float = rules.harm(weak, weak, "strike", "spit")
+	_assert(counter > even * 1.5 and beat < even * 0.5 and rules.harm(strong, weak, "bite", "bite") > even, "R229: A counter hurts most, and good jaws bite harder")
+
+	# Whoever answers the likely move wins against an equal far more often than somebody who presses anything.
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 11
+	var wins: Array[int] = [0, 0]
+	var longest: int = 0
+	for n: int in range(400):
+		var fight: Array = []
+		var life: Array = [100, 100]
+		while not rules.is_over(fight):
+			var plan: Dictionary = rules.plan_move(weak, rng)
+			var answer: String = (rules.MOVES as Array)[rng.randi_range(0, 3)]
+			if n % 2 == 0:
+				answer = rules.BEATS.find_key(plan["tell"][0])
+			fight.append(rules.fight_round(weak, weak, answer, plan["move"], life[0], life[1]))
+			life = [fight[-1][2], fight[-1][3]]
+		wins[n % 2] += int(rules.outcome(fight) > 0)
+		longest = maxi(longest, fight.size())
+		if n == 0:
+			_assert(rules.clean_log(JSON.parse_string(JSON.stringify(fight))) == fight and rules.outcome(rules.flipped(fight)) == -rules.outcome(fight),
+				"R230: A fight survives the way over the network, and the other side sees the opposite result")
+	_assert(wins[0] > 150 and wins[1] > 60 and wins[1] < 120 and longest <= rules.ROUNDS, "R230: Reading the hints pays off in a duel (%d and %d of 200)" % [wins[0], wins[1]])
+	var bad: Array = [null, [], [["bite", "bite", 90]], [["bite", "kick", 90, 90]], [["bite", "bite", 90, 90], ["bite", "bite", 95, 80]], [["bite", "bite", 0, 50], ["bite", "bite", 0, 40]], [["bite", "bite", NAN, 50]]]
+	_assert(bad.all(func(b: Variant) -> bool: return (rules.clean_log(b) as Array).is_empty()), "R230: Impossible fights from the network are thrown away")
+
+	var swm: Node = root.get_node("SharedWorldManager")
+	var kept: Dictionary = (swm.get("_device_settings") as Dictionary).duplicate()
+	(swm.get("_device_settings") as Dictionary).erase("duel_seen")
+	var look: Dictionary = CreatureDNA.generate_random_species(5, "creature")
+	var raw: Array = [{"at": 30.0, "by": "@B", "look": look, "log": [["bite", "spit", 80.0, 0.0]]}, {"at": 20.0, "by": "@A", "look": look, "log": [["bite", "spit", 80.0, 0.0]]}, {"at": 40.0, "by": "@C", "look": {}, "log": [["bite", "spit", 80.0, 0.0]]}]
+	var order: Array = (swm.call("fresh_duels", raw) as Array).map(func(d: Dictionary) -> String: return d["by"])
+	(swm.get("_device_settings") as Dictionary)["duel_seen"] = 20
+	var left: Array = (swm.call("fresh_duels", raw) as Array).map(func(d: Dictionary) -> String: return d["by"])
+	swm.set("_device_settings", kept)
+	_assert(order == ["@A", "@B"] and left == ["@B"], "R231: Duels of others are shown oldest first and only once")
+
+	var flat: Callable = func(_x: float, _z: float) -> float: return 2.0
+	var tree: Array[Vector4] = [Vector4(0.0, 0.0, 1.0, 9.0)]
+	var spot: Dictionary = rules.find_place(Vector3(0.0, 2.0, 0.0), flat, tree, 0.5)
+	_assert((spot["at"] as Vector3).distance_to(Vector3(0.0, 2.0, 0.0)) > 1.0, "R232: The duel does not take place inside a tree")

@@ -47,6 +47,7 @@ const MAX_INBOX_WORLDS: int = 8
 const MAX_STORED_SERVERS: int = 8
 const MAX_ACCESS_CODE_LENGTH: int = 64
 const MAX_RETRY_AFTER_SEC: float = 3600.0
+const MAX_DUEL_NEWS: int = 5
 const MAX_INBOX_COUNT: int = 9999
 const ENCOUNTER_KINDS: Array[String] = ["befriended", "defeated", "visited", "gift"]
 
@@ -227,6 +228,26 @@ func ask_server(route: String, body: Dictionary) -> Dictionary:
 	if int(answer[0]) == HTTPRequest.RESULT_SUCCESS and int(answer[1]) == 200:
 		data = JSON.parse_string((answer[3] as PackedByteArray).get_string_from_utf8())
 	return data if data is Dictionary else {"ok": false, "code": int(answer[1])}
+
+
+## Duels against the own creature that nobody has watched here yet, oldest first.
+func fresh_duels(raw: Array) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var seen: int = _clamp_number(_device_settings.get("duel_seen"), 9007199254740991)
+	for item: Variant in raw.slice(0, MAX_DUEL_NEWS):
+		if not (item is Dictionary) or not ((item as Dictionary).get("look") is Dictionary) or ((item as Dictionary)["look"] as Dictionary).is_empty():
+			continue
+		var at: int = _clamp_number((item as Dictionary).get("at"), 9007199254740991)
+		var rounds: Array = DuelRules.clean_log((item as Dictionary).get("log"))
+		if at > seen and not rounds.is_empty():
+			var look: Dictionary = CreatureDNA.sanitize(((item as Dictionary)["look"] as Dictionary).duplicate(true))
+			out.append({"at": at, "by": _sanitize_handle((item as Dictionary).get("by")), "look": look, "log": rounds})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["at"]) < int(b["at"]))
+	return out
+
+
+func mark_duel_seen(at: int) -> void:
+	_store_device_setting("duel_seen", maxi(at, _clamp_number(_device_settings.get("duel_seen"), 9007199254740991)))
 
 
 ## Headers for every request; the token proves that the player ID is ours.

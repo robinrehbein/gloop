@@ -156,6 +156,29 @@ class TestGloopWorldServer(unittest.TestCase):
         self._post_json("/v1/forget", {"player_id": "anna"})
         self.assertEqual(sync("ben")["revenge"], [])
 
+    def test_a_duel_reaches_the_owner_of_the_creature(self) -> None:
+        def join(player: str) -> None:
+            self._post_json("/v1/presence/sync", {"player_id": player, "handle": "@" + player, "species_name": "A", "stage": "creature",
+                                                  "dna_bundle": {"creature": {"mode": "creature", "name": player}}})
+
+        def report(player: str, target: str, log: Any) -> tuple[int, dict[str, Any]]:
+            return self._post_json("/v1/duel/report", {"player_id": player, "target_id": target, "log": log})
+
+        log = [["bite", "charge", 90, 60], ["spit", "bite", 70, 0]]
+        for player in ("anna", "ben"):
+            join(player)
+        self.assertTrue(report("anna", "ben", log)[1]["counted"])
+        self.assertFalse(report("anna", "ben", log)[1]["counted"], "only one duel a day with the same creature")
+        self.assertFalse(report("anna", "niemand", log)[1]["counted"])
+        duels = self._post_json("/v1/duel/list", {"player_id": "ben"})[1]["duels"]
+        self.assertEqual([(d["by"], d["log"], d["look"]["name"]) for d in duels], [("@anna", log, "anna")])
+        self.assertEqual(self._post_json("/v1/duel/list", {"player_id": "anna"})[1]["duels"], [])
+        for bad in (None, [], [["bite", "kick", 9, 9]], [["bite", "bite", 50, 101]], [["bite", "bite", 50, 0], ["bite", "bite", 50, 0]],
+                    [["bite", "bite", 50, 50], ["bite", "bite", 60, 50]], [["bite", "bite", 50, True]], [["bite", "bite", 90, 90]] * 9, [[["x"], "bite", 9, 9]]):
+            self.assertEqual(report("ben", "anna", bad)[0], 400, bad)
+        self._post_json("/v1/forget", {"player_id": "anna"})
+        self.assertEqual(self._post_json("/v1/duel/list", {"player_id": "ben"})[1]["duels"], [])
+
     def test_impossible_villages_are_refused(self) -> None:
         fire = ["fire", 17, 17]
         for items in ([], [fire, fire], [fire, ["hut", 18, 18]], [fire, ["hut", 1, 9]], [fire, ["hut", 30, 9]], [fire, ["castle", 9, 9]],

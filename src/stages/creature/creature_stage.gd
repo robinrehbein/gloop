@@ -90,6 +90,9 @@ var _rhythm: RefCounted = null
 var _active_social_target: Dictionary = {}
 
 # Nest & Migrations (35% and 70% Brain progress)
+var _duel: CreatureDuel = null
+var _duel_news: Array[Dictionary] = [] # Fights of others against the own creature, oldest first.
+var _duel_mark: Node3D = null
 var _nest_pos: Vector3 = Vector3.ZERO
 var _nest_ring: Node3D
 var _nest_aura_ring: MeshInstance3D = null
@@ -227,6 +230,7 @@ func _ready() -> void:
 		_wheel_mode = "social"
 		_refresh_wheel_buttons()
 	)
+	_tap.duel_wanted.connect(_start_duel)
 	_restore_run()
 	add_to_group("stage_run")
 
@@ -247,6 +251,7 @@ func _ready() -> void:
 	_live = LivePresence.new()
 	_live.setup("creature", _player, island_height)
 	add_child(_live)
+	_ask_duels()
 
 
 ## Everything the player has built up in this phase, as plain values.
@@ -262,6 +267,7 @@ func store_run() -> void:
 			"in_pack": bool(r.get("in_pack", false)),
 			"hp": float(r["hp"]) / maxf(1.0, float(r["max_hp"])),
 			"ally": float(r["ally_progress"]),
+			"duel": bool(r.get("duelled", false)),
 		})
 	var bones: Array = []
 	for bp: Dictionary in _bone_piles:
@@ -326,6 +332,7 @@ func _restore_run() -> void:
 			var srd: Dictionary = sr as Dictionary
 			r["hp"] = clampf(float(srd.get("hp", 1.0)), 0.0, 1.0) * float(r["max_hp"])
 			r["ally_progress"] = clampf(float(srd.get("ally", 0.0)), 0.0, 100.0)
+			r["duelled"] = bool(srd.get("duel", false))
 			var rn: Node3D = r["node"] as Node3D
 			if bool(srd.get("extinct", false)):
 				r["extinct"] = true
@@ -887,6 +894,9 @@ func _process(delta: float) -> void:
 	if _transitioning_to_tribal:
 		_update_tribal_transition(delta)
 		return
+	if _duel != null:
+		_duel.run(delta)
+		return
 
 	_world_time += delta
 	_micro_run_elapsed += delta
@@ -927,6 +937,7 @@ func _process(delta: float) -> void:
 	_update_birds(delta)
 	_update_ambient_motes(delta)
 	_update_nest_aura(delta)
+	_update_duel_news()
 	_update_hatchlings(delta)
 	_update_vfx(delta)
 
@@ -1162,6 +1173,12 @@ func _toggle_wheel() -> void:
 func _on_pad_button(id: String) -> void:
 	if _player == null or not is_instance_valid(_player) or _map_view != null or _transitioning_to_tribal:
 		return
+	if _duel != null:
+		if id == "b":
+			_duel.close()
+		else:
+			_duel.choose(["x", "y", "lb", "rb"].find(id))
+		return
 	match id:
 		"x", "y", "lb", "rb":
 			_trigger_wheel_action(["x", "y", "lb", "rb"].find(id))
@@ -1195,7 +1212,10 @@ func _open_foods() -> Array[Dictionary]:
 
 
 func _on_world_tap(screen_pos: Vector2) -> void:
-	if _tap == null or _cam == null or _player == null or _map_view != null or _transitioning_to_tribal:
+	if _tap == null or _cam == null or _player == null or _map_view != null or _transitioning_to_tribal or _duel != null:
+		return
+	if _is_duel_news_at(screen_pos):
+		_watch_duel_news()
 		return
 	var hit: Dictionary = _tap.pick(_cam, screen_pos, _rivals, _open_foods())
 	if hit.has("rival"):
@@ -1216,6 +1236,130 @@ func _on_bite_wanted(r: Dictionary) -> void:
 	_wheel_mode = "combat"
 	_refresh_wheel_buttons()
 	_trigger_wheel_action(0)
+
+
+## The creature stands in front of another one and challenges it, often one that somebody else has made.
+func _start_duel(r: Dictionary) -> void:
+	var rival: Dictionary = {"node": r["node"], "stats": CreatureDNA.compute_stats(r["dna"]), "name": str(r["name"]).get_slice(" · ", 0)}
+	_open_duel(rival, (r["node"] as Node3D).position, [])
+	_duel.finished.connect(_on_duel_finished.bind(r))
+
+
+func _open_duel(rival: Dictionary, near: Vector3, rounds: Array) -> void:
+	var solids: Array[Vector4] = []
+	for o: Vector4 in _obstacles:
+		if Vector2(o.x - near.x, o.y - near.z).length() < 30.0:
+			solids.append(o)
+	if _world != null:
+		var known: Dictionary = {}
+		for step: int in range(9):
+			for o: Vector4 in _world.flora.solids_near(near.x + float(step % 3 - 1) * 14.0, near.z + float(step / 3 - 1) * 14.0):
+				known[o] = true
+		solids.append_array(known.keys())
+	# Nobody fights on the eggs.
+	for nest: Vector3 in [_nest_pos] + _rivals.map(func(d: Dictionary) -> Vector3: return d["home"]):
+		if nest.distance_to(near) < 30.0:
+			solids.append(Vector4(nest.x, nest.z, 2.2, nest.y + 1.0))
+	var others: Array[Node3D] = []
+	for group: Array in [_rivals, _packmates, _hatchlings, _berries]:
+		for d: Dictionary in group:
+			if is_instance_valid(d.get("node")) and not is_same(d["node"], rival["node"]):
+				others.append(d["node"])
+			for k: Variant in d.get("kin", []):
+				if k is Dictionary and is_instance_valid((k as Dictionary).get("node")):
+					others.append((k as Dictionary)["node"])
+	TouchInput.set_popup_rect(Rect2())
+	TouchInput.set_gameplay_capture(false)
+	_canvas.visible = false
+	_tap.visible = false
+	_player_vel = Vector3.ZERO
+	_duel = CreatureDuel.new()
+	add_child(_duel)
+	_duel.begin(_cam, {"node": _player, "stats": _stats, "name": str(GameState.active_creature_dna.get("name", "Du"))}, rival,
+		DuelRules.find_place(near, _duel_ground, solids, IslandBuilder.WATER_LEVEL), _duel_ground, others, rounds)
+
+
+func _duel_ground(x: float, z: float) -> float:
+	return maxf(IslandBuilder.WATER_LEVEL, island_height(x, z))
+
+
+func _close_duel() -> void:
+	_duel.queue_free()
+	_duel = null
+	_canvas.visible = true
+	_tap.visible = true
+	_tap.deselect()
+	TouchInput.set_gameplay_capture(true)
+
+
+func _on_duel_finished(result: Dictionary, r: Dictionary) -> void:
+	_close_duel()
+	var won: bool = int(result["won"]) > 0
+	r["aggro_timer"] = 0.0
+	r["calm"] = 12.0
+	if bool(r.get("duelled", false)):
+		_set_status("Gut gekämpft! Belohnung gibt es bei jedem nur einmal.")
+		return
+	r["duelled"] = true
+	# Whoever fought well is respected, so singing together goes faster afterwards.
+	r["ally_progress"] = maxf(float(r["ally_progress"]), 60.0 if won else 30.0)
+	var gain: int = _grant_dna(25 if won else 8)
+	_set_status(("Gewonnen! +%d DNA, und %s respektiert dich. Sing jetzt mit!" if won else "Tapfer gekämpft! +%d DNA, und %s mag dich ein Stück mehr.") % [gain, str(r["name"]).get_slice(" · ", 0)])
+	if bool(r.get("is_online_player", false)):
+		SharedWorldManager.ask_server("/v1/duel/report", {"target_id": str(r.get("player_id", "")), "log": result["log"]})
+
+
+## Duels that others fought against the own creature in the meantime.
+func _ask_duels() -> void:
+	if not SharedWorldManager.online_enabled:
+		return
+	var answer: Dictionary = await SharedWorldManager.ask_server("/v1/duel/list", {})
+	if not is_inside_tree() or not (answer.get("duels") is Array):
+		return
+	take_duels(answer["duels"])
+
+
+func take_duels(raw: Array) -> void:
+	_duel_news = SharedWorldManager.fresh_duels(raw)
+
+
+func _update_duel_news() -> void:
+	if _duel_news.is_empty():
+		if _duel_mark != null:
+			_duel_mark.queue_free()
+			_duel_mark = null
+		return
+	if _duel_mark == null:
+		_duel_mark = RaidVisit.bubble("combat", 0)
+		add_child(_duel_mark)
+		_set_status("%s hat deine Kreatur zum Duell gefordert! Tipp am Nest auf die Blase." % str(_duel_news[0]["by"]))
+	_duel_mark.position = _nest_pos + Vector3.UP * (2.6 + 0.12 * sin(_world_time * 2.2))
+	_duel_mark.visible = _nest_pos.distance_to(_player.position) < 60.0
+
+
+func _is_duel_news_at(screen: Vector2) -> bool:
+	return (
+		_duel_mark != null and _duel_mark.visible and not _cam.is_position_behind(_duel_mark.position)
+		and _cam.unproject_position(_duel_mark.position).distance_to(screen) < 46.0
+	)
+
+
+## The own creature stands at its nest and the visitor comes again, blow by blow.
+func _watch_duel_news() -> void:
+	var news: Dictionary = _duel_news.pop_front()
+	_duel_mark.queue_free()
+	_duel_mark = null
+	AudioSynth.play_click()
+	SharedWorldManager.mark_duel_seen(int(news["at"]))
+	var guest: Node3D = PartMeshFactory.build_creature_actor(news["look"])
+	MeshFuse.fuse_creature(guest)
+	add_child(guest)
+	_open_duel({"node": guest, "stats": CreatureDNA.compute_stats(news["look"]), "name": str(news["by"])}, _nest_pos + Vector3(0.0, 0.0, 5.0), DuelRules.flipped(news["log"]))
+	_duel.finished.connect(func(result: Dictionary) -> void:
+		guest.queue_free()
+		_close_duel()
+		_set_status("Deine Kreatur hat sich gut geschlagen!" if int(result["won"]) >= 0 else "%s war diesmal stärker." % str(news["by"]))
+	)
 
 
 func _push_out_of(o: Vector4) -> void:
