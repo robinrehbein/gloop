@@ -7458,3 +7458,13 @@ func _test_planet_looks() -> void:
 	_assert(t_wet > t_dry and float(wetter.get_shader_parameter("sea")) > float(dry.get_shader_parameter("sea")), "R178-B: Terraforming bringt sichtbar Wasser (T%d %.2f, T%d %.2f)" % [t_dry, dry.get_shader_parameter("sea"), t_wet, wetter.get_shader_parameter("sea")])
 	_assert(sp.call("_make_planet_look", garden, "gas") is StandardMaterial3D and sp.call("_make_planet_look", {"destroyed": true}, "gaia") is StandardMaterial3D, "R178-C: Gasriesen und zerstörte Welten behalten ihr eigenes Aussehen")
 	sp.free()
+	var veil: LoadingVeil = LoadingVeil.new()
+	root.add_child(veil)
+	var told: bool = true
+	for st: int in GameState.STAGE_NAMES:
+		if st != GameState.Stage.ORIENTATION_SPIKE:
+			told = told and LoadingVeil.LOOKS.has(st)
+			veil.dress(st)
+			told = told and not (veil.find_child("LoadingLabel", true, false) as Label).text.is_empty()
+	_assert(told and not veil.visible, "R179-A: Der Ladebildschirm kennt jede Phase und bleibt sonst unsichtbar")
+	veil.free()

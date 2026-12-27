@@ -32,8 +32,10 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Editor: kleine Tropfen statt gelber Kegel als Griffe, rechte Karte endet mit ihrem Inhalt
 - [x] Weltraum: Planeten mit eigenen Meeren, Küsten und Bergen, größer im Bild; Terraforming verändert sie sichtbar
 - [x] Weltraum: Galaxieansicht angesehen
-- [ ] Fledermausflug im laufenden Spiel ansehen
-- [ ] Klang und Übergänge zwischen den Phasen prüfen
+- [x] Fledermausflug im laufenden Spiel angesehen (Steigflug)
+- [x] Übergänge: Ladebildschirm in den Farben der nächsten Phase mit Tipp, blendet weich ein und aus
+- [ ] Beine im Flug anziehen statt steif hängen lassen, Gleitflug ansehen
+- [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)
 
 ## Liste: Kreaturen
