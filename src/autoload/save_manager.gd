@@ -359,7 +359,7 @@ func _sanitize_save_data(raw: Dictionary) -> Dictionary:
 
 	out["control_mode"] = _to_enum_string(raw.get("control_mode", "drag"), ALLOWED_CONTROL_MODES, "drag")
 	out["orientation_mode"] = _to_enum_string(raw.get("orientation_mode", "adaptive_landscape"), ALLOWED_ORIENTATION_MODES, "adaptive_landscape")
-	out["online_enabled"] = _to_bool(raw.get("online_enabled", true), true)
+	out["online_enabled"] = _to_bool(raw.get("online_enabled", false), false)
 	out["player_handle"] = _to_non_empty_string(raw.get("player_handle", DEFAULT_PLAYER_HANDLE), DEFAULT_PLAYER_HANDLE, MAX_PLAYER_HANDLE_LEN)
 	out["player_id"] = _to_string_safe(raw.get("player_id", ""), "", MAX_PLAYER_ID_LEN).strip_edges()
 	out["server_url"] = _to_string_safe(raw.get("server_url", ""), "", MAX_SERVER_URL_LEN).strip_edges()

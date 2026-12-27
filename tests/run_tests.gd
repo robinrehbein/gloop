@@ -1364,6 +1364,19 @@ func test_async_multiplayer_inbox() -> void:
 	]
 	_assert(reports == [false, false, false, true, false], "Async: report_encounter ignoriert Bots, Unbekanntes und Wiederholungen")
 
+	# Opt-in: neither an old installation nor a savegame may switch online play on.
+	swm.set("_device_settings", {"online": true})
+	gs.set("online_enabled", true)
+	swm.call("apply_settings_from_gamestate")
+	var stays_off: bool = not bool(swm.get("online_enabled")) and not bool(gs.get("online_enabled"))
+	swm.call("set_online_enabled", true)
+	swm.call("load_identity")
+	swm.call("apply_settings_from_gamestate")
+	_assert(stays_off and bool(swm.get("online_enabled")), "R197: Online gibt es nur nach eigener Zustimmung auf diesem Gerät")
+	swm.call("_on_forget_completed", str(swm.get("server_url")), 0)
+	var kept: bool = bool(swm.call("has_online_data"))
+	swm.call("_on_forget_completed", str(swm.get("server_url")), 200)
+	_assert(kept and not bool(swm.call("has_online_data")), "R198: Zugang wird erst nach bestätigter Löschung vergessen")
 	(swm.get("_encounter_queue") as Array).clear()
 	(swm.get("_encounters_sent") as Dictionary).clear()
 	swm.set("_accounts", {})

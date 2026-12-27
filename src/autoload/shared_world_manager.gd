@@ -5,6 +5,8 @@ signal peers_updated(peers: Array)
 signal world_event_received(event_text: String)
 ## Other players met our creature. The reward waits in claim_inbox().
 signal inbox_received(summary: Dictionary)
+## Answer to delete_online_data().
+signal online_data_deleted(done: bool)
 
 const DEFAULT_DESKTOP_URL: String = "http://127.0.0.1:8787"
 const DEFAULT_ANDROID_URL: String = "http://10.0.2.2:8787"
@@ -59,7 +61,7 @@ const _FALLBACK_STAGE_NAMES: Dictionary = {
 	7: "3D-Editor",
 }
 
-var online_enabled: bool = true
+var online_enabled: bool = false
 var is_online: bool = false
 var server_url: String = ""
 var player_id: String = ""
@@ -307,11 +309,10 @@ func _store_device_setting(key: String, value: Variant) -> void:
 func _apply_device_settings() -> void:
 	# During _ready no savegame is loaded, so there is nothing to adopt yet.
 	var adopt: bool = is_node_ready()
-	if _device_settings.has("online"):
-		online_enabled = bool(_device_settings["online"])
-		_set_gamestate_prop("online_enabled", online_enabled)
-	elif adopt:
-		_store_device_setting("online", online_enabled)
+	# Only an answer given on this device counts. Savegames can come from someone else, and up to
+	# version 0.1 online play was on without asking (key "online").
+	online_enabled = bool(_device_settings.get("opt_in", false))
+	_set_gamestate_prop("online_enabled", online_enabled)
 	if _device_settings.has("handle"):
 		player_handle = _sanitize_handle(_device_settings["handle"])
 		_set_gamestate_prop("player_handle", player_handle)
@@ -525,7 +526,7 @@ func _present_count() -> int:
 func set_online_enabled(enabled: bool) -> void:
 	online_enabled = enabled
 	_set_gamestate_prop("online_enabled", enabled)
-	_store_device_setting("online", enabled)
+	_store_device_setting("opt_in", enabled)
 	if not enabled:
 		_announce_queue.clear()
 		_cancel_in_flight()
@@ -539,6 +540,44 @@ func set_online_enabled(enabled: bool) -> void:
 	if not is_headless and not _exiting:
 		_ensure_http_clients()
 		sync_now()
+
+
+func has_online_data() -> bool:
+	return not _current_token().is_empty()
+
+
+## Turns online play off and lets the server forget this player. On failure the token is kept for another try.
+func delete_online_data() -> void:
+	set_online_enabled(false)
+	if not has_online_data() or is_headless or not is_inside_tree():
+		online_data_deleted.emit(not has_online_data())
+		return
+	var url: String = server_url
+	var http: HTTPRequest = HTTPRequest.new()
+	http.timeout = REQUEST_TIMEOUT_SEC * 2.0
+	http.body_size_limit = MAX_RESPONSE_BYTES
+	add_child(http)
+	http.request_completed.connect(func(result: int, code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+		http.queue_free()
+		_on_forget_completed(url, code if result == HTTPRequest.RESULT_SUCCESS else 0)
+	)
+	var body: String = JSON.stringify({"player_id": player_id})
+	if http.request(url + "/v1/forget", auth_headers(), HTTPClient.METHOD_POST, body) != OK:
+		http.queue_free()
+		_on_forget_completed(url, 0)
+
+
+func _on_forget_completed(url: String, code: int) -> void:
+	# 401: the server does not know the token any more, so there is nothing left to delete.
+	var done: bool = code == 200 or code == 401
+	if done:
+		_accounts.erase(url)
+		_encounter_queue.clear()
+		if url == server_url:
+			player_id = _generate_player_id()
+			_set_gamestate_prop("player_id", player_id)
+		save_identity()
+	online_data_deleted.emit(done)
 
 
 func set_server_url(url: String) -> void:

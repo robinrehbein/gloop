@@ -21,7 +21,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 
 - Ähnliches Gefühl, aber eigene Formen, Namen und Zeichen. Nichts wird aus anderen Spielen übernommen.
 - Vor größeren Änderungen an Stamm, Zivilisation und Weltraum `main` holen, dort arbeitet auch eine andere Sitzung.
-- Gemergt wird nur auf ausdrückliche Bitte.
+- Gemergt wird der eigene PR jeder Runde, wenn Tests grün sind und nichts offen ist (so gewünscht), sonst nur auf Bitte.
+- Multiplayer ist asynchron und freiwillig. Offline bleibt alles spielbar, niemand kann sich Vorteile kaufen, übertragen wird nur das Nötige.
 
 ## Liste: ganzes Spiel
 
@@ -56,8 +57,20 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Licht am PC wie auf dem Handy: „Burley" verlor mit Schatten das Sonnenlicht, Prüfbilder waren deshalb zu dunkel
 - [x] Nachtseite des Stadtplaneten: Mondlicht und Lichter rund um die Städte
 - [x] Kreaturphase: Kamera näher und mit engerem Blickwinkel, Rudel läuft neben statt hinter der Kreatur
+- [ ] Kreaturphase mit der neuen Kamera: Kampf gegen große Gegner, Flug und Schwimmen ansehen
+- [ ] iOS-Bau prüfen: Die Exportvorlage ist da, gebaut und getestet wurde sie noch nie (braucht einen Mac und ein Apple-Konto)
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)
+
+## Liste: Multiplayer
+
+- [x] Online ist aus, bis man auf dem Gerät zustimmt; das Fenster nennt, was übertragen wird
+- [x] Eigene Daten auf dem Server löschen (`/v1/forget`)
+- [ ] Öffentlicher Server: Es gibt noch keinen, ohne eigene Server-Adresse bleibt das Spiel auf dem Handy offline (kostet Geld, Entscheidung nötig)
+- [ ] Welten anderer als Gast besuchen
+- [ ] Angriff auf eine gespeicherte Stadt oder ein Dorf, Verteidigung mit Wiederholung
+- [ ] Bündnisse und Ranglisten
+- [ ] Prüfen, ob die Live-Anzeige anderer Spieler (Position in Echtzeit) zum asynchronen Ziel passt
 
 ## Liste: Kreaturen
 
