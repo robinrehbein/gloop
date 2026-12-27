@@ -96,7 +96,10 @@ static func sample_height(dir_raw: Vector3) -> float:
 		if ang < rad:
 			var f: float = 1.0 - (ang / rad)
 			var smooth_f: float = f * f * (3.0 - 2.0 * f)
-			h = maxf(h, -0.34 + smooth_f * peak)
+			var lift: float = -0.34 + smooth_f * peak
+			# Where two lobes meet, a soft fillet instead of a sharp notch in the coast.
+			var gap: float = maxf(0.0, 0.16 - absf(h - lift)) / 0.16
+			h = maxf(h, lift) + gap * gap * 0.04 * smoothstep(0.0, 0.2, smooth_f)
 	# Deterministic multi-frequency coastline detail
 	var n1: float = sin(n.x * 5.2 + n.z * 4.1) * cos(n.y * 5.7 - n.x * 2.3) * 0.10
 	var n2: float = sin(n.z * 10.3 - n.y * 8.4) * 0.045
@@ -540,180 +543,63 @@ static func _build_displaced_terrain_mesh(lon_segs: int, lat_segs: int) -> Array
 	return st.commit()
 
 
+## Mountain chains on the high ground and groves on the green, one draw call each.
 static func decorate_continents(globe_root: Node3D, avoid_normals: Array[Vector3]) -> void:
 	if globe_root == null or not is_instance_valid(globe_root):
 		return
 	var existing: Node = globe_root.get_node_or_null("ContinentProps")
 	if existing != null and is_instance_valid(existing):
-		existing.queue_free()
-
+		existing.free()
 	var props_root: Node3D = Node3D.new()
 	props_root.name = "ContinentProps"
 	globe_root.add_child(props_root)
+	var nature: Dictionary = place_nature(avoid_normals)
+	props_root.add_child(PlanetLand.crowd("Mountains", PlanetLand.peak_mesh(), nature["rocks"], nature["rock_tints"]))
+	props_root.add_child(PlanetLand.crowd("Groves", PlanetLand.tree_mesh(), nature["trees"], nature["tree_tints"]))
 
-	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
-	rng.seed = 7731
 
-	var placed_mountains: Array[Vector3] = []
-	var placed_forests: Array[Vector3] = []
-	var golden: float = PI * (3.0 - sqrt(5.0))
-	var sample_count: int = 320
-	var sample_denom: float = maxf(1.0, float(sample_count - 1))
-
-	# Pass 1: Radially oriented alpine mountain_peak ridges on high continental interiors
-	for i: int in range(sample_count):
-		var y: float = 1.0 - (float(i) / sample_denom) * 2.0
-		var r: float = sqrt(maxf(0.0, 1.0 - y * y))
-		var theta: float = golden * float(i) + rng.randf_range(-0.12, 0.12)
-		var dir: Vector3 = _safe_unit_dir(Vector3(cos(theta) * r, y, sin(theta) * r), Vector3.UP)
+static func place_nature(avoid_normals: Array[Vector3]) -> Dictionary:
+	var dice: RandomNumberGenerator = RandomNumberGenerator.new()
+	dice.seed = 7731
+	var peaks: Array[Vector3] = []
+	var hearts: Array[Vector3] = []
+	var rocks: Array[Transform3D] = []
+	var rock_tints: Array[Color] = []
+	var trees: Array[Transform3D] = []
+	var tree_tints: Array[Color] = []
+	var count: int = 2600
+	for i: int in range(count):
+		var dir: Vector3 = _spiral_dir(i, count)
 		var h: float = sample_height(dir)
-		if h < 0.38:
+		if h < 0.40 or _is_too_close_to_list(dir, avoid_normals, 0.185) or _is_too_close_to_list(dir, peaks, 0.052):
 			continue
-		if _is_too_close_to_list(dir, avoid_normals, 0.25):
-			continue
-		if _is_too_close_to_list(dir, placed_mountains, 0.22):
-			continue
-
-		var m_scale: float = rng.randf_range(0.58, 0.86)
-		var m_tint: Color = Color(
-			rng.randf_range(0.94, 1.0),
-			rng.randf_range(0.95, 1.0),
-			rng.randf_range(0.96, 1.0)
-		)
-		var peak: Node3D = AssetLib.spawn_model("mountain_peak", m_scale, m_tint)
-		if peak == null or not is_instance_valid(peak):
-			continue
-		_apply_globe_prop_rim(peak, 0.30, 0.38, false)
-		var surf_r: float = surface_radius_at(dir)
-		peak.position = dir * (surf_r - 0.08)
-		_orient_radial(peak, dir, rng.randf_range(0.0, TAU))
-		props_root.add_child(peak)
-		placed_mountains.append(dir)
-		if placed_mountains.size() >= 26:
-			break
-
-	# Pass 2: Lush mini_pine_cluster forests across temperate land away from cities, geysers & peaks
-	for i: int in range(sample_count):
-		var idx: int = (i * 7 + 13) % sample_count
-		var y: float = 1.0 - (float(idx) / sample_denom) * 2.0
-		var r: float = sqrt(maxf(0.0, 1.0 - y * y))
-		var theta: float = golden * float(idx) + rng.randf_range(-0.18, 0.18)
-		var dir: Vector3 = _safe_unit_dir(Vector3(cos(theta) * r, y, sin(theta) * r), Vector3.UP)
+		peaks.append(dir)
+		var size: float = lerpf(0.42, 0.92, smoothstep(0.40, 0.68, h)) * dice.randf_range(0.75, 1.2)
+		var wide: float = size * dice.randf_range(0.95, 1.25)
+		rocks.append(PlanetLand.standing(dir, surface_radius_at(dir) - 0.06, dice.randf() * TAU, Vector3(wide, size * 0.82, wide)))
+		rock_tints.append(Color.WHITE.darkened(dice.randf() * 0.14))
+	for i: int in range(count):
+		var dir: Vector3 = _spiral_dir((i * 7 + 13) % count, count)
 		var h: float = sample_height(dir)
-		if h < 0.14 or h > 0.56:
+		if hearts.size() >= 90 or h < 0.12 or h > 0.46 or _is_too_close_to_list(dir, avoid_normals, 0.21) or _is_too_close_to_list(dir, hearts, 0.10):
 			continue
-		if _is_too_close_to_list(dir, avoid_normals, 0.21):
-			continue
-		if _is_too_close_to_list(dir, placed_mountains, 0.16):
-			continue
-		if _is_too_close_to_list(dir, placed_forests, 0.16):
-			continue
-
-		var f_scale: float = rng.randf_range(0.38, 0.58)
-		var f_tint: Color = Color(
-			rng.randf_range(0.86, 1.0),
-			rng.randf_range(0.93, 1.0),
-			rng.randf_range(0.82, 0.96)
-		)
-		var pine: Node3D = AssetLib.spawn_model("mini_pine_cluster", f_scale, f_tint)
-		if pine == null or not is_instance_valid(pine):
-			continue
-		_apply_globe_prop_rim(pine, 0.26, 0.32, true)
-		var surf_r: float = surface_radius_at(dir)
-		pine.position = dir * (surf_r - 0.06)
-		_orient_radial(pine, dir, rng.randf_range(0.0, TAU))
-		props_root.add_child(pine)
-		placed_forests.append(dir)
-		if placed_forests.size() >= 48:
-			break
+		hearts.append(dir)
+		var leaf: Color = Color(0.20, 0.52, 0.20).lerp(Color(0.46, 0.68, 0.22), dice.randf())
+		if hearts.size() % 7 == 3:
+			leaf = Color(0.80, 0.44, 0.18)
+		for t: int in range(12):
+			var at: Vector3 = (dir + Vector3(dice.randfn(), dice.randfn(), dice.randfn()) * 0.026).normalized()
+			if sample_height(at) < 0.09 or _is_too_close_to_list(at, avoid_normals, 0.18) or _is_too_close_to_list(at, peaks, 0.055):
+				continue
+			trees.append(PlanetLand.standing(at, surface_radius_at(at) - 0.02, dice.randf() * TAU, Vector3.ONE * dice.randf_range(0.24, 0.42)))
+			tree_tints.append(leaf.lerp(Color.WHITE, dice.randf() * 0.12))
+	return {"rocks": rocks, "rock_tints": rock_tints, "trees": trees, "tree_tints": tree_tints}
 
 
-static func _apply_globe_prop_rim(node: Node, rim_val: float, rim_tint_val: float, is_pine: bool) -> void:
-	if node == null or not is_instance_valid(node):
-		return
-	if node is MeshInstance3D:
-		var mi: MeshInstance3D = node as MeshInstance3D
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if mi.material_override is StandardMaterial3D:
-			var ov_mat: StandardMaterial3D = _tune_globe_prop_material(
-				mi.material_override as StandardMaterial3D, rim_val, rim_tint_val, is_pine
-			)
-			if ov_mat != null:
-				mi.material_override = ov_mat
-		elif mi.mesh != null:
-			var surf_count: int = mi.mesh.get_surface_count()
-			for s: int in range(surf_count):
-				var src_mat: Material = mi.get_surface_override_material(s)
-				if src_mat == null:
-					src_mat = mi.mesh.surface_get_material(s)
-				if src_mat is StandardMaterial3D:
-					var dup: StandardMaterial3D = _tune_globe_prop_material(
-						src_mat as StandardMaterial3D, rim_val, rim_tint_val, is_pine
-					)
-					if dup != null:
-						mi.set_surface_override_material(s, dup)
-	for ch: Node in node.get_children():
-		_apply_globe_prop_rim(ch, rim_val, rim_tint_val, is_pine)
-
-
-static func _tune_globe_prop_material(src_mat: StandardMaterial3D, rim_val: float, rim_tint_val: float, is_pine: bool) -> StandardMaterial3D:
-	if src_mat == null:
-		return null
-	var mat: StandardMaterial3D = src_mat.duplicate() as StandardMaterial3D
-	if mat == null:
-		return null
-	var m_name: String = mat.resource_name.to_lower()
-	var col: Color = mat.albedo_color
-	if not is_finite(col.r) or not is_finite(col.g) or not is_finite(col.b):
-		col = Color.WHITE
-	var luma: float = col.get_luminance()
-
-	# Preserve native PBR textures while mapping roughness into satin-clay range (0.68–0.78)
-	var src_rough: float = mat.roughness if is_finite(mat.roughness) else 0.72
-	var src_metal: float = mat.metallic if is_finite(mat.metallic) else 0.0
-	var src_spec: float = mat.metallic_specular if is_finite(mat.metallic_specular) else 0.36
-	var safe_rim: float = clampf(rim_val, 0.0, 1.0) if is_finite(rim_val) else 0.28
-	var safe_rim_tint: float = clampf(rim_tint_val, 0.0, 1.0) if is_finite(rim_tint_val) else 0.35
-	var rough_t: float = clampf((src_rough - 0.40) / 0.52, 0.0, 1.0)
-	mat.roughness = lerpf(0.68, 0.78, rough_t)
-	mat.metallic = minf(src_metal, 0.08)
-	mat.metallic_specular = minf(src_spec, 0.36)
-	mat.rim_enabled = true
-	mat.rim = safe_rim
-	mat.rim_tint = safe_rim_tint
-
-	var emit_energy: float = 0.06
-	if is_pine:
-		if m_name.find("bark") != -1:
-			if luma < 0.36:
-				col = col.lerp(Color(0.50, 0.38, 0.28), 0.25)
-			mat.roughness = 0.78
-			emit_energy = 0.06
-		elif m_name.find("pebble") != -1:
-			mat.roughness = 0.75
-			emit_energy = 0.05
-		else:
-			if luma < 0.45:
-				col = col.lerp(Color(0.24, 0.58, 0.36), 0.22)
-			col = col.lerp(Color(0.28, 0.72, 0.38), 0.14)
-			if luma > 0.78:
-				col = col.lerp(Color(0.56, 0.78, 0.52), 0.20)
-			emit_energy = 0.08
-	else:
-		if m_name.find("snow") != -1 or luma > 0.82:
-			col = col.lerp(Color(0.84, 0.89, 0.94), 0.28)
-			emit_energy = 0.05
-		else:
-			if luma < 0.46:
-				col = col.lerp(Color(0.46, 0.52, 0.60), 0.28)
-			col = col.lerp(Color(0.52, 0.56, 0.62), 0.10)
-			emit_energy = 0.06
-
-	mat.albedo_color = col
-	mat.emission_enabled = true
-	mat.emission = col
-	mat.emission_energy_multiplier = minf(emit_energy, 0.25)
-	return mat
+static func _spiral_dir(i: int, count: int) -> Vector3:
+	var y: float = 1.0 - 2.0 * (float(i) + 0.5) / float(count)
+	var turn: float = float(i) * 2.39996
+	return Vector3(cos(turn) * sqrt(1.0 - y * y), y, sin(turn) * sqrt(1.0 - y * y))
 
 
 static func _is_too_close_to_list(dir: Vector3, list: Array[Vector3], min_angle: float) -> bool:
@@ -727,15 +613,3 @@ static func _is_too_close_to_list(dir: Vector3, list: Array[Vector3], min_angle:
 		if u_dir.dot(_safe_unit_dir(other, u_dir)) > min_dot:
 			return true
 	return false
-
-
-static func _orient_radial(node: Node3D, n: Vector3, yaw: float) -> void:
-	if node == null or not is_instance_valid(node):
-		return
-	var up: Vector3 = _safe_unit_dir(n, Vector3.UP)
-	var ref: Vector3 = Vector3.RIGHT if absf(up.dot(Vector3.UP)) > 0.92 else Vector3.UP
-	var x_ax: Vector3 = _safe_unit_dir(ref.cross(up), Vector3.RIGHT)
-	var z_ax: Vector3 = _safe_unit_dir(x_ax.cross(up), Vector3.FORWARD)
-	var safe_yaw: float = yaw if is_finite(yaw) else 0.0
-	var base_b: Basis = Basis(x_ax, up, z_ax)
-	node.basis = base_b.rotated(up, safe_yaw)

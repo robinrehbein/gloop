@@ -7,6 +7,7 @@ extends RefCounted
 const HIGH_SEA: float = 0.50
 
 static var _tree: ArrayMesh = null
+static var _peak: ArrayMesh = null
 
 
 static func seed_of(p: Dictionary) -> Vector3:
@@ -66,23 +67,67 @@ static func forest(seed: Vector3, groves: int, radius: float, leaf: Color, taken
 			var at: Vector3 = (heart + off).normalized()
 			if height(at, seed) < 0.02:
 				continue
-			var x_ax: Vector3 = (Vector3.RIGHT if absf(at.y) > 0.92 else Vector3.UP).cross(at).normalized()
-			var size: float = dice.randf_range(0.30, 0.52)
-			spots.append(Transform3D(Basis(x_ax, at, x_ax.cross(at)).rotated(at, dice.randf() * TAU).scaled_local(Vector3.ONE * size), at * radius))
+			spots.append(standing(at, radius, dice.randf() * TAU, Vector3.ONE * dice.randf_range(0.30, 0.52)))
 			tints.append(shade.lerp(Color.WHITE, dice.randf() * 0.12))
-	var crowd: MultiMesh = MultiMesh.new()
-	crowd.transform_format = MultiMesh.TRANSFORM_3D
-	crowd.use_colors = true
-	crowd.mesh = tree_mesh()
-	crowd.instance_count = spots.size()
+	return crowd("PlanetForest", tree_mesh(), spots, tints)
+
+
+## Upright on the ball at `dir`, turned by `yaw` around its own axis.
+static func standing(dir: Vector3, radius: float, yaw: float, size: Vector3) -> Transform3D:
+	var side: Vector3 = (Vector3.RIGHT if absf(dir.y) > 0.92 else Vector3.UP).cross(dir).normalized()
+	return Transform3D(Basis(side, dir, side.cross(dir)).rotated(dir, yaw).scaled_local(size), dir * radius)
+
+
+static func crowd(title: String, mesh: Mesh, spots: Array[Transform3D], tints: Array[Color]) -> MultiMeshInstance3D:
+	var many: MultiMesh = MultiMesh.new()
+	many.transform_format = MultiMesh.TRANSFORM_3D
+	many.use_colors = true
+	many.mesh = mesh
+	many.instance_count = spots.size()
 	for i: int in range(spots.size()):
-		crowd.set_instance_transform(i, spots[i])
-		crowd.set_instance_color(i, tints[i])
-	var woods: MultiMeshInstance3D = MultiMeshInstance3D.new()
-	woods.name = "PlanetForest"
-	woods.multimesh = crowd
-	woods.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return woods
+		many.set_instance_transform(i, spots[i])
+		many.set_instance_color(i, tints[i])
+	var node: MultiMeshInstance3D = MultiMeshInstance3D.new()
+	node.name = title
+	node.multimesh = many
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return node
+
+
+## A craggy toy peak, one unit tall: ribs run down from the tip, snow on top, grass at the foot.
+static func peak_mesh() -> ArrayMesh:
+	if _peak != null:
+		return _peak
+	var tool: SurfaceTool = SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	const SIDES: int = 14
+	const RINGS: int = 7
+	for ring: int in range(RINGS):
+		for side: int in range(SIDES):
+			for corner: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)]:
+				var p: Vector3 = _peak_point((side + corner.x) % SIDES, SIDES, float(ring + corner.y) / float(RINGS))
+				var rib: float = 0.5 + 0.5 * cos(float((side + corner.x) % SIDES) * PI)
+				var tone: Color = Color(0.33, 0.29, 0.27).lerp(Color(0.47, 0.41, 0.36), rib)
+				tone = tone.lerp(Color(0.30, 0.46, 0.20), 1.0 - smoothstep(0.04, 0.30, p.y + rib * 0.06))
+				tone = tone.lerp(Color(0.90, 0.94, 0.97), smoothstep(0.66, 0.78, p.y + rib * 0.10))
+				tool.set_color(tone)
+				tool.set_smooth_group(0)
+				tool.add_vertex(p)
+	tool.index()
+	tool.generate_normals()
+	tool.set_material(_toy_material())
+	_peak = tool.commit()
+	return _peak
+
+
+static func _peak_point(side: int, sides: int, up: float) -> Vector3:
+	var turn: float = float(side) / float(sides) * TAU
+	var rib: float = 1.0 if side % 2 == 0 else 0.80
+	# A lower shoulder beside the summit keeps it from looking like a tent.
+	var shoulder: float = maxf(0.0, cos(turn - 0.9)) * smoothstep(0.75, 0.35, up) * 0.24
+	var wide: float = 0.60 * (pow(1.0 - up, 0.85) * lerpf(rib, 1.0, up * up) + shoulder) + 0.035 * (1.0 - up)
+	wide *= 1.0 + 0.10 * sin(turn * 3.0 + up * 9.0) * (1.0 - up)
+	return Vector3(cos(turn) * wide, up + 0.05 * sin(turn * 5.0) * sin(up * PI), sin(turn) * wide)
 
 
 ## A round toy tree, one unit tall: trunk and three leaf balls, light on top and dark below.
@@ -109,13 +154,18 @@ static func tree_mesh() -> ArrayMesh:
 			tool.set_color((info[2] as Color) * lerpf(0.62, 1.0, p.y * 0.5 + 0.5))
 			tool.set_normal((p / (info[1] as Vector3)).normalized())
 			tool.add_vertex((info[0] as Vector3) + p * (info[1] as Vector3))
+	tool.index()
+	tool.set_material(_toy_material())
+	_tree = tool.commit()
+	return _tree
+
+
+static func _toy_material() -> StandardMaterial3D:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
 	mat.roughness = 0.85
-	tool.set_material(mat)
-	_tree = tool.commit()
-	return _tree
+	return mat
 
 
 static func _hash31(p: Vector3) -> float:
