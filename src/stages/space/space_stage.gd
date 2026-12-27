@@ -13,6 +13,9 @@ const SpaceDiplomacyScript = preload("res://src/stages/space/space_diplomacy_dia
 const SPACE_TOOLS: Array[Dictionary] = SpaceCatalogScript.SPACE_TOOLS
 
 const GALAXY_TOOLS: Array[String] = ["wormhole_key", "return_beacon", "super_drive", "cash_converter"]
+## Between the planets only fighting, travel and diplomacy make sense; the rest needs a planet in view.
+const SYSTEM_TOOLS: Array[String] = ["pulse_laser", "mega_laser", "proton_missile", "antimatter_bomb", "auto_turret", "energy_shield", "repair_nanites",
+	"happy_ray", "embassy", "wormhole_key", "return_beacon", "super_drive", "cash_converter"]
 
 var _zoom_tier: int = ZoomTier.SYSTEM
 var _cam: Camera3D
@@ -176,7 +179,8 @@ var _next_p_btn: Button
 var _bot_panel: PanelContainer
 var _tool_scroll_box: HBoxContainer
 var _active_tool_cat: String = "terra"
-var _tool_cat_before_galaxy: String = ""
+## The group chosen before a view without it, to come back to.
+var _tool_cat_waiting: String = ""
 var _selected_tool_id: String = "heater"
 var _dip_dialog: Control
 var _finale_overlay: Control
@@ -1970,20 +1974,57 @@ func _set_zoom_tier(tier: int) -> void:
 	call_deferred("_sync_hud_geometry")
 
 
-## The galaxy map only offers travel tools; planet tools would just cover it.
+## Every view offers only the tools that do something there; the others would just cover it.
+func _tool_fits_view(tid: String) -> bool:
+	if _zoom_tier == ZoomTier.PLANET:
+		return true
+	return (GALAXY_TOOLS if _zoom_tier == ZoomTier.GALAXY and not _core_fight else SYSTEM_TOOLS).has(tid)
+
+
+func _category_fits_view(cat: String) -> bool:
+	return SpaceCatalogScript.get_tools_by_category(cat).any(func(t: Dictionary) -> bool: return _tool_fits_view(str(t["id"])))
+
+
 func _apply_tier_tools() -> void:
-	var in_galaxy: bool = (_zoom_tier == ZoomTier.GALAXY and not _core_fight)
 	for cat_id: String in _cat_orbs.keys():
 		var orb: Button = _cat_orbs[cat_id] as Button
 		if orb != null:
-			orb.visible = (not in_galaxy) or cat_id == "explore"
-	if in_galaxy and _tool_cat_before_galaxy.is_empty():
-		_tool_cat_before_galaxy = _active_tool_cat
-		_select_tool_category("explore")
-	elif not in_galaxy and not _tool_cat_before_galaxy.is_empty():
-		var back_to: String = _tool_cat_before_galaxy
-		_tool_cat_before_galaxy = ""
-		_select_tool_category(back_to)
+			orb.visible = _category_fits_view(cat_id)
+	var cat: String = _active_tool_cat
+	if not _tool_cat_waiting.is_empty() and _category_fits_view(_tool_cat_waiting):
+		cat = _tool_cat_waiting
+		_tool_cat_waiting = ""
+	elif not _category_fits_view(cat):
+		if _tool_cat_waiting.is_empty():
+			_tool_cat_waiting = cat
+		cat = "weapon" if not _enemies.is_empty() and _category_fits_view("weapon") else "explore"
+	_apply_dock_shape()
+	_select_tool_category(cat)
+
+
+## Away from a planet there are few tools: one low row, so the view stays open.
+func _dock_is_low() -> bool:
+	return _zoom_tier != ZoomTier.PLANET and LayoutManager.viewport_size.x >= 860.0
+
+
+func _apply_dock_shape() -> void:
+	var short_land: bool = _is_short_landscape_vp()
+	var low: bool = short_land or _dock_is_low()
+	if _dock_main_box != null:
+		_dock_main_box.vertical = not low
+		_dock_main_box.add_theme_constant_override("separation", 10 if short_land else 22)
+	if _tab_row != null:
+		var orb_d: float = _get_space_orb_diameter()
+		var cat_sep: int = 6 if short_land else 8
+		var tabs: int = 1
+		for orb: Button in _cat_orbs.values():
+			tabs += int(orb.visible)
+		_tab_row.add_theme_constant_override("h_separation", cat_sep)
+		_tab_row.custom_minimum_size = Vector2(float(tabs) * orb_d + float(tabs - 1) * float(cat_sep) + 2.0, 0.0) if low else Vector2.ZERO
+	if _tool_info_row != null:
+		_tool_info_row.visible = not low
+	if _tool_info_lbl != null:
+		_tool_info_lbl.visible = not low
 
 
 func _process(delta: float) -> void:
@@ -2035,7 +2076,7 @@ func _process(delta: float) -> void:
 		_cam.h_offset -= 4.4
 	if _zoom_tier == ZoomTier.SYSTEM and LayoutManager.viewport_size.x > LayoutManager.viewport_size.y * 1.6:
 		_cam.h_offset -= 3.4
-		_cam.v_offset -= 1.6
+		_cam.v_offset -= 1.0
 	if _zoom_tier == ZoomTier.GALAXY:
 		_ship.position = _ship_pos
 		_cam.look_at_from_position(_ship_pos + (Vector3(0.0, 21.0, 15.0) if _core_fight else Vector3(0.0, 34.0, 20.0)), _ship_pos)
@@ -4376,17 +4417,7 @@ func _apply_responsive_hud_layout() -> void:
 		_status_lbl.add_theme_font_size_override("font_size", 12 if short_land else 13)
 	_update_info_pill_layout()
 
-	if _dock_main_box != null:
-		_dock_main_box.vertical = not short_land
-		_dock_main_box.add_theme_constant_override("separation", 10 if short_land else 22)
-	if _tab_row != null:
-		var cat_sep: int = 6 if short_land else 8
-		_tab_row.add_theme_constant_override("h_separation", cat_sep)
-		_tab_row.custom_minimum_size = Vector2(5.0 * orb_d + 4.0 * float(cat_sep) + 2.0, 0.0) if short_land else Vector2.ZERO
-	if _tool_info_row != null:
-		_tool_info_row.visible = not short_land
-	if _tool_info_lbl != null:
-		_tool_info_lbl.visible = not short_land
+	_apply_dock_shape()
 	if _bot_panel != null:
 		_bot_panel.add_theme_stylebox_override("panel", _make_dock_panel_style(short_land))
 		_bot_panel.queue_redraw()
@@ -4443,7 +4474,7 @@ func _select_tool_category(cat: String) -> void:
 	var has_selected: bool = false
 	for t: Dictionary in tools:
 		var tid: String = str(t["id"])
-		if _zoom_tier == ZoomTier.GALAXY and not _core_fight and not GALAXY_TOOLS.has(tid):
+		if not _tool_fits_view(tid):
 			continue
 		if first_id.is_empty():
 			first_id = tid
@@ -4486,7 +4517,10 @@ func _update_tool_dock_width(orb_d: float) -> void:
 			var needed_tools_w: float = float(tool_count) * (orb_d + 16.0) + 16.0
 			var needed_tabs_w: float = 5.0 * (orb_d + 8.0) + 16.0
 			var max_dock_w: float = maxf(320.0, vp_w - safe_l - safe_r - 72.0)
-			_tool_scroll.custom_minimum_size = Vector2(clampf(maxf(needed_tools_w, needed_tabs_w), 320.0, max_dock_w), orb_d + 28.0)
+			if _dock_is_low():
+				max_dock_w -= _tab_row.custom_minimum_size.x + 22.0
+				needed_tabs_w = 0.0
+			_tool_scroll.custom_minimum_size = Vector2(clampf(maxf(needed_tools_w, needed_tabs_w), 200.0 if _dock_is_low() else 320.0, max_dock_w), orb_d + 28.0)
 		else:
 			_tool_scroll.custom_minimum_size = Vector2(0.0, orb_d + 28.0)
 
@@ -4708,7 +4742,7 @@ func _sync_hud_geometry() -> void:
 	if not short_land and _eco_bar_panel != null and _eco_bar_panel.visible:
 		eco_h = (_eco_bar_panel.size.y if _eco_bar_panel.size.y > 10.0 else 54.0) + 6.0
 	var clearance: float = bot_h + (12.0 if short_land else 14.0) + eco_h
-	if not short_land:
+	if not short_land and not _dock_is_low():
 		clearance = maxf(168.0, clearance)
 	if _radar_wrap != null:
 		_radar_wrap.add_theme_constant_override("margin_bottom", int(round(clearance)))

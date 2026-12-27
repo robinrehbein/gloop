@@ -7758,6 +7758,7 @@ func _test_planet_looks() -> void:
 			pack_ok = pack_ok and pack_at.distance_to(pack_code.pack_place(k)) > 1.4
 	_assert(pack_ok, "R196: Das Rudel läuft neben dem Spieler und verdeckt nicht die Sicht")
 	_test_gas_giants()
+	_test_view_tools()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -7871,3 +7872,30 @@ func _test_gas_giants() -> void:
 			rings_fit = rings_fit and wide > 1.45 * 1.2 and wide * float(giants.STYLES[style]["size"]) < 3.05
 			ring.free()
 	_assert(rings_fit, "R209: Rings start clear of their giant and end before the next planet")
+
+
+## Between the planets the dock only holds what works there, and the planet tools come back.
+func _test_view_tools() -> void:
+	var stage: Node = (load("res://src/stages/space/space_stage.gd") as GDScript).new() as Node
+	root.add_child(stage)
+	stage.call("_set_zoom_tier", 0)
+	stage.call("_select_tool_category", "colony")
+	stage.call("_set_zoom_tier", 1)
+	var orbs: Dictionary = stage.get("_cat_orbs")
+	var tools: Dictionary = stage.get("_tool_orbs")
+	_assert(not orbs["terra"].visible and not orbs["colony"].visible and orbs["weapon"].visible and tools.has("return_beacon") and not tools.has("scanner"),
+		"R210: The system view only offers tools that work between planets")
+	stage.call("_select_tool_category", "weapon")
+	var no_buster: bool = not (stage.get("_tool_orbs") as Dictionary).has("planet_buster")
+	stage.call("_set_zoom_tier", 2)
+	stage.call("_set_zoom_tier", 0)
+	_assert(no_buster and stage.get("_active_tool_cat") == "colony" and (stage.get("_tool_orbs") as Dictionary).has("colony_pack"),
+		"R211: The planet view gets its own tool group back after a trip through system and galaxy")
+	stage.call("_set_zoom_tier", 1)
+	(stage.get("_enemies") as Array).append({})
+	stage.call("_set_zoom_tier", 0)
+	stage.call("_set_zoom_tier", 1)
+	_assert(stage.get("_active_tool_cat") == "weapon", "R212: With enemies in the system the weapons are at hand")
+	(stage.get("_enemies") as Array).clear()
+	root.remove_child(stage)
+	stage.free()
