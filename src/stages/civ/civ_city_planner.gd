@@ -28,43 +28,10 @@ const BUILDING_COLORS: Dictionary = {
 }
 
 # Cohesive Round 11-12 Ocean-Glass & Aqua-Mint UI tokens for City Planner
-const OCEAN_MODAL_BG: Color = Color(0.04, 0.10, 0.18, 0.92)
-const OCEAN_MODAL_RIM: Color = Color(0.34, 0.88, 0.94, 0.42)
 const AQUA_MINT: Color = Color(0.36, 0.95, 0.88, 1.0)
-const AQUA_MINT_DIVIDER: Color = Color(0.36, 0.95, 0.88, 0.28)
 const MUTED_CORAL: Color = Color(0.90, 0.42, 0.46, 1.0)
 const ICE_CYAN_TEXT: Color = Color(0.88, 0.99, 1.0, 1.0)
 const MUTED_SLATE_TEXT: Color = Color(0.72, 0.85, 0.94, 1.0)
-
-
-static func make_modal_panel_style() -> StyleBoxFlat:
-	var sb: StyleBoxFlat = UITheme.make_panel_style(OCEAN_MODAL_BG, OCEAN_MODAL_RIM, 22, 1)
-	sb.border_blend = true
-	sb.corner_detail = 12
-	sb.anti_aliasing = true
-	sb.anti_aliasing_size = 1.2
-	sb.shadow_color = Color(0.008, 0.066, 0.079, 0.56)
-	sb.shadow_size = 16
-	sb.shadow_offset = Vector2(0.0, 6.0)
-	return sb
-
-
-static func make_header_divider() -> ColorRect:
-	var div: ColorRect = ColorRect.new()
-	div.custom_minimum_size = Vector2(0.0, 2.0)
-	div.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	div.color = AQUA_MINT_DIVIDER
-	return div
-
-
-static func make_close_orb(on_pressed: Callable) -> Button:
-	var close_btn: Button = UITheme.make_action_orb("close", "", UITheme.ACCENT_RED, 36.0)
-	close_btn.tooltip_text = "Schließen"
-	close_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	close_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	if on_pressed.is_valid():
-		close_btn.pressed.connect(on_pressed)
-	return close_btn
 
 
 static func apply_header_font(lbl: Label, font_size: int = 19) -> void:
@@ -97,46 +64,6 @@ static func get_synergy_color(stats: Dictionary) -> Color:
 	if fh_pairs > 0 and happy_delta < 0 and he_pairs == 0:
 		return MUTED_CORAL
 	return AQUA_MINT
-
-
-static func apply_glass_button_style(btn: Button, kind: String, is_selected: bool = false, pad_h: int = 10, pad_v: int = 6) -> void:
-	if btn == null:
-		return
-	var eff_pad_h: int = pad_h
-	var eff_pad_v: int = pad_v
-	if btn.custom_minimum_size.x > 0.0 and btn.custom_minimum_size.x < 100.0:
-		eff_pad_h = mini(pad_h, 6)
-		eff_pad_v = mini(pad_v, 5)
-	if btn.clip_text:
-		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-
-	UITheme._set_bare_styles(btn, eff_pad_h, eff_pad_v)
-	var gel_col: Color = BUILDING_COLORS.get(kind, MUTED_CORAL) as Color
-	if is_selected:
-		UITheme.set_gel(btn, AQUA_MINT if kind == "empty" else gel_col, 0.92)
-	else:
-		UITheme.set_gel(btn, gel_col, 0.22 if kind == "empty" else 0.42)
-	btn.add_theme_font_override("font", UITheme.get_display_font(650 if is_selected else 550))
-	var txt_col: Color = Color(0.96, 0.99, 1.0)
-	if is_selected:
-		txt_col = Color(0.98, 1.0, 1.0)
-	elif kind == "empty":
-		txt_col = MUTED_SLATE_TEXT
-	elif kind == "entertainment":
-		txt_col = Color(0.86, 1.0, 0.97)
-	elif kind == "house":
-		txt_col = Color(0.90, 0.97, 1.0)
-	elif kind == "factory":
-		txt_col = Color(1.0, 0.95, 0.86)
-	elif kind == "turret" or kind == "demolish":
-		txt_col = Color(1.0, 0.88, 0.89)
-	btn.add_theme_color_override("font_color", txt_col)
-	btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	btn.add_theme_color_override("font_pressed_color", Color.WHITE)
-	btn.add_theme_color_override("font_disabled_color", Color(0.64, 0.76, 0.86, 0.58))
-	btn.add_theme_color_override("font_shadow_color", UITheme.TEXT_SHADOW)
-	btn.add_theme_constant_override("shadow_offset_x", 0)
-	btn.add_theme_constant_override("shadow_offset_y", 1)
 
 
 static func make_default_slots(is_player_capital: bool) -> Array[String]:
@@ -264,14 +191,6 @@ static func compute_city_stats(slots: Array, geysers_owned: int, trait_mult: flo
 	}
 	res["synergy_color"] = get_synergy_color(res)
 	return res
-
-
-static func compute_slot_cell_size(card_width: float) -> Vector2:
-	# Leaves margin for panel padding (28px), optional scrollbar (12px), and 2x6px grid gaps.
-	var avail: float = maxf(240.0, card_width - 48.0)
-	var cell_w: float = floorf(clampf((avail - 12.0) / 3.0, 84.0, 146.0))
-	var cell_h: float = floorf(clampf(cell_w * 0.48, 52.0, 64.0))
-	return Vector2(cell_w, cell_h)
 
 
 static func rebuild_city_slot_meshes(city: Dictionary, pop_slot_idx: int = -1) -> void:
