@@ -23,7 +23,7 @@ const VIEW: Vector3 = Vector3(0.0, 0.7, 1.6)
 
 var battle: RaidBattle = null
 var village: Dictionary = {}
-var mode: String = "choose" # choose, home, fight, replay, over
+var mode: String = "choose" # choose, home, visit, fight, replay, over
 var chosen: String = "warrior"
 
 var _book: Dictionary = {}
@@ -56,6 +56,14 @@ var _menu_btn: Button = null
 var _source_btn: Button = null
 var _retry_btn: Button = null
 var _consent: OnlineConsent = null
+
+var _visit: RaidVisit = null
+var _visit_btn: Button = null
+var _visit_top: HBoxContainer = null
+var _visit_bar: HBoxContainer = null
+var _friends_chip: Dictionary = {}
+var _gift_btn: Button = null
+var _bye_btn: Button = null
 
 var _land: Node3D = null
 var _houses: Array[Dictionary] = []
@@ -388,6 +396,109 @@ func _take_villages(answer: Dictionary) -> void:
 	RaidVillages.save_book(_book)
 
 
+# --- As a guest --------------------------------------------------------------
+
+func _start_visit() -> void:
+	_set_up(village)
+	_visit = RaidVisit.new()
+	add_child(_visit)
+	_visit.begin(battle, _guard_dna())
+	_gift_btn.visible = _source == "online" and not _target.is_empty()
+	_gift_btn.disabled = RaidVisit.is_noted(_book, "gift", _visit_key(), _today())
+	_bye_btn.text = "Gehen"
+	_go("visit")
+	_cam.position = _camera_goal()
+	if _source == "online" and not _target.is_empty():
+		SharedWorldManager.report_encounter(str(_target["id"]), "visited")
+
+
+func _visit_key() -> String:
+	return RaidVisit.note_key(village, str(_target.get("id", "")) if _source == "online" else "")
+
+
+static func _today() -> int:
+	return int(Time.get_unix_time_from_system()) / 86400
+
+
+func _end_visit() -> void:
+	_visit.queue_free()
+	_visit = null
+	if _source == "online":
+		_show_target()
+	else:
+		_go("choose")
+
+
+func _show_off(what: String) -> void:
+	var before: int = _visit.partner()
+	var answer: String = _visit.show_off(what)
+	if what == "sing":
+		AudioSynth.play_sing(1.0)
+	elif not answer.is_empty():
+		AudioSynth.play_vocal("happy" if answer != "no" else "sad")
+	if answer == "yes" or answer == "feast":
+		_puff((_visit.hosts[before]["node"] as Node3D).position + Vector3.UP * 1.6, Color(1.0, 0.55, 0.68, 0.9), 7, 1.0)
+		TouchInput.vibrate(18)
+	if answer == "feast":
+		_feast()
+	_refresh_visit()
+
+
+func _feast() -> void:
+	AudioSynth.play_milestone()
+	_bye_btn.text = "Weiter"
+	for h: Dictionary in _houses:
+		if h["guard"] != null:
+			((h["guard"] as Node3D).get_node("ProceduralAnimator") as ProceduralAnimator).trigger_emote("dance", 6.0)
+	if RaidVisit.is_noted(_book, "friends", _visit_key(), _today()):
+		return
+	RaidVisit.note(_book, "friends", _visit_key(), _today())
+	RaidVillages.save_book(_book)
+	if _source == "online" and not _target.is_empty():
+		SharedWorldManager.report_encounter(str(_target["id"]), "befriended")
+	if SharedWorldManager.is_game_live():
+		GameState.add_dna(RaidVisit.FEAST_DNA)
+		SaveManager.save_game(GameState.active_save_slot)
+		_visit.hint = "Alle sind deine Freunde: +%d DNA. Kommt ans Feuer!" % RaidVisit.FEAST_DNA
+
+
+## The gift is the guest's own DNA, once a day for each village.
+func _give() -> void:
+	if not SharedWorldManager.is_game_live() or not GameState.spend_dna(RaidVisit.GIFT_DNA):
+		_visit.hint = "Für ein Geschenk brauchst du %d DNA." % RaidVisit.GIFT_DNA
+		_refresh_visit()
+		return
+	RaidVisit.note(_book, "gift", _visit_key(), _today())
+	RaidVillages.save_book(_book)
+	SaveManager.save_game(GameState.active_save_slot)
+	SharedWorldManager.report_encounter(str(_target["id"]), "gift", RaidVisit.GIFT_DNA)
+	_gift_btn.disabled = true
+	_visit.leave_gift()
+	_visit.hint = "%s findet dein Geschenk beim nächsten Spielen." % str(_target["handle"])
+	AudioSynth.play_dna()
+	_refresh_visit()
+
+
+func _refresh_visit() -> void:
+	_hint.text = _visit.hint
+	GloopHUD.update_stat_chip(_friends_chip, "%d/%d" % [_visit.friends(), _visit.hosts.size()])
+	_visit_bar.visible = not _visit.is_feast()
+
+
+func _visit_tap(screen: Vector2) -> void:
+	var from: Vector3 = _cam.project_ray_origin(screen)
+	var way: Vector3 = _cam.project_ray_normal(screen)
+	# A tap on a head or a bubble means the one standing below it.
+	for h: Dictionary in _visit.hosts:
+		var at: Vector3 = (h["node"] as Node3D).position
+		for up: float in [0.8, 2.0]:
+			if int(h["left"]) > 0 and _cam.unproject_position(at + Vector3.UP * up).distance_to(screen) < 34.0:
+				_visit.walk_to(at)
+				return
+	if way.y < -0.01:
+		_visit.walk_to(from + way * ((RaidProps.GROUND - from.y) / way.y))
+
+
 # --- Own village -------------------------------------------------------------
 
 func _open_home() -> void:
@@ -566,11 +677,14 @@ func _go(new_mode: String) -> void:
 	_over_box.visible = mode == "over"
 	_top.visible = mode == "fight" or mode == "replay"
 	_home_bar.visible = mode == "home"
+	_visit_top.visible = mode == "visit"
+	_visit_bar.visible = mode == "visit"
+	(_visit_bar.get_parent() as Control).visible = mode == "visit"
 	_held = -1
 	if _plate != null:
 		_plate.visible = false
 	_party.visible = mode == "fight"
-	_hint.visible = _top.visible or mode == "home"
+	_hint.visible = _top.visible or mode == "home" or mode == "visit"
 	_border.visible = mode == "fight"
 	_speed_btn.visible = mode == "replay"
 	_leave_btn.text = "Rückzug" if mode == "fight" else "Beenden"
@@ -581,6 +695,10 @@ func _go(new_mode: String) -> void:
 		_fill_choose()
 	elif mode == "home":
 		_refresh_home()
+	elif mode == "visit":
+		_dist = 15.0
+		_focus = (_visit.guest["node"] as Node3D).position - Vector3(0.0, 0.0, 3.0)
+		_refresh_visit()
 	elif mode == "fight":
 		_select("warrior")
 	elif mode == "replay":
@@ -654,6 +772,10 @@ func _process(delta: float) -> void:
 	if battle != null:
 		if mode != "home":
 			_show_all(clampf(_owed / STEP, 0.0, 1.0), delta)
+	if mode == "visit" and (not (_visit.guest["path"] as Array).is_empty() or _visit.is_feast()):
+		# The camera walks along; standing still, the finger may look around.
+		var goal: Vector3 = (_visit.guest["node"] as Node3D).position
+		_focus = _focus.lerp(Vector3(goal.x, RaidProps.GROUND, goal.z - 3.0), 1.0 - exp(-4.0 * delta))
 	_place_camera(1.0 - exp(-8.0 * delta))
 	_quake = GameFeel.shake(_cam, _quake, delta)
 
@@ -902,18 +1024,27 @@ func _puff(at: Vector3, color: Color, count: int, spread: float) -> void:
 
 # --- Camera and fingers ------------------------------------------------------
 
-func _place_camera(ease_by: float) -> void:
-	var tilt: float = deg_to_rad(52.0)
+func _camera_tilt() -> float:
+	return deg_to_rad(40.0 if mode == "visit" else 52.0)
+
+
+func _camera_goal() -> Vector3:
+	var tilt: float = _camera_tilt()
 	var far: float = _dist
 	var vp: Vector2 = get_viewport().get_visible_rect().size if is_inside_tree() else Vector2(16.0, 9.0)
 	# Upright screens show the whole width of the field from further away.
-	far *= clampf(1.55 / maxf(0.2, vp.x / vp.y), 1.0, 2.15)
+	far *= clampf(1.55 / maxf(0.2, vp.x / vp.y), 1.0, 1.5 if mode == "visit" else 2.15)
 	var goal: Vector3 = _focus + Vector3(0.0, sin(tilt), cos(tilt)) * far
 	if mode == "choose":
 		# Room for the card with the village on it.
 		goal += Vector3(-5.0, 0.0, 0.0) if vp.x > vp.y else Vector3(0.0, 0.0, 9.0)
+	return goal
+
+
+func _place_camera(ease_by: float) -> void:
+	var goal: Vector3 = _camera_goal()
 	_cam.position = goal if ease_by >= 1.0 else _cam.position.lerp(goal, ease_by)
-	_cam.rotation = Vector3(-tilt, 0.0, 0.0)
+	_cam.rotation = Vector3(-_camera_tilt() if ease_by >= 1.0 or mode == "visit" else lerpf(_cam.rotation.x, -_camera_tilt(), ease_by), 0.0, 0.0)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -955,6 +1086,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					_home_release()
 				if _press_at.is_finite() and not _dragged and _press_for < 0.32 and mode == "fight":
 					_drop_troop(click.position)
+				elif _press_at.is_finite() and not _dragged and mode == "visit":
+					_visit_tap(click.position)
 				_press_at = Vector2.INF
 	elif event is InputEventMouseMotion and _press_at.is_finite():
 		var move: InputEventMouseMotion = event
@@ -1006,7 +1139,14 @@ func _build_ui() -> void:
 	var go: Button = UITheme.make_primary_button("Angreifen", Vector2(0.0, 52.0), "combat")
 	go.pressed.connect(_on_go)
 	_go_btn = go
-	rows.add_child(go)
+	go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var first: HBoxContainer = HBoxContainer.new()
+	first.add_theme_constant_override("separation", 8)
+	rows.add_child(first)
+	first.add_child(go)
+	_visit_btn = UITheme.make_secondary_button("Besuchen", Vector2(112.0, 52.0), "heart")
+	_visit_btn.pressed.connect(_start_visit)
+	first.add_child(_visit_btn)
 	var pair: HBoxContainer = HBoxContainer.new()
 	pair.add_theme_constant_override("separation", 8)
 	rows.add_child(pair)
@@ -1053,6 +1193,20 @@ func _build_ui() -> void:
 	)
 	_top.add_child(_speed_btn)
 
+	_visit_top = HBoxContainer.new()
+	_visit_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_visit_top.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_visit_top.add_theme_constant_override("separation", 6)
+	_margin.add_child(_visit_top)
+	_friends_chip = GloopHUD.make_compact_stat_chip("heart", "0/5", UITheme.ACCENT_RED)
+	_visit_top.add_child(_friends_chip["panel"] as Control)
+	_bye_btn = UITheme.make_secondary_button("Gehen", Vector2(96.0, 42.0))
+	_bye_btn.pressed.connect(_end_visit)
+	_visit_top.add_child(_bye_btn)
+	_gift_btn = UITheme.make_secondary_button("Geschenk: %d DNA" % RaidVisit.GIFT_DNA, Vector2(150.0, 42.0), "dna")
+	_gift_btn.pressed.connect(_give)
+	_visit_top.add_child(_gift_btn)
+
 	var foot: VBoxContainer = VBoxContainer.new()
 	foot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	foot.size_flags_vertical = Control.SIZE_SHRINK_END
@@ -1069,6 +1223,20 @@ func _build_ui() -> void:
 	_party.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_party.add_theme_constant_override("separation", 14)
 	foot.add_child(_party)
+	_visit_bar = HBoxContainer.new()
+	_visit_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	_visit_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_visit_bar.add_theme_constant_override("separation", 18)
+	var lift: MarginContainer = MarginContainer.new()
+	lift.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# The names hang below the round buttons.
+	lift.add_theme_constant_override("margin_bottom", 18)
+	lift.add_child(_visit_bar)
+	foot.add_child(lift)
+	for act: Array in [["sing", "Singen", UITheme.ACCENT_CYAN], ["dance", "Tanzen", UITheme.ACCENT_AMBER], ["charm", "Charme", UITheme.ACCENT_RED]]:
+		var orb: Button = UITheme.make_action_orb(str(act[0]), str(act[1]), act[2] as Color, 60.0)
+		orb.pressed.connect(_show_off.bind(str(act[0])))
+		_visit_bar.add_child(orb)
 	_home_bar = HFlowContainer.new()
 	_home_bar.alignment = FlowContainer.ALIGNMENT_CENTER
 	_home_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1170,6 +1338,7 @@ func _fill_choose() -> void:
 	var joined: bool = bool(_book["shared"]) and SharedWorldManager.online_enabled
 	_go_btn.visible = not waits or not joined
 	_go_btn.text = "Mitmachen" if waits else "Angreifen"
+	_visit_btn.visible = not waits
 	_other_btn.visible = not waits or joined
 	_menu_btn.size_flags_horizontal = Control.SIZE_FILL if _other_btn.visible else Control.SIZE_EXPAND_FILL
 	_other_btn.text = "Neu suchen" if waits else "Anderes Dorf"
@@ -1179,7 +1348,7 @@ func _fill_choose() -> void:
 		_title.text = "Dörfer anderer"
 		_facts.text = _online_note
 		if _online_note.is_empty() and not joined:
-			_facts.text = "Greif Dörfer anderer an und sieh dir an, wer deins angreift. Dafür schickt Gloop dein Dorf und deine Überfälle an den Server. Niemand verliert etwas."
+			_facts.text = "Besuche Dörfer anderer oder greif sie an und sieh dir an, wer bei dir war. Dafür schickt Gloop dein Dorf, deine Besuche und Überfälle an den Server. Niemand verliert etwas."
 	else:
 		_title.text = str(village["name"])
 		var parts: PackedStringArray = PackedStringArray()

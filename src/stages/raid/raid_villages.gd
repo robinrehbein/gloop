@@ -84,6 +84,8 @@ static func open_book() -> Dictionary:
 				book["defences"] = ((raw as Dictionary)["defences"] as Array).filter(is_record).slice(0, KEEP)
 			if (raw as Dictionary).get("home") is Array:
 				book["home"] = (raw as Dictionary)["home"]
+			if (raw as Dictionary).get("visits") is Dictionary:
+				book["visits"] = (raw as Dictionary)["visits"]
 			book["shared"] = (raw as Dictionary).get("shared") is bool and bool((raw as Dictionary)["shared"])
 	return book
 
