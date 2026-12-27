@@ -32,6 +32,7 @@ const MAX_NAME_LENGTH: int = 40
 const MAX_ID_LENGTH: int = 64
 const MAX_URL_LENGTH: int = 256
 const MAX_EVENT_TEXT_LENGTH: int = 160
+const MAX_REPORTS: int = 5
 const MAX_RESPONSE_BYTES: int = 524288
 const MAX_PEERS: int = 32
 const MAX_PEER_SCAN: int = 64
@@ -95,6 +96,7 @@ var _request_url: String = ""
 var _identity_loaded: bool = false
 var _registered_again: bool = false
 ## Connection settings of this device, known before a savegame is loaded.
+var _reports_busy: bool = false
 var _device_settings: Dictionary = {}
 ## False until a phase was played: before that GameState only holds the default creature.
 var _game_live: bool = false
@@ -228,6 +230,43 @@ func ask_server(route: String, body: Dictionary) -> Dictionary:
 	if int(answer[0]) == HTTPRequest.RESULT_SUCCESS and int(answer[1]) == 200:
 		data = JSON.parse_string((answer[3] as PackedByteArray).get_string_from_utf8())
 	return data if data is Dictionary else {"ok": false, "code": int(answer[1])}
+
+
+## Sends something another player should learn of. It waits on this device until the server has it.
+func send_report(route: String, body: Dictionary) -> void:
+	if not online_enabled:
+		return
+	var waiting: Array = _waiting_reports()
+	waiting.append({"url": server_url, "route": route, "body": body.duplicate(true)})
+	_store_device_setting("reports", waiting.slice(-MAX_REPORTS))
+	flush_reports()
+
+
+func _waiting_reports() -> Array:
+	var raw: Variant = _device_settings.get("reports")
+	if not (raw is Array):
+		return []
+	return (raw as Array).filter(func(r: Variant) -> bool: return r is Dictionary and r.get("url") is String and r.get("route") is String and r.get("body") is Dictionary)
+
+
+func flush_reports() -> void:
+	if _reports_busy:
+		return
+	_reports_busy = true
+	for report: Dictionary in _waiting_reports():
+		if report["url"] != server_url:
+			continue
+		var answer: Dictionary = await ask_server(report["route"], report["body"])
+		if report_is_done(answer):
+			var left: Array = _waiting_reports()
+			left.erase(report)
+			_store_device_setting("reports", left)
+	_reports_busy = false
+
+
+## A report the server refuses for good is not sent again.
+static func report_is_done(answer: Dictionary) -> bool:
+	return bool(answer.get("ok", false)) or int(answer.get("code", 0)) in [400, 404, 413]
 
 
 ## Duels against the own creature that nobody has watched here yet, oldest first.
@@ -577,6 +616,7 @@ func set_online_enabled(enabled: bool) -> void:
 	_set_gamestate_prop("online_enabled", enabled)
 	_store_device_setting("opt_in", enabled)
 	if not enabled:
+		_store_device_setting("reports", [])
 		_announce_queue.clear()
 		_cancel_in_flight()
 		_retry_step = 0
@@ -1040,6 +1080,7 @@ func _on_sync_completed(result: int, response_code: int, headers: PackedStringAr
 			_sync_timer = 0.0
 		_flush_announce_queue()
 		_flush_encounters()
+		flush_reports()
 	else:
 		_handle_network_failure()
 

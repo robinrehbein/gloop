@@ -7766,6 +7766,7 @@ func _test_planet_looks() -> void:
 	_test_revenge()
 	_test_travel_boat()
 	_test_duel()
+	_test_swim_race()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -8162,3 +8163,68 @@ func _test_duel() -> void:
 	var tree: Array[Vector4] = [Vector4(0.0, 0.0, 1.0, 9.0)]
 	var spot: Dictionary = rules.find_place(Vector3(0.0, 2.0, 0.0), flat, tree, 0.5)
 	_assert((spot["at"] as Vector3).distance_to(Vector3(0.0, 2.0, 0.0)) > 1.0, "R232: The duel does not take place inside a tree")
+
+
+func _test_swim_race() -> void:
+	var rules: GDScript = load("res://src/stages/cell/swim_rules.gd")
+	var regions: GDScript = load("res://src/stages/cell/cell_regions.gd")
+	var stands: bool = true
+	var inside: bool = true
+	var clear: bool = true
+	var order: bool = true
+	var honest: bool = true
+	for water: int in range((regions.NAMES as Array).size()):
+		var start: Vector3 = rules.start_of(water)
+		stands = stands and int(regions.kind_at(start)) == water
+		var gates: PackedVector2Array = rules.gates(water)
+		for g: Vector2 in gates:
+			inside = inside and (Vector2(start.x, start.z) + g * CellEcology.reach(CellEcology.LEVELS)).length() < regions.RADIUS - 12.0
+		clear = clear and gates[-1].length() < 0.01
+		var way: PackedVector2Array = rules.way(water)
+		for h: Vector2 in rules.hurdles(water):
+			for i: int in range(1, way.size()):
+				clear = clear and Geometry2D.get_closest_point_to_segment(h, way[i - 1], way[i]).distance_to(h) > rules.HURDLE + 0.35
+		var times: Array = []
+		for pace: float in rules.BOTS:
+			var run: Dictionary = rules.bot_run(water, pace, 5)
+			times.append(run["time"])
+			var there: Dictionary = rules.clean_run(water, float(run["time"]), rules.from_rows(JSON.parse_string(JSON.stringify(rules.to_rows(run["track"])))))
+			honest = honest and there == run
+			# Cut off, leaping, too quick or in the wrong water.
+			var leap: Array = (run["track"] as Array).duplicate()
+			leap[20] = 1900
+			honest = honest and (rules.clean_run(water, run["time"], leap) as Dictionary).is_empty()
+			honest = honest and (rules.clean_run(water, int(run["time"]) - 900, run["track"]) as Dictionary).is_empty()
+			honest = honest and (rules.clean_run((water + 1) % 5, run["time"], run["track"]) as Dictionary).is_empty()
+		order = order and times[0] < times[1] and times[1] < times[2] and times[0] > 15000 and times[2] < 45000
+	_assert(stands and inside, "R233: Every water has its own course inside the warm water")
+	_assert(clear, "R233: A course ends where it starts, and the pearls lead around the spikes")
+	_assert(order, "R234: The regulars of a water are a slow, a middle and a quick one")
+	_assert(honest, "R234: Only runs through all gates survive savegame and network")
+	var run: Dictionary = rules.bot_run(1, 9.0, 1)
+	var end: Vector2 = rules.place_at(run, 999.0)
+	_assert((rules.place_at(run, 0.0) as Vector2).length() < 0.01 and end.length() <= rules.GATE and rules.places_in(8000) == 33 and rules.places_in(8001) == 34, "R235: A stored swimmer starts and ends at the line")
+	_assert((rules.clean_run(1, NAN, run["track"]) as Dictionary).is_empty() and (rules.clean_run(1, run["time"], null) as Dictionary).is_empty(), "R235: Nonsense from the network is no run")
+
+	# What is saved survives the checks of the savegame, and old savegames know no races.
+	var stage: Node = (load("res://src/stages/cell/cell_stage.gd") as GDScript).new()
+	stage.set("_swims", {1: {"run": run, "place": 2}})
+	var saves: Node = root.get_node("SaveManager")
+	var stored: Variant = JSON.parse_string(JSON.stringify(saves.call("_sanitize_plain", stage.call("_stored_swims"), 0)))
+	stage.set("_swims", {})
+	stage.call("_restore_swims", null)
+	var none: bool = (stage.get("_swims") as Dictionary).is_empty()
+	stage.call("_restore_swims", stored)
+	var back: Dictionary = stage.get("_swims")
+	_assert(none and back.keys() == [1] and back[1]["run"] == run and back[1]["place"] == 2, "R236: The best time of a water survives the savegame")
+	stage.call("take_swimmers", 1, {"rivals": [{"by": "@A", "look": CreatureDNA.generate_random_species(3, "cell"), "time": run["time"], "track": run["track"]}, {"by": "@B", "look": {}, "time": 9000, "track": []}, 7]})
+	var field: Array = stage.call("_swimmers_for", 1)
+	stage.set("_race_news", {1: {"by": "@C", "time": 20000}})
+	stage.call("take_swimmers", 1, {"rivals": []})
+	_assert(str(stage.call("_race_words", 1)).begins_with("@C"), "R236: The starting sign tells who was faster, also after the server has answered")
+	_assert(field.size() == 4 and field[0]["name"] == "@A" and field[3].get("own") == true, "R236: Others come first, regulars fill up, the own best time swims along")
+	stage.free()
+
+	var swm: Node = root.get_node("SharedWorldManager")
+	_assert(swm.report_is_done({"ok": true}) and swm.report_is_done({"ok": false, "code": 400}) and not swm.report_is_done({"ok": false, "code": 0}) and not swm.report_is_done({"ok": false, "code": 503}),
+			"R237: A duel report waits until the server has it")

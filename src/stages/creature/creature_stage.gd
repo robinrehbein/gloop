@@ -1306,7 +1306,7 @@ func _on_duel_finished(result: Dictionary, r: Dictionary) -> void:
 	var gain: int = _grant_dna(25 if won else 8)
 	_set_status(("Gewonnen! +%d DNA, und %s respektiert dich. Sing jetzt mit!" if won else "Tapfer gekämpft! +%d DNA, und %s mag dich ein Stück mehr.") % [gain, str(r["name"]).get_slice(" · ", 0)])
 	if bool(r.get("is_online_player", false)):
-		SharedWorldManager.ask_server("/v1/duel/report", {"target_id": str(r.get("player_id", "")), "log": result["log"]})
+		SharedWorldManager.send_report("/v1/duel/report", {"target_id": str(r.get("player_id", "")), "log": result["log"]})
 
 
 ## Duels that others fought against the own creature in the meantime.

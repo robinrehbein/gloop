@@ -179,6 +179,37 @@ class TestGloopWorldServer(unittest.TestCase):
         self._post_json("/v1/forget", {"player_id": "anna"})
         self.assertEqual(self._post_json("/v1/duel/list", {"player_id": "ben"})[1]["duels"], [])
 
+    def test_swimmers_race_against_stored_tracks(self) -> None:
+        def track(ms: int, step: int = 10) -> list[int]:
+            return [v for i in range(-(-ms // 250) + 1) for v in (i * step, 0)]
+
+        def swim(player: str, ms: int | None = None, **extra: Any) -> tuple[int, dict[str, Any]]:
+            run = {} if ms is None else {"time": ms, "track": track(ms)}
+            return self._post_json("/v1/swim/sync", {"player_id": player, "water": 1, **run, **extra})
+
+        for player in ("anna", "ben", "cleo", "dora", "emil"):
+            self._post_json("/v1/presence/sync", {"player_id": player, "handle": "@" + player, "species_name": "A", "stage": "cell",
+                                                  "dna_bundle": {"cell": {"mode": "cell", "name": player}}})
+        self.assertNotIn("rank", swim("anna")[1])
+        for player, ms in (("anna", 20000), ("ben", 21000), ("cleo", 23000), ("dora", 24000)):
+            self.assertEqual(swim(player, ms)[0], 200)
+        answer = swim("cleo", 30000)[1]
+        self.assertEqual((answer["rank"], answer["of"]), (3, 4), "a slower run does not replace the best one")
+        self.assertEqual([r["by"] for r in answer["rivals"]], ["@ben", "@anna", "@dora"], "the next ones ahead, then the one behind")
+        self.assertEqual((answer["rivals"][0]["track"], answer["rivals"][0]["look"]["name"]), (track(21000), "ben"))
+        self.assertEqual([r["by"] for r in swim("emil")[1]["rivals"]], ["@dora", "@cleo", "@ben"], "the slowest for a newcomer")
+        news = lambda player: self._post_json("/v1/swim/news", {"player_id": player})[1]["news"]
+        self.assertEqual(news("anna"), [])
+        swim("dora", 19000)
+        self.assertEqual(news("anna"), [{"water": 1, "time": 19000, "by": "@dora"}])
+        swim("anna", 18000)
+        self.assertEqual(news("anna"), [])
+        for bad in ({"water": 5}, {"water": None}, {"time": 4000, "track": track(4000)}, {"time": 20000, "track": track(19000)},
+                    {"time": 20000, "track": track(20000, 230)}, {"time": True, "track": track(20000)}, {"time": 20000, "track": "x"}):
+            self.assertEqual(swim("ben", **bad)[0], 400, bad)
+        self._post_json("/v1/forget", {"player_id": "dora"})
+        self.assertNotIn("@dora", [r["by"] for r in swim("ben")[1]["rivals"]])
+
     def test_impossible_villages_are_refused(self) -> None:
         fire = ["fire", 17, 17]
         for items in ([], [fire, fire], [fire, ["hut", 18, 18]], [fire, ["hut", 1, 9]], [fire, ["hut", 30, 9]], [fire, ["castle", 9, 9]],

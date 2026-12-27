@@ -11,6 +11,14 @@ const FLOOR_SIZE: float = 620.0
 var _cam: Camera3D
 var _player: Node3D
 var _live: LivePresence = null
+var _race: SwimRace = null
+var _race_marks: Dictionary = {} # water -> the starting sign that stands in it
+var _race_near: int = -1
+var _race_btn: Button = null
+var _race_asked: Dictionary = {}
+var _race_rivals: Dictionary = {} # water -> stored swimmers of other players
+var _race_news: Dictionary = {} # water -> who has beaten the own time there
+var _swims: Dictionary = {} # water -> own best run and best place
 var _player_halo: MeshInstance3D = null
 var _vfx: CellVFX
 var _player_vel: Vector3 = Vector3.ZERO
@@ -184,6 +192,7 @@ func _ready() -> void:
 	_live = LivePresence.new()
 	_live.setup("cell", _player)
 	add_child(_live)
+	_ask_swim_news()
 
 
 ## Growth and eating habits survive a visit to the editor and a saved game.
@@ -196,6 +205,7 @@ func store_run() -> void:
 		"carn": _carn_eats,
 		"guardians": _guardians_beaten,
 		"regions": _regions_seen.duplicate(),
+		"swims": _stored_swims(),
 	})
 
 
@@ -210,6 +220,7 @@ func _restore_run() -> void:
 	for kind_v: Variant in run.get("regions", []):
 		if int(kind_v) >= 0 and int(kind_v) < CellRegions.NAMES.size() and not _regions_seen.has(int(kind_v)):
 			_regions_seen.append(int(kind_v))
+	_restore_swims(run.get("swims"))
 	_resumed = _growth_progress > 0.0
 
 
@@ -612,6 +623,8 @@ func _update_surroundings(delta: float) -> void:
 			if not _whirls.has(key):
 				var whirl: Dictionary = CellRegions.whirl_in(key.x, key.y)
 				_whirls[key] = null if whirl.is_empty() else _garden.make_whirl(whirl)
+			if _whirls[key] != null:
+				(_whirls[key] as Node3D).visible = _race == null
 	_vent_timer -= delta
 	if _vent_timer <= 0.0:
 		_vent_timer = 0.16
@@ -620,6 +633,8 @@ func _update_surroundings(delta: float) -> void:
 			if mouth.distance_to(at) < 34.0:
 				_vfx.spawn_rising_bubble(mouth, Color(1.0, 0.72, 0.44, 0.40), _rng.randf_range(0.14, 0.30), _rng.randf_range(2.4, 3.8), 3.4)
 	var found: Vector2 = CellRegions.at(at.x, at.z)
+	if _race != null:
+		return
 	if int(found.x) != _region and found.y > 0.25:
 		var first: bool = _region < 0
 		_region = int(found.x)
@@ -1349,6 +1364,11 @@ func _process(delta: float) -> void:
 		GameState.advance_micro_run(_run_sync_accum, 0, false)
 		_run_sync_accum = 0.0
 
+	if _race != null:
+		_update_race(delta)
+		return
+	_update_race_marks()
+
 	_safe_timer = maxf(0.0, _safe_timer - delta)
 	if not _alpha_alive and CellEcology.guardian_due(_growth_progress, _guardians_beaten):
 		_alpha_spawn_timer -= delta
@@ -1443,7 +1463,8 @@ func _update_player(delta: float) -> void:
 			to_pt.y = 0.0
 			var near: float = 0.45 * _player_base_scale
 			wish = _safe_norm(to_pt, Vector3.ZERO) * smoothstep(near, near + 2.2 * _player_base_scale, to_pt.length())
-	var current_push: Vector3 = _sample_ocean_current(_player.position)
+	# Still water in a race, so a time does not depend on luck.
+	var current_push: Vector3 = _sample_ocean_current(_player.position) if _race == null else Vector3.ZERO
 	if not current_push.is_finite():
 		current_push = Vector3.ZERO
 	if not _player_vel.is_finite():
@@ -1472,7 +1493,7 @@ func _update_player(delta: float) -> void:
 	_player.position += _player_vel * delta
 	# The current at the rim of the world pushes back instead of a hard wall.
 	var rim: float = Vector2(_player.position.x, _player.position.z).length() - (ARENA_RADIUS - 12.0)
-	if rim > 0.0:
+	if rim > 0.0 and _race == null:
 		var inward: Vector3 = -_safe_norm(Vector3(_player.position.x, 0.0, _player.position.z), Vector3.ZERO)
 		_player.position += inward * minf(rim, rim * rim * 0.16 * delta)
 		if _food_hint_cd <= 0.0:
@@ -2109,6 +2130,11 @@ func _update_radar() -> void:
 			var arad: float = 4.6 if (is_alpha and fmod(_time, 0.7) < 0.35) else (3.6 if is_alpha else 2.8)
 			blips.append({"pos": Vector2(n.position.x, n.position.z), "color": acol, "radius": arad})
 
+	for water: int in _race_marks:
+		var start: Vector3 = SwimRules.start_of(water)
+		if start.distance_to(p_pos) <= _sense_radius * 2.0:
+			blips.append({"pos": Vector2(start.x, start.z), "color": SwimRace.NEXT, "radius": 3.6})
+
 	_radar.set_radar_data(p2, _player.rotation.y, blips, maxf(18.0, _sense_radius * 1.15))
 
 
@@ -2318,6 +2344,11 @@ func _build_ui() -> void:
 	_canvas.add_child(_thumb_dock_margin)
 	_rebuild_thumb_dock()
 
+	_race_btn = UITheme.make_primary_button("Wettschwimmen", Vector2(190.0, 52.0), "boost")
+	_race_btn.visible = false
+	_race_btn.pressed.connect(func() -> void: _start_race(_race_near))
+	_canvas.add_child(_race_btn)
+
 	# Smooth fade overlay for Landfall transition
 	_fade_rect = ColorRect.new()
 	_fade_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -2341,11 +2372,13 @@ func _rebuild_radar() -> void:
 func _boost() -> void:
 	if _boost_cd > 0.0 or _intro_active or _landfall_active or _player == null or not is_instance_valid(_player):
 		return
+	if _race != null and not _race.may_swim():
+		return
 	_boost_cd = 2.4 * _dash_cd_mult
 	if not _player_vel.is_finite():
 		_player_vel = Vector3.ZERO
 	var fwd: Vector3 = Vector3(sin(_player.rotation.y), 0.0, cos(_player.rotation.y))
-	_player_vel += fwd * (11.5 * _swim_speed_mult)
+	_player_vel += fwd * (11.5 * _swim_speed_mult * (1.0 if _race == null else CellEcology.reach(_growth_level)))
 	_cam_zoom = 1.10
 	_water.wave(_player.position, 1.3, 5.5 * _player_base_scale, 0.9)
 	_vfx.spawn_bubble_trail(_player.position - fwd * 0.6, 7)
@@ -2474,6 +2507,8 @@ func _refresh_hud_exclusions() -> void:
 		var tr: Rect2 = _top_bar.get_global_rect()
 		if tr.size.x > 1.0 and tr.size.y > 1.0:
 			rects.append(tr.grow(4.0))
+	if _race_btn != null and _race_btn.visible:
+		rects.append(_race_btn.get_global_rect().grow(6.0))
 	TouchInput.set_hud_exclusion_rects(rects)
 
 
@@ -2732,7 +2767,248 @@ func _on_layout_changed(info: Dictionary) -> void:
 	if _status_lbl != null:
 		_status_lbl.add_theme_font_size_override("font_size", 12 if _is_narrow else 13)
 		_fit_status_pill_width()
+	if _race_btn != null:
+		_place_race_btn()
+	if _race != null:
+		_show_soup(false)
 	_last_run_sec = -1
 	_update_hud()
 	_update_radar()
 	call_deferred("_refresh_hud_exclusions")
+
+
+# --- Swim races ---------------------------------------------------------------------------------
+
+func _stored_swims() -> Dictionary:
+	var out: Dictionary = {}
+	for water: int in _swims:
+		out[str(water)] = {"time": _swims[water]["run"]["time"], "track": SwimRules.to_rows(_swims[water]["run"]["track"]), "place": _swims[water]["place"]}
+	return out
+
+
+func _restore_swims(raw: Variant) -> void:
+	if not (raw is Dictionary):
+		return
+	for water: int in range(CellRegions.NAMES.size()):
+		var saved: Variant = (raw as Dictionary).get(str(water))
+		if saved is Dictionary:
+			var run: Dictionary = SwimRules.clean_run(water, (saved as Dictionary).get("time"), SwimRules.from_rows((saved as Dictionary).get("track")))
+			if not run.is_empty():
+				_swims[water] = {"run": run, "place": clampi(int((saved as Dictionary).get("place", 9)), 1, 9)}
+
+
+## The starting signs near the player, and the button next to one.
+func _update_race_marks() -> void:
+	var at: Vector3 = _player.position
+	var near: int = -1
+	for water: int in range(CellRegions.NAMES.size()):
+		var start: Vector3 = SwimRules.start_of(water)
+		var away: float = start.distance_to(at)
+		if away > _box + 20.0:
+			if _race_marks.has(water):
+				(_race_marks[water] as Node3D).queue_free()
+				_race_marks.erase(water)
+			continue
+		if not _race_marks.has(water):
+			_race_marks[water] = _make_race_mark(start)
+		var sign: Node3D = _race_marks[water].get_node("Sign")
+		sign.position.y = 1.5 + 0.12 * sin(_time * 2.0)
+		(_race_marks[water].get_node("Ring") as Node3D).scale = Vector3.ONE * (1.0 + 0.05 * sin(_time * 2.6))
+		if away < 16.0:
+			_ask_swimmers(water)
+		if away < 4.6 * CellEcology.reach(_growth_level):
+			near = water
+	if near != _race_near:
+		_race_near = near
+		_race_btn.visible = near >= 0
+		if near >= 0:
+			_race_btn.reset_size()
+			_place_race_btn()
+			AudioSynth.play_snap()
+			_set_status(_race_words(near))
+		call_deferred("_refresh_hud_exclusions")
+
+
+func _place_race_btn() -> void:
+	var view: Vector2 = LayoutManager.viewport_size
+	_race_btn.position = Vector2((view.x - _race_btn.size.x) * 0.5, view.y * (0.68 if view.y > view.x else 0.74))
+
+
+func _race_words(water: int) -> String:
+	if _race_news.has(water):
+		return "%s ist hier %s geschwommen, schneller als du! Hol dir den Platz zurück." % [_race_news[water]["by"], SwimRules.clock(_race_news[water]["time"])]
+	if _swims.has(water):
+		return "%s: Deine Bestzeit ist %s." % [CellRegions.NAMES[water], SwimRules.clock(_swims[water]["run"]["time"])]
+	return "Hier starten Wettschwimmen durch %s. Folge den Ringen!" % ["das offene Blau", "den Tangwald", "den Knospengarten", "die Glutschlote", "den Laichgrund"][water]
+
+
+func _make_race_mark(start: Vector3) -> Node3D:
+	var root: Node3D = Node3D.new()
+	root.position = start
+	root.scale = Vector3.ONE * CellEcology.reach(_growth_level)
+	var ring: MeshInstance3D = MeshInstance3D.new()
+	ring.name = "Ring"
+	var torus: TorusMesh = TorusMesh.new()
+	torus.inner_radius = 2.5
+	torus.outer_radius = 2.76
+	torus.rings = 48
+	torus.ring_segments = 8
+	ring.mesh = torus
+	ring.material_override = SwimRace.glow(SwimRace.NEXT, 0.85)
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(ring)
+	var sign: Node3D = RaidVisit.bubble("boost", 0)
+	sign.name = "Sign"
+	root.add_child(sign)
+	add_child(root)
+	return root
+
+
+## Three others to swim against: stored tracks of players first, then the regulars of this water.
+func _swimmers_for(water: int) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for r: Dictionary in _race_rivals.get(water, []):
+		if out.size() < 3:
+			out.append({"name": r["by"], "look": r["look"], "run": r["run"]})
+	for i: int in range(out.size(), SwimRules.BOTS.size()):
+		var look: Dictionary = CreatureDNA.generate_random_species(700 + water * 10 + i, "cell")
+		out.append({"name": str(look.get("name", "Zelle")), "look": look, "run": SwimRules.bot_run(water, SwimRules.BOTS[i], 5 + i)})
+	if _swims.has(water):
+		var mine: Dictionary = GameState.active_cell_dna if not GameState.active_cell_dna.is_empty() else GameState.active_creature_dna
+		out.append({"name": "Deine Bestzeit", "look": mine, "run": _swims[water]["run"], "own": true})
+	return out
+
+
+func _start_race(water: int) -> void:
+	if water < 0 or _race != null or _intro_active or _landfall_active:
+		return
+	AudioSynth.play_click()
+	_race_near = -1
+	_race_btn.visible = false
+	for key: int in _race_marks:
+		(_race_marks[key] as Node3D).queue_free()
+	_race_marks.clear()
+	_show_soup(false)
+	_player_vel = Vector3.ZERO
+	_boost_cd = 0.0
+	_race = SwimRace.new()
+	add_child(_race)
+	_race.begin(_cam, _player, water, CellEcology.reach(_growth_level), _swimmers_for(water))
+	_race.finished.connect(_on_race_finished)
+	_cam_at = Vector3.INF
+	_lead = Vector3.ZERO
+
+
+## The other life of the water waits while a race is on.
+func _show_soup(shown: bool) -> void:
+	for list: Array in [_foods, _ai_cells, _egg_clusters, _part_drops]:
+		for item: Dictionary in list:
+			var node: Variant = item.get("node", null)
+			if node != null and is_instance_valid(node):
+				(node as Node3D).visible = shown
+	_world_labels_layer.visible = shown
+	_root_margin.visible = shown
+	_radar_margin.visible = shown
+	_boost_orb.visible = shown or _race == null or _race.phase != "over"
+	for orb: Button in [_poison_orb, _shock_orb, _editor_orb, _evolve_btn]:
+		orb.visible = shown
+	call_deferred("_refresh_hud_exclusions")
+
+
+func _update_race(delta: float) -> void:
+	var was: String = _race.phase
+	if _race.may_swim():
+		_update_player(delta)
+	elif was == "over":
+		_player_vel = _player_vel.lerp(Vector3.ZERO, 1.0 - exp(-delta * 1.8))
+		_player.position += _player_vel * delta
+	_player_vel *= _race.run(delta)
+	if _race == null:
+		return
+	if was == "swim" and _race.phase == "over":
+		_on_race_swum()
+	_update_camera(delta)
+	_update_hud()
+
+
+func _on_race_swum() -> void:
+	var water: int = _race.water
+	var run: Dictionary = SwimRules.clean_run(water, _race.time, _race.track)
+	_vfx.spawn_sparkle_burst(_player.position, SwimRace.NEXT, 14, 5.0, 0.85)
+	_boost_orb.visible = false
+	if run.is_empty():
+		return
+	var old: Dictionary = _swims.get(water, {"run": {"time": SwimRules.MAX_TIME + 1}, "place": SwimRules.REWARD.size() + 1})
+	# Every place pays once in every water; a better one pays the difference.
+	var paid: int = 0 if int(old["place"]) > SwimRules.REWARD.size() else SwimRules.REWARD[int(old["place"]) - 1]
+	var worth: int = SwimRules.REWARD[mini(_race.place, SwimRules.REWARD.size()) - 1]
+	if worth > paid:
+		_race.add_words("+%d DNA" % _grant_dna(worth - paid, false))
+	if _race_news.has(water) and int(run["time"]) < int(_race_news[water]["time"]):
+		_race_news.erase(water)
+	var better: bool = int(run["time"]) < int(old["run"]["time"])
+	if better and _swims.has(water):
+		_race.add_words("Neue Bestzeit!")
+	_swims[water] = {"run": run if better else old["run"], "place": mini(int(old["place"]), _race.place)}
+	SaveManager.save_game()
+	_race_asked.erase(water)
+	_ask_swimmers(water)
+
+
+func _on_race_finished(result: Dictionary) -> void:
+	var water: int = _race.water
+	_race.queue_free()
+	_race = null
+	if bool(result.get("again", false)):
+		_start_race(water)
+		return
+	_player.position = SwimRules.start_of(water) + Vector3(0.0, 0.0, 6.5 * CellEcology.reach(_growth_level))
+	_player_vel = Vector3.ZERO
+	_cam_at = Vector3.INF
+	_safe_timer = 3.0
+	_show_soup(true)
+
+
+## Sends the own best run in this water and fetches others to swim against. The best run is sent
+## again every time, so nothing is lost when the server was away.
+func _ask_swimmers(water: int) -> void:
+	if _race_asked.has(water) or not SharedWorldManager.online_enabled or not SharedWorldManager.has_online_data():
+		return
+	_race_asked[water] = true
+	var message: Dictionary = {"water": water}
+	if _swims.has(water):
+		message.merge({"time": _swims[water]["run"]["time"], "track": _swims[water]["run"]["track"]})
+	var answer: Dictionary = await SharedWorldManager.ask_server("/v1/swim/sync", message)
+	if is_inside_tree():
+		take_swimmers(water, answer)
+
+
+func take_swimmers(water: int, answer: Dictionary) -> void:
+	if not (answer.get("rivals") is Array):
+		_race_asked.erase(water)
+		return
+	var fresh: Array[Dictionary] = []
+	for item: Variant in (answer["rivals"] as Array).slice(0, 3):
+		if not (item is Dictionary) or not ((item as Dictionary).get("look") is Dictionary) or ((item as Dictionary)["look"] as Dictionary).is_empty():
+			continue
+		var run: Dictionary = SwimRules.clean_run(water, (item as Dictionary).get("time"), (item as Dictionary).get("track"))
+		if not run.is_empty():
+			fresh.append({"by": SharedWorldManager._sanitize_handle((item as Dictionary).get("by")), "look": CreatureDNA.sanitize(((item as Dictionary)["look"] as Dictionary).duplicate(true)), "run": run})
+	_race_rivals[water] = fresh
+	if _race != null and _race.water == water and _race.phase == "over" and answer.get("rank") is float and answer.get("of") is float:
+		_race.add_words("Unter allen Spielern: Platz %d von %d" % [int(answer["rank"]), int(answer["of"])])
+
+
+## Who was faster than the own best time since it was set.
+func _ask_swim_news() -> void:
+	if not SharedWorldManager.online_enabled:
+		return
+	var answer: Dictionary = await SharedWorldManager.ask_server("/v1/swim/news", {})
+	if not is_inside_tree() or not (answer.get("news") is Array):
+		return
+	for item: Variant in (answer["news"] as Array).slice(0, CellRegions.NAMES.size()):
+		if item is Dictionary and item.get("water") is float and item.get("time") is float and int(item["water"]) in range(CellRegions.NAMES.size()):
+			_race_news[int(item["water"])] = {"by": SharedWorldManager._sanitize_handle(item.get("by")), "time": clampi(int(item["time"]), SwimRules.MIN_TIME, SwimRules.MAX_TIME)}
+	if not _race_news.is_empty() and not _intro_active:
+		var water: int = _race_news.keys()[0]
+		_set_status("%s war schneller als du! Dein Startzeichen im Gewässer „%s“ wartet." % [_race_news[water]["by"], CellRegions.NAMES[water]])
