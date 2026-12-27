@@ -7613,3 +7613,17 @@ func _test_planet_looks() -> void:
 	var woods: MultiMeshInstance3D = PlanetLand.forest(PlanetLand.seed_of({"name": "Gloopia"}), 20, 6.48, Color.GREEN, bare_spots)
 	_assert(woods.multimesh.instance_count > 80, "R187-B: Auf belebten Planeten wachsen Wälder (%d Bäume)" % woods.multimesh.instance_count)
 	woods.free()
+	var yard: Node = (load("res://src/stages/civ/civ_stage.gd") as GDScript).new()
+	var no_wake: Array[String] = []
+	for realm: String in ["land", "sea", "air"]:
+		for foe: bool in [false, true]:
+			var craft: Node3D = yard.call("_build_vehicle_mesh", realm, "military", foe)
+			var log_book: Dictionary = {}
+			yard.call("_sway_unit", log_book, craft, realm, Vector3.UP, Vector3.BACK, 0.1)
+			yard.call("_sway_unit", log_book, craft, realm, Vector3.UP, Vector3(0.1, 0.0, 1.0).normalized(), 0.1)
+			var hull_body: Node3D = craft.get_node_or_null("UnitBody") as Node3D
+			if craft.get_node_or_null("UnitWake") == null or hull_body == null or hull_body.rotation.is_zero_approx() or not hull_body.rotation.is_finite():
+				no_wake.append(realm)
+			craft.free()
+	yard.free()
+	_assert(no_wake.is_empty(), "R188: Einheiten schaukeln, neigen sich und ziehen eine Spur (%s)" % str(no_wake))
