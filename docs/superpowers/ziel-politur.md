@@ -62,7 +62,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Kreaturphase: Warnung steht mittig unter der Kreatur und zeigt mit einem Pfeil zur Gefahr, auch bei Jägern und Alphas (`threat_pill.gd`)
 - [x] Kreaturphase: Rudel kleiner und in anderen Tönen, die eigene Kreatur ist sofort erkennbar
 - [x] Weltraum: sechs Arten Gasriesen mit eigenen Wolkenbändern, Sturm, Ringen und Schatten; in einem System gleicht keiner dem anderen
-- [ ] Weltraum: Das Werkzeugfeld verdeckt im Systemblick ein Viertel des Bildes, obwohl Terraforming dort nicht gebraucht wird
+- [x] Weltraum: Jede Ansicht zeigt nur Werkzeuge, die dort wirken, im System und in der Galaxie als eine flache Zeile; bei Gegnern liegen die Waffen bereit
+- [ ] Weltraum: Im Hochformat verdecken die Infotafel oben und das Werkzeugfeld zusammen fast die Hälfte des Bildes
 - [ ] Weltraum: Gaia-Planeten flimmern im Systemblick, ihre Wolken und Ringe sind aus der Ferne zu fein
 - [ ] Kreaturphase: Lebensbalken des Riesen ist aus der Nähe riesig, besser oben am Rand
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
