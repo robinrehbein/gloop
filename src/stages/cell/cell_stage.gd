@@ -710,10 +710,10 @@ func _create_hero_halo_disc() -> MeshInstance3D:
 	var grad: Gradient = Gradient.new()
 	grad.offsets = PackedFloat32Array([0.0, 0.35, 0.70, 1.0])
 	grad.colors = PackedColorArray([
-		Color(0.38, 0.96, 0.98, 0.18),
-		Color(0.28, 0.88, 0.96, 0.12),
-		Color(0.18, 0.72, 0.90, 0.04),
-		Color(0.10, 0.56, 0.84, 0.0),
+		Color(0.0, 0.05, 0.10, 0.62),
+		Color(0.0, 0.06, 0.12, 0.50),
+		Color(0.0, 0.08, 0.14, 0.14),
+		Color(0.0, 0.10, 0.16, 0.0),
 	])
 	var gtex: GradientTexture2D = GradientTexture2D.new()
 	gtex.gradient = grad
@@ -723,12 +723,13 @@ func _create_hero_halo_disc() -> MeshInstance3D:
 	gtex.width = 128
 	gtex.height = 128
 
+	# Darker water right below the cell lifts it off every background.
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.render_priority = -1
 	mat.albedo_texture = gtex
 	mat.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
 	halo.material_override = mat
