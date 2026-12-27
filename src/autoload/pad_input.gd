@@ -256,7 +256,7 @@ func _refresh_mark(playing: bool) -> void:
 	_mark.pressed = not _held.is_empty()
 	_mark.hint = _hints(playing)
 	# The pause window needs the room itself.
-	var fits: bool = playing or GameState.current_stage in [GameState.Stage.MAIN_MENU, GameState.Stage.EDITOR]
+	var fits: bool = playing or GameState.current_stage in [GameState.Stage.MAIN_MENU, GameState.Stage.EDITOR, GameState.Stage.RAID]
 	_mark.hint_alpha = clampf(_hint_left * 1.5, 0.0, 1.0) if fits else 0.0
 	if before != [_mark.frame, _mark.at, _mark.show_pointer, _mark.pressed, _mark.hint_alpha]:
 		_mark.queue_redraw()

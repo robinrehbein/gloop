@@ -7757,3 +7757,37 @@ func _test_planet_looks() -> void:
 		for k: int in range(i):
 			pack_ok = pack_ok and pack_at.distance_to(pack_code.pack_place(k)) > 1.4
 	_assert(pack_ok, "R196: Das Rudel läuft neben dem Spieler und verdeckt nicht die Sicht")
+	_test_raids()
+
+
+func _test_raids() -> void:
+	var villages: GDScript = load("res://src/stages/raid/raid_villages.gd")
+	var rules: GDScript = load("res://src/stages/raid/raid_battle.gd")
+	var village: Dictionary = villages.call("make", 3, 6)
+	var fight: RefCounted = rules.new(village)
+	var all_stand: bool = (fight.get("buildings") as Array).size() == (village["items"] as Array).size()
+	var in_village: bool = bool(fight.call("deploy", "warrior", Vector2i(1800, 1500)))
+	var kinds: Array = ["warrior", "runner", "thrower", "shaman"]
+	var sent: int = 0
+	while not bool(fight.get("finished")):
+		if int(fight.get("tick")) % 9 == 0 and sent < 28:
+			fight.call("deploy", kinds[sent % 4], Vector2i(900 + sent * 70, 3480))
+			sent += 1
+		fight.call("step")
+	_assert(all_stand and not in_village and (fight.get("troops") as Array).size() == 18, "R200: Überfall: Dorf steht vollständig, Absetzen nur draußen und nur so viele, wie die Truppe hat")
+
+	var path_before: String = str(villages.get("book_path"))
+	villages.set("book_path", "user://test_raids.json")
+	villages.call("save_book", {"level": 6, "pick": 3, "raids": []})
+	villages.call("note", fight, village, "@Test")
+	var book: Dictionary = villages.call("open_book")
+	var record: Dictionary = (book["raids"] as Array)[0]
+	var again: RefCounted = rules.call("replay", record)
+	_assert(str(again.get("troops")) == str(fight.get("troops")) and str(again.get("buildings")) == str(fight.get("buildings")) and int(again.get("tick")) == int(fight.get("tick")) and int(record["stars"]) == int(fight.call("stars")), "R201: Ein gespeicherter Überfall läuft als Wiederholung genauso ab")
+	var broken: FileAccess = FileAccess.open("user://test_raids.json", FileAccess.WRITE)
+	broken.store_string('{"level": 99, "raids": [{"v": 1}, {"v": 1, "village": {}, "orders": [[1, "warrior"]]}, 5]}')
+	broken.close()
+	var mended: Dictionary = villages.call("open_book")
+	_assert((mended["raids"] as Array).is_empty() and int(mended["level"]) == 10, "R202: Ein kaputtes Überfall-Buch schadet nicht")
+	DirAccess.remove_absolute("user://test_raids.json")
+	villages.set("book_path", path_before)

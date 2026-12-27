@@ -69,7 +69,9 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Eigene Daten auf dem Server löschen (`/v1/forget`)
 - [ ] Öffentlicher Server: läuft bald auf dem eigenen Coolify-Server (Anleitung im README). Danach die Adresse als `gloop/online/server_url` in `project.godot` eintragen
 - [ ] Welten anderer als Gast besuchen
-- [ ] Angriff auf eine gespeicherte Stadt oder ein Dorf, Verteidigung mit Wiederholung
+- [x] Überfall auf gespeicherte Dörfer mit genauer Wiederholung, offline gegen Bot-Dörfer in 10 Stufen (`src/stages/raid`)
+- [ ] Eigenes Dorf aufstellen und auf dem Server ablegen, Dörfer anderer angreifen, Angriffe auf das eigene als Wiederholung ansehen
+- [ ] Überfall: Nachschub an Truppenarten, Eingang auch aus der Stammesphase
 - [ ] Bündnisse und Ranglisten
 - [ ] Prüfen, ob die Live-Anzeige anderer Spieler (Position in Echtzeit) zum asynchronen Ziel passt
 

@@ -273,7 +273,7 @@ func _follow_stage() -> void:
 			play_music("cell")
 		GameState.Stage.CREATURE:
 			play_music("creature")
-		GameState.Stage.TRIBAL:
+		GameState.Stage.TRIBAL, GameState.Stage.RAID:
 			play_music("tribal")
 		GameState.Stage.CIV:
 			play_music("civ")
