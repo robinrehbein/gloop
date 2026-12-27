@@ -36,8 +36,8 @@ func setup(cam: Camera3D, env: Environment, floor_mat: ShaderMaterial) -> void:
 	_env.fog_enabled = true
 	_env.fog_mode = Environment.FOG_MODE_DEPTH
 	_env.fog_light_energy = 1.0
-	_env.fog_density = 0.94
-	_env.fog_depth_curve = 0.85
+	_env.fog_density = 0.74
+	_env.fog_depth_curve = 1.0
 	_env.fog_sun_scatter = 0.0
 	_floor.set_shader_parameter("cloud", _cloud())
 	_build_drift()

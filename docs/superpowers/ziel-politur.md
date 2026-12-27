@@ -102,6 +102,7 @@ Clash of Clans ist nur ein Sinnbild für „asynchron“: Man trifft auf das, wa
 Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, und Begegnungen kommen beim anderen als Post an. Eine eigene Aufgabe hat bisher nur der Stamm.
 
 - [x] Zelle: Wettschwimmen gegen gespeicherte Bahnen anderer, Bestzeiten je Gewässer, offline gegen Stammgäste
+- [x] Zelle: Das Wasser ist ruhig mit Lichtschächten statt fleckig, Pflanzen und Steine zeigen Farbe und Form, die eigene Zelle hebt sich in jedem Gebiet ab
 - [ ] Wettschwimmen: mit dem Finger auf einem Handy testen, ob Tempo und Torgröße stimmen; bisher nur mit gelenkter Testzelle geschwommen
 - [ ] Wettschwimmen: Bestzeiten überstehen ohne Netz keinen neuen Spielstand
 - [x] Kreatur: Zweikampf in Runden mit jeder Kreatur am Nest, der andere sieht ihn später an seinem eigenen Nest als Wiederholung

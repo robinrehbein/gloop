@@ -106,7 +106,7 @@ void fragment() {
 	METALLIC = 0.0;
 	SPECULAR = 0.36;
 	BACKLIGHT = mix(col, aqua_rim, 0.35) * 0.24;
-	ALPHA = clamp(membrane_alpha * 0.56 + sss_wrap * 0.24 + rim_tight * 0.34 + organelles * 0.08 + part_tint_amount * 0.14, 0.20, 0.88);
+	ALPHA = clamp(membrane_alpha * 0.84 + sss_wrap * 0.22 + rim_tight * 0.20 + organelles * 0.08 + part_tint_amount * 0.14, 0.20, 0.96);
 
 	// Bloom-safe bioluminescence calibrated for ACES (exposure 0.88, glow_hdr_threshold 1.34)
 	vec3 rim_emit = irid_col * (rim_tight * 0.54 + sss_wrap * 0.09) * rim_strength;
