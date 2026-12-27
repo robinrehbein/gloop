@@ -7468,3 +7468,19 @@ func _test_planet_looks() -> void:
 			told = told and not (veil.find_child("LoadingLabel", true, false) as Label).text.is_empty()
 	_assert(told and not veil.visible, "R179-A: Der Ladebildschirm kennt jede Phase und bleibt sonst unsichtbar")
 	veil.free()
+	var flier: Node3D = PartMeshFactory.build_creature_actor(CreatureDNA.sanitize({"spine_nodes": CreatureDNA.generate_random_species(5, "creature", "random")["spine_nodes"], "parts": [
+		{"id": "leg_runner", "pos": [0.3, 0.7, 0.4], "mirrored": true}, {"id": "leg_runner", "pos": [0.3, 0.7, -0.4], "mirrored": true}]}))
+	root.add_child(flier)
+	var mover: ProceduralAnimator = flier.get_node("ProceduralAnimator") as ProceduralAnimator
+	mover.is_gliding = true
+	for _step: int in range(90):
+		mover._process(1.0 / 60.0)
+	var tucked: int = 0
+	var trailing: int = 0
+	for leg: Node3D in mover._legs:
+		if leg.rotation.x < -0.3:
+			tucked += 1
+		elif leg.rotation.x > 0.6:
+			trailing += 1
+	_assert(tucked == 2 and trailing == 2, "R180-A: Im Gleitflug sind die Vorderbeine angezogen und die Hinterbeine gestreckt (%d, %d)" % [tucked, trailing])
+	flier.free()
