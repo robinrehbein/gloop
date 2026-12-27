@@ -49,7 +49,6 @@ var _village_torches: Array[Dictionary] = []
 var _banners: Array[Dictionary] = []
 var _boats: Array[Dictionary] = []
 var _travel_boat: TravelBoat = null
-var _boat_btn: Button = null
 var _jumping_fish: Array[Dictionary] = []
 var _dock_splash_rings: Array[Dictionary] = []
 var _ephemeral_fx: Array[Dictionary] = []
@@ -119,14 +118,10 @@ var _evolve_orb: Button
 var _evolve_wrap: MarginContainer
 var _radar_wrap: MarginContainer
 var _radar: GloopHUD.RadarMinimap = null
-var _dip_toggle_btn: Button
-var _dip_row: HBoxContainer
-var _dip_expand_row: MarginContainer
-var _dip_scroll: ScrollContainer
-var _tribes_expanded: bool = true
-var _tribes_mode_narrow: bool = false
-var _tribes_mode_init: bool = false
-var _rival_btns: Array[Button] = []
+var _signs: VillageSigns = null
+var _asked_village: int = -1 # Waiting for the second tap that sends the tribe there.
+var _asked_time: float = 0.0
+var _glide: Vector3 = Vector3.INF # Where the camera is on its way to.
 var _hut_btns: Dictionary = {}
 var _dock_wrap: MarginContainer
 var _thumb_dock: Control
@@ -581,7 +576,6 @@ func _restore_run() -> void:
 			r["relation"] = clampf(float(srd.get("relation", 0.0)), -100.0, 100.0)
 			r["gifts"] = maxi(0, int(srd.get("gifts", 0)))
 			_complete_rival(ri, str(srd.get("status", "neutral")), true)
-			_update_rival_marker(ri)
 	_rescale_neutral_villages()
 	_feast_talents.clear()
 	if run.has("feasts"):
@@ -900,11 +894,6 @@ func _spawn_rivals_and_food() -> void:
 		# Lush flower & fern border around rival village clearing
 		TribalTerrain.scatter_flora_border(self, pos + inward * 0.8, 4.4, 6.6, 8, rng)
 
-		# Mood crystal marker floating above rival hut
-		var marker: MeshInstance3D = TribalProps.build_mood_marker(_mood_color_from_relation(init_relations[r], "neutral"))
-		marker.position = pos + Vector3(0.0, 5.2, 0.0)
-		add_child(marker)
-
 		var chief: Node3D = PartMeshFactory.build_creature_actor(dna)
 		MeshFuse.fuse_creature(chief)
 		var chief_pos: Vector3 = pos + inward * 4.4 - side_vec * 0.7
@@ -948,7 +937,6 @@ func _spawn_rivals_and_food() -> void:
 			"pos": pos,
 			"hut": hut,
 			"chief": chief,
-			"marker": marker,
 			"banner_idx": banner_idx,
 			"hearth_idx": hearth_idx,
 			"workers": workers,
@@ -995,6 +983,11 @@ func _process(delta: float) -> void:
 		_cam_focus.x = clampf(_cam_focus.x, -38.0, 38.0)
 		_cam_focus.z = clampf(_cam_focus.z, -38.0, 38.0)
 		_cam_focus.y = TribalTerrain.get_surface_height(_cam_focus.x, _cam_focus.z)
+		_glide = Vector3.INF
+	elif _glide.is_finite():
+		_cam_focus = _cam_focus.lerp(_glide, 1.0 - exp(-5.0 * safe_delta))
+		if _cam_focus.distance_to(_glide) < 0.1:
+			_glide = Vector3.INF
 	_update_camera()
 	_shake = GameFeel.shake(_cam, _shake, safe_delta)
 
@@ -1004,6 +997,8 @@ func _process(delta: float) -> void:
 	_update_wild_fauna_and_eggs(safe_delta)
 	_update_rivals_and_raiders(safe_delta)
 	_update_concert_minigame(safe_delta)
+	_update_hud_exclusion_rects() # Containers settle late and panels come and go.
+	_update_signs(safe_delta)
 	_update_hud()
 
 
@@ -1341,22 +1336,19 @@ func _complete_tame(wi: int) -> void:
 
 
 func _update_rivals_and_raiders(delta: float) -> void:
-	# Rival active gathering AI + floating mood marker bob
+	# Rival active gathering AI + defence
 	for ri: int in range(_rivals.size()):
 		var rv: Dictionary = _rivals[ri]
-		var marker: MeshInstance3D = rv["marker"] as MeshInstance3D
 		var rpos: Vector3 = rv["pos"] as Vector3
-		if is_instance_valid(marker):
-			marker.position.y = rpos.y + 5.2 + sin(_time * 2.5 + float(ri)) * 0.28
-			marker.rotation.y += delta * 1.2
-
 		if str(rv["status"]) == "conquered":
 			continue
 		if str(rv["status"]) == "neutral":
 			_defend_village(ri, delta)
 		var hut_node: Node3D = rv.get("hut", null) as Node3D
 		var hp_left: float = float(rv["hp"]) / maxf(1.0, float(rv["max_hp"]))
-		GameFeel.update_hp_bar(hut_node, hp_left if str(rv["status"]) == "neutral" else 0.0, 4.4, 3.2)
+		# The open plate of the sign shows the same bar.
+		var bar_free: bool = str(rv["status"]) == "neutral" and _signs.signs[ri].grow < 0.5
+		GameFeel.update_hp_bar(hut_node, hp_left if bar_free else 0.0, 4.4, 3.2)
 
 		var workers: Array = rv["workers"] as Array
 		for wv: Variant in workers:
@@ -1761,7 +1753,6 @@ func _advance_concert(r_idx: int, amt: float, by_player: bool = false) -> void:
 	var applied: float = next_cheer - cur_cheer
 	r["cheer"] = next_cheer
 	r["relation"] = clampf(cur_rel + applied * 0.45, -100.0, 100.0)
-	_update_rival_marker(r_idx)
 	AudioSynth.play_sing(1.1)
 	if float(r["cheer"]) >= 100.0:
 		_complete_rival(r_idx, "allied")
@@ -1786,7 +1777,6 @@ func _advance_raid(r_idx: int, dmg: float) -> void:
 	var dealt: float = dmg * (1.2 if _has_talent("arms") else 1.0)
 	r["hp"] = clampf(cur_hp - dealt, 0.0, float(r["max_hp"]))
 	r["relation"] = clampf(cur_rel - 14.0, -100.0, 100.0)
-	_update_rival_marker(r_idx)
 	AudioSynth.play_bite()
 	if float(r["hp"]) <= 0.0:
 		_complete_rival(r_idx, "conquered")
@@ -1816,7 +1806,6 @@ func _deliver_gift(r_idx: int) -> void:
 	r["relation"] = clampf(cur_rel + rel_gain, -100.0, 100.0)
 	# Gifts cap at CHEER_BY_GIFTS and never reduce higher concert cheer.
 	r["cheer"] = clampf(maxf(cur_cheer, minf(cur_cheer + cheer_gain, TribalRules.CHEER_BY_GIFTS)), 0.0, 100.0)
-	_update_rival_marker(r_idx)
 	AudioSynth.play_dna()
 	SharedWorldManager.report_encounter(str(r.get("player_id", "")), "gift")
 	_set_status("Geschenk an %s überreicht! Stimmung verbessert (%s)." % [str(r["name"]), _mood_text(r)])
@@ -1877,7 +1866,6 @@ func _complete_rival(r_idx: int, outcome: String, restoring: bool = false) -> vo
 		else:
 			_hearths[h_idx]["base_energy"] = 1.45
 
-	_update_rival_marker(r_idx)
 
 	# Add newly carved totem segment (distinct ally vs conquer design)
 	var tier_idx: int = _totem_segments.size()
@@ -1911,17 +1899,6 @@ func _complete_rival(r_idx: int, outcome: String, restoring: bool = false) -> vo
 		_spawn_world_text(rpos + Vector3(0.0, 5.2, 0.0), "Revier-Challenge!", UITheme.ACCENT_AMBER, 20)
 
 	AudioSynth.play_evolve()
-
-
-func _update_rival_marker(r_idx: int) -> void:
-	if r_idx < 0 or r_idx >= _rivals.size():
-		return
-	var r: Dictionary = _rivals[r_idx]
-	var marker: MeshInstance3D = r["marker"] as MeshInstance3D
-	if not is_instance_valid(marker):
-		return
-	var col: Color = _mood_color_from_relation(float(r["relation"]), str(r["status"]))
-	marker.material_override = PartMeshFactory.make_solid_material(col, 0.25, 0.1, col * 0.45)
 
 
 func _mood_text(r: Dictionary) -> String:
@@ -1981,6 +1958,11 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 		return
 	if _travel_boat.sailing >= 0.0:
 		return
+	# The signs lie on top of everything in the world, so they come first.
+	var sign_idx: int = _signs.hit(screen_pos)
+	if sign_idx >= 0:
+		_tap_sign(sign_idx)
+		return
 	if _travel_boat.is_hit(_cam, screen_pos):
 		_board_travel_boat()
 		return
@@ -2012,14 +1994,8 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 	# 3. Check rival villages
 	for ri: int in range(_rivals.size()):
 		var rpos: Vector3 = _rivals[ri]["pos"] as Vector3
-		if str(_rivals[ri]["status"]) == "neutral" and rpos.distance_to(hit) < 5.0:
-			_selected_rival_idx = ri
-			if _feast_due():
-				_show_feast_gate_status()
-				return
-			var mode: String = "music" if _music_bonus >= _weapon_bonus else "raid"
-			var inward: Vector3 = _safe_norm(Vector3(-rpos.x, 0.0, -rpos.z), Vector3.FORWARD)
-			_send_selected(mode, rpos + inward * 3.8, ri)
+		if rpos.distance_to(hit) < 5.0:
+			_tap_village(ri)
 			return
 
 	# 4. Check food nodes (berry trees & fishing docks)
@@ -2031,6 +2007,60 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 
 	# 5. Otherwise move selected members cleanly around obstacles
 	_send_selected("idle", hit, -1)
+
+
+func _tap_sign(idx: int) -> void:
+	if idx < _rivals.size():
+		_tap_village(idx)
+		return
+	_glide = Vector3(TravelBoat.BERTH.x, 0.72, TravelBoat.BERTH.z)
+	_board_travel_boat()
+
+
+## The first tap looks at a village, a second one shortly after sends the tribe there.
+func _tap_village(ri: int) -> void:
+	var r: Dictionary = _rivals[ri]
+	var rpos: Vector3 = r["pos"] as Vector3
+	var with_music: bool = _music_bonus >= _weapon_bonus
+	if _asked_village == ri and _asked_time > 0.0 and str(r["status"]) == "neutral":
+		_asked_time = 0.0
+		if _feast_due():
+			_show_feast_gate_status()
+			return
+		var inward: Vector3 = _safe_norm(Vector3(-rpos.x, 0.0, -rpos.z), Vector3.FORWARD)
+		_send_selected("music" if with_music else "raid", rpos + inward * 3.8, ri)
+		_set_status("Der Stamm zieht %s %s." % ["zum Konzert zu" if with_music else "in den Kampf gegen", r["name"]])
+		return
+	AudioSynth.play_click()
+	_selected_rival_idx = ri
+	_asked_village = ri
+	_asked_time = 7.0
+	if _signs.signs[ri].way != Vector2.ZERO:
+		# Stop a little before the village, so that hut and sign stay below the upper edge.
+		_glide = rpos + Vector3(sin(_cam_yaw), 0.0, cos(_cam_yaw)) * (3.5 if LayoutManager.is_portrait else 1.0)
+	if str(r["status"]) == "neutral":
+		_set_status("%s: %s. Tipp noch einmal, um %s." % [r["name"], _mood_text(r), "dort zu musizieren" if with_music else "anzugreifen"])
+	else:
+		_set_status("%s: %s." % [r["name"], _mood_text(r)])
+
+
+func _update_signs(delta: float) -> void:
+	_asked_time = maxf(0.0, _asked_time - delta)
+	for ri: int in range(_rivals.size()):
+		var r: Dictionary = _rivals[ri]
+		var one: VillageSigns.Sign = _signs.signs[ri]
+		var neutral: bool = str(r["status"]) == "neutral"
+		one.chosen = ri == _selected_rival_idx
+		one.mood = _mood_color_from_relation(float(r["relation"]), str(r["status"]))
+		one.icon = AssetLib.icon(_rival_mood_icon_name(r), 24)
+		one.word = _mood_text(r)
+		one.bars = []
+		if neutral and float(r["cheer"]) > 0.5:
+			one.bars.append([float(r["cheer"]) / 100.0, UITheme.ACCENT_GREEN])
+		if neutral and float(r["hp"]) < float(r["max_hp"]) - 0.5:
+			one.bars.append([float(r["hp"]) / maxf(1.0, float(r["max_hp"])), UITheme.ACCENT_RED])
+	_signs.visible = _travel_boat.sailing < 0.0
+	_signs.arrange(_cam, _cam_focus, _cam_yaw, delta)
 
 
 func _board_travel_boat() -> void:
@@ -2439,6 +2469,7 @@ func _begin_city_hall_transition() -> void:
 		return
 	GameState.add_food(-TribalRules.HALL_COST)
 	_transitioning = true
+	_signs.visible = false
 	_transition_timer = 0.0
 	if is_instance_valid(_concert_panel):
 		_concert_panel.visible = false
@@ -2593,90 +2624,22 @@ func _build_ui() -> void:
 	(_pen_chip["panel"] as Control).tooltip_text = "Gehege (Tiere · Eier)"
 	_top_bar.add_child(_pen_chip["panel"] as Control)
 
-	# 2. Collapsible & Horizontally Scrollable Rival Mood Strip (5 Rival Tribes)
-	_dip_row = HBoxContainer.new()
-	_dip_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_dip_row.add_theme_constant_override("separation", 6)
-	top_vbox.add_child(_dip_row)
-
-	_dip_toggle_btn = UITheme.make_button("Stämme", UITheme.ACCENT_CYAN, Vector2(96.0, 32.0), "diplomacy")
-	_dip_toggle_btn.add_theme_font_size_override("font_size", 12)
-	_dip_toggle_btn.pressed.connect(func() -> void:
-		_tribes_expanded = not _tribes_expanded
-		_apply_tribes_strip_state()
-		call_deferred("_update_hud_exclusion_rects")
-	)
-	_dip_row.add_child(_dip_toggle_btn)
-
-	_dip_expand_row = MarginContainer.new()
-	_dip_expand_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_dip_expand_row.visible = false
-	vbox.add_child(_dip_expand_row)
-
-	_dip_scroll = ScrollContainer.new()
-	_dip_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_dip_scroll.custom_minimum_size = Vector2(0.0, 36.0)
-	_dip_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	_dip_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_dip_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
-	_dip_row.add_child(_dip_scroll)
-
-	var dip_hbox: HBoxContainer = HBoxContainer.new()
-	dip_hbox.add_theme_constant_override("separation", 6)
-	dip_hbox.mouse_filter = Control.MOUSE_FILTER_PASS
-	_dip_scroll.add_child(dip_hbox)
-
-	# The boat may lie outside the picture, above all on a phone held upright.
-	_boat_btn = UITheme.make_button("Fremde Dörfer", _player_tribe_color, Vector2(0.0, 32.0), "tribe")
-	_boat_btn.add_theme_constant_override("icon_max_width", 16)
-	_boat_btn.add_theme_constant_override("h_separation", 5)
-	_boat_btn.add_theme_font_size_override("font_size", 12)
-	_boat_btn.pressed.connect(func() -> void:
-		_cam_focus = Vector3(TravelBoat.BERTH.x, 0.72, TravelBoat.BERTH.z)
-		if _travel_boat.sailing < 0.0 and not _transitioning:
-			_board_travel_boat()
-	)
-	dip_hbox.add_child(_boat_btn)
-
-	for ri: int in range(_rivals.size()):
-		var r_idx: int = ri
-		var r_col: Color = _rivals[ri]["color"] as Color
-		var r_online_dot: String = "● " if bool(_rivals[ri].get("is_online_player", false)) else ""
-		var init_ic: String = _rival_mood_icon_name(_rivals[ri])
-		var r_btn: Button = UITheme.make_button("%s%s" % [r_online_dot, str(_rivals[ri]["name"])], r_col, Vector2(0.0, 32.0), init_ic)
-		r_btn.add_theme_constant_override("icon_max_width", 16)
-		r_btn.add_theme_constant_override("h_separation", 5)
-		r_btn.set_meta("mood_ic", init_ic)
-		r_btn.set_meta("sel_state", false)
-		r_btn.set_meta("base_rim", r_col)
-		var r_handle: String = str(_rivals[ri].get("owner_handle", "")).strip_edges()
-		if bool(_rivals[ri].get("is_online_player", false)) and not r_handle.is_empty():
-			r_btn.tooltip_text = "Online-Spieler: %s" % r_handle
-		r_btn.add_theme_font_size_override("font_size", 12)
-		for st_n: String in ["normal", "hover", "pressed", "focus"]:
-			var sb: StyleBoxFlat = r_btn.get_theme_stylebox(st_n) as StyleBoxFlat
-			if sb != null:
-				sb.content_margin_left = 10
-				sb.content_margin_right = 10
-				sb.content_margin_top = 3
-				sb.content_margin_bottom = 3
-		r_btn.pressed.connect(func() -> void:
-			_selected_rival_idx = r_idx
-			var rpos: Vector3 = _rivals[r_idx]["pos"] as Vector3
-			_cam_focus = rpos
-			var raw_cheer: float = float(_rivals[r_idx]["cheer"])
-			var cheer_pct: int = int(clampf(raw_cheer if is_finite(raw_cheer) else 0.0, 0.0, 100.0))
-			var raw_hp: float = float(_rivals[r_idx]["hp"])
-			var hp_pct: int = int(clampf(((raw_hp if is_finite(raw_hp) else 0.0) / maxf(1.0, float(_rivals[r_idx]["max_hp"]))) * 100.0, 0.0, 100.0))
-			_set_status("Zielstamm: %s (%s · Jubel %d%% · HP %d%%)" % [
-				str(_rivals[r_idx]["name"]),
-				_mood_text(_rivals[r_idx]),
-				cheer_pct,
-				hp_pct,
-			])
-		)
-		dip_hbox.add_child(r_btn)
-		_rival_btns.append(r_btn)
+	# 2. Signs of the villages, below everything else of the HUD
+	_signs = VillageSigns.new()
+	_canvas.add_child(_signs)
+	_canvas.move_child(_signs, 0)
+	var faces: Array[Dictionary] = []
+	for r: Dictionary in _rivals:
+		var owner_handle: String = str(r["owner_handle"])
+		var with_owner: bool = not owner_handle.is_empty() and owner_handle != str(r["name"])
+		_signs.add_sign(r["pos"], r["color"], "%s · %s" % [r["name"], owner_handle] if with_owner else str(r["name"]))
+		faces.append(r["dna"])
+	_signs.show_faces(faces)
+	# The boat has its own bubble; the sign only shows the way when it is out of sight.
+	var boat: VillageSigns.Sign = _signs.add_sign(TravelBoat.BERTH - Vector3.UP * 2.9, _player_tribe_color, "Fremde Dörfer")
+	boat.only_away = true
+	boat.icon = AssetLib.icon("tribe", 32)
+	boat.mood = UITheme.ACCENT_AMBER
 
 	# 3. Sleek Compact Frosted Status Pill
 	_status_pill = PanelContainer.new()
@@ -3342,26 +3305,6 @@ func _mark_hut_btn_built(btn: Button, label: String) -> void:
 			btn.add_child(chk)
 
 
-func _apply_tribes_strip_state() -> void:
-	if _dip_scroll == null or _dip_toggle_btn == null:
-		return
-	var is_compact_top: bool = LayoutManager.is_portrait or LayoutManager.is_narrow_phone()
-	if is_compact_top and _dip_expand_row != null:
-		if _dip_scroll.get_parent() != _dip_expand_row:
-			_dip_scroll.get_parent().remove_child(_dip_scroll)
-			_dip_expand_row.add_child(_dip_scroll)
-		_dip_scroll.visible = _tribes_expanded
-		_dip_expand_row.visible = _tribes_expanded
-	elif _dip_row != null:
-		if _dip_scroll.get_parent() != _dip_row:
-			_dip_scroll.get_parent().remove_child(_dip_scroll)
-			_dip_row.add_child(_dip_scroll)
-		_dip_scroll.visible = _tribes_expanded
-		if _dip_expand_row != null:
-			_dip_expand_row.visible = false
-	_dip_toggle_btn.text = "Stämme" if _tribes_expanded else "Stämme (%d)" % maxi(1, _rivals.size())
-
-
 func _rebuild_thumb_dock() -> void:
 	if _dock_wrap == null:
 		return
@@ -3531,9 +3474,6 @@ func _set_build_drawer_open(open: bool) -> void:
 	_build_drawer_open = open
 	if open:
 		_set_feast_panel_open(false)
-	if open and LayoutManager.is_narrow_phone() and LayoutManager.viewport_size.y < 700.0 and _tribes_expanded:
-		_tribes_expanded = false
-		_apply_tribes_strip_state()
 	if _build_drawer_wrap != null:
 		_build_drawer_wrap.visible = open
 	if _build_orb != null:
@@ -3767,27 +3707,6 @@ func _update_hud() -> void:
 		tblips.append({"pos": Vector2(TravelBoat.BERTH.x, TravelBoat.BERTH.z), "color": Color.WHITE, "radius": 3.4})
 		_radar.set_radar_data(Vector2(_cam_focus.x, _cam_focus.z), _cam_yaw, tblips, 46.0)
 
-	# Update 5 rival diplomacy chips (dirty-checked)
-	for ri: int in range(_rivals.size()):
-		if ri < _rival_btns.size() and is_instance_valid(_rival_btns[ri]):
-			var rv: Dictionary = _rivals[ri]
-			var r_btn_i: Button = _rival_btns[ri]
-			var online_dot: String = "● " if bool(rv.get("is_online_player", false)) else ""
-			var next_txt: String = "%s%s · %s" % [online_dot, str(rv["name"]), _mood_text(rv)]
-			if r_btn_i.text != next_txt:
-				r_btn_i.text = next_txt
-			var next_ic: String = _rival_mood_icon_name(rv)
-			if str(r_btn_i.get_meta("mood_ic", "")) != next_ic:
-				r_btn_i.set_meta("mood_ic", next_ic)
-				var ic_tex: Texture2D = AssetLib.icon(next_ic, 16)
-				if ic_tex != null:
-					r_btn_i.icon = ic_tex
-			var is_sel_r: bool = (ri == _selected_rival_idx)
-			if bool(r_btn_i.get_meta("sel_state", false)) != is_sel_r:
-				r_btn_i.set_meta("sel_state", is_sel_r)
-				var base_rim: Color = r_btn_i.get_meta("base_rim", UITheme.ACCENT_CYAN) as Color
-				UITheme.set_gel(r_btn_i, base_rim, 0.95 if is_sel_r else 0.42)
-
 	# Update Concert Mini-Game HUD
 	if _concert_active and _concert_rival_idx >= 0 and _concert_rival_idx < _rivals.size():
 		var cr: Dictionary = _rivals[_concert_rival_idx]
@@ -3834,13 +3753,6 @@ func _on_layout_changed(_info: Dictionary) -> void:
 	var safe_r: int = int(round(float(LayoutManager.safe_area_insets.get("right", 0.0))))
 	var safe_b: int = int(round(float(LayoutManager.safe_area_insets.get("bottom", 0.0))))
 	var vp: Vector2 = LayoutManager.viewport_size
-	var is_compact_top: bool = LayoutManager.is_portrait or LayoutManager.is_narrow_phone()
-	if (not _tribes_mode_init) or is_compact_top != _tribes_mode_narrow:
-		_tribes_mode_init = true
-		_tribes_mode_narrow = is_compact_top
-		_tribes_expanded = not is_compact_top
-	_apply_tribes_strip_state()
-
 	if _status_lbl != null:
 		var is_nar_lbl: bool = LayoutManager.is_narrow_phone()
 		_status_lbl.add_theme_font_size_override("font_size", 11 if is_nar_lbl else 12)
@@ -3916,10 +3828,6 @@ func _update_hud_exclusion_rects() -> void:
 		rects.append(_radar.get_global_rect().grow(6.0))
 	if _top_bar != null and _top_bar.visible:
 		rects.append(_top_bar.get_global_rect().grow(4.0))
-	if _dip_toggle_btn != null and _dip_toggle_btn.visible:
-		rects.append(_dip_toggle_btn.get_global_rect().grow(4.0))
-	if _dip_scroll != null and _dip_scroll.visible:
-		rects.append(_dip_scroll.get_global_rect().grow(4.0))
 	if _thumb_dock != null and _dock_wrap != null and _dock_wrap.visible:
 		for ch: Node in _thumb_dock.get_children():
 			if ch is Control and (ch as Control).visible:
@@ -3933,6 +3841,11 @@ func _update_hud_exclusion_rects() -> void:
 	if _feast_panel != null and _feast_panel.visible:
 		rects.append(_feast_panel.get_global_rect().grow(4.0))
 	TouchInput.set_hud_exclusion_rects(rects)
+	# The signs also keep clear of the hint and of the gear, which belongs to the main scene.
+	var gear: float = LayoutManager.get_top_right_gear_clearance()
+	_signs.blockers = rects + ([Rect2(_signs.get_viewport_rect().size.x - gear, 0.0, gear, gear)] as Array[Rect2])
+	if _status_pill != null and _status_pill.visible:
+		_signs.blockers.append(_status_pill.get_global_rect())
 
 
 func _make_soft_ember_texture(size_px: int = 16) -> ImageTexture:

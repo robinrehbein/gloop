@@ -83,6 +83,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Überfall: Rache-Taste nach einem Angriff auf das eigene Dorf, je Angriff einmal, +5 DNA (braucht die neue Serverversion)
 - [ ] Überfall: Gegner suchen sich nur nach der Stufe. Später auch nach Erfolg
 - [x] Überfall: Eingang aus der Stammesphase, ein Boot am eigenen Ufer bringt den Häuptling zu fremden Dörfern und wieder heim (mehr Truppenarten sind zurückgestellt)
+- [x] Stamm: Jedes Dorf trägt ein Schild mit dem Gesicht seines Häuptlings und seiner Stimmung statt der Textleiste oben; was außer Sicht ist, zeigt ein Pfeil am Rand. Erst schauen, zweiter Tipp schickt den Stamm los
+- [ ] Zivilisation: Städte wirken aus der normalen Entfernung wie buntes Konfetti, Umriss und Rathaus sind kaum zu erkennen
 - [ ] Stamm: Am Boot ist noch nicht zu sehen, wenn das eigene Dorf angegriffen oder besucht wurde
 - [ ] Bündnisse und Ranglisten
 - [ ] Live-Anzeige anderer Spieler (Position in Echtzeit) durch asynchrone Spuren ersetzen: Der Multiplayer soll ganz asynchron sein
