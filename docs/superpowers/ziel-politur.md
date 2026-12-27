@@ -65,8 +65,9 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Weltraum: Jede Ansicht zeigt nur Werkzeuge, die dort wirken, im System und in der Galaxie als eine flache Zeile; bei Gegnern liegen die Waffen bereit
 - [x] Weltraum: Im Hochformat zeigt die Infotafel nur den nächsten Schritt (Antippen öffnet den Rest), das Werkzeugfeld ist knapp ein Drittel flacher
 - [x] Weltraum: Planeten im Systemblick zeigen klare Kontinente statt flimmernder Punkte, Bahnen ziehen einen Schweif, die Sonne brodelt
-- [ ] Weltraum: Die Zieltafel verdeckt im Systemblick Planeten, die hinter ihr vorbeiziehen
-- [ ] Weltraum: Raumstation und Händlerschiffe sind im Systemblick kaum zu erkennen
+- [x] Weltraum: Im Systemblick sind Planeten größer, benannt und gut verteilt; die Zieltafel ist quer halb so breit und klappt per Tipp auf
+- [x] Weltraum: Raumstation und Händler sind gut zu erkennen, ein Tipp auf die Station „Handel“ öffnet den Verkauf
+- [ ] Weltraum: Fremde Sterne und Planeten heißen noch „Stern 28“ und „Planet-28-1“
 - [x] Kreaturphase: Lebensbalken des Riesen steht als feste Leiste oben am freien Platz (`boss_bar.gd`)
 - [x] Kreaturphase: Im Hochformat weicht die Kamera neben dem Riesen weiter zurück und nimmt ihn mit in die Bildmitte
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
