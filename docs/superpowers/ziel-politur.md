@@ -76,7 +76,6 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Eigene Daten auf dem Server löschen (`/v1/forget`)
 - [ ] Öffentlicher Server: läuft bald auf dem eigenen Coolify-Server (Anleitung im README). Danach die Adresse als `gloop/online/server_url` in `project.godot` eintragen
 - [x] Dörfer anderer als Gast besuchen: Wünsche der Bewohner erfüllen, Fest am Feuer, Geschenk dalassen; offline in Bot-Dörfern (`raid_visit.gd`)
-- [ ] Besuch auch für die Kreatureninsel und den Stadtplaneten anderer
 - [x] Überfall auf gespeicherte Dörfer mit genauer Wiederholung, offline gegen Bot-Dörfer in 10 Stufen (`src/stages/raid`)
 - [x] Eigenes Dorf aufstellen und auf dem Server ablegen, Dörfer anderer angreifen, Angriffe auf das eigene als Wiederholung ansehen (`raid_home.gd`, `/v1/raid/sync`, `/v1/raid/report`)
 - [x] Überfall: Rache-Taste nach einem Angriff auf das eigene Dorf, je Angriff einmal, +5 DNA (braucht die neue Serverversion)
@@ -84,6 +83,18 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [ ] Überfall: Nachschub an Truppenarten, Eingang auch aus der Stammesphase
 - [ ] Bündnisse und Ranglisten
 - [ ] Prüfen, ob die Live-Anzeige anderer Spieler (Position in Echtzeit) zum asynchronen Ziel passt
+
+### Multiplayer je Phase
+
+Vorgabe: Jede Phase bekommt einen eigenen Multiplayer, der zu ihrem Spiel passt. Erreichbar ist er aus der Phase heraus, nicht nur aus dem Hauptmenü. Immer asynchron, Opt-in und offline mit Bots spielbar.
+
+Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, und Begegnungen kommen beim anderen als Post an. Eine eigene Aufgabe hat bisher nur der Stamm.
+
+- [ ] Zelle: Wettschwimmen gegen die gespeicherte Bahn einer anderen Zelle, Bestzeiten je Gewässer
+- [ ] Kreatur: Nest und Rudel anderer auf deren Insel besuchen, Freundschaft schließen oder die Kreatur im Zweikampf herausfordern, mit Wiederholung
+- [ ] Stamm: Dörfer besuchen, überfallen und rächen (fertig), es fehlt der Eingang aus der Stammesphase
+- [ ] Zivilisation: gespeicherte Stadt anderer mit Land, See oder Luft angreifen, Handelsweg oder Bündnis anbieten
+- [ ] Weltraum: Heimatplaneten anderer anfliegen, Geschenk dalassen, Bündnisse und Rangliste der Reiche
 
 ## Liste: Kreaturen
 
