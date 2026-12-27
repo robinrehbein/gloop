@@ -7723,3 +7723,8 @@ func _test_planet_looks() -> void:
 			deco_wrong += 1
 	_assert(deco_counts[0] > 20 and deco_counts[1] > 200 and deco_wrong == 0, "R193: Stadtplanet hat Bergketten und Haine, alle trocken und ausserhalb der Staedte (%s, falsch %d, %d ms)" % [str(deco_counts), deco_wrong, deco_ms])
 	_assert(bool(ProjectSettings.get_setting("rendering/shading/overrides/force_lambert_over_burley")), "R194: PC und Handy rechnen das Sonnenlicht gleich")
+	var night_names: Array[String] = []
+	for night_u: Dictionary in (load("res://src/shaders/gloop_globe.gdshader") as Shader).get_shader_uniform_list():
+		night_names.append(str(night_u["name"]))
+	var night_code: String = FileAccess.get_file_as_string("res://src/stages/civ/civ_stage.gd")
+	_assert(night_code.contains("\"Moonlight\"") and night_code.contains("\"towns\", towns") and night_code.contains("\"to_sun\", _sun_dir") and (night_names.is_empty() or (night_names.has("towns") and night_names.has("to_sun"))), "R195: Nachtseite des Stadtplaneten hat Mondlicht und Siedlungslichter")

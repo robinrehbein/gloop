@@ -57,6 +57,7 @@ var _launch_plan_key: String = ""
 
 var _cities: Array[Dictionary] = []
 var _geysers: Array[Dictionary] = []
+var _sun_dir: Vector3 = Vector3.UP
 const UNIT_SIZE: float = 1.45
 var _vehicles: Array[Dictionary] = []
 var _ambient_airships: Array[Dictionary] = []
@@ -236,6 +237,7 @@ func _ready() -> void:
 	for g_av: Dictionary in _geysers:
 		avoid_normals.append(g_av["normal"] as Vector3)
 	CivGlobeNav.decorate_continents(_globe_root, avoid_normals)
+	_light_towns()
 	_spawn_ambient_airships()
 	_recompute_all_city_stats()
 	_build_ui()
@@ -444,12 +446,22 @@ func _build_planet() -> void:
 	sun.light_color = Color(1.0, 0.96, 0.90)
 	LookKit.apply_sun(sun, "globe")
 	add_child(sun)
+	_sun_dir = sun.basis.z
 
 	var fill: DirectionalLight3D = DirectionalLight3D.new()
 	fill.rotation_degrees = Vector3(8.0, -96.0, 0.0)
 	fill.light_color = Color(0.42, 0.66, 0.98)
 	fill.light_energy = 0.34
 	add_child(fill)
+
+	# Moonlight from behind, so the night side stays blue and dark but the land can be read.
+	var moon: DirectionalLight3D = DirectionalLight3D.new()
+	moon.name = "Moonlight"
+	moon.rotation_degrees = Vector3(-10.0, 218.0, 0.0)
+	moon.light_color = Color(0.60, 0.74, 1.0)
+	moon.light_energy = 0.48
+	moon.light_specular = 0.15
+	add_child(moon)
 
 	_globe_root = Node3D.new()
 	add_child(_globe_root)
@@ -490,6 +502,20 @@ func _build_planet() -> void:
 	_selection_ring.material_override = ring_mat
 	_selection_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_globe_root.add_child(_selection_ring)
+
+
+func _light_towns() -> void:
+	var land: MeshInstance3D = _globe_root.get_node_or_null("ContinentTerrain") as MeshInstance3D
+	var mat: ShaderMaterial = land.material_override as ShaderMaterial if land != null else null
+	if mat == null:
+		return
+	var towns: PackedVector4Array = PackedVector4Array()
+	for city: Dictionary in _cities:
+		var at: Vector3 = city["normal"] as Vector3
+		towns.append(Vector4(at.x, at.y, at.z, 0.42))
+	towns.resize(8)
+	mat.set_shader_parameter("towns", towns)
+	mat.set_shader_parameter("to_sun", _sun_dir)
 
 
 func _spawn_cities_and_geysers() -> void:

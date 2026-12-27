@@ -11,6 +11,10 @@ uniform vec3 forest_color : source_color = vec3(0.10, 0.32, 0.22);
 uniform vec3 rock_color : source_color = vec3(0.46, 0.42, 0.44);
 uniform vec3 snow_color : source_color = vec3(0.90, 0.95, 1.0);
 uniform vec3 glow_color : source_color = vec3(0.10, 0.86, 0.74);
+// Towns light up the land around them once the sun is gone. xyz direction, w reach (0 = no town).
+uniform vec4 towns[8];
+uniform vec3 to_sun = vec3(0.0, 1.0, 0.0);
+uniform vec3 lamp_color : source_color = vec3(1.0, 0.62, 0.26);
 
 varying vec3 v_obj;
 
@@ -63,6 +67,21 @@ void fragment() {
 
 	ALBEDO = col;
 	EMISSION = glow_color * vein * green * 0.30;
+	float night = smoothstep(0.12, -0.22, dot(dir, to_sun));
+	if (night > 0.0) {
+		float town = 0.0;
+		for (int i = 0; i < 8; i++) {
+			if (towns[i].w > 0.0) {
+				float away = distance(dir, towns[i].xyz) / towns[i].w;
+				town = max(town, 1.0 - smoothstep(0.0, 1.0, away));
+			}
+		}
+		// Hamlets thin out with distance, streets of light run between them.
+		float specks = smoothstep(0.80 - town * 0.16, 0.90, noise3(v_obj * 17.0 + 11.0));
+		float street = 1.0 - smoothstep(0.0, 0.022, abs(noise3(v_obj * 1.9 + 70.0) - 0.5));
+		float dry_land = smoothstep(0.02, 0.10, h);
+		EMISSION += lamp_color * night * dry_land * (town * town * 0.10 + town * (specks * 1.5 + street * 0.28));
+	}
 	ROUGHNESS = 0.88;
 	SPECULAR = 0.25;
 }
