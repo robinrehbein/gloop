@@ -7476,7 +7476,7 @@ func _test_planet_looks() -> void:
 	var t_dry: int = int(sp.call("compute_t_score", 1.0, -1.0))
 	var t_wet: int = int(sp.call("compute_t_score", 0.0, 0.0))
 	_assert(t_wet > t_dry and float(wetter.get_shader_parameter("sea")) > float(dry.get_shader_parameter("sea")), "R178-B: Terraforming bringt sichtbar Wasser (T%d %.2f, T%d %.2f)" % [t_dry, dry.get_shader_parameter("sea"), t_wet, wetter.get_shader_parameter("sea")])
-	_assert(sp.call("_make_planet_look", garden, "gas") is StandardMaterial3D and sp.call("_make_planet_look", {"destroyed": true}, "gaia") is StandardMaterial3D, "R178-C: Gasriesen und zerstörte Welten behalten ihr eigenes Aussehen")
+	_assert((sp.call("_make_planet_look", garden, "gas") as ShaderMaterial).shader == load("res://src/shaders/gas_world.gdshader") and sp.call("_make_planet_look", {"destroyed": true}, "gaia") is StandardMaterial3D, "R178-C: Gasriesen und zerstörte Welten behalten ihr eigenes Aussehen")
 	sp.free()
 	var veil: LoadingVeil = LoadingVeil.new()
 	root.add_child(veil)
@@ -7757,6 +7757,7 @@ func _test_planet_looks() -> void:
 		for k: int in range(i):
 			pack_ok = pack_ok and pack_at.distance_to(pack_code.pack_place(k)) > 1.4
 	_assert(pack_ok, "R196: Das Rudel läuft neben dem Spieler und verdeckt nicht die Sicht")
+	_test_gas_giants()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -7845,3 +7846,28 @@ func _test_who_is_who() -> void:
 	var village: Dictionary = (load("res://src/stages/raid/raid_home.gd") as GDScript).call("village", {"level": 1})
 	gs.set("outfit_dna", kept)
 	_assert(str(village["color"]) == "c02030", "R207: Das eigene Dorf trägt die Farbe der eigenen Kreatur")
+
+
+## Giants in one system differ, and only those with a ring get one.
+func _test_gas_giants() -> void:
+	var giants: GDScript = load("res://src/visual/gas_giant.gd")
+	var all_differ: bool = true
+	for system: int in range(24):
+		var planets: Array = []
+		for i: int in range(4):
+			planets.append({"name": "P%d" % i, "planet_kind": "gaia" if i == 1 else "gas"})
+		var seen: Dictionary = {}
+		for i: int in [0, 2, 3]:
+			seen[giants.style_of(planets[i], planets, system)] = true
+		all_differ = all_differ and seen.size() == 3
+	_assert(all_differ, "R208: Gas giants of one system never share a style")
+	var rings_fit: bool = true
+	for style: int in range(giants.STYLES.size()):
+		var ring: MeshInstance3D = giants.ring(style, 1.45, Vector3.ONE)
+		rings_fit = rings_fit and (ring != null) == giants.has_ring(style)
+		if ring != null:
+			var wide: float = ring.mesh.get_aabb().size.x * 0.5
+			# Orbits lie 4.6 apart and the neighbour takes 1.6 of it.
+			rings_fit = rings_fit and wide > 1.45 * 1.2 and wide * float(giants.STYLES[style]["size"]) < 3.05
+			ring.free()
+	_assert(rings_fit, "R209: Rings start clear of their giant and end before the next planet")
