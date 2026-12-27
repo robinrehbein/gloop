@@ -171,6 +171,10 @@ var _eco_info_row: HBoxContainer
 var _status_lbl: Label
 var _mission_lbl: Label
 var _tool_info_lbl: Label
+var _dock_head: HBoxContainer
+var _info_more: Label
+var _info_open: bool = false
+var _orbs_upright: bool = false
 var _tool_info_row: HBoxContainer
 var _tool_info_icon: TextureRect
 var _super_btn: Button
@@ -2010,21 +2014,31 @@ func _dock_is_low() -> bool:
 func _apply_dock_shape() -> void:
 	var short_land: bool = _is_short_landscape_vp()
 	var low: bool = short_land or _dock_is_low()
+	var upright: bool = _is_upright_phone()
 	if _dock_main_box != null:
 		_dock_main_box.vertical = not low
-		_dock_main_box.add_theme_constant_override("separation", 10 if short_land else 22)
+		_dock_main_box.add_theme_constant_override("separation", 10 if short_land else (6 if upright else 22))
 	if _tab_row != null:
-		var orb_d: float = _get_space_orb_diameter()
-		var cat_sep: int = 6 if short_land else 8
+		var orb_d: float = _get_tab_orb_diameter()
+		var cat_sep: int = 6 if short_land or upright else 8
 		var tabs: int = 1
 		for orb: Button in _cat_orbs.values():
 			tabs += int(orb.visible)
 		_tab_row.add_theme_constant_override("h_separation", cat_sep)
-		_tab_row.custom_minimum_size = Vector2(float(tabs) * orb_d + float(tabs - 1) * float(cat_sep) + 2.0, 0.0) if low else Vector2.ZERO
+		_tab_row.custom_minimum_size = Vector2(float(tabs) * orb_d + float(tabs - 1) * float(cat_sep) + 2.0, 0.0) if low or upright else Vector2.ZERO
+		_tab_row.size_flags_horizontal = Control.SIZE_FILL if low or upright else Control.SIZE_EXPAND_FILL
 	if _tool_info_row != null:
 		_tool_info_row.visible = not low
 	if _tool_info_lbl != null:
 		_tool_info_lbl.visible = not low
+	if _tool_info_row != null and _dock_head != null:
+		# Upright the description stands beside the small category orbs instead of above them.
+		var home: Node = _dock_head if upright else _dock_main_box.get_parent()
+		if _tool_info_row.get_parent() != home:
+			_tool_info_row.reparent(home, false)
+			home.move_child(_tool_info_row, 1 if upright else 0)
+		_tool_info_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_tool_info_row.mouse_filter = Control.MOUSE_FILTER_STOP if upright else Control.MOUSE_FILTER_IGNORE
 
 
 func _process(delta: float) -> void:
@@ -3879,9 +3893,19 @@ func _on_modal_closed() -> void:
 		call_deferred("_sync_hud_geometry")
 
 
+## A phone held upright: here the panels must leave the middle of the picture open.
+func _is_upright_phone() -> bool:
+	var vp: Vector2 = LayoutManager.viewport_size
+	return vp.y > vp.x and vp.x < 860.0
+
+
 func _is_short_landscape_vp() -> bool:
 	var vp: Vector2 = LayoutManager.viewport_size
 	return vp.y < 520.0 and vp.x > vp.y
+
+
+func _get_tab_orb_diameter() -> float:
+	return 44.0 if _is_upright_phone() else _get_space_orb_diameter()
 
 
 func _get_space_orb_diameter() -> float:
@@ -4163,6 +4187,18 @@ func _build_ui() -> void:
 	_mission_lbl.add_theme_constant_override("outline_size", 3)
 	_mission_lbl.add_theme_font_size_override("font_size", 12)
 	info_vb.add_child(_mission_lbl)
+
+	_info_more = Label.new()
+	_info_more.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info_more.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_info_more.add_theme_color_override("font_color", UITheme.ACCENT_CYAN)
+	_info_more.add_theme_font_size_override("font_size", 15)
+	info_row.add_child(_info_more)
+	_info_pill.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			_info_open = not _info_open
+			_update_info_pill_layout()
+	)
 	_update_info_pill_layout()
 
 	var spacer: Control = Control.new()
@@ -4233,6 +4269,11 @@ func _build_ui() -> void:
 	_tool_info_row.add_theme_constant_override("separation", 6)
 	_tool_info_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	dock_outer_vb.add_child(_tool_info_row)
+	# Upright only name and price fit here; a tap shows the whole description in the upper pill.
+	_tool_info_row.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			_set_status(str(_tool_info_row.get_meta("full", "")))
+	)
 
 	_tool_info_icon = TextureRect.new()
 	_tool_info_icon.name = "ToolInfoIcon"
@@ -4257,10 +4298,15 @@ func _build_ui() -> void:
 	_dock_main_box.add_theme_constant_override("separation", 6)
 	dock_outer_vb.add_child(_dock_main_box)
 
+	_dock_head = HBoxContainer.new()
+	_dock_head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dock_head.add_theme_constant_override("separation", 10)
+	_dock_main_box.add_child(_dock_head)
+
 	_tab_row = HFlowContainer.new()
 	_tab_row.add_theme_constant_override("h_separation", 8)
 	_tab_row.add_theme_constant_override("v_separation", 6)
-	_dock_main_box.add_child(_tab_row)
+	_dock_head.add_child(_tab_row)
 
 	_tool_scroll = ScrollContainer.new()
 	_tool_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4289,6 +4335,7 @@ func _build_ui() -> void:
 
 func _rebuild_responsive_orbs(orb_d: float) -> void:
 	_current_orb_d = orb_d
+	_orbs_upright = _is_upright_phone()
 	if _quick_orb_bar != null:
 		for ch: Node in _quick_orb_bar.get_children():
 			ch.queue_free()
@@ -4344,7 +4391,7 @@ func _rebuild_responsive_orbs(orb_d: float) -> void:
 		]
 		for td: Array in tab_defs:
 			var cat_id: String = str(td[0])
-			var tb: Button = UITheme.make_action_orb(str(td[2]), str(td[1]), td[3] as Color, orb_d)
+			var tb: Button = UITheme.make_action_orb(str(td[2]), str(td[1]), td[3] as Color, _get_tab_orb_diameter())
 			tb.tooltip_text = "Kategorie: %s" % str(td[1])
 			tb.pressed.connect(func() -> void: _select_tool_category(cat_id))
 			_tab_row.add_child(tb)
@@ -4354,10 +4401,13 @@ func _rebuild_responsive_orbs(orb_d: float) -> void:
 		var arch_ic: String = str(arch_info.get("icon", "star")).strip_edges()
 		if arch_ic.is_empty():
 			arch_ic = "star"
-		_super_btn = UITheme.make_action_orb(arch_ic, "Kraft", arch_info["color"] as Color, orb_d)
+		_super_btn = UITheme.make_action_orb(arch_ic, "Kraft", arch_info["color"] as Color, _get_tab_orb_diameter())
 		_super_btn.tooltip_text = str(arch_info["superpower_name"])
 		_super_btn.pressed.connect(_trigger_superpower)
 		_tab_row.add_child(_super_btn)
+		if _is_upright_phone():
+			for orb: Button in _cat_orbs.values() + [_super_btn]:
+				(orb.get_node("OrbLabel") as Label).visible = false
 
 	_select_tool_category(_active_tool_cat)
 	_apply_tier_tools()
@@ -4392,6 +4442,18 @@ func _update_info_pill_layout() -> void:
 	info_sb.shadow_offset = Vector2(0.0, 2.0)
 	_info_pill.add_theme_stylebox_override("panel", info_sb)
 	_info_pill.queue_redraw()
+	# Upright the pill lies below the gear, so it may take the whole width. Closed it only names the next step.
+	var upright: bool = _is_upright_phone()
+	if upright:
+		gear_clear = 18.0
+	_info_margin.add_theme_constant_override("margin_right", 0 if upright else int(gear_clear))
+	_info_pill.mouse_filter = Control.MOUSE_FILTER_STOP if upright else Control.MOUSE_FILTER_IGNORE
+	if _info_more != null:
+		_info_more.visible = upright
+		_info_more.text = "–" if _info_open else "+"
+	_status_lbl.max_lines_visible = 3 if upright and not _info_open else -1
+	_status_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS if upright and not _info_open else TextServer.OVERRUN_NO_TRIMMING
+	_refresh_info_lines()
 	var avail_inner_w: float = maxf(140.0, vp.x - safe_left - safe_right - root_pad * 2.0 - gear_clear - float(h_pad) * 2.0 - 28.0)
 	var max_w: float = avail_inner_w if is_narrow else (560.0 if is_short_land else 680.0)
 	var target_inner_w: float = minf(avail_inner_w, max_w)
@@ -4399,6 +4461,16 @@ func _update_info_pill_layout() -> void:
 	_status_lbl.custom_minimum_size = Vector2(target_inner_w, 0.0)
 	if _mission_lbl != null:
 		_mission_lbl.custom_minimum_size = Vector2(target_inner_w, 0.0)
+
+
+## The closed pill hides place and mission, but never that enemies are here.
+func _refresh_info_lines() -> void:
+	var full: bool = _info_open or not _is_upright_phone()
+	_planet_lbl.visible = full or not _enemies.is_empty()
+	if not full and not _enemies.is_empty():
+		_planet_lbl.text = "FEINDE: %d" % _enemies.size()
+	if _mission_lbl != null:
+		_mission_lbl.visible = full and not _active_mission.is_empty()
 
 
 func _apply_responsive_hud_layout() -> void:
@@ -4443,7 +4515,7 @@ func _apply_responsive_hud_layout() -> void:
 		_radar.custom_minimum_size = radar_sz
 		_radar.size = radar_sz
 
-	if absf(orb_d - _current_orb_d) > 0.5:
+	if absf(orb_d - _current_orb_d) > 0.5 or _orbs_upright != _is_upright_phone():
 		_rebuild_responsive_orbs(orb_d)
 
 
@@ -4542,7 +4614,9 @@ func _set_selected_tool(tid: String) -> void:
 			var min_r: int = int(info.get("min_rank", 1))
 			var cost_s: String = ("%d LM" % cost) if cost > 0 else "Gratis"
 			var rank_s: String = (" · Ab Rang %d" % min_r) if min_r > 1 else ""
-			_tool_info_lbl.text = "%s (%s%s): %s" % [str(info["name"]), cost_s, rank_s, str(info.get("desc", ""))]
+			var full: String = "%s (%s%s): %s" % [str(info["name"]), cost_s, rank_s, str(info.get("desc", ""))]
+			_tool_info_lbl.text = "%s\n%s%s" % [str(info["name"]), cost_s, rank_s] if _is_upright_phone() else full
+			_tool_info_row.set_meta("full", full)
 
 
 func _set_status(msg: String) -> void:
@@ -4682,6 +4756,13 @@ func _update_hud() -> void:
 			_bio_samples,
 		]
 
+		if _is_upright_phone():
+			_eco_lbl.text = "Öko T%d/%d · Kolonien %d/%d · Proben %d\nFlora %d·%d·%d · Fauna %d·%d·%d" % [
+				stab_t, raw_t, int(p.get("colony_level", 0)), 1 + stab_t, _bio_samples,
+				int(fl["small"]), int(fl["medium"]), int(fl["large"]),
+				int(fa["herbivore_1"]), int(fa["herbivore_2"]), int(fa["carnivore"]),
+			]
+
 	if _mission_lbl != null:
 		if _active_mission.is_empty():
 			_mission_lbl.text = ""
@@ -4693,6 +4774,9 @@ func _update_hud() -> void:
 				int(_active_mission.get("progress", 0)),
 				int(_active_mission.get("target", 1)),
 			]
+
+	if _planet_lbl != null:
+		_refresh_info_lines()
 
 	if _radar != null:
 		var sblips: Array[Dictionary] = []
@@ -4721,10 +4805,11 @@ func _update_hud() -> void:
 	if _super_btn != null:
 		UITheme.set_orb_cooldown(_super_btn, _superpower_cd)
 
-	var geom_sig: String = "%d_%d_%d" % [
+	var geom_sig: String = "%d_%d_%d_%d" % [
 		int(_bot_panel.size.y) if _bot_panel != null else 0,
 		int(_eco_bar_panel.size.y) if (_eco_bar_panel != null and _eco_bar_panel.visible) else 0,
 		int(_top_bar.size.y) if _top_bar != null else 0,
+		int(_info_pill.size.y) if _info_pill != null else 0,
 	]
 	if geom_sig != _last_hud_geom_sig:
 		_last_hud_geom_sig = geom_sig
@@ -4749,7 +4834,7 @@ func _sync_hud_geometry() -> void:
 	if TouchInput.is_gameplay_capture_enabled():
 		TouchInput.set_joystick_bottom_clearance(clearance)
 		var rects: Array[Rect2] = []
-		for c: Control in [_top_bar, _quick_orb_bar, _bot_panel, _eco_bar_panel, _radar]:
+		for c: Control in [_top_bar, _quick_orb_bar, _bot_panel, _eco_bar_panel, _radar, _info_pill if _is_upright_phone() else null]:
 			if c != null and c.visible and c.size.x > 1.0 and c.size.y > 1.0:
 				rects.append(c.get_global_rect())
 		TouchInput.set_hud_exclusion_rects(rects)
@@ -4761,8 +4846,6 @@ func _on_layout_changed(_info: Dictionary) -> void:
 	var gear_clear: int = LayoutManager.get_top_right_gear_clearance()
 	if _top_margin != null:
 		_top_margin.add_theme_constant_override("margin_right", gear_clear)
-	if _info_margin != null:
-		_info_margin.add_theme_constant_override("margin_right", gear_clear)
 	_apply_responsive_hud_layout()
 	if _finale_card != null:
 		_update_finale_modal_layout()
