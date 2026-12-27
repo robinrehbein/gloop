@@ -168,6 +168,7 @@ var _status_lbl: Label
 var _migration_panel: PanelContainer
 var _migration_lbl: Label
 var _threat: ThreatPill
+var _boss_bar: BossBar
 var _mate_btn: Button
 var _editor_btn: Button
 var _evolve_btn: Button
@@ -1453,7 +1454,7 @@ func _get_floating_label_guard_state() -> Dictionary:
 			top_guard_y = maxf(top_guard_y, top_rect.end.y + 8.0)
 	var bottom_guard_y: float = maxf(top_guard_y + 24.0, vp.y - 24.0 - safe_bottom)
 	var block_rects: Array[Rect2] = []
-	var candidates: Array[Control] = [_quest_card, _threat, _migration_panel]
+	var candidates: Array[Control] = [_quest_card, _threat, _migration_panel, _boss_bar]
 	if _rhythm != null:
 		var rp: Control = _rhythm.get("panel") as Control
 		if rp != null:
@@ -1725,7 +1726,10 @@ func _update_rivals(delta: float) -> void:
 		var target: Vector3
 		var move_spd: float = 1.35
 
-		GameFeel.update_hp_bar(rn, float(r["hp"]) / maxf(1.0, float(r["max_hp"])), 2.1)
+		if is_epic:
+			_show_giant_life(r, d_player)
+		else:
+			GameFeel.update_hp_bar(rn, float(r["hp"]) / maxf(1.0, float(r["max_hp"])), 2.1)
 		_tick_hunting_instinct(r, d_player, delta)
 		r["stun"] = maxf(0.0, float(r.get("stun", 0.0)) - delta)
 		if float(r["stun"]) > 0.0:
@@ -1802,6 +1806,27 @@ func _update_rivals(delta: float) -> void:
 
 
 ## Names the worst danger nearby and points at it. The corners belong to goals and buttons, so it stands in the middle.
+## A bar over the head of a giant would cover half the screen, so its life stands at the upper edge.
+func _show_giant_life(r: Dictionary, gap: float) -> void:
+	var ratio: float = float(r["hp"]) / maxf(1.0, float(r["max_hp"]))
+	if _boss_bar == null or bool(r["allied"]) or ratio <= 0.0 or gap > (28.0 if ratio < 0.995 else 16.0):
+		return
+	_boss_bar.watch((r["node"] as Node3D).get_instance_id(), str(r["name"]), ratio)
+	var row: Rect2 = _top_bar.get_global_rect()
+	var row_end: float = row.position.x
+	var chips: Array[Rect2] = []
+	for chip: Control in _top_bar.get_children():
+		if chip.visible:
+			chips.append(chip.get_global_rect())
+			row_end = maxf(row_end, chips.back().end.x)
+	if _quest_card != null and _quest_card.is_visible_in_tree():
+		chips.append(_quest_card.get_global_rect())
+	# The round menu button sits in the upper right corner.
+	var screen: Vector2 = get_viewport().get_visible_rect().size
+	var room: Rect2 = Rect2(row.position, Vector2(minf(row.end.x, screen.x - 66.0) - row.position.x, screen.y))
+	_boss_bar.settle(room, row_end + 10.0, chips)
+
+
 func _show_threat(alpha_tier: int) -> void:
 	if _threat == null or _cam == null or not _cam.is_inside_tree():
 		return
@@ -3044,6 +3069,8 @@ func _build_ui() -> void:
 
 	_threat = ThreatPill.new()
 	_canvas.add_child(_threat)
+	_boss_bar = BossBar.new()
+	_canvas.add_child(_boss_bar)
 
 	# Migration banner
 	_migration_panel = PanelContainer.new()

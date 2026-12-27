@@ -65,7 +65,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Weltraum: Jede Ansicht zeigt nur Werkzeuge, die dort wirken, im System und in der Galaxie als eine flache Zeile; bei Gegnern liegen die Waffen bereit
 - [ ] Weltraum: Im Hochformat verdecken die Infotafel oben und das Werkzeugfeld zusammen fast die Hälfte des Bildes
 - [ ] Weltraum: Gaia-Planeten flimmern im Systemblick, ihre Wolken und Ringe sind aus der Ferne zu fein
-- [ ] Kreaturphase: Lebensbalken des Riesen ist aus der Nähe riesig, besser oben am Rand
+- [x] Kreaturphase: Lebensbalken des Riesen steht als feste Leiste oben am freien Platz (`boss_bar.gd`)
+- [ ] Kreaturphase: Im Hochformat ist die Kamera neben dem Riesen zu nah, Kopf und Schwanz sind abgeschnitten
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)
 
