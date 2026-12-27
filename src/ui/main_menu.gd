@@ -397,6 +397,14 @@ func _hit_test_drop(screen_pos: Vector2) -> Vector3:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	var key: InputEventKey = event as InputEventKey
+	if key != null and key.pressed and not key.echo and key.keycode == KEY_ESCAPE:
+		for modal: Control in [_new_planet_modal, _phases_modal, _settings_modal]:
+			if modal != null and is_instance_valid(modal) and modal.visible:
+				_close_modal(modal)
+		for sheet: Control in [_gloopedia_modal, _timeline_modal]:
+			if sheet != null and is_instance_valid(sheet):
+				sheet.visible = false
 	if _any_modal_open():
 		_drop_hovered = false
 		return

@@ -7,6 +7,8 @@ const TribalNav: Script = preload("res://src/stages/tribal/tribal_nav.gd")
 const TribalProps: Script = preload("res://src/stages/tribal/tribal_props.gd")
 
 const MAX_MEMBERS: int = 12
+## Below 0.5: no footprints in the grass, see gloop_foliage.gdshader.
+const VEIL_FROM_ABOVE: float = 0.4
 const PEN_CENTER: Vector3 = Vector3(-10.5, 0.72, 6.5)
 const PEN_RADIUS: float = 3.2
 const FOOD_PILE_POS: Vector3 = Vector3(3.4, 0.72, 2.2)
@@ -221,6 +223,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	GameFeel.set_view_line(Vector3.ZERO, Vector3.ZERO, 0.0)
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
 	if swm != null and swm.has_signal("world_event_received"):
 		var ev_cb: Callable = Callable(self, "_on_world_event_received")
@@ -2371,6 +2374,8 @@ func _update_camera() -> void:
 	var back: float = sqrt(1.0 - rise * rise)
 	var offset: Vector3 = Vector3(sin(_cam_yaw) * back, rise, cos(_cam_yaw) * back) * _cam_dist
 	_cam.look_at_from_position(_cam_focus + offset, _cam_focus)
+	# Crowns right in front of the camera turn into a veil.
+	GameFeel.set_view_line(_cam_focus + offset, _cam_focus, VEIL_FROM_ABOVE)
 
 
 func _on_pinch(d: float) -> void:

@@ -7658,3 +7658,39 @@ func _test_planet_looks() -> void:
 		pen_faces += m.mesh.get_faces().size() / 3
 	pen_host.free()
 	_assert(pen_parts.size() == 1 and pen_faces > 500 and pen_faces < 9000, "R190: Das Tiergehege ist ausgeformt und ein einziges Netz (%d Dreiecke)" % pen_faces)
+	# Controller: the d-pad finds the next button, skips covered ones, small stick noise is ignored.
+	var pad_in: Node = root.get_node("PadInput")
+	var pad_layer: CanvasLayer = CanvasLayer.new()
+	pad_layer.layer = 119
+	root.add_child(pad_layer)
+	var pad_back: Panel = Panel.new()
+	pad_back.size = Vector2(4000.0, 4000.0)
+	pad_layer.add_child(pad_back)
+	var pad_buttons: Array[Button] = []
+	for i: int in range(4):
+		var pb: Button = Button.new()
+		pb.position = [Vector2(100.0, 100.0), Vector2(300.0, 100.0), Vector2(100.0, 200.0), Vector2(500.0, 100.0)][i]
+		pb.size = Vector2(80.0, 40.0)
+		pad_layer.add_child(pb)
+		pad_buttons.append(pb)
+	var pad_cover: Panel = Panel.new()
+	pad_cover.position = Vector2(290.0, 90.0)
+	pad_cover.size = Vector2(100.0, 60.0)
+	pad_layer.add_child(pad_cover)
+	pad_in.set("snapped", pad_buttons[0])
+	pad_in.call("step", Vector2.RIGHT)
+	var pad_skips: bool = pad_in.get("snapped") == pad_buttons[3]
+	pad_cover.visible = false
+	pad_in.call("step", Vector2.LEFT)
+	var pad_finds: bool = pad_in.get("snapped") == pad_buttons[1]
+	pad_in.set("snapped", pad_buttons[0])
+	pad_in.call("step", Vector2.DOWN)
+	pad_finds = pad_finds and pad_in.get("snapped") == pad_buttons[2]
+	pad_in.set("snapped", null)
+	pad_in.set("_axes", {JOY_AXIS_LEFT_X: 0.1, JOY_AXIS_LEFT_Y: 0.0})
+	var pad_calm: bool = pad_in.call("stick", JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y) == Vector2.ZERO
+	pad_in.set("_axes", {JOY_AXIS_LEFT_X: 1.0, JOY_AXIS_LEFT_Y: 0.0})
+	pad_calm = pad_calm and (pad_in.call("stick", JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y) as Vector2).is_equal_approx(Vector2.RIGHT)
+	pad_in.set("_axes", {})
+	pad_layer.free()
+	_assert(pad_skips and pad_finds and pad_calm, "R191: Controller springt zwischen sichtbaren Tasten und ignoriert Stick-Rauschen")

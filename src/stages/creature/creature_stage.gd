@@ -208,6 +208,7 @@ func _ready() -> void:
 	TouchInput.pinch_zoom.connect(_on_pinch)
 	TouchInput.orbit_drag.connect(_on_orbit)
 	TouchInput.world_tap.connect(_on_world_tap)
+	PadInput.pad_button.connect(_on_pad_button)
 
 	_rival_rng.seed = 2026 + maxi(0, GameState.creature_stay_tier) * 17
 	_rhythm = RhythmSocial.new()
@@ -1132,9 +1133,36 @@ func _solids_around() -> Array[Vector4]:
 	return out
 
 
-func _on_world_tap(screen_pos: Vector2) -> void:
-	if _tap == null or _cam == null or _player == null or _map_view != null or _transitioning_to_tribal:
+func _toggle_wheel() -> void:
+	_wheel_mode = "combat" if _wheel_mode == "social" else "social"
+	_refresh_wheel_buttons()
+
+
+## Controller: four actions, B walks to the nearest food, the right stick pressed changes the mood.
+func _on_pad_button(id: String) -> void:
+	if _player == null or not is_instance_valid(_player) or _map_view != null or _transitioning_to_tribal:
 		return
+	match id:
+		"x", "y", "lb", "rb":
+			_trigger_wheel_action(["x", "y", "lb", "rb"].find(id))
+		"r3":
+			_toggle_wheel()
+			AudioSynth.play_click()
+		"b":
+			var near: Dictionary = {}
+			var reach: float = 24.0
+			for f: Dictionary in _open_foods():
+				var d: float = (f["node"] as Node3D).position.distance_to(_player.position)
+				if d < reach:
+					reach = d
+					near = f
+			if near.is_empty():
+				_set_status("Kein Futter in der Nähe.")
+			else:
+				_tap.go_eat(near)
+
+
+func _open_foods() -> Array[Dictionary]:
 	var foods: Array[Dictionary] = []
 	for b: Dictionary in _berries:
 		if is_instance_valid(b.get("node")) and float(b["cooldown"]) <= 0.0:
@@ -1143,7 +1171,13 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 		for f: Dictionary in group:
 			if is_instance_valid(f.get("node")):
 				foods.append(f)
-	var hit: Dictionary = _tap.pick(_cam, screen_pos, _rivals, foods)
+	return foods
+
+
+func _on_world_tap(screen_pos: Vector2) -> void:
+	if _tap == null or _cam == null or _player == null or _map_view != null or _transitioning_to_tribal:
+		return
+	var hit: Dictionary = _tap.pick(_cam, screen_pos, _rivals, _open_foods())
 	if hit.has("rival"):
 		_tap.select(hit["rival"])
 		AudioSynth.play_click()
@@ -3048,10 +3082,7 @@ func _rebuild_thumb_dock() -> void:
 		UITheme.ACCENT_GREEN if is_soc else UITheme.ACCENT_RED,
 		d_in
 	)
-	_wheel_toggle_btn.pressed.connect(func() -> void:
-		_wheel_mode = "combat" if _wheel_mode == "social" else "social"
-		_refresh_wheel_buttons()
-	)
+	_wheel_toggle_btn.pressed.connect(_toggle_wheel)
 
 	_jump_btn = UITheme.make_action_orb("wing", "Flug" if has_wings else "Sprung", UITheme.ACCENT_BLUE, d_in)
 	_jump_btn.button_down.connect(_on_jump_pressed)
