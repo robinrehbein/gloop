@@ -61,7 +61,9 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [ ] iOS-Bau prüfen: Die Exportvorlage ist da, gebaut und getestet wurde sie noch nie (braucht einen Mac und ein Apple-Konto)
 - [x] Kreaturphase: Warnung steht mittig unter der Kreatur und zeigt mit einem Pfeil zur Gefahr, auch bei Jägern und Alphas (`threat_pill.gd`)
 - [x] Kreaturphase: Rudel kleiner und in anderen Tönen, die eigene Kreatur ist sofort erkennbar
-- [ ] Weltraum: zwei große Ringplaneten sehen sich zu ähnlich
+- [x] Weltraum: sechs Arten Gasriesen mit eigenen Wolkenbändern, Sturm, Ringen und Schatten; in einem System gleicht keiner dem anderen
+- [ ] Weltraum: Das Werkzeugfeld verdeckt im Systemblick ein Viertel des Bildes, obwohl Terraforming dort nicht gebraucht wird
+- [ ] Weltraum: Gaia-Planeten flimmern im Systemblick, ihre Wolken und Ringe sind aus der Ferne zu fein
 - [ ] Kreaturphase: Lebensbalken des Riesen ist aus der Nähe riesig, besser oben am Rand
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)

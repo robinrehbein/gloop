@@ -117,7 +117,9 @@ var _core_outer_ring_mat: StandardMaterial3D = null
 var _core_tilted_ring: MeshInstance3D = null
 var _core_accretion_disc: MeshInstance3D = null
 var _planet_beacons: Array[Dictionary] = []
-var _active_planet_ring: Node3D = null
+## Way to the sun in the planet view, and whether a gas giant is shown there.
+var _sun_way: Vector3 = Vector3.UP
+var _giant_shown: bool = false
 var _uber_turret_orbit: Node3D = null
 var _galaxy_twinkle_stars: Array[Dictionary] = []
 var _starlanes_group: Node3D = null
@@ -632,6 +634,7 @@ func _build_3d_universe() -> void:
 
 	var sun: DirectionalLight3D = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-42.0, 28.0, 0.0)
+	_sun_way = sun.basis.z
 	sun.light_color = Color(1.0, 0.96, 0.90)
 	LookKit.apply_sun(sun, "space", false)
 	add_child(sun)
@@ -1029,63 +1032,6 @@ func _make_hi_sphere(radius: float, mat: Material, radial_segs: int = 64, ring_s
 	return mi
 
 
-func _soften_gas_giant_ring(ring_root: Node) -> void:
-	if ring_root == null:
-		return
-	var band_palette: Dictionary = {
-		"ringtealinner": Color(0.50, 0.59, 0.64, 0.24),
-		"ringtealcrisp": Color(0.56, 0.64, 0.68, 0.42),
-		"ringamberinner": Color(0.76, 0.59, 0.43, 0.62),
-		"ringcreambright": Color(0.84, 0.75, 0.63, 0.70),
-		"ringenckeripple": Color(0.68, 0.54, 0.42, 0.48),
-		"ringambergold": Color(0.74, 0.55, 0.39, 0.66),
-		"ringcreamsoft": Color(0.80, 0.70, 0.59, 0.60),
-		"ringcassinigap": Color(0.46, 0.44, 0.52, 0.09),
-		"ringdustyrose": Color(0.78, 0.58, 0.50, 0.58),
-		"ringrosecream": Color(0.82, 0.68, 0.58, 0.55),
-		"ringtealouterband": Color(0.54, 0.60, 0.66, 0.38),
-		"ringambershepherd": Color(0.70, 0.56, 0.44, 0.34),
-		"ringfinehairline": Color(0.83, 0.74, 0.63, 0.46),
-		"ringoutermist": Color(0.58, 0.62, 0.68, 0.16),
-	}
-	if ring_root is MeshInstance3D:
-		var mi: MeshInstance3D = ring_root as MeshInstance3D
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if mi.mesh != null:
-			for s: int in range(mi.mesh.get_surface_count()):
-				var smat: Material = mi.get_surface_override_material(s)
-				if smat == null:
-					smat = mi.mesh.surface_get_material(s)
-				if smat is StandardMaterial3D:
-					var src: StandardMaterial3D = smat as StandardMaterial3D
-					var dup: StandardMaterial3D = src.duplicate() as StandardMaterial3D
-					var key: String = src.resource_name.to_lower().strip_edges()
-					var target_col: Color
-					if band_palette.has(key):
-						target_col = band_palette[key] as Color
-					else:
-						target_col = Color(
-							src.albedo_color.r * 0.80,
-							src.albedo_color.g * 0.74,
-							src.albedo_color.b * 0.66,
-							clampf(src.albedo_color.a * 0.80, 0.08, 0.70)
-						)
-					dup.albedo_color = target_col
-					dup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-					dup.cull_mode = BaseMaterial3D.CULL_DISABLED
-					dup.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-					dup.roughness = maxf(dup.roughness, 0.86)
-					dup.metallic = 0.0
-					dup.metallic_specular = 0.14
-					dup.emission_enabled = true
-					dup.emission = Color(target_col.r, target_col.g, target_col.b, 1.0)
-					var emit_energy: float = 0.06 if target_col.a < 0.25 else (0.08 if key == "ringcreambright" else 0.10)
-					dup.emission_energy_multiplier = emit_energy
-					mi.set_surface_override_material(s, dup)
-	for ch: Node in ring_root.get_children():
-		_soften_gas_giant_ring(ch)
-
-
 func _apply_space_prop_rim(node: Node, rim_val: float, rim_col_tint: float, emit_cap: float = 0.95) -> void:
 	if node == null:
 		return
@@ -1126,14 +1072,17 @@ const WORLD_COLORS: Dictionary = {
 }
 
 
+func _giant_style(p: Dictionary) -> int:
+	var here: Array = _systems[_current_sys_idx]["planets"] if _current_sys_idx < _systems.size() else []
+	return GasGiant.style_of(p, here, _current_sys_idx)
+
+
 ## What a planet looks like. Rising T-scores bring water and green before the world turns into a garden.
-func _make_planet_look(p: Dictionary, p_kind: String) -> Material:
+func _make_planet_look(p: Dictionary, p_kind: String, sun_way: Vector3 = Vector3.ZERO) -> Material:
 	if bool(p.get("destroyed", false)):
 		return PartMeshFactory.make_solid_material(Color(0.24, 0.20, 0.22), 0.74)
 	if not WORLD_COLORS.has(p_kind):
-		var gas: StandardMaterial3D = AssetLib.make_planet_material_variant(p_kind)
-		_apply_planet_depth_rim(gas, p_kind)
-		return gas
+		return GasGiant.look(_giant_style(p), PlanetLand.seed_of(p), sun_way)
 	var life: float = clampf(float(compute_t_score(float(p.get("temp", 0.0)), float(p.get("atmo", 0.0)))) / 3.0, 0.0, 1.0)
 	var mat: ShaderMaterial = ShaderMaterial.new()
 	mat.shader = load("res://src/shaders/planet_world.gdshader")
@@ -1150,28 +1099,6 @@ func _make_planet_look(p: Dictionary, p_kind: String) -> Material:
 	mat.set_shader_parameter("sea_rough", {"gaia": 0.36, "desert": 0.80 - life * 0.4, "lava": 0.70, "ice": 0.30}[p_kind])
 	mat.set_shader_parameter("moving", 1.0 if p_kind == "gaia" or p_kind == "lava" else 0.0)
 	return mat
-
-
-func _apply_planet_depth_rim(mat: StandardMaterial3D, p_kind: String) -> void:
-	if mat == null:
-		return
-	mat.rim_enabled = true
-	match p_kind:
-		"ice":
-			mat.rim = 0.34
-			mat.rim_tint = 0.32
-		"desert":
-			mat.rim = 0.20
-			mat.rim_tint = 0.40
-		"lava":
-			mat.rim = 0.22
-			mat.rim_tint = 0.45
-		"gas":
-			mat.rim = 0.24
-			mat.rim_tint = 0.38
-		_:
-			mat.rim = 0.26
-			mat.rim_tint = 0.35
 
 
 func _get_corona_shader() -> Shader:
@@ -1605,9 +1532,9 @@ func _rebuild_system_view() -> void:
 		var t_sc: int = compute_stabilized_t_score(p)
 		var is_dest: bool = bool(p.get("destroyed", false))
 		var p_kind: String = _get_planet_kind(p)
-		var p_rad: float = 1.56 if p_kind == "gas" else (1.58 if p_kind == "gaia" else 1.42)
+		var p_rad: float = 1.45 * float(GasGiant.STYLES[_giant_style(p)]["size"]) if p_kind == "gas" else (1.58 if p_kind == "gaia" else 1.42)
 		var pmat: Material = _make_planet_look(p, p_kind)
-		var pm: MeshInstance3D = PartMeshFactory._sphere(p_rad, pmat)
+		var pm: MeshInstance3D = _make_hi_sphere(p_rad, pmat, 48, 24)
 		var ang: float = float(p["orbit_ang"])
 		pm.position = Vector3(cos(ang) * orb_r, 0.0, sin(ang) * orb_r)
 		_system_group.add_child(pm)
@@ -1625,13 +1552,12 @@ func _rebuild_system_view() -> void:
 			air.name = "Air"
 			pm.add_child(air)
 		if not is_dest and p_kind == "gas":
-			# Soften gas_giant_ring's 14 translucent double-sided BLEND bands into warm cosmic tones
-			var ring_glb: Node3D = AssetLib.spawn_model("gas_giant_ring", p_rad * 0.92)
-			if ring_glb != null:
-				_soften_gas_giant_ring(ring_glb)
-				ring_glb.rotation_degrees = Vector3(22.0, 0.0, 14.0)
-				ring_glb.name = "GasRing"
-				pm.add_child(ring_glb)
+			# The whole giant leans; its clouds turn in the shader, so ring and shadow stay put.
+			var style: int = _giant_style(p)
+			pm.rotation_degrees = GasGiant.STYLES[style]["tilt"]
+			var gas_ring: MeshInstance3D = GasGiant.ring(style, p_rad, PlanetLand.seed_of(p))
+			if gas_ring != null:
+				pm.add_child(gas_ring)
 
 		if bool(p.get("colonized", false)):
 			var ring: MeshInstance3D = _make_halo_ring(p_rad + 0.42, 0.048, Color(0.32, 0.94, 0.78, 0.62), 64)
@@ -1707,7 +1633,13 @@ func _refresh_planet_visuals() -> void:
 	var stab_t: int = compute_stabilized_t_score(p)
 	var is_destroyed: bool = bool(p.get("destroyed", false))
 	var p_kind: String = _get_planet_kind(p)
-	_active_planet_mesh.material_override = _make_planet_look(p, p_kind)
+	_active_planet_mesh.material_override = _make_planet_look(p, p_kind, _sun_way)
+	var is_giant: bool = p_kind == "gas" and not is_destroyed
+	if is_giant:
+		_active_planet_mesh.rotation_degrees = GasGiant.STYLES[_giant_style(p)]["tilt"]
+	elif _giant_shown:
+		_active_planet_mesh.rotation_degrees = PLANET_TILT
+	_giant_shown = is_giant
 	if _active_clouds_mesh != null:
 		_active_clouds_mesh.visible = (not is_destroyed and p_kind != "gas" and (p_kind == "gaia" or raw_t >= 1))
 	_active_atmo_mesh.visible = (not is_destroyed and (raw_t >= 1 or p_kind == "gas" or p_kind == "gaia"))
@@ -1721,7 +1653,8 @@ func _refresh_planet_visuals() -> void:
 		elif p_kind == "desert":
 			atmo_col = Color(0.96, 0.78, 0.48, 0.82)
 		elif p_kind == "gas":
-			atmo_col = Color(0.88, 0.72, 0.48, 0.90)
+			var tones: Array = GasGiant.STYLES[_giant_style(p)]["colors"]
+			atmo_col = Color((tones[1] as Color).lerp(tones[2], 0.35), 0.60)
 		elif stab_t >= 2:
 			atmo_col = Color(0.28, 0.80, 1.0, 1.0)
 		elif raw_t >= 2:
@@ -1733,7 +1666,6 @@ func _refresh_planet_visuals() -> void:
 
 	# Rebuild surface vegetation, colonies, gas ring & orbital turret props
 	_planet_beacons.clear()
-	_active_planet_ring = null
 	_uber_turret_orbit = null
 	for group: Node3D in [_planet_props_group, _planet_orbit_group]:
 		for c: Node in group.get_children():
@@ -1746,12 +1678,11 @@ func _refresh_planet_visuals() -> void:
 		return
 
 	if p_kind == "gas":
-		var p_ring: Node3D = AssetLib.spawn_model("gas_giant_ring", 5.2)
-		if p_ring != null:
-			_soften_gas_giant_ring(p_ring)
-			p_ring.rotation_degrees = Vector3(18.0, 0.0, 12.0)
-			_planet_orbit_group.add_child(p_ring)
-			_active_planet_ring = p_ring
+		var style: int = _giant_style(p)
+		var gas_ring: MeshInstance3D = GasGiant.ring(style, 6.5, PlanetLand.seed_of(p), _sun_way)
+		if gas_ring != null:
+			gas_ring.rotation_degrees = GasGiant.STYLES[style]["tilt"]
+			_planet_orbit_group.add_child(gas_ring)
 
 	if p_kind != "gas":
 		var sp_col: Color = _spice_tint(str(p.get("spice", "Pink-Glimmersalz")))
@@ -2118,17 +2049,17 @@ func _process(delta: float) -> void:
 			var sn: Node3D = p.get("sys_node") as Node3D
 			if sn != null and is_instance_valid(sn):
 				sn.position = Vector3(cos(float(p["orbit_ang"])) * float(p["orbit_r"]), 0.0, sin(float(p["orbit_ang"])) * float(p["orbit_r"]))
-				sn.rotation.y += delta * 0.16
+				if _get_planet_kind(p) != "gas":
+					sn.rotation.y += delta * 0.16
 		_tick_system_landmarks(delta, planets)
 		_ship.position = _ship_pos
 		_cam.look_at_from_position(_ship_pos + Vector3(0.0, 16.5, 14.5), _ship_pos)
 		_tick_combat(delta)
 	else:
-		_active_planet_mesh.rotation.y += delta * 0.14
+		if not _giant_shown:
+			_active_planet_mesh.rotation.y += delta * 0.14
 		if _active_clouds_mesh != null and _active_clouds_mesh.visible:
 			_active_clouds_mesh.rotation.y += delta * 0.07
-		if _active_planet_ring != null and is_instance_valid(_active_planet_ring):
-			_active_planet_ring.rotation.y += delta * 0.05
 		if _uber_turret_orbit != null and is_instance_valid(_uber_turret_orbit):
 			_uber_turret_orbit.rotation.y += delta * 0.28
 		for bi: int in range(_planet_beacons.size()):
