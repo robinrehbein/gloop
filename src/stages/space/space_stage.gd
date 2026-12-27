@@ -42,6 +42,7 @@ var _core_reached: bool = false
 ## The swarm guards the core: the captain needs this rank and has to win these waves.
 const CORE_RANK: int = 5
 const CORE_RANGE: float = 6.5
+const PLANET_TILT: Vector3 = Vector3(-72.0, 0.0, 14.0)
 const CORE_WAVES: Array[int] = [3, 4, 6]
 var _core_fight: bool = false
 var _core_wave: int = 0
@@ -74,6 +75,8 @@ var _galaxy_group: Node3D
 var _system_group: Node3D
 var _planet_group: Node3D
 var _planet_props_group: Node3D
+## Rings and orbital things: they belong to the planet but do not turn with its ground.
+var _planet_orbit_group: Node3D
 var _combat_group: Node3D
 var _vfx_group: Node3D
 var _active_planet_mesh: MeshInstance3D
@@ -872,7 +875,7 @@ func _build_3d_universe() -> void:
 	add_child(_planet_group)
 
 	_active_planet_mesh = _make_hi_sphere(6.5, PartMeshFactory.make_solid_material(Color(0.25, 0.72, 0.42), 0.6), 96, 48)
-	_active_planet_mesh.rotation_degrees = Vector3(-72.0, 0.0, 14.0)
+	_active_planet_mesh.rotation_degrees = PLANET_TILT
 	_planet_group.add_child(_active_planet_mesh)
 
 	var clouds: ShaderMaterial = AssetLib.make_clouds_material()
@@ -883,6 +886,8 @@ func _build_3d_universe() -> void:
 
 	_planet_props_group = Node3D.new()
 	_active_planet_mesh.add_child(_planet_props_group)
+	_planet_orbit_group = Node3D.new()
+	_planet_group.add_child(_planet_orbit_group)
 
 	_active_atmo_mesh = _make_hi_sphere(7.35, ShaderMaterial.new(), 96, 48)
 	var am: ShaderMaterial = ShaderMaterial.new()
@@ -1115,7 +1120,7 @@ func _apply_space_prop_rim(node: Node, rim_val: float, rim_col_tint: float, emit
 ## Colours of the ground by planet kind: deep, shallow, shore, low, high, rock, peak.
 const WORLD_COLORS: Dictionary = {
 	"gaia": [Color(0.02, 0.20, 0.44), Color(0.08, 0.60, 0.70), Color(0.90, 0.78, 0.54), Color(0.27, 0.47, 0.20), Color(0.08, 0.29, 0.18), Color(0.48, 0.42, 0.42), Color(0.94, 0.97, 1.0)],
-	"desert": [Color(0.34, 0.20, 0.14), Color(0.52, 0.33, 0.20), Color(0.80, 0.60, 0.36), Color(0.90, 0.70, 0.42), Color(0.78, 0.46, 0.24), Color(0.54, 0.28, 0.20), Color(0.96, 0.86, 0.68)],
+	"desert": [Color(0.34, 0.20, 0.14), Color(0.52, 0.33, 0.20), Color(0.72, 0.54, 0.32), Color(0.72, 0.56, 0.34), Color(0.72, 0.42, 0.22), Color(0.54, 0.28, 0.20), Color(0.72, 0.65, 0.51)],
 	"lava": [Color(0.42, 0.05, 0.02), Color(1.0, 0.42, 0.08), Color(0.20, 0.09, 0.08), Color(0.17, 0.13, 0.14), Color(0.27, 0.20, 0.20), Color(0.38, 0.28, 0.26), Color(0.56, 0.44, 0.38)],
 	"ice": [Color(0.16, 0.42, 0.62), Color(0.50, 0.80, 0.90), Color(0.54, 0.70, 0.78), Color(0.58, 0.70, 0.80), Color(0.42, 0.57, 0.70), Color(0.28, 0.36, 0.48), Color(0.72, 0.80, 0.88)],
 }
@@ -1138,8 +1143,7 @@ func _make_planet_look(p: Dictionary, p_kind: String) -> Material:
 	for i: int in range(names.size()):
 		var toward: float = life * 0.75 if p_kind != "lava" or i >= 2 else 0.0
 		mat.set_shader_parameter(names[i], (own[i] as Color).lerp(garden[i], toward))
-	var roll: int = absi(hash(str(p.get("name", "")) + str(p.get("orbit_r", 0.0))))
-	mat.set_shader_parameter("seed", Vector3(roll % 97, (roll / 97) % 89, (roll / 8633) % 83) * 0.73)
+	mat.set_shader_parameter("seed", PlanetLand.seed_of(p))
 	mat.set_shader_parameter("sea", {"gaia": 0.50, "desert": 0.16 + life * 0.24, "lava": 0.40, "ice": 0.44}[p_kind])
 	mat.set_shader_parameter("cap", {"gaia": 0.90, "desert": 1.10 - life * 0.14, "lava": 1.20, "ice": 0.62 + life * 0.20}[p_kind])
 	mat.set_shader_parameter("sea_glow", 1.5 if p_kind == "lava" else 0.0)
@@ -1731,8 +1735,13 @@ func _refresh_planet_visuals() -> void:
 	_planet_beacons.clear()
 	_active_planet_ring = null
 	_uber_turret_orbit = null
-	for c: Node in _planet_props_group.get_children():
-		c.queue_free()
+	for group: Node3D in [_planet_props_group, _planet_orbit_group]:
+		for c: Node in group.get_children():
+			group.remove_child(c)
+			c.queue_free()
+	var land_seed: Vector3 = PlanetLand.seed_of(p)
+	var to_land: Basis = Basis.from_euler(PLANET_TILT * (PI / 180.0)).inverse()
+	var taken: Array[Vector3] = []
 	if is_destroyed:
 		return
 
@@ -1741,7 +1750,7 @@ func _refresh_planet_visuals() -> void:
 		if p_ring != null:
 			_soften_gas_giant_ring(p_ring)
 			p_ring.rotation_degrees = Vector3(18.0, 0.0, 12.0)
-			_planet_props_group.add_child(p_ring)
+			_planet_orbit_group.add_child(p_ring)
 			_active_planet_ring = p_ring
 
 	if p_kind != "gas":
@@ -1798,6 +1807,8 @@ func _refresh_planet_visuals() -> void:
 			var g_ang: float = 1.22 + float(gi) * (TAU / 3.0)
 			var g_y: float = 0.14 - 0.18 * float(gi % 2)
 			var g_dir: Vector3 = Vector3(cos(g_ang) * 0.94, g_y, sin(g_ang) * 0.94).normalized()
+			g_dir = PlanetLand.dry_spot(to_land * g_dir, land_seed, taken, 0.35)
+			taken.append(g_dir)
 			var g_holder: Node3D = Node3D.new()
 			g_holder.name = "SpiceGeyser_%d" % gi
 			g_holder.position = g_dir * 6.46
@@ -1831,149 +1842,6 @@ func _refresh_planet_visuals() -> void:
 			})
 			_planet_props_group.add_child(g_holder)
 
-	var flora_v: Variant = p.get("flora", {})
-	var flora: Dictionary = flora_v as Dictionary if flora_v is Dictionary else {}
-	var flora_total: int = int(flora.get("small", 0)) + int(flora.get("medium", 0)) + int(flora.get("large", 0))
-	var tree_count: int = mini(14, flora_total * 2)
-	if tree_count > 0:
-		var eco_crystal_mat: StandardMaterial3D = StandardMaterial3D.new()
-		eco_crystal_mat.albedo_color = Color(0.16, 0.92, 0.74, 0.72)
-		eco_crystal_mat.emission_enabled = true
-		eco_crystal_mat.emission = Color(0.12, 0.96, 0.70)
-		eco_crystal_mat.emission_energy_multiplier = 1.45
-		eco_crystal_mat.roughness = 0.12
-		eco_crystal_mat.metallic = 0.25
-		eco_crystal_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		eco_crystal_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		eco_crystal_mat.cull_mode = BaseMaterial3D.CULL_BACK
-
-		var eco_sprout_mat: StandardMaterial3D = StandardMaterial3D.new()
-		eco_sprout_mat.albedo_color = Color(0.28, 0.98, 0.80, 0.58)
-		eco_sprout_mat.emission_enabled = true
-		eco_sprout_mat.emission = Color(0.20, 0.94, 0.76)
-		eco_sprout_mat.emission_energy_multiplier = 1.15
-		eco_sprout_mat.roughness = 0.18
-		eco_sprout_mat.metallic = 0.15
-		eco_sprout_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		eco_sprout_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		eco_sprout_mat.cull_mode = BaseMaterial3D.CULL_BACK
-
-		var eco_ring_mat: StandardMaterial3D = StandardMaterial3D.new()
-		eco_ring_mat.albedo_color = Color(0.18, 0.96, 0.80, 0.44)
-		eco_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		eco_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		eco_ring_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		eco_ring_mat.cull_mode = BaseMaterial3D.CULL_BACK
-
-		var eco_dot_mat: StandardMaterial3D = StandardMaterial3D.new()
-		eco_dot_mat.albedo_color = Color(0.55, 1.0, 0.88, 0.62)
-		eco_dot_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		eco_dot_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		eco_dot_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-
-		var eco_top_mesh: CylinderMesh = CylinderMesh.new()
-		eco_top_mesh.top_radius = 0.002
-		eco_top_mesh.bottom_radius = 0.088
-		eco_top_mesh.height = 0.19
-		eco_top_mesh.radial_segments = 6
-		eco_top_mesh.rings = 1
-
-		var eco_bot_mesh: CylinderMesh = CylinderMesh.new()
-		eco_bot_mesh.top_radius = 0.088
-		eco_bot_mesh.bottom_radius = 0.002
-		eco_bot_mesh.height = 0.105
-		eco_bot_mesh.radial_segments = 6
-		eco_bot_mesh.rings = 1
-
-		var eco_leaf_mesh: CylinderMesh = CylinderMesh.new()
-		eco_leaf_mesh.top_radius = 0.002
-		eco_leaf_mesh.bottom_radius = 0.036
-		eco_leaf_mesh.height = 0.12
-		eco_leaf_mesh.radial_segments = 4
-		eco_leaf_mesh.rings = 1
-
-		var eco_ring_mesh: TorusMesh = TorusMesh.new()
-		eco_ring_mesh.outer_radius = 0.172
-		eco_ring_mesh.inner_radius = 0.146
-		eco_ring_mesh.rings = 24
-		eco_ring_mesh.ring_segments = 8
-
-		var eco_dot_mesh: SphereMesh = SphereMesh.new()
-		eco_dot_mesh.radius = 0.032
-		eco_dot_mesh.height = 0.064
-		eco_dot_mesh.radial_segments = 10
-		eco_dot_mesh.rings = 6
-
-		for ti: int in range(tree_count):
-			var lat: float = -0.8 + float(ti % 5) * 0.4
-			var lon: float = float(ti) * 1.37
-			var dir: Vector3 = Vector3(cos(lat) * cos(lon), sin(lat), cos(lat) * sin(lon)).normalized()
-			var eco_scale: float = 0.78 + float(ti % 3) * 0.15
-			var base_y: float = 0.21 + float(ti % 3) * 0.025
-
-			var eco_holder: Node3D = Node3D.new()
-			eco_holder.position = dir * 6.50
-			_orient_to_normal(eco_holder, dir)
-
-			# Soft glowing halo ring & anchor dot on the planet surface
-			var glow_ring: MeshInstance3D = MeshInstance3D.new()
-			glow_ring.mesh = eco_ring_mesh
-			glow_ring.material_override = eco_ring_mat
-			glow_ring.position = Vector3(0.0, 0.03, 0.0)
-			glow_ring.scale = Vector3(eco_scale, 1.0, eco_scale)
-			glow_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			eco_holder.add_child(glow_ring)
-
-			var anchor_dot: MeshInstance3D = MeshInstance3D.new()
-			anchor_dot.mesh = eco_dot_mesh
-			anchor_dot.material_override = eco_dot_mat
-			anchor_dot.position = Vector3(0.0, 0.035, 0.0)
-			anchor_dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			eco_holder.add_child(anchor_dot)
-
-			# Delicate floating teal-emerald crystal/sprout beacon
-			var crystal_pivot: Node3D = Node3D.new()
-			crystal_pivot.position = Vector3(0.0, base_y, 0.0)
-			crystal_pivot.rotation.y = float(ti) * 1.1
-			crystal_pivot.scale = Vector3.ONE * eco_scale
-
-			var upper_gem: MeshInstance3D = MeshInstance3D.new()
-			upper_gem.mesh = eco_top_mesh
-			upper_gem.material_override = eco_crystal_mat
-			upper_gem.position = Vector3(0.0, 0.095, 0.0)
-			upper_gem.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			crystal_pivot.add_child(upper_gem)
-
-			var lower_gem: MeshInstance3D = MeshInstance3D.new()
-			lower_gem.mesh = eco_bot_mesh
-			lower_gem.material_override = eco_crystal_mat
-			lower_gem.position = Vector3(0.0, -0.0525, 0.0)
-			lower_gem.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			crystal_pivot.add_child(lower_gem)
-
-			for side: int in [-1, 1]:
-				var s_f: float = float(side)
-				var sprout_leaf: MeshInstance3D = MeshInstance3D.new()
-				sprout_leaf.mesh = eco_leaf_mesh
-				sprout_leaf.material_override = eco_sprout_mat
-				sprout_leaf.position = Vector3(s_f * 0.038, -0.005, 0.0)
-				sprout_leaf.rotation.z = s_f * -0.62
-				sprout_leaf.scale = Vector3(0.85, 1.0, 0.35)
-				sprout_leaf.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				crystal_pivot.add_child(sprout_leaf)
-
-			eco_holder.add_child(crystal_pivot)
-			_planet_beacons.append({
-				"node": crystal_pivot,
-				"ring": glow_ring,
-				"phase": float(ti) * 0.9,
-				"is_eco": true,
-				"base_y": base_y,
-				"hover_amp": 0.028,
-				"base_scale": eco_scale,
-			})
-			_planet_props_group.add_child(eco_holder)
-
 	var col_lvl: int = int(p.get("colony_level", 0))
 	if col_lvl > 0:
 		var col_ring_mesh: TorusMesh = TorusMesh.new()
@@ -2000,6 +1868,8 @@ func _refresh_planet_visuals() -> void:
 		for ci: int in range(col_lvl):
 			var c_ang: float = float(ci) * (TAU / maxf(1.0, float(col_lvl)))
 			var c_dir: Vector3 = Vector3(cos(c_ang) * 0.85, 0.52, sin(c_ang) * 0.85).normalized()
+			c_dir = PlanetLand.dry_spot(to_land * c_dir, land_seed, taken, 0.42, 0.14)
+			taken.append(c_dir)
 			var holder: Node3D = Node3D.new()
 			holder.name = "ColonyHub_%d" % ci
 			holder.position = c_dir * 6.45
@@ -2033,7 +1903,8 @@ func _refresh_planet_visuals() -> void:
 			_planet_props_group.add_child(holder)
 
 	if bool(p.get("monolith_placed", false)):
-		var m_dir: Vector3 = Vector3(0.0, 0.92, 0.38).normalized()
+		var m_dir: Vector3 = PlanetLand.dry_spot(to_land * Vector3(0.0, 0.92, 0.38), land_seed, taken, 0.35)
+		taken.append(m_dir)
 		var m_holder: Node3D = Node3D.new()
 		m_holder.position = m_dir * 6.45
 		_orient_to_normal(m_holder, m_dir)
@@ -2048,11 +1919,18 @@ func _refresh_planet_visuals() -> void:
 		m_holder.add_child(mono_ring)
 		_planet_props_group.add_child(m_holder)
 
+	var flora_v: Variant = p.get("flora", {})
+	var flora: Dictionary = flora_v as Dictionary if flora_v is Dictionary else {}
+	var flora_total: int = int(flora.get("small", 0)) + int(flora.get("medium", 0)) + int(flora.get("large", 0))
+	if flora_total > 0 and p_kind != "gas":
+		var leaf: Color = (WORLD_COLORS[p_kind][3] as Color).lerp(Color(0.24, 0.62, 0.22), 0.7) if WORLD_COLORS.has(p_kind) else Color(0.24, 0.62, 0.22)
+		_planet_props_group.add_child(PlanetLand.forest(land_seed, mini(26, flora_total * 3), 6.48, leaf, taken))
+
 	if bool(p.get("uber_turret", false)):
 		var orbit_root: Node3D = Node3D.new()
 		orbit_root.name = "UberTurretOrbit"
 		orbit_root.rotation_degrees = Vector3(22.0, 0.0, 0.0)
-		_planet_props_group.add_child(orbit_root)
+		_planet_orbit_group.add_child(orbit_root)
 		_uber_turret_orbit = orbit_root
 
 		var turret_ring: MeshInstance3D = _make_halo_ring(8.1, 0.048, Color(0.96, 0.80, 0.36, 0.34), 96)
@@ -2258,19 +2136,7 @@ func _process(delta: float) -> void:
 			var bnode: Node3D = binfo.get("node") as Node3D
 			if bnode != null and is_instance_valid(bnode):
 				var phase: float = float(binfo.get("phase", 0.0))
-				if bool(binfo.get("is_eco", false)):
-					var base_y: float = float(binfo.get("base_y", 0.22))
-					var hover_amp: float = float(binfo.get("hover_amp", 0.028))
-					var base_scale: float = float(binfo.get("base_scale", 1.0))
-					bnode.position.y = base_y + sin(_anim_time * 2.2 + phase) * hover_amp
-					bnode.rotation.y += delta * 0.55
-					var epulse: float = 0.92 + 0.10 * sin(_anim_time * 2.8 + phase)
-					bnode.scale = Vector3.ONE * (base_scale * epulse)
-					var rnode: Node3D = binfo.get("ring") as Node3D
-					if rnode != null and is_instance_valid(rnode):
-						var rpulse: float = base_scale * (0.94 + 0.14 * sin(_anim_time * 2.2 + phase))
-						rnode.scale = Vector3(rpulse, 1.0, rpulse)
-				elif bool(binfo.get("is_geyser", false)):
+				if bool(binfo.get("is_geyser", false)):
 					var gx: float = 0.96 + 0.10 * sin(_anim_time * 3.1 + phase)
 					var gy: float = 0.88 + 0.24 * sin(_anim_time * 2.6 + phase)
 					bnode.scale = Vector3(gx, gy, gx)
