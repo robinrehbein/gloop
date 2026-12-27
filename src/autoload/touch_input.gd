@@ -9,6 +9,8 @@ signal double_tap()
 
 var move_vector: Vector2 = Vector2.ZERO
 var joystick_active: bool = false
+## A game controller is in use, see pad_input.gd. It sets move_vector and needs no stick on screen.
+var pad_active: bool = false
 var drag_steering_active: bool = false
 ## A stage that sets this gets the place of the finger instead of a stick, in "drag" mode.
 var pointer_steering: bool = false
@@ -344,7 +346,9 @@ func reset_input() -> void:
 func vibrate(ms: int = 18) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	if OS.has_feature("mobile"):
+	if pad_active:
+		Input.start_joy_vibration(PadInput.device, 0.35, clampf(float(ms) / 60.0, 0.2, 0.8), maxf(0.06, float(ms) / 400.0))
+	elif OS.has_feature("mobile"):
 		Input.vibrate_handheld(ms)
 
 
@@ -436,7 +440,7 @@ func _place_floating_joystick(center_pos: Vector2) -> void:
 func _update_joystick_visibility() -> void:
 	if _joy_base == null:
 		return
-	if not _gameplay_capture_enabled:
+	if not _gameplay_capture_enabled or pad_active:
 		_joy_base.visible = false
 		return
 	if GameState.control_mode == "joystick":
@@ -467,7 +471,7 @@ func _process(delta: float) -> void:
 		kb.y += 1.0
 	if kb.length_squared() > 0.01:
 		move_vector = kb.normalized()
-	elif not joystick_active and not drag_steering_active:
+	elif not joystick_active and not drag_steering_active and not pad_active:
 		move_vector = Vector2.ZERO
 
 	# Keyboard Q / E smooth camera orbit

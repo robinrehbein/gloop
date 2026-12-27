@@ -16,7 +16,8 @@ uniform sampler2D ground_noise : filter_linear_mipmap, repeat_enable;
 uniform float night : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 vein_color : source_color = vec3(0.16, 0.86, 0.76);
 
-// Camera and player position; gloop_focus.w switches the view gap on.
+// Camera and player position; gloop_focus.w switches the view gap on:
+// from 0.5 for a player on the ground, below for a camera looking over a village.
 global uniform vec3 gloop_eye;
 global uniform vec4 gloop_focus;
 
@@ -68,7 +69,10 @@ void vertex() {
 		float along = dot(crown - gloop_eye, line) / max(dot(line, line), 0.01);
 		vec3 off = crown - gloop_eye - line * clamp(along, 0.0, 1.0);
 		float reach = 2.3 * grown;
-		v_gap = (1.0 - smoothstep(reach * 0.75, reach * 1.35, length(off * vec3(1.0, 0.7, 1.0)))) * (1.0 - smoothstep(0.92, 1.05, along)) * gloop_focus.w;
+		v_gap = (1.0 - smoothstep(reach * 0.75, reach * 1.35, length(off * vec3(1.0, 0.7, 1.0)))) * (1.0 - smoothstep(0.92, 1.05, along)) * step(0.5, gloop_focus.w) * gloop_focus.w;
+		// From above a crown close to the camera would fill half the picture.
+		float near = 1.0 - smoothstep(0.62, 0.85, length(crown - gloop_eye) / max(length(line), 0.01));
+		v_gap = max(v_gap, near * 0.82 * step(gloop_focus.w, 0.5) * min(gloop_focus.w * 2.5, 1.0));
 		// Flowers and grass hide nothing, so only tall plants fade.
 		v_gap *= smoothstep(0.9, 1.7, VERTEX.y - origin.y) * (1.0 - animal);
 	}

@@ -48,7 +48,9 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Zivilisation: Rivalen fahren echte Fahrzeuge statt roter Kästen, eigene Einheiten haben Bootsrumpf und Flügel
 - [x] Leistung: einfache Farben eines Teils teilen sich eine Fläche (`paint_box.gdshader`), Flächen im Bild im Stamm 702 → 570, auf der Kreatureninsel 996 → 909, gleiches Aussehen
 - [x] Stamm: Tiergehege mit Zaun, Heu, Stroh und Tränke statt flacher gelber Scheibe
-- [ ] Stamm: der große Baum unten rechts verdeckt die Tasten
+- [x] Stamm: Baumkronen dicht vor der Kamera werden durchsichtig
+- [x] Controller: Laufen, Kamera, Zoom, Aktionen, alle Menüs und der Editor samt Ziehen von Teilen (`pad_input.gd`)
+- [ ] Controller mit einem echten Gerät am Handy ausprobieren
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
 - [ ] Bildrate auf einem echten Handy (kann nur dort gemessen werden)
 

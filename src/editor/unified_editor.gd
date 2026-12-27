@@ -189,6 +189,7 @@ func setup_stage(params: Dictionary) -> void:
 
 func _ready() -> void:
 	TouchInput.set_gameplay_capture(false)
+	TouchInput.orbit_drag.connect(_on_pad_orbit)
 	_dna = CreatureDNA.sanitize(GameState.get_dna_for_mode(_mode))
 	SpineMeshBuilder.rebind_all_parts_to_spine(_dna)
 	_open_purse()
@@ -1445,6 +1446,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mm: InputEventMouseMotion = event
 		if _is_finite_vec2(mm.position):
 			_handle_pointer_drag(mm.position)
+
+
+## Right stick of a controller.
+func _on_pad_orbit(delta_v: Vector2) -> void:
+	_orbit_yaw -= delta_v.x * 0.0065
+	_orbit_pitch = clampf(_orbit_pitch + delta_v.y * 0.0045, -0.15, 1.32)
+	_update_camera()
 
 
 func _scale_selected_spine_radius(delta_r: float) -> void:
