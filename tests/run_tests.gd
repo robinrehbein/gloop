@@ -7767,6 +7767,7 @@ func _test_planet_looks() -> void:
 	_test_travel_boat()
 	_test_duel()
 	_test_swim_race()
+	_test_far_planets()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -8228,3 +8229,12 @@ func _test_swim_race() -> void:
 	var swm: Node = root.get_node("SharedWorldManager")
 	_assert(swm.report_is_done({"ok": true}) and swm.report_is_done({"ok": false, "code": 400}) and not swm.report_is_done({"ok": false, "code": 0}) and not swm.report_is_done({"ok": false, "code": 503}),
 			"R237: A duel report waits until the server has it")
+
+
+func _test_far_planets() -> void:
+	# Patterns finer than the pixels have to fade, or planets in the system view turn into flickering dots.
+	for file: String in ["planet_world", "planet_clouds"]:
+		var code: String = FileAccess.get_file_as_string("res://src/shaders/%s.gdshader" % file)
+		_assert(code.contains("fwidth(d)") and code.count("kept(") >= 3, "R238: %s fades details that are too small to see" % file)
+	var space: String = FileAccess.get_file_as_string("res://src/stages/space/space_stage.gd")
+	_assert(space.count("rotation.y = -float(p[\"orbit_ang\"])") == 2, "R238: The trail of an orbit turns with its planet")
