@@ -311,6 +311,15 @@ func mark_course_seen(at: int) -> void:
 
 
 ## Headers for every request; the token proves that the player ID is ours.
+## Up to when gifts on the own home planet have been watched here.
+func gift_seen() -> int:
+	return _clamp_number(_device_settings.get("gift_seen"), 9007199254740991)
+
+
+func mark_gift_seen(at: int) -> void:
+	_store_device_setting("gift_seen", maxi(at, gift_seen()))
+
+
 func auth_headers() -> PackedStringArray:
 	var headers: PackedStringArray = PackedStringArray(["Content-Type: application/json"])
 	var token: String = _current_token()

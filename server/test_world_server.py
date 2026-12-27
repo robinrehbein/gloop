@@ -209,6 +209,39 @@ class TestGloopWorldServer(unittest.TestCase):
         left = sync("ben")[1]
         self.assertEqual((left["courses"], left["towns"]), ([], []))
 
+    def test_gifts_stand_on_home_planets(self) -> None:
+        planet = {"temp": 0, "atmo": -10, "flora": [3, 3, 2], "fauna": [3, 1, 0], "colonies": 3}
+
+        def sync(player: str, home: Any = planet) -> tuple[int, dict[str, Any]]:
+            return self._post_json("/v1/home/sync", {"player_id": player, "planet": home})
+
+        def give(player: str, target: str, **extra: Any) -> tuple[int, dict[str, Any]]:
+            return self._post_json("/v1/home/gift", {"player_id": player, "target_id": target, "kind": "tree", "spot": [0, 60, 80], "tint": "33cc88", **extra})
+
+        for player in ("anna", "ben", "cleo"):
+            self._post_json("/v1/presence/sync", {"player_id": player, "handle": "@" + player, "species_name": "S" + player, "stage": "space", "planet_name": "P" + player,
+                                                  "dna_bundle": {k: {"mode": k, "name": player} for k in ("spaceship", "building", "creature")}})
+            self.assertEqual(sync(player)[0], 200)
+        homes = {h["id"]: h for h in sync("anna")[1]["homes"]}
+        self.assertEqual(sorted(homes), ["ben", "cleo"])
+        self.assertEqual((homes["ben"]["by"], homes["ben"]["name"], homes["ben"]["species"], homes["ben"]["planet"], homes["ben"]["ship"]["name"]), ("@ben", "Pben", "Sben", planet, "ben"))
+        self.assertTrue(give("anna", "ben", kind="animal")[1]["counted"])
+        self.assertFalse(give("anna", "ben")[1]["counted"], "only once a day")
+        self.assertFalse(give("anna", "niemand")[1]["counted"])
+        self.assertTrue(give("cleo", "ben")[1]["counted"])
+        gifts = sync("ben")[1]["gifts"]
+        self.assertEqual([(g["by"], g["kind"], g["look"].get("name"), g["ship"]["name"]) for g in gifts], [("@cleo", "tree", None, "cleo"), ("@anna", "animal", "anna", "anna")])
+        garden = next(h for h in sync("cleo")[1]["homes"] if h["id"] == "ben")["garden"]
+        self.assertEqual([(g["by"], "ship" in g) for g in garden], [("@anna", False)], "the own gift is known already")
+        self.assertEqual(sync("anna")[1]["homes"][0]["id"], "cleo", "planets without an own gift come first")
+        for bad in ({"kind": "bomb"}, {"kind": ["x"]}, {"spot": [0, 0, 0]}, {"spot": [0, 60]}, {"spot": [0, True, 100]}, {"tint": "red"}, {"tint": "33CC88\n"}, {"tint": None}):
+            self.assertEqual(give("ben", "anna", **bad)[0], 400, bad)
+        for bad in (None, {}, {**planet, "temp": 101}, {**planet, "flora": [1, 2]}, {**planet, "fauna": [0, 0, 4]}, {**planet, "colonies": "3"}):
+            self.assertEqual(sync("ben", bad)[0], 400, bad)
+        self._post_json("/v1/forget", {"player_id": "anna"})
+        left = sync("ben")[1]
+        self.assertEqual(([g["by"] for g in left["gifts"]], [h["id"] for h in left["homes"]]), (["@cleo"], ["cleo"]))
+
     def test_swimmers_race_against_stored_tracks(self) -> None:
         def track(ms: int, step: int = 10) -> list[int]:
             return [v for i in range(-(-ms // 250) + 1) for v in (i * step, 0)]

@@ -20,7 +20,7 @@ const SYSTEM_TOOLS: Array[String] = ["pulse_laser", "mega_laser", "proton_missil
 var _zoom_tier: int = ZoomTier.SYSTEM
 var _cam: Camera3D
 var _ship: Node3D
-var _live: LivePresence = null
+var _visits: HomeVisits = null
 var _ship_drive_halo: MeshInstance3D = null
 var _ship_pos: Vector3 = Vector3(0.0, 2.2, 8.0)
 var _ship_hp: float = 180.0
@@ -257,10 +257,13 @@ func _ready() -> void:
 	_generate_galaxy()
 	for sys: Dictionary in _systems:
 		_galaxy_blank.append(_plain_system(sys).hash())
+	_visits = HomeVisits.new(self)
 	_restore_run()
 	add_to_group("stage_run")
 	_build_3d_universe()
 	_build_ui()
+	add_child(_visits)
+	_visits.begin()
 	_set_zoom_tier(ZoomTier.SYSTEM)
 	LayoutManager.layout_changed.connect(_on_layout_changed)
 	_on_layout_changed(LayoutManager.get_layout_info())
@@ -269,10 +272,6 @@ func _ready() -> void:
 		var ev_cb: Callable = Callable(self, "_on_shared_world_event")
 		if not swm.is_connected("world_event_received", ev_cb):
 			swm.connect("world_event_received", ev_cb)
-	_live = LivePresence.new()
-	_live.use_marker = true
-	_live.setup("space", _ship)
-	add_child(_live)
 
 
 const RUN_KEYS: Array[String] = [
@@ -311,6 +310,8 @@ func store_run() -> void:
 		if i >= _galaxy_blank.size() or plain.hash() != _galaxy_blank[i]:
 			systems[str(i)] = plain.duplicate(true)
 	run["systems"] = systems
+	if _visits != null:
+		run["visits"] = _visits.store()
 	GameState.set_stage_run(GameState.Stage.SPACE, run)
 
 
@@ -346,6 +347,8 @@ func _restore_run() -> void:
 	if visited is Array:
 		for v: Variant in (visited as Array):
 			_systems_visited[int(v)] = true
+	if _visits != null:
+		_visits.restore(run.get("visits"))
 	var systems: Variant = run.get("systems", {})
 	if systems is Dictionary:
 		for key: Variant in (systems as Dictionary).keys():
@@ -432,37 +435,6 @@ func _generate_galaxy() -> void:
 
 	var total_systems: int = 64
 	_home_sys_idx = 22
-	var online_assignments: Dictionary = {}
-	var swm: Node = get_node_or_null("/root/SharedWorldManager")
-	if swm != null and is_instance_valid(swm) and bool(swm.get("is_online")) and swm.has_method("get_online_peers_for_stage"):
-		var raw_online: Variant = swm.call("get_online_peers_for_stage", "space", 6)
-		if raw_online is Array:
-			var online_list: Array = raw_online as Array
-			if not online_list.is_empty():
-				var outer_slots: Array[int] = []
-				for si: int in range(total_systems):
-					if si == _home_sys_idx:
-						continue
-					var sr: float = 8.5 + (float(si) / float(total_systems)) * 54.0
-					if sr < 17.5:
-						continue
-					if si > _home_sys_idx and si % 3 == 0:
-						outer_slots.append(si)
-				if outer_slots.size() < online_list.size():
-					for si2: int in range(total_systems - 1, -1, -1):
-						if si2 == _home_sys_idx or outer_slots.has(si2):
-							continue
-						var sr2: float = 8.5 + (float(si2) / float(total_systems)) * 54.0
-						if sr2 >= 17.5:
-							outer_slots.append(si2)
-						if outer_slots.size() >= online_list.size():
-							break
-				var assign_count: int = mini(online_list.size(), outer_slots.size())
-				for oi: int in range(assign_count):
-					var peer_item: Variant = online_list[oi]
-					if peer_item is Dictionary:
-						online_assignments[outer_slots[oi]] = peer_item as Dictionary
-
 	for i: int in range(total_systems):
 		var arm: int = i % 4
 		var t_arm: float = float(i) / float(total_systems)
@@ -471,48 +443,11 @@ func _generate_galaxy() -> void:
 		var gpos: Vector3 = Vector3(cos(ang) * r, rng.randf_range(-1.8, 1.8), sin(ang) * r)
 		var is_home: bool = (i == _home_sys_idx)
 		var is_iron_swarm: bool = (r < 17.5 and not is_home)
-		var is_online_peer: bool = false
-		var peer_handle: String = ""
-		var peer_dna: Dictionary = {}
-
 		var owner_name: String = "Unbesiedelt"
 		if is_home:
 			owner_name = GameState.species_name
 		elif is_iron_swarm:
 			owner_name = "Eisenschwarm"
-		elif online_assignments.has(i):
-			var peer_d: Dictionary = online_assignments[i] as Dictionary
-			var sp_name: String = str(peer_d.get("species_name", "Sternen-Volk")).strip_edges()
-			if sp_name.is_empty():
-				sp_name = "Sternen-Volk"
-			if sp_name.length() > 20:
-				sp_name = sp_name.substr(0, 20).strip_edges()
-			peer_handle = str(peer_d.get("handle", "@Spieler")).strip_edges()
-			if peer_handle.is_empty():
-				peer_handle = "@Spieler"
-			if peer_handle.length() > 24:
-				peer_handle = peer_handle.substr(0, 24)
-			owner_name = "● %s (%s)" % [sp_name, peer_handle]
-			if not _empire_stats.has(owner_name):
-				_empire_stats[owner_name] = {
-					"gifts": 0,
-					"missions": 0,
-					"embassy": false,
-					"conflict": 0,
-				}
-			is_online_peer = true
-			var bundle_var: Variant = peer_d.get("dna_bundle", {})
-			if bundle_var is Dictionary:
-				var bundle_d: Dictionary = bundle_var as Dictionary
-				for dna_key: String in ["spaceship", "vehicle", "creature"]:
-					var cand_var: Variant = bundle_d.get(dna_key, null)
-					if cand_var is Dictionary and not (cand_var as Dictionary).is_empty():
-						peer_dna = (cand_var as Dictionary).duplicate(true)
-						break
-			if peer_dna.is_empty():
-				var direct_dna_var: Variant = peer_d.get("dna", null)
-				if direct_dna_var is Dictionary and not (direct_dna_var as Dictionary).is_empty():
-					peer_dna = (direct_dna_var as Dictionary).duplicate(true)
 		elif i % 3 == 0:
 			owner_name = friendly_empires[i % friendly_empires.size()]
 
@@ -580,11 +515,6 @@ func _generate_galaxy() -> void:
 			"planets": planets,
 			"wormhole_id": -1,
 		}
-		if is_online_peer:
-			sys_dict["is_online_player"] = true
-			sys_dict["player_id"] = str((online_assignments[i] as Dictionary).get("player_id", ""))
-			sys_dict["owner_handle"] = peer_handle
-			sys_dict["peer_dna"] = peer_dna
 		_systems.append(sys_dict)
 
 	_current_sys_idx = _home_sys_idx
@@ -1666,6 +1596,8 @@ func _refresh_planet_visuals() -> void:
 	var taken: Array[Vector3] = []
 	if is_destroyed:
 		return
+	if _visits != null and _visits.is_inside_tree():
+		_visits.dress_planet(taken)
 
 	if p_kind == "gas":
 		var style: int = _giant_style(p)
@@ -1811,7 +1743,10 @@ func _refresh_planet_visuals() -> void:
 			shield_aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			holder.add_child(shield_aura)
 			var plan: Dictionary = MachineMaker.roll(ci + 2, "building", ["garden", "observatory", "hall", "wind"][ci % 4])
-			plan["colors"] = GameState.spaceship_dna.get("colors", plan["colors"])
+			if _visits != null:
+				plan["colors"] = _visits.ship_here().get("colors", plan["colors"])
+				if ci == 0 and not _visits.hall_here().is_empty():
+					plan = _visits.hall_here()
 			holder.add_child(_fit_machine(plan, 1.35))
 			# Animated glowing colony beacon
 			var beacon_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(UITheme.ACCENT_CYAN, 0.1, 0.0, UITheme.ACCENT_CYAN)
@@ -2025,8 +1960,11 @@ func _apply_dock_shape() -> void:
 
 func _process(delta: float) -> void:
 	_anim_time += delta
-	if _live != null:
-		_live.room = "%d:%d:%d" % [_zoom_tier, _current_sys_idx, _current_planet_idx if _zoom_tier == ZoomTier.PLANET else 0]
+	if _visits.watching:
+		_shake = GameFeel.shake(_cam, 0.0, delta)
+		_visits.place_camera(_cam)
+		_visits.tick(delta)
+		return
 	_superpower_cd = maxf(0.0, _superpower_cd - delta)
 	_auto_turret_timer = maxf(0.0, _auto_turret_timer - delta)
 	_speed_boost_timer = maxf(0.0, _speed_boost_timer - delta)
@@ -2150,6 +2088,7 @@ func _process(delta: float) -> void:
 		else:
 			_tractor_beam_mesh.visible = false
 
+	_visits.tick(delta)
 	_update_hud()
 
 
@@ -2701,6 +2640,9 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 	if _dip_dialog != null and _dip_dialog.visible:
 		return
 	if _finale_overlay != null and _finale_overlay.visible:
+		return
+
+	if _visits.tap(screen_pos):
 		return
 
 	var origin: Vector3 = _cam.project_ray_origin(screen_pos)
@@ -4819,7 +4761,7 @@ func _sync_hud_geometry() -> void:
 	if TouchInput.is_gameplay_capture_enabled():
 		TouchInput.set_joystick_bottom_clearance(clearance)
 		var rects: Array[Rect2] = []
-		for c: Control in [_top_bar, _quick_orb_bar, _bot_panel, _eco_bar_panel, _radar, _info_pill if _is_upright_phone() else null]:
+		for c: Control in [_top_bar, _quick_orb_bar, _bot_panel, _eco_bar_panel, _radar, _info_pill if _is_upright_phone() else null, _visits.gift_row() if _visits != null else null]:
 			if c != null and c.visible and c.size.x > 1.0 and c.size.y > 1.0:
 				rects.append(c.get_global_rect())
 		TouchInput.set_hud_exclusion_rects(rects)
