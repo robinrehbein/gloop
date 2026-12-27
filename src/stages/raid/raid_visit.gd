@@ -107,7 +107,7 @@ func begin(battle: RaidBattle, host_dna: Dictionary) -> void:
 			(host["node"] as Node3D).add_child(_held("spear" if i == 2 else "drum"))
 		host["wish"] = WISHES[rng.randi() % 3]
 		host["left"] = 2 if i == 0 else 1
-		host["bubble"] = _bubble(str(host["wish"]), i)
+		host["bubble"] = bubble(str(host["wish"]), i)
 		(host["node"] as Node3D).add_child(host["bubble"] as Node3D)
 		hosts.append(host)
 	guest = _actor(GameState.outfit_dna, free_near(_grid, Vector2i(_fire.x, RaidBattle.GRID - 3)), 0.86)
@@ -143,7 +143,7 @@ static func _spot(cell: Vector2i) -> Vector3:
 
 
 ## What somebody wishes for, over the head and always facing the camera.
-func _bubble(wish: String, index: int) -> Node3D:
+static func bubble(wish: String, index: int) -> Node3D:
 	var root: Node3D = Node3D.new()
 	root.position.y = 2.5
 	var back: Sprite3D = Sprite3D.new()

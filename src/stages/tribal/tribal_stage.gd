@@ -48,6 +48,8 @@ var _hearths: Array[Dictionary] = []
 var _village_torches: Array[Dictionary] = []
 var _banners: Array[Dictionary] = []
 var _boats: Array[Dictionary] = []
+var _travel_boat: TravelBoat = null
+var _boat_btn: Button = null
 var _jumping_fish: Array[Dictionary] = []
 var _dock_splash_rings: Array[Dictionary] = []
 var _ephemeral_fx: Array[Dictionary] = []
@@ -499,6 +501,10 @@ func _build_valley() -> void:
 			"phase": float(ebi) * 2.1 + 0.7,
 			"roll_amp": 0.055,
 		})
+
+	_travel_boat = TravelBoat.new()
+	_travel_boat.setup(_player_tribe_color)
+	add_child(_travel_boat)
 
 	# Scenic jumping fish in the meandering river
 	var river_fish_spots: Array[Vector3] = [
@@ -994,6 +1000,7 @@ func _process(delta: float) -> void:
 
 	_update_food_nodes(safe_delta)
 	_update_members(safe_delta)
+	_update_travel_boat(safe_delta)
 	_update_wild_fauna_and_eggs(safe_delta)
 	_update_rivals_and_raiders(safe_delta)
 	_update_concert_minigame(safe_delta)
@@ -1972,6 +1979,11 @@ func _mood_color_from_relation(rel: float, st: String) -> Color:
 func _on_world_tap(screen_pos: Vector2) -> void:
 	if not is_instance_valid(_cam) or _transitioning:
 		return
+	if _travel_boat.sailing >= 0.0:
+		return
+	if _travel_boat.is_hit(_cam, screen_pos):
+		_board_travel_boat()
+		return
 	var hit: Vector3 = _raycast_terrain(screen_pos)
 	if not hit.is_finite():
 		return
@@ -2019,6 +2031,31 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 
 	# 5. Otherwise move selected members cleanly around obstacles
 	_send_selected("idle", hit, -1)
+
+
+func _board_travel_boat() -> void:
+	if not _raiders.is_empty():
+		_set_status("Erst die Plünderer vertreiben, dann legt das Boot ab.")
+		return
+	AudioSynth.play_click()
+	if _travel_boat.tap():
+		_set_status("Leinen los!")
+	else:
+		_set_status("Zu fremden Dörfern fahren? Tipp das Boot noch einmal an.")
+
+
+func _update_travel_boat(delta: float) -> void:
+	var gone: bool = _travel_boat.advance(delta)
+	if _travel_boat.sailing < 0.0:
+		return
+	_cam_focus = _cam_focus.lerp(Vector3(_travel_boat.position.x, 0.72, _travel_boat.position.z), 1.0 - exp(-3.0 * delta))
+	if not _members.is_empty() and is_instance_valid(_members[0]["node"]):
+		var chief: Node3D = _members[0]["node"] as Node3D
+		chief.global_position = _travel_boat.seat()
+		chief.rotation.y = _travel_boat.rotation.y
+	if gone and not _travel_boat.is_queued_for_deletion():
+		set_process(false)
+		GameState.go_to_stage(GameState.Stage.RAID)
 
 
 func _raycast_terrain(screen_pos: Vector2) -> Vector3:
@@ -2588,6 +2625,18 @@ func _build_ui() -> void:
 	dip_hbox.add_theme_constant_override("separation", 6)
 	dip_hbox.mouse_filter = Control.MOUSE_FILTER_PASS
 	_dip_scroll.add_child(dip_hbox)
+
+	# The boat may lie outside the picture, above all on a phone held upright.
+	_boat_btn = UITheme.make_button("Fremde Dörfer", _player_tribe_color, Vector2(0.0, 32.0), "tribe")
+	_boat_btn.add_theme_constant_override("icon_max_width", 16)
+	_boat_btn.add_theme_constant_override("h_separation", 5)
+	_boat_btn.add_theme_font_size_override("font_size", 12)
+	_boat_btn.pressed.connect(func() -> void:
+		_cam_focus = Vector3(TravelBoat.BERTH.x, 0.72, TravelBoat.BERTH.z)
+		if _travel_boat.sailing < 0.0 and not _transitioning:
+			_board_travel_boat()
+	)
+	dip_hbox.add_child(_boat_btn)
 
 	for ri: int in range(_rivals.size()):
 		var r_idx: int = ri
@@ -3715,6 +3764,7 @@ func _update_hud() -> void:
 			var rp3: Vector3 = rv["pos"] as Vector3
 			var rcol: Color = UITheme.ACCENT_GREEN if str(rv["status"]) == "allied" else (Color(0.5, 0.5, 0.5) if str(rv["status"]) == "conquered" else (rv["color"] as Color))
 			tblips.append({"pos": Vector2(rp3.x, rp3.z), "color": rcol, "radius": 4.0})
+		tblips.append({"pos": Vector2(TravelBoat.BERTH.x, TravelBoat.BERTH.z), "color": Color.WHITE, "radius": 3.4})
 		_radar.set_radar_data(Vector2(_cam_focus.x, _cam_focus.z), _cam_yaw, tblips, 46.0)
 
 	# Update 5 rival diplomacy chips (dirty-checked)

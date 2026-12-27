@@ -7764,6 +7764,7 @@ func _test_planet_looks() -> void:
 	_test_giant_camera()
 	_test_upright_space_hud()
 	_test_revenge()
+	_test_travel_boat()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -8066,3 +8067,40 @@ func _test_revenge() -> void:
 	manager.set("online_enabled", online_before)
 	DirAccess.remove_absolute("user://test_revenge.json")
 	villages.set("book_path", path_before)
+
+
+func _test_travel_boat() -> void:
+	var gs: Node = root.get_node("GameState")
+	var terrain: GDScript = load("res://src/stages/tribal/tribal_terrain.gd")
+	# Loaded late: naming the class here would compile it before the autoloads exist.
+	var boat_script: GDScript = load("res://src/stages/tribal/travel_boat.gd")
+	var berth: Vector3 = boat_script.BERTH
+	var away: Vector3 = boat_script.AWAY
+	var wet: bool = true
+	for i: int in range(11):
+		var p: Vector3 = berth.lerp(away, float(i) / 10.0)
+		wet = wet and bool(terrain.call("is_water", p.x, p.z))
+	_assert(wet, "R226: The travel boat stays on the river all the way")
+
+	var boat: Node3D = boat_script.new()
+	root.add_child(boat)
+	boat.setup(Color.CORAL)
+	var asked: bool = not bool(boat.tap()) and float(boat.sailing) < 0.0
+	boat.advance(7.0)
+	var forgot: bool = not bool(boat.tap())
+	_assert(asked and forgot, "R227: One tap only asks, and the question runs out after a while")
+	var casts_off: bool = boat.tap()
+	var early: bool = boat.advance(0.5)
+	_assert(casts_off and not early and bool(boat.advance(boat_script.TRIP)), "R227: The second tap casts off and the trip ends on its own")
+	boat.free()
+
+	var was: int = int(gs.get("previous_stage"))
+	var words: Array[String] = []
+	for from: int in [4, -1]:
+		gs.set("previous_stage", from)
+		var raid: Node = (load("res://src/stages/raid/raid_stage.gd") as GDScript).new()
+		root.add_child(raid)
+		words.append((raid.get("_menu_btn") as Button).text)
+		raid.free()
+	gs.set("previous_stage", was)
+	_assert(words == ["Heim", "Menü"], "R228: Whoever came by boat goes home to the tribe, everybody else to the menu")

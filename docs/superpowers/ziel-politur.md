@@ -80,7 +80,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Eigenes Dorf aufstellen und auf dem Server ablegen, Dörfer anderer angreifen, Angriffe auf das eigene als Wiederholung ansehen (`raid_home.gd`, `/v1/raid/sync`, `/v1/raid/report`)
 - [x] Überfall: Rache-Taste nach einem Angriff auf das eigene Dorf, je Angriff einmal, +5 DNA (braucht die neue Serverversion)
 - [ ] Überfall: Gegner suchen sich nur nach der Stufe. Später auch nach Erfolg
-- [ ] Überfall: Eingang auch aus der Stammesphase (mehr Truppenarten sind zurückgestellt)
+- [x] Überfall: Eingang aus der Stammesphase, ein Boot am eigenen Ufer bringt den Häuptling zu fremden Dörfern und wieder heim (mehr Truppenarten sind zurückgestellt)
+- [ ] Stamm: Am Boot ist noch nicht zu sehen, wenn das eigene Dorf angegriffen oder besucht wurde
 - [ ] Bündnisse und Ranglisten
 - [ ] Live-Anzeige anderer Spieler (Position in Echtzeit) durch asynchrone Spuren ersetzen: Der Multiplayer soll ganz asynchron sein
 
@@ -94,7 +95,7 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 
 - [ ] Zelle: Wettschwimmen gegen die gespeicherte Bahn einer anderen Zelle, Bestzeiten je Gewässer
 - [ ] Kreatur: Nest und Rudel anderer auf deren Insel besuchen, Freundschaft schließen oder die Kreatur im Zweikampf herausfordern, mit Wiederholung
-- [ ] Stamm: Dörfer besuchen, überfallen und rächen (fertig), es fehlt der Eingang aus der Stammesphase
+- [x] Stamm: Dörfer besuchen, überfallen und rächen, mit dem Boot direkt aus der Stammesphase
 - [ ] Zivilisation: Die Stadt anderer steht auf dem eigenen Planeten und lässt sich wie jede andere durch Handel, Glaube oder Militär gewinnen; der andere sieht später den Verlauf und behält seine Stadt
 - [ ] Weltraum: Heimatplaneten anderer anfliegen, Geschenk dalassen, Bündnisse und Rangliste der Reiche
 
