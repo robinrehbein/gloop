@@ -27,6 +27,7 @@ var _cam: Camera3D
 var _cam_yaw: float = 0.0
 var _cam_pitch: float = 0.33
 var _cam_dist: float = 7.6
+var _cam_lean: Vector3 = Vector3.ZERO
 var _cam_focus: Vector3 = Vector3.INF
 var _cam_yaw_now: float = 0.0
 var _cam_pitch_now: float = 0.33
@@ -2529,15 +2530,29 @@ func _spawn_world_float(world_pos: Vector3, text: String, col: Color = Color(1.0
 	GloopHUD.spawn_floating_text(_canvas, screen_pos, text, col, font_size)
 
 
-## 1 right beside a giant beast, 0 from 16 m on. The camera steps back so that its head fits in the picture.
-func _giant_nearness() -> float:
+## The closest giant beast that is still alive, or null.
+func _nearest_giant() -> Node3D:
+	var best: Node3D = null
 	var nearest: float = INF
 	for r: Dictionary in _rivals:
 		if bool(r.get("is_epic", false)) and not bool(r.get("extinct", false)):
 			var beast: Node3D = r.get("node", null) as Node3D
 			if beast != null and is_instance_valid(beast):
-				nearest = minf(nearest, beast.position.distance_to(_player.position))
-	return 1.0 - smoothstep(8.0, 16.0, nearest)
+				var gap: float = beast.position.distance_to(_player.position)
+				if gap < nearest:
+					nearest = gap
+					best = beast
+	return best
+
+
+## 1 right beside a giant beast, 0 from 16 m on.
+func _giant_nearness(beast: Node3D) -> float:
+	return 0.0 if beast == null else 1.0 - smoothstep(8.0, 16.0, beast.position.distance_to(_player.position))
+
+
+## How upright the screen is: 0 for landscape up to square, 1 for a phone held upright.
+static func _upright(screen: Vector2) -> float:
+	return clampf((1.0 - screen.x / maxf(1.0, screen.y)) * 2.0, 0.0, 1.0)
 
 
 func _update_camera(delta: float) -> void:
@@ -2567,12 +2582,23 @@ func _update_camera(delta: float) -> void:
 	_cam_pitch_now = lerpf(_cam_pitch_now, _cam_pitch, 1.0 - exp(-delta * 22.0))
 
 	# Close to the creature at rest, a little further back at full speed to see what is coming.
-	var room: float = 1.0 + maxf(0.22 * clampf(speed / 11.0, 0.0, 1.0), 0.55 * _giant_nearness())
+	# Beside a giant the camera steps back so that its head fits in the picture, further on a narrow screen.
+	var giant: Node3D = _nearest_giant()
+	var near: float = _giant_nearness(giant)
+	var upright: float = _upright(get_viewport().get_visible_rect().size)
+	var room: float = 1.0 + maxf(0.22 * clampf(speed / 11.0, 0.0, 1.0), lerpf(0.55, 1.5, upright) * near)
+	_cam.fov = lerpf(58.0, 66.0, upright)
 	_cam_dist_now = lerpf(_cam_dist_now, _cam_dist * room, 1.0 - exp(-delta * 3.0))
 	var horiz: float = cos(_cam_pitch_now) * _cam_dist_now
 	var offset: Vector3 = Vector3(sin(_cam_yaw_now) * horiz, sin(_cam_pitch_now) * _cam_dist_now + 1.0, cos(_cam_yaw_now) * horiz)
-	var look_target: Vector3 = _cam_focus + Vector3(0.0, 1.05, 0.0)
-	var eye: Vector3 = _cam_focus + offset
+	# On a narrow screen the picture also moves sideways, so that player and giant share the middle.
+	var lean: Vector3 = Vector3.ZERO
+	if giant != null:
+		var side: Vector3 = Vector3(cos(_cam_yaw_now), 0.0, -sin(_cam_yaw_now))
+		lean = side * clampf(side.dot(giant.position - _player.position) * 0.5, -3.5, 3.5) * near * upright
+	_cam_lean = _cam_lean.lerp(lean, 1.0 - exp(-delta * 3.0))
+	var look_target: Vector3 = _cam_focus + _cam_lean + Vector3(0.0, 1.05, 0.0)
+	var eye: Vector3 = _cam_focus + _cam_lean + offset
 	eye.y = maxf(eye.y, maxf(IslandBuilder.WATER_LEVEL, island_height(eye.x, eye.z)) + 0.9)
 	_cam.position = eye
 	if not _cam.position.is_equal_approx(look_target):
