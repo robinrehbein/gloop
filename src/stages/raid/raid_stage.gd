@@ -55,6 +55,7 @@ var _go_btn: Button = null
 var _other_btn: Button = null
 var _menu_btn: Button = null
 var _source_btn: Button = null
+var _by_boat: bool = false # Came from the tribal phase and goes back there.
 var _retry_btn: Button = null
 var _revenge_btn: Button = null
 var _consent: OnlineConsent = null
@@ -108,12 +109,17 @@ var _over_text: Label = null
 
 func _ready() -> void:
 	GameState.current_stage = GameState.Stage.RAID
+	_by_boat = GameState.previous_stage == GameState.Stage.TRIBAL
 	_build_world()
 	_build_ui()
 	_book = RaidVillages.open_book()
 	_choose(int(_book["pick"]))
 	if bool(_book["shared"]) and SharedWorldManager.online_enabled:
-		_ask_villages()
+		if _by_boat:
+			# Whoever came by boat wants to see other players first.
+			_switch_source()
+		else:
+			_ask_villages()
 	LayoutManager.layout_changed.connect(_on_layout_changed)
 	_on_layout_changed({})
 
@@ -1183,8 +1189,8 @@ func _build_ui() -> void:
 	other.pressed.connect(_other_village)
 	_other_btn = other
 	pair.add_child(other)
-	var home: Button = UITheme.make_secondary_button("Menü", Vector2(84.0, 46.0))
-	home.pressed.connect(func() -> void: GameState.go_to_stage(GameState.Stage.MAIN_MENU))
+	var home: Button = UITheme.make_secondary_button("Heim" if _by_boat else "Menü", Vector2(84.0, 46.0))
+	home.pressed.connect(func() -> void: GameState.go_to_stage(GameState.Stage.TRIBAL if _by_boat else GameState.Stage.MAIN_MENU))
 	pair.add_child(home)
 	_menu_btn = home
 	var ways: HBoxContainer = HBoxContainer.new()
