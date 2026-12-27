@@ -42,6 +42,7 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Filme angesehen: erste Stadt, Weltraumstart, Meteor
 - [x] Filme angesehen: erstes Feuer, Landgang
 - [x] Maschinenteile ausgeformt statt roher Zylinder und Kästen (MachineKit), 20 Bauarten für Fahrzeuge, Gebäude und Schiffe (MachineMaker)
+- [x] Zivilisation: Einheiten in Bewegung angesehen; sie schaukeln, neigen sich und ziehen Bugwelle, Staub oder Kondensstreifen
 - [x] Weltraum: Kolonien und Geysire stehen an Land, auf belebten Planeten wachsen Wälder
 - [x] Weltraum: Piraten, Eisenschwarm, Händler und Verbündete fliegen eigene Schiffe, Kolonien sind echte Gebäude
 - [x] Zivilisation: Rivalen fahren echte Fahrzeuge statt roter Kästen, eigene Einheiten haben Bootsrumpf und Flügel

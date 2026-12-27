@@ -57,6 +57,7 @@ var _launch_plan_key: String = ""
 
 var _cities: Array[Dictionary] = []
 var _geysers: Array[Dictionary] = []
+const UNIT_SIZE: float = 1.45
 var _vehicles: Array[Dictionary] = []
 var _ambient_airships: Array[Dictionary] = []
 var _ambient_time: float = 0.0
@@ -790,7 +791,7 @@ func _orient_to_normal(node: Node3D, n: Vector3) -> void:
 	var up: Vector3 = _safe_normalized(n, Vector3.UP)
 	var ref: Vector3 = Vector3.RIGHT if absf(up.dot(Vector3.UP)) > 0.92 else Vector3.UP
 	var x_ax: Vector3 = _safe_normalized(ref.cross(up), Vector3.RIGHT)
-	var z_ax: Vector3 = _safe_normalized(up.cross(x_ax), Vector3.BACK)
+	var z_ax: Vector3 = _safe_normalized(x_ax.cross(up), Vector3.BACK)
 	node.basis = Basis(x_ax, up, z_ax)
 
 
@@ -1362,6 +1363,7 @@ func _process(delta: float) -> void:
 		if pos.is_finite():
 			vn.position = pos
 		_orient_vehicle(vn, up_n, fwd)
+		_sway_unit(v, vn, domain, up_n, fwd, delta)
 
 		# Mid-approach animated combat/trade/conversion beam VFX
 		if not bool(v.get("beam_fired", false)) and t >= 0.78 and is_instance_valid(_globe_root):
@@ -1826,11 +1828,19 @@ func _launch_vehicle(kind: String) -> void:
 
 
 func _build_vehicle_mesh(domain: String, kind: String, is_rival: bool) -> Node3D:
+	# The outer node is turned along the path every frame, so the size sits on an inner one.
+	var unit: Node3D = Node3D.new()
 	var root: Node3D = Node3D.new()
+	root.name = "UnitBody"
+	root.scale = Vector3.ONE * UNIT_SIZE * (0.8 if domain == "air" else 1.0)
+	unit.add_child(root)
+	unit.add_child(_make_wake(domain, 0.80 if is_rival and domain == "sea" else 0.30))
 	var dna: Dictionary = GameState.vehicle_dna
 	if is_rival:
 		dna = MachineMaker.roll(_vehicles.size() * 31 + 7, "vehicle", {"sea": "sailer", "air": "hover"}.get(domain, "tank"))
 		dna["colors"] = {"base": "#e2473b", "coat": "#3a2230", "detail": "#ffc7a8", "pattern": 0}
+		if domain == "sea":
+			dna["parts"] = (dna["parts"] as Array).filter(func(part: Dictionary) -> bool: return not str(part["id"]).contains("wheel") and not str(part["id"]).contains("track"))
 	var body: Node3D = MachineKit.baked(PartMeshFactory.build_creature_actor(dna), str(dna))
 	body.scale = Vector3.ONE * 0.45
 	root.add_child(body)
@@ -1840,7 +1850,7 @@ func _build_vehicle_mesh(domain: String, kind: String, is_rival: bool) -> Node3D
 	badge.position = Vector3(0.0, 0.72, 0.0)
 	root.add_child(badge)
 	if is_rival:
-		return root
+		return unit
 
 	# The player's own car goes to sea on a boat's hull and into the air on wings.
 	var paint: Variant = dna.get("colors", {})
@@ -1857,7 +1867,55 @@ func _build_vehicle_mesh(domain: String, kind: String, is_rival: bool) -> Node3D
 			wing.position = Vector3(0.18 * side, 0.20, 0.0)
 			wing.scale = Vector3(0.75 * side, 0.75, 0.75)
 			root.add_child(wing)
-	return root
+	return unit
+
+
+## Foam, dust or vapour behind a unit, bent along the curve of the globe.
+static func _make_wake(domain: String, stern: float) -> MeshInstance3D:
+	var length: float = {"sea": 1.7, "land": 1.1, "air": 1.6}.get(domain, 1.2)
+	var half: float = {"sea": 0.62, "land": 0.34, "air": 0.64}.get(domain, 0.4)
+	var lift: float = {"sea": 0.05, "land": 0.10, "air": 0.30}.get(domain, 0.1)
+	var tool: SurfaceTool = SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for i: int in range(9):
+		var along: float = float(i) / 8.0
+		var z: float = -stern - along * length
+		for side: float in [-1.0, 1.0]:
+			tool.set_uv(Vector2(side * 0.5 + 0.5, along))
+			tool.add_vertex(Vector3(side * half, lift - z * z * 0.045, z))
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = load("res://src/shaders/unit_wake.gdshader")
+	mat.set_shader_parameter("kind", {"sea": 0, "land": 1, "air": 2}.get(domain, 1))
+	mat.set_shader_parameter("tint", Color(0.86, 0.72, 0.52) if domain == "land" else Color(0.95, 0.99, 1.0))
+	var wake: MeshInstance3D = MeshInstance3D.new()
+	wake.name = "UnitWake"
+	wake.mesh = tool.commit()
+	wake.material_override = mat
+	wake.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return wake
+
+
+## Boats rock, cars shake a little, flyers lean into their curves.
+func _sway_unit(v: Dictionary, node: Node3D, domain: String, up_n: Vector3, fwd: Vector3, delta: float) -> void:
+	var body: Node3D = node.get_node_or_null("UnitBody") as Node3D
+	if body == null:
+		return
+	var clock: float = float(v.get("clock", 0.0)) + delta
+	v["clock"] = clock
+	var turn: float = (v.get("last_fwd", fwd) as Vector3).cross(fwd).dot(up_n) / maxf(delta, 0.001)
+	v["last_fwd"] = fwd
+	var lean: float = lerpf(float(v.get("lean", 0.0)), clampf(-turn * 0.9, -0.55, 0.55), minf(1.0, delta * 4.0))
+	v["lean"] = lean
+	match domain:
+		"sea":
+			body.rotation = Vector3(sin(clock * 2.3) * 0.07, 0.0, sin(clock * 1.7) * 0.09)
+			body.position.y = sin(clock * 2.0) * 0.025
+		"air":
+			body.rotation = Vector3(0.0, 0.0, lean)
+			body.position.y = sin(clock * 1.6) * 0.05
+		_:
+			body.rotation = Vector3(sin(clock * 17.0) * 0.012, 0.0, sin(clock * 13.0) * 0.014)
+			body.position.y = absf(sin(clock * 11.0)) * 0.012
 
 
 func _find_next_rival_city() -> int:
