@@ -7763,6 +7763,7 @@ func _test_planet_looks() -> void:
 	_test_boss_bar()
 	_test_giant_camera()
 	_test_upright_space_hud()
+	_test_revenge()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -8031,3 +8032,37 @@ func _test_upright_space_hud() -> void:
 	layout.set("viewport_size", before)
 	root.remove_child(stage)
 	stage.free()
+
+
+## Whoever raided the own village can be raided back once, and older servers without revenge still work.
+func _test_revenge() -> void:
+	var home: GDScript = load("res://src/stages/raid/raid_home.gd")
+	var villages: GDScript = load("res://src/stages/raid/raid_villages.gd")
+	var manager: Node = root.get_node("SharedWorldManager")
+	var online_before: bool = manager.get("online_enabled")
+	var path_before: String = villages.get("book_path")
+	villages.set("book_path", "user://test_revenge.json")
+	villages.call("save_book", {"level": 2, "pick": 0, "raids": [], "shared": true})
+	manager.set("online_enabled", false)
+	var stage: Node = (load("res://src/stages/raid/raid_stage.gd") as GDScript).new()
+	root.add_child(stage)
+	var plan: Dictionary = home.call("plan", home.call("village", villages.call("open_book")))
+	var raid: Dictionary = {"id": 7, "by": "@Rauf", "village": plan, "orders": [[0, "warrior", 1800, 3450]], "stars": 1, "percent": 40, "at": 5, "from": "p_rauf"}
+	var theirs: Dictionary = {"id": "p_rauf", "rev": 3, "handle": "@Rauf", "village": plan}
+	manager.set("online_enabled", true)
+	stage.call("_take_villages", {"targets": [], "raids": [raid]})
+	var record: Dictionary = (stage.get("_book") as Dictionary)["defences"][0]
+	var quiet: bool = not bool(stage.call("_can_avenge", record))
+	stage.call("_take_villages", {"targets": [theirs], "raids": [raid], "revenge": [theirs]})
+	record = (stage.get("_book") as Dictionary)["defences"][0]
+	_assert(quiet and bool(stage.call("_can_avenge", record)), "R223: Nur ein noch offener Angriff lässt sich rächen, ältere Server zeigen keine Taste")
+	stage.call("_avenge", record)
+	var target: Dictionary = stage.get("_target")
+	_assert(target.get("id") == "p_rauf" and (stage.get("_targets") as Array).size() == 1 and (stage.get("_title") as Label).text == "Rache an @Rauf", "R224: Die Rache führt genau zum Dorf des Angreifers")
+	manager.set("online_enabled", false)
+	_assert(not bool(stage.call("_can_avenge", record)), "R225: Ohne Online-Spiel gibt es keine Rache-Taste")
+	root.remove_child(stage)
+	stage.free()
+	manager.set("online_enabled", online_before)
+	DirAccess.remove_absolute("user://test_revenge.json")
+	villages.set("book_path", path_before)

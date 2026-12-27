@@ -79,7 +79,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [ ] Besuch auch für die Kreatureninsel und den Stadtplaneten anderer
 - [x] Überfall auf gespeicherte Dörfer mit genauer Wiederholung, offline gegen Bot-Dörfer in 10 Stufen (`src/stages/raid`)
 - [x] Eigenes Dorf aufstellen und auf dem Server ablegen, Dörfer anderer angreifen, Angriffe auf das eigene als Wiederholung ansehen (`raid_home.gd`, `/v1/raid/sync`, `/v1/raid/report`)
-- [ ] Überfall: Gegner suchen sich nur nach der Stufe. Später auch nach Erfolg, und eine Rache-Taste beim Angriff auf das eigene Dorf
+- [x] Überfall: Rache-Taste nach einem Angriff auf das eigene Dorf, je Angriff einmal, +5 DNA (braucht die neue Serverversion)
+- [ ] Überfall: Gegner suchen sich nur nach der Stufe. Später auch nach Erfolg
 - [ ] Überfall: Nachschub an Truppenarten, Eingang auch aus der Stammesphase
 - [ ] Bündnisse und Ranglisten
 - [ ] Prüfen, ob die Live-Anzeige anderer Spieler (Position in Echtzeit) zum asynchronen Ziel passt

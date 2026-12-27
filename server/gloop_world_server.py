@@ -1035,29 +1035,43 @@ class WorldStore:
                 " ORDER BY ABS(v.level - ?), RANDOM() LIMIT ?",
                 (player_id, player_id, now - DAY_SEC, village["level"], MAX_RAID_TARGETS),
             ).fetchall()
+            # Whoever raided this village and was not raided back since then.
+            back = self._db.execute(
+                "SELECT v.player_id, v.village, v.rev, p.profile FROM villages v JOIN players p ON p.player_id = v.player_id"
+                " JOIN (SELECT attacker, MAX(id) AS last FROM raids WHERE defender = ? AND attacker != '' GROUP BY attacker) r"
+                " ON r.attacker = v.player_id"
+                " WHERE r.last > COALESCE((SELECT MAX(id) FROM raids WHERE attacker = ? AND defender = v.player_id), 0)"
+                " ORDER BY r.last DESC LIMIT ?",
+                (player_id, player_id, MAX_RAID_TARGETS),
+            ).fetchall()
             log = self._db.execute(
-                "SELECT id, attacker_handle, look, village, orders, stars, percent, created FROM raids"
+                "SELECT id, attacker_handle, look, village, orders, stars, percent, created, attacker FROM raids"
                 " WHERE defender = ? ORDER BY id DESC LIMIT ?",
                 (player_id, MAX_RAIDS_KEPT),
             ).fetchall()
-        targets = []
-        for target_id, their_plan, rev, profile_text in rows:
-            profile = json.loads(profile_text) if profile_text else {}
-            targets.append({
-                "id": target_id,
-                "rev": rev,
-                "handle": str(profile.get("handle", "@Gloop")),
-                "look": self._raid_look(profile),
-                "village": json.loads(their_plan),
-            })
+        revenge = [self._raid_target(row) for row in back]
+        open_ids = {target["id"] for target in revenge}
         raids = [
             {
                 "id": row[0], "by": row[1], "look": json.loads(row[2]) if row[2] else {}, "village": json.loads(row[3]),
                 "orders": json.loads(row[4]), "stars": row[5], "percent": row[6], "at": int(row[7]),
+                "from": row[8] if row[8] in open_ids else "",
             }
             for row in log
         ]
-        return {"ok": True, "targets": targets, "raids": raids}
+        return {"ok": True, "targets": [self._raid_target(row) for row in rows], "raids": raids, "revenge": revenge}
+
+    @classmethod
+    def _raid_target(cls, row: tuple[Any, ...]) -> dict[str, Any]:
+        target_id, plan, rev, profile_text = row
+        profile = json.loads(profile_text) if profile_text else {}
+        return {
+            "id": target_id,
+            "rev": rev,
+            "handle": str(profile.get("handle", "@Gloop")),
+            "look": cls._raid_look(profile),
+            "village": json.loads(plan),
+        }
 
     @staticmethod
     def _raid_look(profile: dict[str, Any]) -> dict[str, Any]:
@@ -1079,8 +1093,15 @@ class WorldStore:
                 "SELECT COUNT(*), COALESCE(SUM(defender = ?), 0) FROM raids WHERE attacker = ? AND created > ?",
                 (defender, attacker, now - DAY_SEC),
             ).fetchone()
+            # One raid a day on the same village, unless they struck back since the last one.
+            last = self._db.execute(
+                "SELECT COALESCE(MAX(CASE WHEN attacker = ? THEN id END), 0), COALESCE(MAX(CASE WHEN attacker = ? THEN id END), 0)"
+                " FROM raids WHERE defender IN (?, ?) AND attacker IN (?, ?)",
+                (attacker, defender, attacker, defender, attacker, defender),
+            ).fetchone()
+            repeated = today[1] > 0 and last[0] > last[1]
             # A village that was rebuilt in the meantime would show another fight.
-            if row is None or row[1] != payload.get("rev") or today[1] > 0 or today[0] >= MAX_SENT_PER_DAY:
+            if row is None or row[1] != payload.get("rev") or repeated or today[0] >= MAX_SENT_PER_DAY:
                 return {"ok": True, "counted": False}
             profile = self._stored_profile_locked(attacker) or {}
             look = self._raid_look(profile)
