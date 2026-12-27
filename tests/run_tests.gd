@@ -7761,6 +7761,7 @@ func _test_planet_looks() -> void:
 	_test_view_tools()
 	_test_village_visit()
 	_test_boss_bar()
+	_test_giant_camera()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -7972,3 +7973,26 @@ func _test_boss_bar() -> void:
 	_assert(lags and caught_up and not bar.visible, "R217: Verlorenes Leben bleibt kurz sichtbar, ohne Riesen verschwindet der Balken")
 	root.remove_child(bar)
 	bar.free()
+
+
+## The camera steps back for the closest living giant and tells phones held upright from landscape.
+func _test_giant_camera() -> void:
+	var stage: Node = (load("res://src/stages/creature/creature_stage.gd") as GDScript).new()
+	var me: Node3D = Node3D.new()
+	var rivals: Array[Dictionary] = []
+	for i: int in range(4):
+		var beast: Node3D = Node3D.new()
+		beast.position = Vector3([3.0, 5.0, 9.0, 30.0][i], 0.0, 0.0)
+		rivals.append({"node": beast, "is_epic": i > 0, "extinct": i == 1})
+	stage.set("_player", me)
+	stage.set("_rivals", rivals)
+	var found: Node3D = stage.call("_nearest_giant")
+	var picks: bool = found == rivals[2]["node"]
+	var near: float = stage.call("_giant_nearness", found)
+	var far: float = stage.call("_giant_nearness", rivals[3]["node"])
+	_assert(picks and near > 0.8 and far == 0.0 and float(stage.call("_giant_nearness", null)) == 0.0, "R218: Die Kamera weicht nur vor dem nächsten lebenden Riesen zurück")
+	_assert(float(stage.call("_upright", Vector2(1000, 462))) == 0.0 and float(stage.call("_upright", Vector2(462, 1000))) == 1.0, "R219: Querformat behält die alte Kamera, ein hochkant gehaltenes Handy bekommt mehr Abstand")
+	for r: Dictionary in rivals:
+		(r["node"] as Node3D).free()
+	me.free()
+	stage.free()
