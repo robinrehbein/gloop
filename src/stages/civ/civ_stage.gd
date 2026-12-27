@@ -45,6 +45,8 @@ var _cam: Camera3D
 var _orbit_yaw: float = 0.22
 var _orbit_pitch: float = 0.24
 var _orbit_dist: float = 20.5
+## The own hall is the landmark of the city and stands above all other roofs.
+const HALL_SCALE: float = 0.52
 var _globe_root: Node3D
 var _clouds_mesh: MeshInstance3D = null
 var _selection_ring: MeshInstance3D
@@ -574,7 +576,7 @@ func _spawn_cities_and_geysers() -> void:
 		plaza_mesh.bottom_radius = 0.56
 		plaza_mesh.height = 0.10
 		plaza_mesh.radial_segments = 32
-		var plaza_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.26, 0.38, 0.40), 0.82, 0.0)
+		var plaza_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.62, 0.60, 0.54), 0.82, 0.0)
 		plaza_mat.emission_enabled = false
 		var stone_plaza: MeshInstance3D = MeshInstance3D.new()
 		stone_plaza.name = "CityStonePlaza"
@@ -708,7 +710,7 @@ func _populate_city_hall(holder: Node3D, is_player: bool, style: String = "playe
 		ch.queue_free()
 	if is_player:
 		var custom_hall: Node3D = MachineKit.baked(PartMeshFactory.build_creature_actor(GameState.building_dna), str(GameState.building_dna))
-		custom_hall.scale = Vector3.ONE * 0.42
+		custom_hall.scale = Vector3.ONE * HALL_SCALE
 		holder.add_child(custom_hall)
 	else:
 		holder.add_child(CityKit.make_hall(_faction_color(false, style)))
@@ -1664,7 +1666,7 @@ func _paint_city(c: Dictionary) -> void:
 			for old: Node in hall_holder.get_children():
 				old.queue_free()
 			var hall: Node3D = MachineKit.baked(PartMeshFactory.build_creature_actor(guest_hall), str(guest_hall))
-			hall.scale = Vector3.ONE * 0.42
+			hall.scale = Vector3.ONE * HALL_SCALE
 			hall_holder.add_child(hall)
 
 

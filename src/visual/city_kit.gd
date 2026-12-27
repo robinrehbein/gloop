@@ -8,10 +8,11 @@ const TOWER_SHADER: String = "res://src/shaders/gloop_city_tower.gdshader"
 const GROUND_SHADER: String = "res://src/shaders/gloop_city_ground.gdshader"
 const VENT_SHADER: String = "res://src/shaders/gloop_city_vent.gdshader"
 
-const PETROL: Color = Color(0.20, 0.46, 0.50)
-const INK: Color = Color(0.28, 0.44, 0.62)
-const PEARL: Color = Color(0.62, 0.58, 0.54)
-const PLUM: Color = Color(0.42, 0.32, 0.46)
+## Walls stay pale and close to each other; the roofs carry the colour of the owner.
+const PETROL: Color = Color(0.70, 0.76, 0.74)
+const INK: Color = Color(0.66, 0.70, 0.76)
+const PEARL: Color = Color(0.84, 0.80, 0.72)
+const PLUM: Color = Color(0.46, 0.42, 0.46)
 const MOSS: Color = Color(0.22, 0.44, 0.36)
 const LAMP_WARM: Color = Color(1.0, 0.66, 0.26)
 const LAMP_CORAL: Color = Color(1.0, 0.36, 0.28)
@@ -20,6 +21,8 @@ const LAMP_LEAF: Color = Color(0.30, 0.86, 0.56)
 ## All tips are drawn towards the planet's north, so silhouettes stay readable from above.
 const LEAN: Vector2 = Vector2(0.0, 0.42)
 const GROUND_TOP: float = 0.13
+## Where the wall stands, as a share of the way to the rim.
+const WALL_AT: float = 0.90
 ## Mouth of the tallest chimney, where steam starts.
 const VENT_MOUTH: Vector3 = Vector3(0.0, 0.74, 0.15)
 
@@ -62,8 +65,8 @@ class Builder:
 		lin.a = lit
 		var seed_v: float = fposmod(origin.x * 7.31 + origin.z * 3.77 + height * 5.13, 1.0)
 		var n: int = profile.size()
-		# Only closed droplets have a tip that carries the faction colour.
-		var tip_scale: float = 1.0 if profile[n - 1] == Vector2(0.0, 1.0) else 0.7
+		# Only closed droplets have a roof; basins and chimneys stay bare stone.
+		var tip_scale: float = 1.0 if profile[n - 1] == Vector2(0.0, 1.0) else 0.42
 		for j: int in range(n):
 			var p: Vector2 = profile[j]
 			var prev: Vector2 = profile[maxi(0, j - 1)]
@@ -182,26 +185,56 @@ static func _instance(key: String, mat: Material) -> MeshInstance3D:
 static func _build_hall_mesh() -> ArrayMesh:
 	var b: Builder = Builder.new()
 	var lean: Vector2 = LEAN
-	b.revolve(PROFILE_TOWER, Vector3(0.0, -0.05, -0.04), 0.31, 1.18, lean, PEARL, 0.60, false, Vector2(13.0, 12.0), 22)
+	b.revolve(PROFILE_TOWER, Vector3(0.0, -0.05, -0.04), 0.36, 1.34, lean, PEARL, 0.60, false, Vector2(13.0, 12.0), 22)
 	b.revolve(PROFILE_TOWER, Vector3(-0.30, -0.05, 0.05), 0.20, 0.74, lean + Vector2(-0.14, 0.0), INK, 0.60, false, Vector2(9.0, 8.0))
 	b.revolve(PROFILE_TOWER, Vector3(0.31, -0.05, 0.02), 0.19, 0.86, lean + Vector2(0.16, 0.0), PETROL, 0.60, false, Vector2(9.0, 9.0))
 	b.revolve(PROFILE_TOWER, Vector3(0.05, -0.05, -0.33), 0.17, 0.48, lean, PETROL, 0.65, false, Vector2(8.0, 6.0))
 	return b.commit()
 
 
-## Small homes that fill the gaps between the planner slots and spill towards the tip.
+## A home in every gap between the planner slots, four towards the tip, and the wall around them.
 static func _build_homes_mesh() -> ArrayMesh:
 	var b: Builder = Builder.new()
 	var tints: Array[Color] = [PETROL, INK, PEARL, PLUM]
-	for i: int in range(13):
+	_add_wall(b)
+	for i: int in range(12):
 		var ang: float = (float(i) + 0.5) * TAU / 8.0
-		var r: float = 0.68 + 0.26 * float(i % 2)
+		var r: float = 0.86
 		if i >= 8:
-			ang = -PI * 0.5 + 0.17 * (float(i) - 10.0)
-			r = 1.06 + 0.10 * float((i + 1) % 2)
-		var h: float = 0.26 + 0.08 * float((i * 5) % 4)
-		b.revolve(PROFILE_TOWER, Vector3(cos(ang) * r, GROUND_TOP - 0.05, sin(ang) * r), 0.075 + 0.012 * float(i % 3), h, LEAN, tints[(i * 3) % 4], 0.55, false, Vector2(5.0, 4.0), 10)
+			ang = -PI * 0.5 + 0.19 * (float(i) - 9.5)
+			r = 1.12
+		var h: float = 0.30 + 0.06 * float((i * 5) % 4)
+		b.revolve(PROFILE_TOWER, Vector3(cos(ang) * r, GROUND_TOP - 0.05, sin(ang) * r), 0.095 + 0.012 * float(i % 3), h, LEAN * 0.6, tints[(i * 3) % 4], 0.55, false, Vector2(5.0, 4.0), 10)
 	return b.commit()
+
+
+## Wall along the rim with a watchtower at every bend. Its walk wears the colour of the owner.
+static func _add_wall(b: Builder) -> void:
+	var segs: int = 72
+	# Across the wall: distance from its middle, height, height for the shader.
+	var cut: Array[Vector3] = [Vector3(0.045, -0.10, 0.0), Vector3(0.035, 0.13, 0.42), Vector3(0.030, 0.14, 0.95), Vector3(-0.030, 0.14, 0.95), Vector3(-0.035, 0.13, 0.42), Vector3(-0.045, -0.10, 0.0)]
+	var side: Array[Vector2] = [Vector2(1.0, 0.0), Vector2(1.0, 0.2), Vector2(0.3, 1.0), Vector2(-0.3, 1.0), Vector2(-1.0, 0.2), Vector2(-1.0, 0.0)]
+	var tint: Color = PEARL.srgb_to_linear()
+	tint.a = 0.0
+	var first: int = b.verts.size()
+	for i: int in range(segs + 1):
+		var ang: float = float(i) * TAU / float(segs)
+		var out: Vector2 = Vector2.from_angle(ang)
+		for j: int in range(cut.size()):
+			var r: float = _reach(ang) * WALL_AT + cut[j].x
+			b.verts.append(Vector3(out.x * r, GROUND_TOP + cut[j].y, out.y * r))
+			b.norms.append(Vector3(out.x * side[j].x, side[j].y, out.y * side[j].x).normalized())
+			b.cols.append(tint)
+			b.uvs.append(Vector2.ZERO)
+			b.uv2s.append(Vector2(0.0, cut[j].z))
+	for i: int in range(segs):
+		for j: int in range(cut.size() - 1):
+			var a: int = first + i * cut.size() + j
+			b.idx.append_array(PackedInt32Array([a, a + 1, a + cut.size() + 1, a, a + cut.size() + 1, a + cut.size()]))
+	for i: int in range(9):
+		var ang: float = -PI * 0.5 + float(i) * TAU / 9.0
+		var r: float = _reach(ang) * WALL_AT
+		b.revolve(PROFILE_TOWER, Vector3(cos(ang) * r, GROUND_TOP - 0.08, sin(ang) * r), 0.085, 0.42, Vector2.ZERO, PEARL, 0.0, false, Vector2.ONE, 10)
 
 
 static func _build_slot_mesh(kind: String) -> ArrayMesh:
@@ -230,7 +263,7 @@ static func _build_slot_mesh(kind: String) -> ArrayMesh:
 			b.revolve(PROFILE_CHIMNEY, Vector3(0.0, -0.06, 0.0), 0.25, 0.48, lean * 0.5, PLUM.lerp(PEARL, 0.3))
 			b.revolve(PROFILE_POD, Vector3(0.0, 0.36, 0.09), 0.12, 0.30, lean, LAMP_CORAL, 0.0, true, Vector2.ONE, 12)
 		_:
-			b.revolve(PROFILE_BASIN, Vector3(0.0, -0.05, 0.0), 0.12, 0.08, Vector2.ZERO, MOSS.darkened(0.25), 0.0, false, Vector2.ONE, 10)
+			b.revolve(PROFILE_BASIN, Vector3(0.0, -0.05, 0.0), 0.12, 0.08, Vector2.ZERO, Color(0.48, 0.58, 0.36), 0.0, false, Vector2.ONE, 10)
 	return b.commit()
 
 
@@ -252,6 +285,12 @@ static func _build_vent_mesh() -> ArrayMesh:
 	return b.commit()
 
 
+## How far the droplet-shaped outline reaches in this direction.
+static func _reach(ang: float) -> float:
+	var off: float = angle_difference(ang, -PI * 0.5)
+	return 1.22 + 0.03 * sin(ang * 3.0 + 0.7) + 0.34 * exp(-off * off * 9.0)
+
+
 ## Low mound with an uneven, droplet-shaped outline whose tip points south.
 static func _build_ground_mesh() -> ArrayMesh:
 	var b: Builder = Builder.new()
@@ -263,9 +302,7 @@ static func _build_ground_mesh() -> ArrayMesh:
 		for i: int in range(segs + 1):
 			var u: float = float(i) / float(segs)
 			var ang: float = u * TAU
-			var off: float = angle_difference(ang, -PI * 0.5)
-			var reach: float = 1.13 + 0.045 * sin(ang * 3.0 + 0.7) + 0.03 * sin(ang * 5.0 + 2.1) + 0.40 * exp(-off * off * 9.0)
-			var r: float = rings[j].x * reach
+			var r: float = rings[j].x * _reach(ang)
 			b.verts.append(Vector3(cos(ang) * r, rings[j].y * GROUND_TOP, sin(ang) * r))
 			var tilt: float = [0.0, 0.0, 0.25, 0.9, 1.6, 3.0][j]
 			b.norms.append(Vector3(cos(ang) * tilt, 1.0, sin(ang) * tilt).normalized())
