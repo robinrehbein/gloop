@@ -67,7 +67,7 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Weltraum: Planeten im Systemblick zeigen klare Kontinente statt flimmernder Punkte, Bahnen ziehen einen Schweif, die Sonne brodelt
 - [x] Weltraum: Im Systemblick sind Planeten größer, benannt und gut verteilt; die Zieltafel ist quer halb so breit und klappt per Tipp auf
 - [x] Weltraum: Raumstation und Händler sind gut zu erkennen, ein Tipp auf die Station „Handel“ öffnet den Verkauf
-- [ ] Weltraum: Fremde Sterne und Planeten heißen noch „Stern 28“ und „Planet-28-1“
+- [x] Weltraum: Jeder Stern hat einen eigenen Namen (Planeten: Name + römische Zahl), die nächsten stehen in der Galaxie; alte Spielstände werden beim Laden umbenannt
 - [x] Kreaturphase: Lebensbalken des Riesen steht als feste Leiste oben am freien Platz (`boss_bar.gd`)
 - [x] Kreaturphase: Im Hochformat weicht die Kamera neben dem Riesen weiter zurück und nimmt ihn mit in die Bildmitte
 - [ ] Klang anhören (die Überblendung der Musik ist nur im Code geprüft)
@@ -117,7 +117,10 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [ ] Kreatur: Aus einem erwiderten Gruß könnte mehr werden (Nest des anderen besuchen, gemeinsam tanzen)
 - [x] Weltraum: Heimatplaneten anderer liegen in der eigenen Galaxie, man lässt ein Geschenk da, und der andere sieht im Film, wie es gebracht wird. Die Live-Positionen sind hier weg
 - [ ] Weltraum: Bündnisse und Rangliste der Reiche
-- [ ] Weltraum: Das eigene Schiff steht im Planetenblick immer am Nordpol und verdeckt, was dort steht
+- [x] Weltraum: Das Schiff fliegt mit Stick oder Tipp rund um den Planeten, holt über Schloten Glimmersalz hoch, die Nachtseite liegt im Mondlicht
+- [ ] Weltraum: Auf dem Heimatplaneten sind die Schneeflächen im Sonnenlicht überstrahlt
+- [ ] Weltraum: Geschosse sind schlichte Kugeln, und beim Flug um den Planeten gehen sie durch den Boden
+- [ ] Weltraum: Terraforming wirkt überall gleich, statt dort, wo das Schiff steht
 
 ## Liste: Kreaturen
 

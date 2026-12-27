@@ -364,6 +364,7 @@ func give(kind: String, wish: Vector3) -> void:
 	var thing: Dictionary = _put(one)
 	_grow(thing["body"])
 	_shine(_stage._ship.global_position, thing["node"].global_position, 1.1)
+	_stage._flight.go(thing["node"].global_position)
 	AudioSynth.play_sing(1.1)
 	_stage._apply_relation_delta(sys, 10)
 	_stage._award_xp(40)
