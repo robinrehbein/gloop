@@ -289,6 +289,27 @@ func mark_duel_seen(at: int) -> void:
 	_store_device_setting("duel_seen", maxi(at, _clamp_number(_device_settings.get("duel_seen"), 9007199254740991)))
 
 
+## Visits to the own capital that nobody has watched here yet, oldest first.
+func fresh_courses(raw: Array) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var seen: int = _clamp_number(_device_settings.get("course_seen"), 9007199254740991)
+	for item: Variant in raw.slice(0, MAX_DUEL_NEWS):
+		if not (item is Dictionary):
+			continue
+		var at: int = _clamp_number((item as Dictionary).get("at"), 9007199254740991)
+		var steps: Array = TownRules.clean_steps((item as Dictionary).get("steps"))
+		if at > seen and not steps.is_empty():
+			var look: Variant = (item as Dictionary).get("look")
+			var car: Dictionary = CreatureDNA.sanitize((look as Dictionary).duplicate(true)) if look is Dictionary and not (look as Dictionary).is_empty() else {}
+			out.append({"at": at, "by": _sanitize_handle((item as Dictionary).get("by")), "look": car, "steps": steps})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["at"]) < int(b["at"]))
+	return out
+
+
+func mark_course_seen(at: int) -> void:
+	_store_device_setting("course_seen", maxi(at, _clamp_number(_device_settings.get("course_seen"), 9007199254740991)))
+
+
 ## Headers for every request; the token proves that the player ID is ours.
 func auth_headers() -> PackedStringArray:
 	var headers: PackedStringArray = PackedStringArray(["Content-Type: application/json"])

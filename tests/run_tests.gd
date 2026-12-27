@@ -7768,6 +7768,7 @@ func _test_planet_looks() -> void:
 	_test_duel()
 	_test_swim_race()
 	_test_far_planets()
+	_test_towns()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -8238,3 +8239,47 @@ func _test_far_planets() -> void:
 		_assert(code.contains("fwidth(d)") and code.count("kept(") >= 3, "R238: %s fades details that are too small to see" % file)
 	var space: String = FileAccess.get_file_as_string("res://src/stages/space/space_stage.gd")
 	_assert(space.count("rotation.y = -float(p[\"orbit_ang\"])") == 2, "R238: The trail of an orbit turns with its planet")
+
+
+func _test_towns() -> void:
+	var rules: GDScript = load("res://src/stages/civ/town_rules.gd")
+	var plan: Array = ["house", "house", "turret", "turret", "factory", "entertainment", "empty", "bomb"]
+	var raw: Dictionary = {"id": "p1", "by": "@Mira", "name": "Lunaris\n", "style": "love", "slots": plan, "hall": {}}
+	var guest: Dictionary = rules.call("clean_guest", raw)
+	_assert(guest["name"] == "Lunaris" and guest["style"] == "religious" and guest["slots"][7] == "empty", "R239: A city of another player is cleaned up")
+	_assert((rules.call("clean_guest", {"id": "p1", "slots": ["house"]}) as Dictionary).is_empty() and (rules.call("clean_guest", 5) as Dictionary).is_empty(), "R239: Broken cities are not used")
+	_assert((rules.call("clean_steps", [["economic", "tunnel", 5]]) as Array).is_empty() and rules.call("clean_steps", [["economic", "sea", 140.0]]) == [["economic", "sea", 100]], "R239: Broken courses are not used")
+	_assert(rules.call("finish", [["economic", "land", 90]], "economic")[-1] == ["economic", "talk", 100] and (rules.call("finish", [["military", "air", 100]], "military") as Array).size() == 1, "R239: A course always ends with the city won")
+	var long: Array = range(24).map(func(i: int) -> Array: return ["economic", "land", i])
+	var cut: Array = rules.call("shown", long)
+	_assert(cut.size() == 6 and cut[0] == long[0] and cut[5] == long[23], "R239: A long course is shown in six steps up to the end")
+
+	var gs: Node = root.get_node("GameState")
+	var kept: Dictionary = (gs.call("get_stage_run", gs.Stage.CIV) as Dictionary).duplicate(true)
+	gs.call("set_stage_run", gs.Stage.CIV, {})
+	var stage: Node3D = (load("res://src/stages/civ/civ_stage.gd") as GDScript).new()
+	root.add_child(stage)
+	stage.set_process(false)
+	stage._cities[2]["trade"] = 20.0
+	var two: Array = [raw, raw.merged({"id": "p2", "by": "@Rauf"}, true), raw]
+	stage.call("take_guests", two)
+	var seats: Array = stage._cities.map(func(c: Dictionary) -> String: return str(c["player_id"]))
+	_assert(seats == ["", "p1", "", "", "", "p2", ""], "R239: Guests take free places, never one the player already works on, and nobody comes twice")
+	_assert(float(stage._cities[1]["max_hp"]) > float(stage._cities[3]["max_hp"]) and is_equal_approx(stage._cities[1]["hp"], stage._cities[1]["max_hp"]), "R239: The towers of the other player really defend the city")
+	stage._cities[1]["trade"] = 0.0
+	stage.call("_resolve_vehicle_arrival", {"faction": "player", "kind": "economic", "domain": "sea", "target_type": "city", "target_idx": 1})
+	stage.call("_resolve_vehicle_arrival", {"faction": "player", "kind": "economic", "domain": "sea", "target_type": "city", "target_idx": 3})
+	var course: Array = stage._cities[1]["course"]
+	_assert(course.size() == 1 and course[0][1] == "sea" and (stage._cities[3]["course"] as Array).is_empty(), "R239: Steps are written down for cities of other players only")
+	stage.call("store_run")
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(gs.call("get_stage_run", gs.Stage.CIV)))
+	stage.free()
+	gs.call("set_stage_run", gs.Stage.CIV, saved)
+	stage = (load("res://src/stages/civ/civ_stage.gd") as GDScript).new()
+	root.add_child(stage)
+	stage.set_process(false)
+	_assert(stage._cities[1]["owner_handle"] == "@Mira" and stage._cities[1]["course"] == course and float(stage._cities[1]["trade"]) > 0.0, "R239: The guest and the course so far survive a reload")
+	stage.call("_capture_city", 1, "economic")
+	_assert(stage._cities[1]["owner"] == "player" and (stage._cities[1]["course"] as Array).is_empty(), "R239: A won city starts a new course")
+	stage.free()
+	gs.call("set_stage_run", gs.Stage.CIV, kept)

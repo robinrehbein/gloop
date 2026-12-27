@@ -72,6 +72,14 @@ SWIM_WATERS: int = 5
 # Milliseconds a race may take, and tenths between two places of a track, 250 ms apart.
 SWIM_TIME: tuple[int, int] = (5_000, 90_000)
 MAX_SWIM_LEAP: int = 221
+TOWN_SLOTS: int = 8
+TOWN_BUILDINGS: tuple[str, ...] = ("house", "entertainment", "factory", "turret", "empty")
+TOWN_PATHS: tuple[str, ...] = ("military", "economic", "religious")
+# "power" is a superpower, "talk" the envoy who ends it with words.
+TOWN_ROUTES: tuple[str, ...] = ("land", "sea", "air", "power", "talk")
+MAX_TOWN_STEPS: int = 24
+MAX_TOWN_GUESTS: int = 4
+MAX_COURSES_KEPT: int = 5
 
 # Requests per second and burst. One player sends about 6 live poses per second.
 IP_RATE: tuple[float, float] = (120.0, 300.0)
@@ -372,6 +380,28 @@ def sanitize_swim(time_ms: Any, track: Any) -> tuple[int, list[int]] | None:
         if math.hypot(clean[i] - clean[i - 2], clean[i + 1] - clean[i - 1]) > MAX_SWIM_LEAP:
             return None
     return ms, clean
+
+
+def sanitize_town(raw: Any) -> list[str] | None:
+    """The building places of a capital, always the full ring."""
+    if not isinstance(raw, list) or len(raw) != TOWN_SLOTS or any(kind not in TOWN_BUILDINGS for kind in raw):
+        return None
+    return list(raw)
+
+
+def sanitize_course(raw: Any) -> list[list[Any]] | None:
+    """Check how a city was won: [path, route, percent reached] per step, and the last step reaches 100."""
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_TOWN_STEPS:
+        return None
+    steps: list[list[Any]] = []
+    for row in raw:
+        if not isinstance(row, list) or len(row) != 3 or row[0] not in TOWN_PATHS or row[1] not in TOWN_ROUTES:
+            return None
+        percent = _safe_int(row[2], -1, -1, 101)
+        if not 0 <= percent <= 100:
+            return None
+        steps.append([row[0], row[1], percent])
+    return steps if steps[-1][2] == 100 else None
 
 
 def _reject_non_finite(token: str) -> Any:
@@ -730,6 +760,21 @@ CREATE TABLE IF NOT EXISTS swims (
     PRIMARY KEY (player_id, water)
 );
 CREATE INDEX IF NOT EXISTS swims_time ON swims (water, time);
+CREATE TABLE IF NOT EXISTS towns (
+    player_id TEXT PRIMARY KEY,
+    slots TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS courses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target TEXT NOT NULL,
+    winner TEXT NOT NULL,
+    winner_handle TEXT NOT NULL,
+    look TEXT NOT NULL,
+    steps TEXT NOT NULL,
+    created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS courses_target ON courses (target, id);
+CREATE INDEX IF NOT EXISTS courses_winner ON courses (winner, created);
 """
 
 
@@ -821,6 +866,8 @@ class WorldStore:
         self._db.execute("DELETE FROM raids WHERE created < ? OR defender NOT IN (SELECT player_id FROM players)", (cutoff,))
         self._db.execute("DELETE FROM duels WHERE created < ? OR target NOT IN (SELECT player_id FROM players)", (cutoff,))
         self._db.execute("DELETE FROM swims WHERE player_id NOT IN (SELECT player_id FROM players)")
+        self._db.execute("DELETE FROM towns WHERE player_id NOT IN (SELECT player_id FROM players)")
+        self._db.execute("DELETE FROM courses WHERE created < ? OR target NOT IN (SELECT player_id FROM players)", (cutoff,))
 
     def register(self, payload: dict[str, Any], client_ip: str = "") -> dict[str, Any]:
         """Create a player for a device. The token is only ever sent in this answer.
@@ -1027,6 +1074,8 @@ class WorldStore:
             # A duel is nothing without the look of the challenger, so it goes on both sides.
             self._db.execute("DELETE FROM duels WHERE target = ? OR challenger = ?", (player_id, player_id))
             self._db.execute("DELETE FROM swims WHERE player_id = ?", (player_id,))
+            self._db.execute("DELETE FROM towns WHERE player_id = ?", (player_id,))
+            self._db.execute("DELETE FROM courses WHERE target = ? OR winner = ?", (player_id, player_id))
             self._db.execute("DELETE FROM players WHERE player_id = ?", (player_id,))
             self._peers.pop(player_id, None)
             self._live.pop(player_id, None)
@@ -1178,6 +1227,69 @@ class WorldStore:
         return {"ok": True, "news": [
             {"water": row[0], "time": row[1], "by": str((json.loads(row[2] or "{}")).get("handle", "@Gloop"))} for row in rows
         ]}
+
+    def sync_town(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Store the own capital, return capitals of others and how others won the own one on their planets."""
+        player_id = sanitize_player_id(payload.get("player_id"))
+        slots = sanitize_town(payload.get("slots"))
+        if not player_id or slots is None:
+            raise ValueError("Invalid town")
+        with self._lock:
+            self._authorize_locked(player_id, token)
+            self._db.execute("INSERT OR REPLACE INTO towns (player_id, slots) VALUES (?, ?)", (player_id, json.dumps(slots)))
+            # Cities this player has not won lately come first.
+            rows = self._db.execute(
+                "SELECT t.player_id, t.slots, p.profile FROM towns t JOIN players p ON p.player_id = t.player_id"
+                " WHERE t.player_id != ? AND p.profile != ''"
+                " ORDER BY t.player_id IN (SELECT target FROM courses WHERE winner = ?), RANDOM() LIMIT ?",
+                (player_id, player_id, MAX_TOWN_GUESTS),
+            ).fetchall()
+            won = self._db.execute(
+                "SELECT winner_handle, look, steps, created FROM courses WHERE target = ? ORDER BY id DESC LIMIT ?",
+                (player_id, MAX_COURSES_KEPT),
+            ).fetchall()
+        towns = []
+        for row in rows:
+            profile = json.loads(row[2])
+            towns.append({
+                "id": row[0], "slots": json.loads(row[1]), "by": str(profile.get("handle", "@Gloop")),
+                "name": str(profile.get("planet_name", "Gloopia")), "style": str(profile.get("city_style", "religious")),
+                "hall": (profile.get("dna_bundle") or {}).get("building") or {},
+            })
+        return {"ok": True, "towns": towns, "courses": [
+            {"by": row[0], "look": json.loads(row[1]), "steps": json.loads(row[2]), "at": int(row[3] * 1000)} for row in won
+        ]}
+
+    def report_town(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Write down how a player won the city of another one. The other one keeps the city."""
+        winner = sanitize_player_id(payload.get("player_id"))
+        target = sanitize_player_id(payload.get("target_id"))
+        steps = sanitize_course(payload.get("steps"))
+        if not winner or not target or winner == target or steps is None:
+            raise ValueError("Invalid course")
+        now = time.time()
+        with self._lock:
+            self._authorize_locked(winner, token)
+            known = self._db.execute("SELECT 1 FROM towns WHERE player_id = ?", (target,)).fetchone()
+            today = self._db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(target = ?), 0) FROM courses WHERE winner = ? AND created > ?",
+                (target, winner, now - DAY_SEC),
+            ).fetchone()
+            if known is None or today[1] > 0 or today[0] >= MAX_SENT_PER_DAY:
+                return {"ok": True, "counted": False}
+            profile = self._stored_profile_locked(winner) or {}
+            look = (profile.get("dna_bundle") or {}).get("vehicle") or {}
+            self._db.execute(
+                "INSERT INTO courses (target, winner, winner_handle, look, steps, created) VALUES (?, ?, ?, ?, ?, ?)",
+                (target, winner, str(profile.get("handle", "@Gloop")), json.dumps(look, ensure_ascii=False), json.dumps(steps), now),
+            )
+            # Courses of the last day stay longer, because the daily limits count them.
+            self._db.execute(
+                "DELETE FROM courses WHERE target = ? AND created < ? AND id NOT IN"
+                " (SELECT id FROM courses WHERE target = ? ORDER BY id DESC LIMIT ?)",
+                (target, now - DAY_SEC, target, MAX_COURSES_KEPT),
+            )
+        return {"ok": True, "counted": True}
 
     def raid_sync(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
         """Store the own village, return villages to attack and what happened to the own one."""
@@ -1619,7 +1731,7 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
-        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/duel/report", "/v1/duel/list", "/v1/swim/sync", "/v1/swim/news"):
+        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/duel/report", "/v1/duel/list", "/v1/swim/sync", "/v1/swim/news", "/v1/town/sync", "/v1/town/report"):
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
             return
 
@@ -1654,6 +1766,10 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
                 return store.list_duels(payload, token)
             if route == "/v1/swim/sync":
                 return store.sync_swim(payload, token)
+            if route == "/v1/town/sync":
+                return store.sync_town(payload, token)
+            if route == "/v1/town/report":
+                return store.report_town(payload, token)
             if route == "/v1/swim/news":
                 return store.swim_news(payload, token)
             return store.announce_event(payload, token)
