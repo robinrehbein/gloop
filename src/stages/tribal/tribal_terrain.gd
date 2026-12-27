@@ -1,5 +1,6 @@
 extends RefCounted
 
+const MeshFuse: GDScript = preload("res://src/visual/mesh_fuse.gd")
 const ISLAND_RADIUS: float = 46.0
 const TERRAIN_EXTENT: float = 54.0
 const GRID_STEPS: int = 108
@@ -516,6 +517,47 @@ static func build_scenic_rock(parent: Node3D, pos: Vector3, rng: RandomNumberGen
 	return rock
 
 
+## Flat patch with a wavy rim that follows the ground.
+static func _pen_patch(pen: Node3D, at: Vector2, radius: float, lift: float, mat: Material, ground: Callable) -> void:
+	var st: SurfaceTool = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings: int = 4
+	var steps: int = 28
+	for r: int in range(rings + 1):
+		for k: int in range(steps):
+			var a: float = float(k) * TAU / float(steps)
+			var wave: float = 1.0 + 0.07 * sin(a * 3.0 + at.x * 5.0) + 0.05 * sin(a * 7.0 + at.y * 3.0)
+			var p: Vector2 = at + Vector2(cos(a), sin(a)) * radius * wave * float(r) / float(rings)
+			# The rim sinks into the grass.
+			st.add_vertex(Vector3(p.x, float(ground.call(p.x, p.y)) + (lift if r < rings else -0.04), p.y))
+	for r: int in range(rings):
+		for k: int in range(steps):
+			var a0: int = r * steps + k
+			var a1: int = r * steps + (k + 1) % steps
+			for v: int in [a0, a0 + steps, a1 + steps, a0, a1 + steps, a1]:
+				st.add_index(v)
+	st.generate_normals()
+	var patch: MeshInstance3D = MeshInstance3D.new()
+	patch.mesh = st.commit()
+	patch.material_override = mat
+	pen.add_child(patch)
+
+
+static func _pen_pole(pen: Node3D, from: Vector3, to: Vector3, radius: float, mat: Material) -> void:
+	var wood: CylinderMesh = CylinderMesh.new()
+	wood.top_radius = radius
+	wood.bottom_radius = radius
+	wood.height = from.distance_to(to)
+	wood.radial_segments = 4 if radius < 0.04 else (8 if radius < 0.1 else 14)
+	wood.rings = 0
+	var pole: MeshInstance3D = MeshInstance3D.new()
+	pole.mesh = wood
+	pole.material_override = mat
+	var up: Vector3 = (to - from).normalized()
+	pole.transform = Transform3D(Basis(Quaternion(Vector3.UP, up)), (from + to) * 0.5)
+	pen.add_child(pole)
+
+
 static func build_animal_pen(parent: Node3D, center: Vector3, radius: float = 3.4) -> Node3D:
 	var pen: Node3D = Node3D.new()
 	pen.name = "AnimalPen"
@@ -524,35 +566,92 @@ static func build_animal_pen(parent: Node3D, center: Vector3, radius: float = 3.
 	var cy: float = get_surface_height(safe_center.x, safe_center.z)
 	pen.position = Vector3(safe_center.x, cy, safe_center.z)
 
-	# Warm straw floor disc
-	var straw: MeshInstance3D = PartMeshFactory._cylinder(safe_radius - 0.25, 0.08, PartMeshFactory.make_solid_material(Color(0.82, 0.70, 0.38), 0.9))
-	straw.position.y = 0.04
-	pen.add_child(straw)
-
-	var post_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.48, 0.31, 0.16), 0.85)
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 41
+	var ground: Callable = func(x: float, z: float) -> float:
+		return get_surface_height(safe_center.x + x, safe_center.z + z) - cy
+	var earth_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.60, 0.46, 0.28), 0.95)
+	var straw_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.83, 0.68, 0.36), 0.9)
+	var pale_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.93, 0.82, 0.52), 0.9)
+	var post_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.45, 0.29, 0.16), 0.85)
 	var rail_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.62, 0.44, 0.24), 0.82)
+	var cut_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.86, 0.69, 0.43), 0.8)
+	var rope_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.80, 0.66, 0.42), 0.9)
+
+	# Trampled earth with an uneven rim, on top of it patches and stalks of straw.
+	_pen_patch(pen, Vector2.ZERO, safe_radius - 0.1, 0.05, earth_mat, ground)
+	for i: int in range(7):
+		var pa: float = float(i) * TAU / 7.0 + rng.randf_range(-0.3, 0.3)
+		var pr: float = safe_radius * rng.randf_range(0.3, 0.62)
+		_pen_patch(pen, Vector2(cos(pa), sin(pa)) * pr, safe_radius * rng.randf_range(0.16, 0.3), 0.075 + 0.004 * float(i), straw_mat if i % 2 == 0 else pale_mat, ground)
+	for i: int in range(46):
+		var sa: float = rng.randf() * TAU
+		var sr: float = safe_radius * 0.85 * sqrt(rng.randf())
+		var stalk: MeshInstance3D = PartMeshFactory._box(Vector3(0.035, 0.025, rng.randf_range(0.25, 0.5)), pale_mat if i % 3 > 0 else straw_mat)
+		stalk.position = Vector3(cos(sa) * sr, float(ground.call(cos(sa) * sr, sin(sa) * sr)) + 0.12, sin(sa) * sr)
+		stalk.rotation = Vector3(rng.randf_range(-0.2, 0.2), rng.randf() * TAU, 0.0)
+		pen.add_child(stalk)
+
+	# Fence of trunks: every post leans a little, the rails are tied on. One gap towards the village.
 	var count: int = 10
+	var feet: Array[Vector3] = []
+	var leans: Array[Vector3] = []
 	for i: int in range(count):
-		var a0: float = float(i) * TAU / float(count)
-		var a1: float = float(i + 1) * TAU / float(count)
-		var p0: Vector3 = Vector3(cos(a0) * safe_radius, 0.0, sin(a0) * safe_radius)
-		var p1: Vector3 = Vector3(cos(a1) * safe_radius, 0.0, sin(a1) * safe_radius)
+		var a: float = float(i) * TAU / float(count)
+		var at: Vector2 = Vector2(cos(a), sin(a)) * safe_radius
+		var gate: bool = i < 2
+		feet.append(Vector3(at.x, float(ground.call(at.x, at.y)), at.y))
+		leans.append(Vector3(rng.randf_range(-0.07, 0.07), 1.0, rng.randf_range(-0.07, 0.07)).normalized())
+		var tall: float = 1.55 if gate else rng.randf_range(1.12, 1.3)
+		_pen_pole(pen, feet[i] - leans[i] * 0.2, feet[i] + leans[i] * tall, 0.16 if gate else 0.12, post_mat)
+		_pen_pole(pen, feet[i] + leans[i] * tall, feet[i] + leans[i] * (tall + 0.035), 0.125 if gate else 0.09, cut_mat)
+		if gate:
+			var knob: MeshInstance3D = PartMeshFactory._sphere(0.17, rope_mat)
+			knob.position = feet[i] + leans[i] * (tall + 0.12)
+			knob.scale = Vector3(1.0, 0.85, 1.0)
+			pen.add_child(knob)
+	for i: int in range(1, count):
+		var n: int = (i + 1) % count
+		for ry: float in [0.46, 0.92]:
+			var from: Vector3 = feet[i] + leans[i] * (ry + rng.randf_range(-0.05, 0.05))
+			var to: Vector3 = feet[n] + leans[n] * (ry + rng.randf_range(-0.05, 0.05))
+			var over: Vector3 = (to - from).normalized() * 0.2
+			var out: Vector3 = Vector3(from.x + to.x, 0.0, from.z + to.z).normalized() * 0.1
+			_pen_pole(pen, from - over + out, to + over + out, 0.065, rail_mat)
+			_pen_pole(pen, from - leans[i] * 0.07, from + leans[i] * 0.07, 0.15, rope_mat)
 
-		var post: MeshInstance3D = PartMeshFactory._cylinder(0.11, 1.15, post_mat)
-		post.position = p0 + Vector3(0.0, 0.55, 0.0)
-		pen.add_child(post)
-
-		# Leave one gate opening facing the village center (i == 0)
-		if i == 0:
-			continue
-		var mid: Vector3 = (p0 + p1) * 0.5
-		var seg_len: float = p0.distance_to(p1)
-		var seg_yaw: float = atan2(p1.x - p0.x, p1.z - p0.z)
-		for ry: float in [0.42, 0.82]:
-			var rail: MeshInstance3D = PartMeshFactory._box(Vector3(0.09, 0.11, seg_len), rail_mat)
-			rail.position = mid + Vector3(0.0, ry, 0.0)
-			rail.rotation.y = seg_yaw
-			pen.add_child(rail)
+	# Hay to nibble at and a hollowed trunk with water, both at the far side.
+	var hay_at: Vector3 = Vector3(-0.42, 0.0, -0.46) * safe_radius
+	hay_at.y = float(ground.call(hay_at.x, hay_at.z))
+	for i: int in range(5):
+		var ha: float = float(i) * TAU / 4.0
+		var clump: MeshInstance3D = PartMeshFactory._sphere(0.42, straw_mat if i % 2 == 0 else pale_mat)
+		clump.position = hay_at + (Vector3(0.0, 0.48, 0.0) if i == 4 else Vector3(cos(ha) * 0.32, 0.18, sin(ha) * 0.32))
+		clump.scale = Vector3(1.1, 0.75, 1.0)
+		clump.rotation.y = ha
+		pen.add_child(clump)
+	for i: int in range(26):
+		var dir: Vector3 = Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(0.15, 1.0), rng.randf_range(-1.0, 1.0)).normalized()
+		var root_at: Vector3 = hay_at + Vector3(dir.x * 0.5, 0.12 + dir.y * 0.55, dir.z * 0.5)
+		_pen_pole(pen, root_at, root_at + (dir + Vector3(0.0, -0.35, 0.0)).normalized() * rng.randf_range(0.2, 0.34), 0.02, pale_mat if i % 2 == 0 else straw_mat)
+	var trough_at: Vector3 = Vector3(-0.5, 0.0, 0.42) * safe_radius
+	trough_at.y = float(ground.call(trough_at.x, trough_at.z)) + 0.27
+	var along: Vector3 = Vector3(0.62, 0.0, 0.78) * 0.75
+	_pen_pole(pen, trough_at - along, trough_at + along, 0.29, post_mat)
+	for side: float in [-1.0, 1.0]:
+		_pen_pole(pen, trough_at + along * side, trough_at + along * side * 1.04, 0.24, cut_mat)
+	var water: MeshInstance3D = PartMeshFactory._box(Vector3(0.34, 0.05, along.length() * 1.6), PartMeshFactory.make_solid_material(Color(0.16, 0.50, 0.62), 0.12))
+	water.position = trough_at + Vector3(0.0, 0.25, 0.0)
+	water.rotation.y = atan2(along.x, along.z)
+	pen.add_child(water)
+	# Raised rim of the hollowed trunk.
+	var across: Vector3 = Vector3(along.z, 0.0, -along.x).normalized() * 0.19
+	for side: float in [-1.0, 1.0]:
+		var rim: Vector3 = trough_at + across * side + Vector3(0.0, 0.25, 0.0)
+		_pen_pole(pen, rim - along, rim + along, 0.06, rail_mat)
+		var cap: Vector3 = trough_at + along * side * 0.92 + Vector3(0.0, 0.25, 0.0)
+		_pen_pole(pen, cap - across, cap + across, 0.06, rail_mat)
+	MeshFuse.fuse_model(pen, "pen_%s_%.2f" % [safe_center, safe_radius])
 
 	if parent != null and is_instance_valid(parent):
 		parent.add_child(pen)
