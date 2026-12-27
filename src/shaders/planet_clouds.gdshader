@@ -7,6 +7,8 @@ uniform float cover : hint_range(0.0, 1.0) = 0.30;
 uniform float strength : hint_range(0.0, 1.0) = 0.86;
 // How far the clouds part where the player looks straight down, so cities stay readable.
 uniform float open_middle : hint_range(0.0, 1.0) = 0.0;
+// Light the clouds scatter themselves: keeps them white under a warm sun.
+uniform vec3 scatter : source_color = vec3(0.0);
 uniform float drift_speed = 0.006;
 
 varying vec3 v_dir;
@@ -50,6 +52,7 @@ void fragment() {
 	// Towards the rim the layer would pile up into a white ring.
 	float facing = clamp(dot(normalize(NORMAL), VIEW), 0.0, 1.0);
 	ALBEDO = cloud_color * mix(0.80, 1.0, thick);
+	EMISSION = scatter * mix(0.7, 1.0, thick);
 	ROUGHNESS = 1.0;
 	ALPHA = body * mix(0.62, 1.0, thick) * strength * smoothstep(0.10, 0.48, facing)
 		* (1.0 - open_middle * smoothstep(0.62, 0.86, facing));

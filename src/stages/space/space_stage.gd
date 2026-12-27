@@ -871,17 +871,20 @@ func _build_3d_universe() -> void:
 	_planet_group = Node3D.new()
 	add_child(_planet_group)
 
-	_active_planet_mesh = PartMeshFactory._sphere(6.5, PartMeshFactory.make_solid_material(Color(0.25, 0.72, 0.42), 0.6))
+	_active_planet_mesh = _make_hi_sphere(6.5, PartMeshFactory.make_solid_material(Color(0.25, 0.72, 0.42), 0.6), 96, 48)
 	_active_planet_mesh.rotation_degrees = Vector3(-72.0, 0.0, 14.0)
 	_planet_group.add_child(_active_planet_mesh)
 
-	_active_clouds_mesh = PartMeshFactory._sphere(6.82, AssetLib.make_clouds_material())
+	var clouds: ShaderMaterial = AssetLib.make_clouds_material()
+	clouds.set_shader_parameter("cloud_color", Color(0.90, 0.96, 1.0))
+	clouds.set_shader_parameter("scatter", Color(0.40, 0.48, 0.56))
+	_active_clouds_mesh = _make_hi_sphere(6.72, clouds, 96, 48)
 	_active_planet_mesh.add_child(_active_clouds_mesh)
 
 	_planet_props_group = Node3D.new()
 	_active_planet_mesh.add_child(_planet_props_group)
 
-	_active_atmo_mesh = PartMeshFactory._sphere(7.35, ShaderMaterial.new())
+	_active_atmo_mesh = _make_hi_sphere(7.35, ShaderMaterial.new(), 96, 48)
 	var am: ShaderMaterial = ShaderMaterial.new()
 	am.shader = load("res://src/shaders/planet_atmosphere.gdshader")
 	am.set_shader_parameter("body_share", 6.5 / 7.35)
@@ -1108,6 +1111,42 @@ func _apply_space_prop_rim(node: Node, rim_val: float, rim_col_tint: float, emit
 					mi.set_surface_override_material(s, dup)
 	for ch: Node in node.get_children():
 		_apply_space_prop_rim(ch, rim_val, rim_col_tint, emit_cap)
+
+
+## Colours of the ground by planet kind: deep, shallow, shore, low, high, rock, peak.
+const WORLD_COLORS: Dictionary = {
+	"gaia": [Color(0.02, 0.20, 0.44), Color(0.08, 0.60, 0.70), Color(0.90, 0.78, 0.54), Color(0.27, 0.47, 0.20), Color(0.08, 0.29, 0.18), Color(0.48, 0.42, 0.42), Color(0.94, 0.97, 1.0)],
+	"desert": [Color(0.34, 0.20, 0.14), Color(0.52, 0.33, 0.20), Color(0.80, 0.60, 0.36), Color(0.90, 0.70, 0.42), Color(0.78, 0.46, 0.24), Color(0.54, 0.28, 0.20), Color(0.96, 0.86, 0.68)],
+	"lava": [Color(0.42, 0.05, 0.02), Color(1.0, 0.42, 0.08), Color(0.20, 0.09, 0.08), Color(0.17, 0.13, 0.14), Color(0.27, 0.20, 0.20), Color(0.38, 0.28, 0.26), Color(0.56, 0.44, 0.38)],
+	"ice": [Color(0.16, 0.42, 0.62), Color(0.50, 0.80, 0.90), Color(0.54, 0.70, 0.78), Color(0.58, 0.70, 0.80), Color(0.42, 0.57, 0.70), Color(0.28, 0.36, 0.48), Color(0.72, 0.80, 0.88)],
+}
+
+
+## What a planet looks like. Rising T-scores bring water and green before the world turns into a garden.
+func _make_planet_look(p: Dictionary, p_kind: String) -> Material:
+	if bool(p.get("destroyed", false)):
+		return PartMeshFactory.make_solid_material(Color(0.24, 0.20, 0.22), 0.74)
+	if not WORLD_COLORS.has(p_kind):
+		var gas: StandardMaterial3D = AssetLib.make_planet_material_variant(p_kind)
+		_apply_planet_depth_rim(gas, p_kind)
+		return gas
+	var life: float = clampf(float(compute_t_score(float(p.get("temp", 0.0)), float(p.get("atmo", 0.0)))) / 3.0, 0.0, 1.0)
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = load("res://src/shaders/planet_world.gdshader")
+	var own: Array = WORLD_COLORS[p_kind]
+	var garden: Array = WORLD_COLORS["gaia"]
+	var names: Array[String] = ["deep_color", "shallow_color", "shore_color", "low_color", "high_color", "rock_color", "peak_color"]
+	for i: int in range(names.size()):
+		var toward: float = life * 0.75 if p_kind != "lava" or i >= 2 else 0.0
+		mat.set_shader_parameter(names[i], (own[i] as Color).lerp(garden[i], toward))
+	var roll: int = absi(hash(str(p.get("name", "")) + str(p.get("orbit_r", 0.0))))
+	mat.set_shader_parameter("seed", Vector3(roll % 97, (roll / 97) % 89, (roll / 8633) % 83) * 0.73)
+	mat.set_shader_parameter("sea", {"gaia": 0.50, "desert": 0.16 + life * 0.24, "lava": 0.40, "ice": 0.44}[p_kind])
+	mat.set_shader_parameter("cap", {"gaia": 0.90, "desert": 1.10 - life * 0.14, "lava": 1.20, "ice": 0.62 + life * 0.20}[p_kind])
+	mat.set_shader_parameter("sea_glow", 1.5 if p_kind == "lava" else 0.0)
+	mat.set_shader_parameter("sea_rough", {"gaia": 0.36, "desert": 0.80 - life * 0.4, "lava": 0.70, "ice": 0.30}[p_kind])
+	mat.set_shader_parameter("moving", 1.0 if p_kind == "gaia" or p_kind == "lava" else 0.0)
+	return mat
 
 
 func _apply_planet_depth_rim(mat: StandardMaterial3D, p_kind: String) -> void:
@@ -1624,9 +1663,7 @@ func _rebuild_system_view() -> void:
 		var is_dest: bool = bool(p.get("destroyed", false))
 		var p_kind: String = _get_planet_kind(p)
 		var p_rad: float = 1.56 if p_kind == "gas" else (1.58 if p_kind == "gaia" else 1.42)
-		var pmat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.25, 0.22, 0.24), 0.75) if is_dest else AssetLib.make_planet_material_variant(p_kind)
-		if not is_dest:
-			_apply_planet_depth_rim(pmat, p_kind)
+		var pmat: Material = _make_planet_look(p, p_kind)
 		var pm: MeshInstance3D = PartMeshFactory._sphere(p_rad, pmat)
 		var ang: float = float(p["orbit_ang"])
 		pm.position = Vector3(cos(ang) * orb_r, 0.0, sin(ang) * orb_r)
@@ -1733,10 +1770,7 @@ func _refresh_planet_visuals() -> void:
 	var stab_t: int = compute_stabilized_t_score(p)
 	var is_destroyed: bool = bool(p.get("destroyed", false))
 	var p_kind: String = _get_planet_kind(p)
-	var active_pmat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.22, 0.18, 0.20), 0.72) if is_destroyed else AssetLib.make_planet_material_variant(p_kind)
-	if not is_destroyed:
-		_apply_planet_depth_rim(active_pmat, p_kind)
-	_active_planet_mesh.material_override = active_pmat
+	_active_planet_mesh.material_override = _make_planet_look(p, p_kind)
 	if _active_clouds_mesh != null:
 		_active_clouds_mesh.visible = (not is_destroyed and p_kind != "gas" and (p_kind == "gaia" or raw_t >= 1))
 	_active_atmo_mesh.visible = (not is_destroyed and (raw_t >= 1 or p_kind == "gas" or p_kind == "gaia"))
@@ -2158,10 +2192,7 @@ func _refresh_planet_visuals() -> void:
 	# Sync system planet sphere material too
 	var sys_node: MeshInstance3D = p.get("sys_node") as MeshInstance3D
 	if sys_node != null:
-		var sys_pmat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.25, 0.22, 0.24), 0.72) if is_destroyed else AssetLib.make_planet_material_variant(p_kind)
-		if not is_destroyed:
-			_apply_planet_depth_rim(sys_pmat, p_kind)
-		sys_node.material_override = sys_pmat
+		sys_node.material_override = _make_planet_look(p, p_kind)
 
 
 func _planet_color_for_tscore(t_sc: int) -> Color:
@@ -2262,6 +2293,9 @@ func _process(delta: float) -> void:
 
 	# On a low wide screen the tools fill the lower left corner, so the ship sits up and to the right.
 	# Added on top of the shake, which starts from zero in every frame.
+	_cam.fov = 58.0 if _zoom_tier == ZoomTier.PLANET else 75.0
+	if _zoom_tier == ZoomTier.PLANET and LayoutManager.viewport_size.x > LayoutManager.viewport_size.y * 1.6:
+		_cam.h_offset -= 4.4
 	if _zoom_tier == ZoomTier.SYSTEM and LayoutManager.viewport_size.x > LayoutManager.viewport_size.y * 1.6:
 		_cam.h_offset -= 3.4
 		_cam.v_offset -= 1.6

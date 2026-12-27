@@ -1,5 +1,8 @@
 extends Node3D
 
+const CityKit: GDScript = preload("res://src/visual/city_kit.gd")
+const PULL_DROP_SIZE: float = 0.08
+const PULL_DROP_SHAPE: Vector3 = Vector3(0.9, 1.6, 0.9)
 const MAX_UNDO_HISTORY: int = 20
 const OFF_BODY_DELETE_DIST: float = 0.75
 const CENTERLINE_SNAP_X: float = 0.12
@@ -1158,23 +1161,9 @@ func _rebuild_handles() -> void:
 
 	# Glowing amber spine extension arrow handles (front snout & back tail)
 	if _mode != "building" and spine_nodes.size() >= MIN_SPINE_NODES:
-		var arrow_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(1.0, 0.72, 0.18), 0.18, 0.15, Color(1.0, 0.62, 0.10))
-		var front_cone: CylinderMesh = CylinderMesh.new()
-		front_cone.top_radius = 0.0
-		front_cone.bottom_radius = 0.088
-		front_cone.height = 0.20
-		_front_arrow = MeshInstance3D.new()
-		_front_arrow.mesh = front_cone
-		_front_arrow.material_override = arrow_mat
+		_front_arrow = _make_pull_drop()
 		_handles_root.add_child(_front_arrow)
-
-		var back_cone: CylinderMesh = CylinderMesh.new()
-		back_cone.top_radius = 0.0
-		back_cone.bottom_radius = 0.088
-		back_cone.height = 0.20
-		_back_arrow = MeshInstance3D.new()
-		_back_arrow.mesh = back_cone
-		_back_arrow.material_override = arrow_mat
+		_back_arrow = _make_pull_drop()
 		_handles_root.add_child(_back_arrow)
 		_update_extension_arrows()
 
@@ -1191,6 +1180,38 @@ func _rebuild_handles() -> void:
 		_part_halo.position = pp
 		_part_halo.material_override = PartMeshFactory.make_solid_material(Color(1.0, 0.84, 0.26), 0.15, 0.1, Color(1.0, 0.76, 0.18))
 		_handles_root.add_child(_part_halo)
+
+
+## A drop of light to pull the body longer, its tip pointing the way.
+func _make_pull_drop() -> MeshInstance3D:
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.80, 0.38)
+	mat.roughness = 0.12
+	mat.rim_enabled = true
+	mat.rim = 0.9
+	mat.rim_tint = 0.2
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.58, 0.16)
+	mat.emission_energy_multiplier = 0.35
+	var drop: MeshInstance3D = CityKit.make_droplet(PULL_DROP_SIZE, mat)
+	drop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return drop
+
+
+## Size of a pull drop: about the same on screen, near or far.
+func _pull_drop_scale(at: Node3D) -> float:
+	if _cam == null or not is_instance_valid(_cam) or not at.is_inside_tree() or not _cam.is_inside_tree():
+		return PULL_DROP_SIZE
+	return PULL_DROP_SIZE * clampf(_cam.global_position.distance_to(at.global_position) / 5.0, 0.35, 2.4)
+
+
+## Beside the creature the card ends where its content ends, so more of the scene stays visible.
+## Runs after the box has placed its children, so it never pushes the layout apart.
+func _fit_inspector() -> void:
+	if _right_panel == null or _inspector_box == null or _layout_box == null or _layout_box.vertical:
+		return
+	var frame: float = _right_panel.get_theme_stylebox("panel").get_minimum_size().y
+	_right_panel.size.y = minf(_layout_box.size.y, _inspector_box.get_combined_minimum_size().y + frame)
 
 
 func _update_extension_arrows() -> void:
@@ -1223,10 +1244,12 @@ func _update_extension_arrows() -> void:
 	if _front_arrow != null and is_instance_valid(_front_arrow):
 		_front_arrow.position = _front_arrow_pos
 		_orient_node_to_normal(_front_arrow, _front_arrow_dir)
+		_front_arrow.scale = PULL_DROP_SHAPE * _pull_drop_scale(_front_arrow)
 		_front_arrow.visible = show_arrows
 	if _back_arrow != null and is_instance_valid(_back_arrow):
 		_back_arrow.position = _back_arrow_pos
 		_orient_node_to_normal(_back_arrow, _back_arrow_dir)
+		_back_arrow.scale = PULL_DROP_SHAPE * _pull_drop_scale(_back_arrow)
 		_back_arrow.visible = show_arrows
 
 
@@ -1250,10 +1273,10 @@ func _process(delta: float) -> void:
 	# Gentle pulse on amber extension arrows
 	if _front_arrow != null and is_instance_valid(_front_arrow) and _front_arrow.visible:
 		var ap: float = 1.0 + sin(_anim_time * 4.5) * 0.09
-		_front_arrow.scale = Vector3.ONE * ap
+		_front_arrow.scale = PULL_DROP_SHAPE * ap * _pull_drop_scale(_front_arrow)
 	if _back_arrow != null and is_instance_valid(_back_arrow) and _back_arrow.visible:
 		var bp: float = 1.0 + sin(_anim_time * 4.5 + 1.2) * 0.09
-		_back_arrow.scale = Vector3.ONE * bp
+		_back_arrow.scale = PULL_DROP_SHAPE * bp * _pull_drop_scale(_back_arrow)
 	if _turntable_halo != null and is_instance_valid(_turntable_halo):
 		var th_s: float = 1.0 + sin(_anim_time * 2.2) * 0.018
 		_turntable_halo.scale = Vector3(th_s, 1.0, th_s)
@@ -2530,6 +2553,8 @@ func _build_ui() -> void:
 	_inspector_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_inspector_box.add_theme_constant_override("separation", 7)
 	_inspector_scroll.add_child(_inspector_box)
+	_inspector_box.minimum_size_changed.connect(_fit_inspector)
+	_layout_box.sort_children.connect(_fit_inspector)
 
 	_stats_header_row = HBoxContainer.new()
 	_stats_header_row.name = "StatsHeaderRow"
