@@ -93,10 +93,12 @@ Clash of Clans ist nur ein Sinnbild für „asynchron“: Man trifft auf das, wa
 
 Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, und Begegnungen kommen beim anderen als Post an. Eine eigene Aufgabe hat bisher nur der Stamm.
 
-- [ ] Zelle: Wettschwimmen gegen die gespeicherte Bahn einer anderen Zelle, Bestzeiten je Gewässer
+- [x] Zelle: Wettschwimmen gegen gespeicherte Bahnen anderer, Bestzeiten je Gewässer, offline gegen Stammgäste
+- [ ] Wettschwimmen: mit dem Finger auf einem Handy testen, ob Tempo und Torgröße stimmen; bisher nur mit gelenkter Testzelle geschwommen
+- [ ] Wettschwimmen: Bestzeiten überstehen ohne Netz keinen neuen Spielstand
 - [x] Kreatur: Zweikampf in Runden mit jeder Kreatur am Nest, der andere sieht ihn später an seinem eigenen Nest als Wiederholung
 - [ ] Kreatur: Nest und Rudel anderer auf deren Insel besuchen, und Freundschaften als Wiederholung zeigen
-- [ ] Zweikampf: Der Bericht geht verloren, wenn der Server in dem Moment nicht antwortet
+- [x] Zweikampf: Der Bericht wartet auf dem Gerät, bis der Server ihn hat
 - [x] Stamm: Dörfer besuchen, überfallen und rächen, mit dem Boot direkt aus der Stammesphase
 - [ ] Zivilisation: Die Stadt anderer steht auf dem eigenen Planeten und lässt sich wie jede andere durch Handel, Glaube oder Militär gewinnen; der andere sieht später den Verlauf und behält seine Stadt
 - [ ] Weltraum: Heimatplaneten anderer anfliegen, Geschenk dalassen, Bündnisse und Rangliste der Reiche

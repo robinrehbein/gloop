@@ -68,6 +68,10 @@ MAX_RAIDS_KEPT: int = 10
 DUEL_MOVES: tuple[str, ...] = ("bite", "strike", "spit", "charge")
 MAX_DUEL_ROUNDS: int = 8
 MAX_DUELS_KEPT: int = 5
+SWIM_WATERS: int = 5
+# Milliseconds a race may take, and tenths between two places of a track, 250 ms apart.
+SWIM_TIME: tuple[int, int] = (5_000, 90_000)
+MAX_SWIM_LEAP: int = 221
 
 # Requests per second and burst. One player sends about 6 live poses per second.
 IP_RATE: tuple[float, float] = (120.0, 300.0)
@@ -354,6 +358,20 @@ def sanitize_duel(raw: Any) -> list[list[Any]] | None:
         left = life
         rounds.append([row[0], row[1], *life])
     return rounds
+
+
+def sanitize_swim(time_ms: Any, track: Any) -> tuple[int, list[int]] | None:
+    """Check the track of a swim race: x and z in turn, as many places as the time needs, no leaps."""
+    if type(time_ms) not in (int, float) or not SWIM_TIME[0] <= time_ms <= SWIM_TIME[1] or not isinstance(track, list):
+        return None
+    ms = int(time_ms)
+    if len(track) != (-(-ms // 250) + 1) * 2 or any(type(v) not in (int, float) or not abs(v) < 2000 for v in track):
+        return None
+    clean = [int(v) for v in track]
+    for i in range(2, len(clean), 2):
+        if math.hypot(clean[i] - clean[i - 2], clean[i + 1] - clean[i - 1]) > MAX_SWIM_LEAP:
+            return None
+    return ms, clean
 
 
 def _reject_non_finite(token: str) -> Any:
@@ -702,6 +720,16 @@ CREATE TABLE IF NOT EXISTS duels (
 );
 CREATE INDEX IF NOT EXISTS duels_target ON duels (target, id);
 CREATE INDEX IF NOT EXISTS duels_challenger ON duels (challenger, created);
+CREATE TABLE IF NOT EXISTS swims (
+    player_id TEXT NOT NULL,
+    water INTEGER NOT NULL,
+    time INTEGER NOT NULL,
+    look TEXT NOT NULL,
+    track TEXT NOT NULL,
+    created REAL NOT NULL,
+    PRIMARY KEY (player_id, water)
+);
+CREATE INDEX IF NOT EXISTS swims_time ON swims (water, time);
 """
 
 
@@ -792,6 +820,7 @@ class WorldStore:
         self._db.execute("DELETE FROM villages WHERE player_id NOT IN (SELECT player_id FROM players)")
         self._db.execute("DELETE FROM raids WHERE created < ? OR defender NOT IN (SELECT player_id FROM players)", (cutoff,))
         self._db.execute("DELETE FROM duels WHERE created < ? OR target NOT IN (SELECT player_id FROM players)", (cutoff,))
+        self._db.execute("DELETE FROM swims WHERE player_id NOT IN (SELECT player_id FROM players)")
 
     def register(self, payload: dict[str, Any], client_ip: str = "") -> dict[str, Any]:
         """Create a player for a device. The token is only ever sent in this answer.
@@ -997,6 +1026,7 @@ class WorldStore:
             self._db.execute("UPDATE raids SET attacker = '', attacker_handle = '@Gloop', look = '' WHERE attacker = ?", (player_id,))
             # A duel is nothing without the look of the challenger, so it goes on both sides.
             self._db.execute("DELETE FROM duels WHERE target = ? OR challenger = ?", (player_id, player_id))
+            self._db.execute("DELETE FROM swims WHERE player_id = ?", (player_id,))
             self._db.execute("DELETE FROM players WHERE player_id = ?", (player_id,))
             self._peers.pop(player_id, None)
             self._live.pop(player_id, None)
@@ -1090,6 +1120,63 @@ class WorldStore:
         # Milliseconds, so two duels in the same second are still two.
         return {"ok": True, "duels": [
             {"by": row[0], "look": json.loads(row[1]), "log": json.loads(row[2]), "at": int(row[3] * 1000)} for row in rows
+        ]}
+
+    def sync_swim(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Keep the best track of a player in one water and return others to swim against."""
+        player_id = sanitize_player_id(payload.get("player_id"))
+        water = _safe_int(payload.get("water"), -1, -1, SWIM_WATERS)
+        if not player_id or not 0 <= water < SWIM_WATERS:
+            raise ValueError("Invalid swim")
+        run = None
+        if payload.get("track") is not None:
+            run = sanitize_swim(payload.get("time"), payload.get("track"))
+            if run is None:
+                raise ValueError("Invalid 'track'")
+        with self._lock:
+            self._authorize_locked(player_id, token)
+            look = ((self._stored_profile_locked(player_id) or {}).get("dna_bundle") or {}).get("cell")
+            old = self._db.execute("SELECT time FROM swims WHERE player_id = ? AND water = ?", (player_id, water)).fetchone()
+            if run is not None and look and (old is None or run[0] < old[0]):
+                self._db.execute(
+                    "INSERT OR REPLACE INTO swims (player_id, water, time, look, track, created) VALUES (?, ?, ?, ?, ?, ?)",
+                    (player_id, water, run[0], json.dumps(look, ensure_ascii=False), json.dumps(run[1]), time.time()),
+                )
+                old = run
+            mine = old[0] if old else SWIM_TIME[1] + 1
+            select = (
+                "SELECT s.time, s.look, s.track, p.profile FROM swims s JOIN players p ON p.player_id = s.player_id"
+                " WHERE s.water = ? AND s.player_id != ? AND s.time "
+            )
+            # The two just ahead and the one just behind make the closest race.
+            ahead = self._db.execute(select + "< ? ORDER BY s.time DESC LIMIT 3", (water, player_id, mine)).fetchall()
+            behind = self._db.execute(select + ">= ? ORDER BY s.time LIMIT 3", (water, player_id, mine)).fetchall()
+            rows = (ahead[: 3 - min(1, len(behind))] + behind)[:3]
+            faster, everybody = self._db.execute(
+                "SELECT COALESCE(SUM(time < ?), 0), COUNT(*) FROM swims WHERE water = ?", (mine, water)
+            ).fetchone()
+        answer: dict[str, Any] = {"ok": True, "rivals": [
+            {"by": str((json.loads(row[3] or "{}")).get("handle", "@Gloop")), "time": row[0], "look": json.loads(row[1]), "track": json.loads(row[2])}
+            for row in rows
+        ]}
+        if old:
+            answer.update({"rank": faster + 1, "of": everybody})
+        return answer
+
+    def swim_news(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Per water the latest player who beat the own time after it was set."""
+        player_id = sanitize_player_id(payload.get("player_id"))
+        if not player_id:
+            raise ValueError("Missing or invalid 'player_id'")
+        with self._lock:
+            self._authorize_locked(player_id, token)
+            rows = self._db.execute(
+                "SELECT s.water, s.time, p.profile, MAX(s.created) FROM swims m JOIN swims s ON s.water = m.water AND s.time < m.time"
+                " AND s.created > m.created JOIN players p ON p.player_id = s.player_id WHERE m.player_id = ? GROUP BY s.water ORDER BY 4 DESC",
+                (player_id,),
+            ).fetchall()
+        return {"ok": True, "news": [
+            {"water": row[0], "time": row[1], "by": str((json.loads(row[2] or "{}")).get("handle", "@Gloop"))} for row in rows
         ]}
 
     def raid_sync(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
@@ -1532,7 +1619,7 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
-        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/duel/report", "/v1/duel/list"):
+        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/duel/report", "/v1/duel/list", "/v1/swim/sync", "/v1/swim/news"):
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
             return
 
@@ -1565,6 +1652,10 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
                 return store.report_duel(payload, token)
             if route == "/v1/duel/list":
                 return store.list_duels(payload, token)
+            if route == "/v1/swim/sync":
+                return store.sync_swim(payload, token)
+            if route == "/v1/swim/news":
+                return store.swim_news(payload, token)
             return store.announce_event(payload, token)
 
         self._answer(handle)
