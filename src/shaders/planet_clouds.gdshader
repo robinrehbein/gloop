@@ -31,6 +31,11 @@ float vnoise3(vec3 x) {
 		f.z);
 }
 
+// How much of a pattern is left when its waves get as small as the pixels of the screen.
+float kept(float waves, float step_size) {
+	return 1.0 - smoothstep(0.10, 0.42, waves * step_size);
+}
+
 void vertex() {
 	v_dir = normalize(VERTEX);
 }
@@ -42,8 +47,9 @@ void fragment() {
 	float belts = vnoise3(vec3(d.x * 1.5 + t, d.y * 3.2, d.z * 1.5) + 11.0);
 	vec3 p = vec3(d.x * 4.6, d.y * 7.2, d.z * 4.6) + vec3(t * 4.0, 0.0, -t * 3.0);
 	float big = vnoise3(p);
-	float puffs = 1.0 - abs(vnoise3(p * 2.3 + big * 1.2) * 2.0 - 1.0);
-	float small = vnoise3(p * 5.4 + 7.0);
+	float pixel = length(fwidth(d)) * 0.7;
+	float puffs = mix(0.56, 1.0 - abs(vnoise3(p * 2.3 + big * 1.2) * 2.0 - 1.0), kept(12.0, pixel));
+	float small = mix(0.5, vnoise3(p * 5.4 + 7.0), kept(29.0, pixel));
 	float mass = big * 0.52 + puffs * 0.28 + small * 0.20 + (belts - 0.5) * 0.55;
 	float edge = 1.0 - cover;
 	float body = smoothstep(edge, edge + 0.11, mass);

@@ -1130,27 +1130,7 @@ void fragment() {
 
 func _get_star_surface_shader() -> Shader:
 	if _star_surface_shader == null:
-		_star_surface_shader = Shader.new()
-		_star_surface_shader.code = """shader_type spatial;
-render_mode unshaded, cull_back;
-uniform vec4 core_color : source_color = vec4(1.0, 0.95, 0.78, 1.0);
-uniform vec4 rim_color : source_color = vec4(1.0, 0.62, 0.24, 1.0);
-uniform float glow_strength = 1.28;
-varying vec3 v_local_dir;
-void vertex() {
-	v_local_dir = normalize(VERTEX);
-}
-void fragment() {
-	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
-	vec3 p = v_local_dir * 6.5 + vec3(TIME * 0.12, -TIME * 0.08, TIME * 0.06);
-	float gran = 0.5 + 0.5 * sin(p.x * 2.4 + sin(p.y * 3.1 + p.z * 2.2)) * cos(p.z * 2.6 - p.x * 1.9);
-	float fine = 0.5 + 0.5 * sin(p.y * 5.2 - p.z * 4.7 + TIME * 0.18);
-	float swirl = gran * 0.72 + fine * 0.28;
-	float limb = pow(ndv, 0.78);
-	vec3 col = mix(rim_color.rgb, core_color.rgb, clamp(limb * 0.72 + swirl * 0.28, 0.0, 1.0));
-	ALBEDO = col * glow_strength;
-}
-"""
+		_star_surface_shader = load("res://src/shaders/star_surface.gdshader")
 	return _star_surface_shader
 
 
@@ -1537,6 +1517,8 @@ func _rebuild_system_view() -> void:
 		# Refined translucent pearl-aqua hairline orbital ring
 		var orbit_ring: MeshInstance3D = _make_orbit_ring(orb_r)
 		_system_group.add_child(orbit_ring)
+		orbit_ring.rotation.y = -float(p["orbit_ang"])
+		p["sys_ring"] = orbit_ring
 		var t_sc: int = compute_stabilized_t_score(p)
 		var is_dest: bool = bool(p.get("destroyed", false))
 		var p_kind: String = _get_planet_kind(p)
@@ -2106,6 +2088,9 @@ func _process(delta: float) -> void:
 				sn.position = Vector3(cos(float(p["orbit_ang"])) * float(p["orbit_r"]), 0.0, sin(float(p["orbit_ang"])) * float(p["orbit_r"]))
 				if _get_planet_kind(p) != "gas":
 					sn.rotation.y += delta * 0.16
+			var path: Node3D = p.get("sys_ring") as Node3D
+			if path != null and is_instance_valid(path):
+				path.rotation.y = -float(p["orbit_ang"])
 		_tick_system_landmarks(delta, planets)
 		_ship.position = _ship_pos
 		_cam.look_at_from_position(_ship_pos + Vector3(0.0, 16.5, 14.5), _ship_pos)

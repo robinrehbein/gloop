@@ -35,6 +35,11 @@ float noise3(vec3 p) {
 		f.z);
 }
 
+// How much of a pattern is left when its waves get as small as the pixels of the screen.
+float kept(float waves, float step_size) {
+	return 1.0 - smoothstep(0.10, 0.42, waves * step_size);
+}
+
 // Continents and ranges without the fine grain.
 float coarse(vec3 p, float bend) {
 	return noise3(p + bend * 0.9) * 0.62 + (1.0 - abs(noise3(p * 2.7 + bend) * 2.0 - 1.0)) * 0.17;
@@ -47,25 +52,28 @@ void vertex() {
 void fragment() {
 	vec3 d = normalize(v_dir);
 	vec3 p = d * 1.45 + seed + 20.0;
+	float pixel = length(fwidth(d)) * 0.7;
 	float bend = noise3(p * 1.4 + 7.0);
 	float ridge = 1.0 - abs(noise3(p * 2.7 + bend) * 2.0 - 1.0);
-	float fine = noise3(p * 6.5);
-	float grain = noise3(p * 15.0);
+	// From far away only the large shapes stay: finer ones would turn into flickering dots.
+	float fine = mix(0.5, noise3(p * 6.5), kept(9.4, pixel));
+	float grain = mix(0.5, noise3(p * 15.0), kept(21.7, pixel));
 	float h = coarse(p, bend) + fine * 0.15 + grain * 0.06;
 
 	// Noise gathers around the middle, so the sea level is stretched to match its share.
 	float level = mix(0.22, 0.74, sea);
 	float up = h - level;
 	float px = max(fwidth(up), 0.002);
+	float soft = min(px * 0.8, 0.05);
 	float dry = smoothstep(-px, px, up);
 
-	float ripple = noise3(d * 26.0 + vec3(0.0, TIME * 0.10, 0.0) * moving);
+	float ripple = mix(0.5, noise3(d * 26.0 + vec3(0.0, TIME * 0.10, 0.0) * moving), kept(26.0, pixel));
 	vec3 wet = mix(deep_color, shallow_color, smoothstep(-0.17, -0.01, up + (ripple - 0.5) * 0.02));
 	float soil = up + (fine - 0.5) * 0.06;
-	vec3 ground = mix(shore_color, low_color, smoothstep(0.008, 0.034, soil));
+	vec3 ground = mix(shore_color, low_color, smoothstep(0.008 - soft, 0.034 + soft * 0.4, soil));
 	ground = mix(ground, high_color, smoothstep(0.07, 0.15, soil + (bend - 0.5) * 0.10));
-	ground = mix(ground, rock_color, smoothstep(0.20, 0.26, soil));
-	ground = mix(ground, peak_color, smoothstep(0.30, 0.335, soil));
+	ground = mix(ground, rock_color, smoothstep(0.20 - soft, 0.26 + soft, soil));
+	ground = mix(ground, peak_color, smoothstep(0.30 - soft, 0.335 + soft, soil));
 	ground *= mix(0.80, 1.14, grain) * mix(0.90, 1.08, ridge);
 
 	float ice = smoothstep(cap - 0.02, cap + 0.03, abs(d.y) + (fine - 0.5) * 0.16 + (bend - 0.5) * 0.10);
