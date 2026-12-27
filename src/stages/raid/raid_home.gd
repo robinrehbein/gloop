@@ -68,10 +68,8 @@ static func village(book: Dictionary) -> Dictionary:
 	var items: Array = mend(book["home"], level) if book.get("home") is Array else RaidVillages.make(HOME_PICK, level)["items"] as Array
 	var colors: Variant = GameState.outfit_dna.get("colors")
 	var color: Color = Color(0.24, 0.72, 0.66)
-	if colors is Dictionary and (colors as Dictionary).get("primary") is Color:
-		color = (colors as Dictionary)["primary"]
-	elif colors is Dictionary:
-		color = Color.from_string(str((colors as Dictionary).get("primary", "")), color)
+	if colors is Dictionary:
+		color = Color.from_string(str((colors as Dictionary).get("base", "")), color)
 	return {"name": str(GameState.planet_name), "chief": str(GameState.species_name), "color": color.to_html(false),
 		"looks": 1, "level": level, "items": items, "guard": GameState.outfit_dna}
 

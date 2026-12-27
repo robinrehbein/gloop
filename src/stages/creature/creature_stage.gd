@@ -167,7 +167,7 @@ var _quest_card: PanelContainer
 var _status_lbl: Label
 var _migration_panel: PanelContainer
 var _migration_lbl: Label
-var _epic_warn_lbl: Label
+var _threat: ThreatPill
 var _mate_btn: Button
 var _editor_btn: Button
 var _evolve_btn: Button
@@ -475,14 +475,30 @@ func _spawn_player_and_pack() -> void:
 	_build_ambient_pollen_field()
 
 
+## Relatives have the same body in another shade, so the own creature stands out among them.
+static func kin_dna(dna: Dictionary, i: int) -> Dictionary:
+	var out: Dictionary = dna.duplicate(true)
+	if out.get("colors") is Dictionary:
+		var colors: Dictionary = out["colors"]
+		for key: String in ["base", "coat"]:
+			var tone: Color = Color.from_string(str(colors.get(key, "")), Color.TRANSPARENT)
+			if tone.a <= 0.0:
+				continue
+			# A light coat gets darker, a dark one lighter.
+			var turn: float = [0.055, 0.12, -0.055][i % 3]
+			var value: float = tone.v * (0.68 - 0.06 * float(i % 3)) if tone.v > 0.45 else tone.v + 0.25
+			colors[key] = "#" + Color.from_hsv(fposmod(tone.h + turn, 1.0), minf(1.0, tone.s * 1.05), value).to_html(false)
+	return out
+
+
 func _spawn_packmate(dna: Dictionary, pos: Vector3, own: bool = true) -> void:
 	if _packmates.size() >= PACK_MAX_SIZE:
 		return
-	var mate: Node3D = PartMeshFactory.build_creature_actor(dna)
+	var mate: Node3D = PartMeshFactory.build_creature_actor(kin_dna(dna, _packmates.size()) if own else dna)
 	MeshFuse.fuse_creature(mate)
 	if mate == null or not is_instance_valid(mate):
 		return
-	mate.scale = Vector3.ONE * 0.85
+	mate.scale = Vector3.ONE * (0.78 - 0.05 * float(_packmates.size() % 3) if own else 0.85)
 	var safe_pos: Vector3 = pos if pos.is_finite() else _nest_pos
 	var my: float = maxf(IslandBuilder.WATER_LEVEL, island_height(safe_pos.x, safe_pos.z))
 	mate.position = Vector3(safe_pos.x, my, safe_pos.z)
@@ -1437,7 +1453,7 @@ func _get_floating_label_guard_state() -> Dictionary:
 			top_guard_y = maxf(top_guard_y, top_rect.end.y + 8.0)
 	var bottom_guard_y: float = maxf(top_guard_y + 24.0, vp.y - 24.0 - safe_bottom)
 	var block_rects: Array[Rect2] = []
-	var candidates: Array[Control] = [_quest_card, _epic_warn_lbl, _migration_panel]
+	var candidates: Array[Control] = [_quest_card, _threat, _migration_panel]
 	if _rhythm != null:
 		var rp: Control = _rhythm.get("panel") as Control
 		if rp != null:
@@ -1634,7 +1650,6 @@ func _update_rivals(delta: float) -> void:
 		return
 	_active_social_target = {}
 	var best_dist: float = 8.2
-	var epic_near: bool = false
 	var alpha_near: bool = false
 	var alpha_near_tier: int = 1
 	var sense_rad: float = _get_sense_radius()
@@ -1719,8 +1734,6 @@ func _update_rivals(delta: float) -> void:
 			# Giant Epic patrols wide loop around outer island; lunges if player gets close
 			r["wander_ang"] = float(r["wander_ang"]) + delta * 0.14 / WORLD_SCALE
 			var ang: float = float(r["wander_ang"])
-			if d_player < 11.5:
-				epic_near = true
 			if d_player < 9.5:
 				target = _player.position
 				move_spd = 2.6
@@ -1785,14 +1798,40 @@ func _update_rivals(delta: float) -> void:
 		_alpha_warn_cd = 10.0
 	_alpha_was_near = alpha_near
 
-	if _epic_warn_lbl != null and is_instance_valid(_epic_warn_lbl):
-		_epic_warn_lbl.visible = epic_near or alpha_near
-		if epic_near:
-			_epic_warn_lbl.add_theme_color_override("font_color", UITheme.ACCENT_RED)
-			_epic_warn_lbl.text = "ACHTUNG: Urgigant!"
-		elif alpha_near:
-			_epic_warn_lbl.add_theme_color_override("font_color", UITheme.ACCENT_AMBER)
-			_epic_warn_lbl.text = "ALPHA-RÄUBER (Stufe %d)!" % alpha_near_tier
+	_show_threat(alpha_near_tier)
+
+
+## Names the worst danger nearby and points at it. The corners belong to goals and buttons, so it stands in the middle.
+func _show_threat(alpha_tier: int) -> void:
+	if _threat == null or _cam == null or not _cam.is_inside_tree():
+		return
+	var worst: int = 0
+	var who: Dictionary = {}
+	for r: Dictionary in _rivals:
+		if bool(r.get("extinct", false)) or bool(r.get("allied", false)) or not is_instance_valid(r["node"]):
+			continue
+		var gap: float = _player.position.distance_to((r["node"] as Node3D).position)
+		var rank: int = 0
+		if bool(r.get("is_epic", false)):
+			rank = 4 if gap < 11.5 else 0
+		elif float(r.get("aggro_timer", 0.0)) > 0.0 and gap < 16.0:
+			rank = 3
+		elif float(r.get("hunt", 0.0)) > 0.0:
+			rank = 2
+		elif bool(r.get("is_alpha", false)) and gap < 13.5:
+			rank = 1
+		if rank > worst:
+			worst = rank
+			who = r
+	if worst == 0:
+		_threat.calm_down()
+		return
+	var line: String = [
+		"", "Alpha-Räuber, Stufe %d" % alpha_tier, "%s wittert dich: sing oder flieh" % str(who.get("name", "Etwas")),
+		"%s greift an!" % str(who.get("name", "Etwas")), "Urgigant! Geh auf Abstand",
+	][worst]
+	var way: Vector3 = _cam.global_transform.basis.inverse() * ((who["node"] as Node3D).position - _player.position)
+	_threat.warn(line, UITheme.ACCENT_AMBER if worst <= 2 else UITheme.ACCENT_RED, Vector2(way.x, way.z))
 
 
 ## Meat eaters and loners stalk whoever comes close. A song or dance keeps them calm.
@@ -3003,14 +3042,8 @@ func _build_ui() -> void:
 		_status_lbl.custom_minimum_size = Vector2(150.0, 0.0)
 	vbox.add_child(_quest_card)
 
-	_epic_warn_lbl = Label.new()
-	_epic_warn_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_epic_warn_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_epic_warn_lbl.add_theme_color_override("font_color", UITheme.ACCENT_RED)
-	_epic_warn_lbl.add_theme_font_size_override("font_size", 14)
-	_style_outlined(_epic_warn_lbl)
-	_epic_warn_lbl.visible = false
-	vbox.add_child(_epic_warn_lbl)
+	_threat = ThreatPill.new()
+	_canvas.add_child(_threat)
 
 	# Migration banner
 	_migration_panel = PanelContainer.new()

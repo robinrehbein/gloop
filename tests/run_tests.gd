@@ -7759,6 +7759,7 @@ func _test_planet_looks() -> void:
 	_assert(pack_ok, "R196: Das Rudel läuft neben dem Spieler und verdeckt nicht die Sicht")
 	_test_raids()
 	_test_own_village()
+	_test_who_is_who()
 
 
 func _test_raids() -> void:
@@ -7822,3 +7823,25 @@ func _test_own_village() -> void:
 	var newer: Dictionary = sent.duplicate()
 	newer["v"] = 99
 	_assert(not sent.has("guard") and str(rules.new(back).get("buildings")) == str(rules.new(own).get("buildings")) and seen.size() == 1 and (rules.call("replay", seen[0]) as RefCounted).call("stars") == 0 and (home.call("from_server", newer, {}) as Dictionary).is_empty(), "R205: Dörfer und Angriffe vom Server: gleicher Kampf, Kaputtes und fremde Regelversionen fallen weg, falsche Sterne zählen nicht")
+
+
+func _test_who_is_who() -> void:
+	var stage: GDScript = load("res://src/stages/creature/creature_stage.gd")
+	var far_enough: bool = true
+	for base: String in ["#2ed9b8", "#ffffff", "#101418", "#c02030"]:
+		var dna: Dictionary = CreatureDNA.sanitize({"mode": "creature", "colors": {"base": base, "coat": "#f77f54"}})
+		var before: String = str(dna)
+		var own: Color = Color.from_string(base, Color.BLACK)
+		for i: int in range(3):
+			var kin: Dictionary = stage.call("kin_dna", dna, i)
+			var tone: Color = Color.from_string(str(kin["colors"]["base"]), own)
+			far_enough = far_enough and absf(tone.v - own.v) > 0.15 and str(CreatureDNA.sanitize(kin)["parts"]) == str(dna["parts"])
+		far_enough = far_enough and str(dna) == before
+	_assert(far_enough, "R206: Das Rudel hat denselben Körper in anderem Ton, die eigene Kreatur bleibt unverändert")
+
+	var gs: Node = root.get_node("GameState")
+	var kept: Dictionary = gs.get("outfit_dna")
+	gs.set("outfit_dna", CreatureDNA.sanitize({"mode": "creature", "colors": {"base": "#c02030"}}))
+	var village: Dictionary = (load("res://src/stages/raid/raid_home.gd") as GDScript).call("village", {"level": 1})
+	gs.set("outfit_dna", kept)
+	_assert(str(village["color"]) == "c02030", "R207: Das eigene Dorf trägt die Farbe der eigenen Kreatur")
