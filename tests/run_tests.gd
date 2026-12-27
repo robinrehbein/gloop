@@ -7756,6 +7756,7 @@ func _test_planet_looks() -> void:
 	_test_city_shape()
 	_test_home_visits()
 	_test_system_view()
+	_test_city_orders()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -8423,3 +8424,45 @@ func _test_system_view() -> void:
 	stage.call("_on_world_tap", stage._cam.unproject_position(stage._systems[stage._home_sys_idx]["planets"][1]["sys_node"].position))
 	_assert(stage._zoom_tier == stage.ZoomTier.PLANET and stage._current_planet_idx == 1, "R243: A tap on a planet still flies there")
 	stage.free()
+
+
+func _test_city_orders() -> void:
+	var gs: Node = root.get_node("GameState")
+	var kept: Dictionary = (gs.call("get_stage_run", gs.Stage.CIV) as Dictionary).duplicate(true)
+	var money: int = int(gs.get("sporebucks"))
+	gs.call("set_stage_run", gs.Stage.CIV, {})
+	gs.set("sporebucks", 5000)
+	var stage: Node3D = (load("res://src/stages/civ/civ_stage.gd") as GDScript).new()
+	root.add_child(stage)
+	stage.set_process(false)
+	var orders: Control = stage._orders
+	stage.call("_update_hud")
+	_assert(not orders.visible and not stage._command_panel.visible, "R244: Without a target no order stands on the screen")
+	var n: Vector3 = stage._cities[1]["normal"]
+	stage._cam.look_at_from_position(n * 20.0, Vector3.ZERO)
+	stage.call("_on_world_tap", stage._cam.unproject_position(stage._cities[1]["node"].global_position))
+	for i: int in range(60):
+		stage.call("_update_orders", 0.05)
+	_assert(orders.visible and stage._selected_city_idx == 1 and (orders.call("rects") as Array).size() == 4 and stage.call("_faces_camera", n, 0.95), "R244: A tap on a foreign city turns the planet there and shows its orders")
+	_assert(stage._selected_domain == orders._ways[0] and int(stage.call("_unit_cost", orders._ways[0])) <= int(stage.call("_unit_cost", orders._ways[-1])), "R244: The cheapest way that leads there is taken")
+	var first: String = stage._selected_domain
+	if orders._ways.size() > 1:
+		orders.call("_next_way")
+		_assert(stage._selected_domain == orders._ways[1], "R244: The plate switches the way")
+		stage.call("_select_domain", first)
+	(orders._orbs["religious"] as Button).pressed.emit()
+	_assert(stage._vehicles.size() == 1 and stage._vehicles[0]["kind"] == "religious" and stage._vehicles[0]["domain"] == first, "R244: One tap on an order sends the unit")
+	var hidden: int = -1
+	for i: int in range(stage._cities.size()):
+		if (stage._cities[i]["normal"] as Vector3).dot(n) < -0.3:
+			hidden = i
+	stage.call("_on_world_tap", stage._cam.unproject_position(stage._cities[hidden]["node"].global_position))
+	_assert(stage._selected_city_idx != hidden, "R244: Cities behind the planet cannot be tapped")
+	stage._selected_city_idx = 1
+	stage.call("_open_orders")
+	stage.call("_capture_city", 1, "religious")
+	stage.call("_update_orders", 0.05)
+	_assert(not orders.visible, "R244: The orders leave once the city is won")
+	stage.free()
+	gs.call("set_stage_run", gs.Stage.CIV, kept)
+	gs.set("sporebucks", money)
