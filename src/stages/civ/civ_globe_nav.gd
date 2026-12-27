@@ -453,7 +453,10 @@ static func build_planet_visuals(globe_root: Node3D) -> void:
 	csph.radial_segments = 64
 	csph.rings = 36
 	clouds.mesh = csph
-	clouds.material_override = AssetLib.make_clouds_material()
+	var cloud_mat: ShaderMaterial = AssetLib.make_clouds_material()
+	cloud_mat.set_shader_parameter("cloud_color", Color(0.90, 0.96, 1.0))
+	cloud_mat.set_shader_parameter("scatter", Color(0.36, 0.42, 0.48))
+	clouds.material_override = cloud_mat
 	clouds.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	globe_root.add_child(clouds)
 

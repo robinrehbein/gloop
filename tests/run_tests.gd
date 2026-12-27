@@ -7484,3 +7484,21 @@ func _test_planet_looks() -> void:
 			trailing += 1
 	_assert(tucked == 2 and trailing == 2, "R180-A: Im Gleitflug sind die Vorderbeine angezogen und die Hinterbeine gestreckt (%d, %d)" % [tucked, trailing])
 	flier.free()
+	var fire: Vector3 = Vector3(0.0, 0.72, 3.8)
+	var roomy: bool = true
+	for a: int in range(TribeLife.PLACES.size()):
+		for b: int in range(a):
+			roomy = roomy and TribeLife.place(a, fire).distance_to(TribeLife.place(b, fire)) > 1.7
+	_assert(TribeLife.PLACES.size() >= 12 and roomy, "R181-A: Am Lagerfeuer hat jedes der 12 Mitglieder einen eigenen Platz")
+	var far_node: Node3D = Node3D.new()
+	far_node.position = Vector3(30.0, 0.0, 30.0)
+	var far_member: Dictionary = {"node": far_node, "target": far_node.position, "life_wait": 0.0}
+	var crew: Array[Dictionary] = [far_member]
+	var stays: bool = true
+	for _n: int in range(40):
+		stays = stays and not TribeLife.idle(far_member, 0, crew, fire, 1.0).is_finite()
+	_assert(stays, "R181-B: Wer außerhalb des Lagers wartet, bleibt dort stehen")
+	far_node.free()
+	var left_yaw: float = TribeLife.facing(TribeLife.place(1, fire), fire)
+	var right_yaw: float = TribeLife.facing(TribeLife.place(2, fire), fire)
+	_assert(sin(left_yaw) > 0.7 and sin(right_yaw) < -0.7, "R181-C: Die beiden vor dem Feuer schauen zueinander statt weg vom Betrachter (%.2f, %.2f)" % [sin(left_yaw), sin(right_yaw)])
