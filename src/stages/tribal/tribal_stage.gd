@@ -26,8 +26,6 @@ const HUT_CATALOG: Array[Dictionary] = [
 	{"id": "drum", "label": "Trommel", "cost": 60, "is_weapon": false, "bonus": 10},
 ]
 
-var _live: LivePresence = null
-var _live_anchor: Node3D = null
 var _cam: Camera3D
 var _cam_focus: Vector3 = Vector3(0.0, 1.2, 4.4)
 var _cam_yaw: float = 0.0
@@ -211,12 +209,6 @@ func _ready() -> void:
 		var ev_cb: Callable = Callable(self, "_on_world_event_received")
 		if not swm.is_connected("world_event_received", ev_cb):
 			swm.connect("world_event_received", ev_cb)
-	_live_anchor = Node3D.new()
-	self.add_child(_live_anchor)
-	_live = LivePresence.new()
-	_live.use_marker = true
-	_live.setup("tribal", _live_anchor)
-	self.add_child(_live)
 
 
 func _exit_tree() -> void:
@@ -955,8 +947,6 @@ func _spawn_rivals_and_food() -> void:
 func _process(delta: float) -> void:
 	var safe_delta: float = maxf(0.0, delta) if is_finite(delta) else 0.0
 	_time += safe_delta
-	if _live_anchor != null and _cam_focus.is_finite():
-		_live_anchor.position = _cam_focus
 
 	# Animate hearths, smoke wisps, swaying banners, bobbing boats, leaping fish, and VFX
 	_update_living_world(safe_delta)

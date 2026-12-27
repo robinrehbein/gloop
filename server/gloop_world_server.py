@@ -85,16 +85,22 @@ HOME_GIFTS: tuple[str, ...] = ("tree", "stone", "animal")
 MAX_HOMES: int = 5
 MAX_HOME_GIFTS_KEPT: int = 8
 MAX_GARDEN_SHOWN: int = 4
+# The way of a player through a phase: tenths, one place every half second.
+TRACE_STAGES: tuple[str, ...] = ("cell", "creature")
+TRACE_PLACES: tuple[int, int] = (30, 120)
+MAX_TRACE_LEAP: int = 261
+MAX_TRACE_FAR: int = 20_000
+MAX_TRACE_CALLS: int = 12
+TRACE_CALLS: int = 4
+MAX_TRACES: int = 3
 
-# Requests per second and burst. One player sends about 6 live poses per second.
+# Requests per second and burst. A player sends far less than one per second.
 IP_RATE: tuple[float, float] = (120.0, 300.0)
 PLAYER_RATE: tuple[float, float] = (15.0, 60.0)
 REGISTER_RATE: tuple[float, float] = (20.0 / 3600.0, 10.0)
 EVENT_RATE: tuple[float, float] = (0.1, 5.0)
 MAX_RATE_BUCKETS: int = 10_000
 MAX_CONCURRENT_REQUESTS: int = 128
-MAX_LIVE_PLAYERS: int = 200
-MAX_LIVE_PER_IP: int = 16
 
 MAX_PLAYER_ID_LEN: int = 64
 MAX_HANDLE_LEN: int = 24
@@ -409,6 +415,26 @@ def sanitize_course(raw: Any) -> list[list[Any]] | None:
     return steps if steps[-1][2] == 100 else None
 
 
+def sanitize_trace(track: Any, calls: Any) -> tuple[list[int], list[list[int]]] | None:
+    """Check a way: x and z in turn without leaps, and the calls on it as [place, kind]."""
+    if not isinstance(track, list) or len(track) % 2 or not TRACE_PLACES[0] <= len(track) // 2 <= TRACE_PLACES[1]:
+        return None
+    if any(type(v) not in (int, float) or not abs(v) <= MAX_TRACE_FAR for v in track):
+        return None
+    clean = [int(v) for v in track]
+    for i in range(2, len(clean), 2):
+        if math.hypot(clean[i] - clean[i - 2], clean[i + 1] - clean[i - 1]) > MAX_TRACE_LEAP:
+            return None
+    if not isinstance(calls, list) or len(calls) > MAX_TRACE_CALLS:
+        return None
+    for call in calls:
+        if not isinstance(call, list) or len(call) != 2 or any(type(v) not in (int, float) for v in call):
+            return None
+        if not (0 <= call[0] < len(clean) // 2 and 0 <= call[1] < TRACE_CALLS):
+            return None
+    return clean, [[int(call[0]), int(call[1])] for call in calls]
+
+
 def sanitize_home(raw: Any) -> dict[str, Any] | None:
     """A home planet as others will see it. Everything is a small whole number."""
     if not isinstance(raw, dict):
@@ -681,10 +707,6 @@ def _make_demo_peers(now: float) -> list[dict[str, Any]]:
     ]
 
 
-LIVE_TTL_SEC = 6.0
-MAX_LIVE_RESPONSE = 12
-
-
 class RequestDenied(Exception):
     """The request is refused; the code tells the client why."""
 
@@ -813,6 +835,15 @@ CREATE TABLE IF NOT EXISTS homes (
     player_id TEXT PRIMARY KEY,
     planet TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS traces (
+    player_id TEXT NOT NULL,
+    stage TEXT NOT NULL,
+    x INTEGER NOT NULL,
+    z INTEGER NOT NULL,
+    track TEXT NOT NULL,
+    calls TEXT NOT NULL,
+    PRIMARY KEY (player_id, stage)
+);
 CREATE TABLE IF NOT EXISTS gifts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     target TEXT NOT NULL,
@@ -887,7 +918,6 @@ class WorldStore:
         self._events: list[dict[str, Any]] = []
         # Clients skip event IDs they know, so a restarted server must not reuse them.
         self._next_event_id: int = int(time.time())
-        self._live: dict[str, dict[str, Any]] = {}
         self._prune_db_locked(time.time())
         if seed_demo:
             self._seed_demo_data()
@@ -921,6 +951,7 @@ class WorldStore:
         self._db.execute("DELETE FROM towns WHERE player_id NOT IN (SELECT player_id FROM players)")
         self._db.execute("DELETE FROM courses WHERE created < ? OR target NOT IN (SELECT player_id FROM players)", (cutoff,))
         self._db.execute("DELETE FROM homes WHERE player_id NOT IN (SELECT player_id FROM players)")
+        self._db.execute("DELETE FROM traces WHERE player_id NOT IN (SELECT player_id FROM players)")
         # Gifts stand for good, as long as the planet does.
         self._db.execute("DELETE FROM gifts WHERE target NOT IN (SELECT player_id FROM players)")
 
@@ -1132,10 +1163,10 @@ class WorldStore:
             self._db.execute("DELETE FROM towns WHERE player_id = ?", (player_id,))
             self._db.execute("DELETE FROM courses WHERE target = ? OR winner = ?", (player_id, player_id))
             self._db.execute("DELETE FROM homes WHERE player_id = ?", (player_id,))
+            self._db.execute("DELETE FROM traces WHERE player_id = ?", (player_id,))
             self._db.execute("DELETE FROM gifts WHERE target = ? OR giver = ?", (player_id, player_id))
             self._db.execute("DELETE FROM players WHERE player_id = ?", (player_id,))
             self._peers.pop(player_id, None)
-            self._live.pop(player_id, None)
             self._events = [event for event in self._events if event["player_id"] != player_id]
         return {"ok": True}
 
@@ -1609,42 +1640,42 @@ class WorldStore:
             result["inbox"] = inbox
         return result
 
-    def sync_live(self, payload: dict[str, Any], token: str = "", client_ip: str = "") -> dict[str, Any]:
-        """Store one player's live pose and return the other poses of that stage."""
+    def sync_trace(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Keep the latest way of a player through a phase and return ways of others that begin close by."""
         player_id = sanitize_player_id(payload.get("player_id"))
-        if not player_id:
-            raise ValueError("Missing or invalid 'player_id'")
-        now = time.time()
-        stage = sanitize_allowlist(payload.get("stage"), VALID_STAGES, "cell")
-        pose = {
-            "player_id": player_id,
-            "stage": stage,
-            "room": _strip_control(payload.get("room"), 48),
-            "pos": _safe_vec3(payload.get("pos"), (0.0, 0.0, 0.0), -500.0, 500.0),
-            "yaw": _safe_float(payload.get("yaw"), 0.0, -7.0, 7.0),
-            "emote": _strip_control(payload.get("emote"), 16),
-            "emote_seq": _safe_int(payload.get("emote_seq"), 0, 0, 1_000_000),
-            "seen": now,
-            "ip": client_ip,
-        }
+        stage = payload.get("stage")
+        at = payload.get("at")
+        if not player_id or stage not in TRACE_STAGES or not isinstance(at, list) or len(at) != 2:
+            raise ValueError("Invalid trace")
+        if any(type(v) not in (int, float) or not abs(v) <= MAX_TRACE_FAR for v in at):
+            raise ValueError("Invalid 'at'")
+        trace = None
+        if payload.get("track") is not None:
+            trace = sanitize_trace(payload.get("track"), payload.get("calls", []))
+            if trace is None:
+                raise ValueError("Invalid 'track'")
         with self._lock:
             self._authorize_locked(player_id, token)
-            # Only players known through presence sync may appear live.
-            if not self._revive_locked(player_id, now):
-                raise ValueError("Unknown player, sync presence first")
-            for pid in [p for p, v in self._live.items() if now - v["seen"] > LIVE_TTL_SEC or p not in self._peers]:
-                self._live.pop(pid)
-            if player_id not in self._live:
-                same_ip = sum(1 for other in self._live.values() if other["ip"] == client_ip)
-                if len(self._live) >= MAX_LIVE_PLAYERS or same_ip >= MAX_LIVE_PER_IP:
-                    raise RateLimited(30.0)
-            self._live[player_id] = pose
-            players = [
-                {**{k: v for k, v in other.items() if k not in ("seen", "ip")}, "handle": self._peers[pid]["handle"]}
-                for pid, other in self._live.items()
-                if pid != player_id and other["stage"] == stage and other["room"] == pose["room"]
-            ]
-        return {"ok": True, "players": players[:MAX_LIVE_RESPONSE]}
+            if trace is not None:
+                self._db.execute(
+                    "INSERT OR REPLACE INTO traces (player_id, stage, x, z, track, calls) VALUES (?, ?, ?, ?, ?, ?)",
+                    (player_id, stage, trace[0][0], trace[0][1], json.dumps(trace[0]), json.dumps(trace[1])),
+                )
+            rows = self._db.execute(
+                "SELECT t.player_id, t.track, t.calls, p.profile FROM traces t JOIN players p ON p.player_id = t.player_id"
+                " WHERE t.stage = ? AND t.player_id != ? AND p.profile != ''"
+                " ORDER BY (t.x - ?) * (t.x - ?) + (t.z - ?) * (t.z - ?) LIMIT ?",
+                (stage, player_id, at[0], at[0], at[1], at[1], MAX_TRACES),
+            ).fetchall()
+        traces = []
+        for row in rows:
+            profile = json.loads(row[3])
+            traces.append({
+                "id": row[0], "by": str(profile.get("handle", "@Gloop")),
+                "look": (profile.get("dna_bundle") or {}).get(stage) or {},
+                "track": json.loads(row[1]), "calls": json.loads(row[2]),
+            })
+        return {"ok": True, "traces": traces}
 
     def snapshot(self, stage_filter: str = "", exclude_id: str = "", token: str = "") -> dict[str, Any]:
         clean_stage = _strip_control(stage_filter, 32).lower()
@@ -1864,7 +1895,7 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
-        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/duel/report", "/v1/duel/list", "/v1/swim/sync", "/v1/swim/news", "/v1/town/sync", "/v1/town/report", "/v1/home/sync", "/v1/home/gift"):
+        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/trace/sync", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/duel/report", "/v1/duel/list", "/v1/swim/sync", "/v1/swim/news", "/v1/town/sync", "/v1/town/report", "/v1/home/sync", "/v1/home/gift"):
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
             return
 
@@ -1883,8 +1914,8 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
                 return store.register(payload, client_ip)
             if route == "/v1/presence/sync":
                 return store.sync_presence(payload, token)
-            if route == "/v1/live":
-                return store.sync_live(payload, token, client_ip)
+            if route == "/v1/trace/sync":
+                return store.sync_trace(payload, token)
             if route == "/v1/encounters":
                 return store.report_encounter(payload, token)
             if route == "/v1/forget":

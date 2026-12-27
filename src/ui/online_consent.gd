@@ -7,7 +7,7 @@ signal answered(agreed: bool)
 const SHARED: Array = [
 	["tribe", "Dein Spielername und die Namen von Art und Planet"],
 	["dna", "Aussehen deiner Kreaturen, Gebäude und Schiffe, deine Phase und dein Spielstil"],
-	["radar", "Wo du in der Welt bist und welche Gesten du machst, solange du online spielst"],
+	["radar", "Deine letzte Minute Weg als Zelle und Kreatur, samt Gesang und Tanz. Andere sehen sie später"],
 	["heart", "Begegnungen und Geschenke zwischen dir und anderen"],
 	["combat", "Dein Dorf und deine Überfälle, aber erst, wenn du dort auf „Mitmachen“ tippst"],
 ]

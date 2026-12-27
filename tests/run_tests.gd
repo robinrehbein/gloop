@@ -7757,6 +7757,7 @@ func _test_planet_looks() -> void:
 	_test_home_visits()
 	_test_system_view()
 	_test_city_orders()
+	_test_traces()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -8466,3 +8467,50 @@ func _test_city_orders() -> void:
 	stage.free()
 	gs.call("set_stage_run", gs.Stage.CIV, kept)
 	gs.set("sporebucks", money)
+
+
+func _test_traces() -> void:
+	# R245: others show up on ways they once took, never live, and answer a greeting once.
+	var rules: GDScript = load("res://src/net/trace_rules.gd")
+	var way: Array = []
+	for i: int in range(40):
+		way.append_array([i * 10, 0])
+	var good: Dictionary = rules.clean(way, [[3, 1], [99, 0], "x", [2, 9]])
+	var leap: Array = way.duplicate()
+	leap[20] = 9000
+	var checked: bool = good["calls"] == [[3, 1]] and is_equal_approx(rules.seconds(good["track"]), 19.5) and rules.place_at(good["track"], 1.0).is_equal_approx(Vector2(2.0, 0.0))
+	for wrong: Variant in [leap, way.slice(0, 20), way.slice(1), null, ["a"], range(400)]:
+		checked = checked and rules.clean(wrong, []).is_empty()
+	var dry: Callable = func(p: Vector2) -> bool: return p.length() < 25.0
+	var walk: Dictionary = rules.stroll(Vector2(20.0, 0.0), 2.6, dry, 7)
+	var stays: bool = not walk.is_empty()
+	for i: int in range(walk.get("track", []).size() / 2):
+		stays = stays and rules.place(walk["track"], i).length() < 25.2
+	stays = stays and rules.stroll(Vector2.ZERO, 2.6, func(_p: Vector2) -> bool: return false, 7).is_empty()
+
+	var traces: Node3D = load("res://src/net/traces.gd").new()
+	var hero: Node3D = Node3D.new()
+	get_root().add_child(hero)
+	get_root().add_child(traces)
+	traces.set_process(false)
+	traces.setup("creature", hero, func(_x: float, _z: float) -> float: return 1.0, dry)
+	traces.take([{"id": "mia", "by": "@Mia", "look": {}, "track": way, "calls": []}, {"id": "bad", "track": leap}, 5, {"id": "mia", "track": way}])
+	var one: bool = traces.walkers.size() == 1 and traces.walkers[0]["by"] == "@Mia"
+	var greets: Array = []
+	traces.greeted.connect(func(who: String, _at: Vector3, first: bool) -> void: greets.append([who, first]))
+	traces.call_out(1)
+	traces.call_out(1)
+	for i: int in range(200):
+		hero.position = Vector3(float(i) * 0.2, 0.0, 0.0)
+		traces._process(0.1)
+	var own: Dictionary = traces.own_trace()
+	var walked: bool = not own.is_empty() and own["track"].size() == 80 and traces.walkers.size() <= 3 and traces.places().size() >= 1
+	for i: int in range(100):
+		traces._process(0.1)
+	var rests: bool = traces._track.size() <= 90
+	hero.position = Vector3(500.0, 0.0, 0.0)
+	traces._process(0.5)
+	var jumped: bool = traces.own_trace().is_empty()
+	_assert(checked and stays and one and greets == [["@Mia", true], ["@Mia", false]] and walked and rests and jumped, "R245: Ways of others are checked, walked again and answer a greeting; the own way is kept without standing around or leaps %s" % [[checked, stays, one, greets, walked, rests, jumped, own.get("track", []).size()]])
+	traces.queue_free()
+	hero.queue_free()
