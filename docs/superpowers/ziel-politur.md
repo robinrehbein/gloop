@@ -108,8 +108,10 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [x] Stamm: Dörfer besuchen, überfallen und rächen, mit dem Boot direkt aus der Stammesphase
 - [x] Zivilisation: Die Stadt anderer steht mit ihrem echten Bauplan und Rathaus auf dem eigenen Planeten und lässt sich durch Handel, Glaube oder Militär gewinnen; der andere sieht später den Verlauf an seiner Hauptstadt und behält sie
 - [ ] Zivilisation: Der eigene Stadtplan zählt nur in der Abwehr; Fabriken und Parks könnten Handel und Glauben der Besucher bremsen
-- [ ] Zelle, Kreatur, Stamm und Weltraum zeigen noch Live-Positionen anderer (`live_presence.gd`), dort sollen Spuren an ihre Stelle treten
-- [ ] Weltraum: Heimatplaneten anderer anfliegen, Geschenk dalassen, Bündnisse und Rangliste der Reiche
+- [ ] Zelle, Kreatur und Stamm zeigen noch Live-Positionen anderer (`live_presence.gd`), dort sollen Spuren an ihre Stelle treten
+- [x] Weltraum: Heimatplaneten anderer liegen in der eigenen Galaxie, man lässt ein Geschenk da, und der andere sieht im Film, wie es gebracht wird. Die Live-Positionen sind hier weg
+- [ ] Weltraum: Bündnisse und Rangliste der Reiche
+- [ ] Weltraum: Das eigene Schiff steht im Planetenblick immer am Nordpol und verdeckt, was dort steht
 
 ## Liste: Kreaturen
 

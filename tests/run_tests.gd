@@ -7754,6 +7754,7 @@ func _test_planet_looks() -> void:
 	_test_towns()
 	_test_village_signs()
 	_test_city_shape()
+	_test_home_visits()
 	_test_raids()
 	_test_own_village()
 	_test_who_is_who()
@@ -8334,3 +8335,63 @@ func _test_city_shape() -> void:
 		"R241: The city wall follows the rim and stays on the ground of the city"
 	)
 	_assert(hall.end.y > homes.end.y * 1.8, "R241: The hall stands far above homes and wall")
+
+
+func _test_home_visits() -> void:
+	var rules: GDScript = load("res://src/stages/space/home_rules.gd")
+	var stone: Dictionary = {"by": "@Rauf", "kind": "stone", "spot": [20, 30, 93], "tint": "ff7a4a", "at": 900.0}
+	var raw: Dictionary = {"id": "p1", "by": "@Mira", "name": "Lunaris", "species": "Mirali", "ship": {}, "hall": {}, "garden": [stone, {"kind": "bomb"}, 7],
+		"planet": {"temp": 5, "atmo": 400, "flora": [3, 9, 2], "fauna": [2, 2, null], "colonies": 3}}
+	var home: Dictionary = rules.call("clean_home", raw)
+	_assert(home["planet"]["atmo"] == 100 and home["planet"]["flora"] == [3, 3, 2] and home["planet"]["fauna"] == [2, 2, 0] and (home["garden"] as Array).size() == 1, "R242: A home planet of another player is cleaned up")
+	_assert((rules.call("clean_home", {"id": "p1", "planet": {"flora": 3}}) as Dictionary).is_empty() and (rules.call("clean_gift", stone.merged({"spot": [0, 0, 0]}, true)) as Dictionary).is_empty() and rules.call("clean_gift", stone.merged({"tint": "rot"}, true))["tint"] == "5ce0c8", "R242: Broken planets and gifts are not used")
+
+	_assert(rules.call("gift", "tree", Vector3.UP, "Du", {"colors": {"base": "#aa3300"}}, {})["tint"] == "aa3300", "R242: A gift wears the colour of the own creature")
+
+	var gs: Node = root.get_node("GameState")
+	var kept: Dictionary = (gs.call("get_stage_run", gs.Stage.SPACE) as Dictionary).duplicate(true)
+	gs.call("set_stage_run", gs.Stage.SPACE, {})
+	var script: GDScript = load("res://src/stages/space/space_stage.gd")
+	var stage: Node3D = script.new()
+	root.add_child(stage)
+	stage.set_process(false)
+	var visits: Node3D = stage._visits
+	visits.call("take", [raw, raw, raw.merged({"id": "p2", "by": "@Rauf"}, true)], [stone.merged({"at": 500.0}, true), stone.merged({"at": 400.0, "by": "@Mira"}, true)])
+	_assert(visits.homes.size() == 2 and visits.garden.size() == 2, "R242: Everybody moves in once")
+	var idx: int = visits.homes.keys()[0]
+	var sys: Dictionary = stage._systems[idx]
+	_assert(sys["player_id"] == "p1" and sys["owner"] == "Mirali · @Mira" and sys["planets"][0]["name"] == "Lunaris" and int(sys["planets"][0]["colony_level"]) == 3 and not bool(sys["hostile"]), "R242: The planet of the other player looks as it does at home")
+	_assert(not visits.call("can_give"), "R242: No gift for the own planet")
+	stage.call("_jump_to_system", idx)
+	stage.call("_set_zoom_tier", stage.ZoomTier.PLANET)
+	var before: int = int(sys["relation"])
+	_assert(visits.call("can_give"), "R242: A gift can be put on the planet of another player")
+	visits.call("give", "tree", Vector3(0.2, 0.3, 0.9))
+	var land: GDScript = load("res://src/visual/planet_land.gd")
+	var place: Vector3 = rules.call("direction", visits.given[idx])
+	_assert(land.call("height", place, land.call("seed_of", sys["planets"][0])) > 0.0 and int(sys["relation"]) > before and not visits.call("can_give"), "R242: It stands on dry land, makes friends and there is only one")
+	var friend: int = -1
+	for i: int in range(stage._systems.size()):
+		if stage._empire_stats.has(stage._systems[i]["owner"]) and not visits.homes.has(i) and not stage._systems[i]["hostile"] and i != stage._home_sys_idx:
+			friend = i
+			break
+	stage.call("_jump_to_system", friend)
+	stage.call("_set_zoom_tier", stage.ZoomTier.PLANET)
+	_assert(visits.call("can_give"), "R242: Peoples of the galaxy take gifts too, so it works offline")
+	stage.call("store_run")
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(gs.call("get_stage_run", gs.Stage.SPACE)))
+	stage.free()
+	gs.call("set_stage_run", gs.Stage.SPACE, saved)
+	stage = script.new()
+	root.add_child(stage)
+	stage.set_process(false)
+	_assert(stage._visits.homes.has(idx) and stage._visits.given[idx]["kind"] == "tree" and stage._visits.garden.size() == 2 and stage._systems[idx]["owner"] == "Mirali · @Mira", "R242: Neighbours and gifts survive a reload")
+	stage.free()
+	saved.erase("visits")
+	gs.call("set_stage_run", gs.Stage.SPACE, saved)
+	stage = script.new()
+	root.add_child(stage)
+	stage.set_process(false)
+	_assert(stage._visits.homes.is_empty() and str(stage._systems[idx]["owner"]) == "Unbesiedelt", "R242: A save from before the visits still opens")
+	stage.free()
+	gs.call("set_stage_run", gs.Stage.SPACE, kept)

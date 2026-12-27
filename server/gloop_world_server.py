@@ -80,6 +80,11 @@ TOWN_ROUTES: tuple[str, ...] = ("land", "sea", "air", "power", "talk")
 MAX_TOWN_STEPS: int = 24
 MAX_TOWN_GUESTS: int = 4
 MAX_COURSES_KEPT: int = 5
+# A home planet: climate and the levels of plants, animals and colonies.
+HOME_GIFTS: tuple[str, ...] = ("tree", "stone", "animal")
+MAX_HOMES: int = 5
+MAX_HOME_GIFTS_KEPT: int = 8
+MAX_GARDEN_SHOWN: int = 4
 
 # Requests per second and burst. One player sends about 6 live poses per second.
 IP_RATE: tuple[float, float] = (120.0, 300.0)
@@ -402,6 +407,35 @@ def sanitize_course(raw: Any) -> list[list[Any]] | None:
             return None
         steps.append([row[0], row[1], percent])
     return steps if steps[-1][2] == 100 else None
+
+
+def sanitize_home(raw: Any) -> dict[str, Any] | None:
+    """A home planet as others will see it. Everything is a small whole number."""
+    if not isinstance(raw, dict):
+        return None
+    home: dict[str, Any] = {}
+    for key, low, high in (("temp", -100, 100), ("atmo", -100, 100), ("colonies", 0, 4)):
+        value = raw.get(key)
+        if type(value) not in (int, float) or not low <= value <= high:
+            return None
+        home[key] = int(value)
+    for key in ("flora", "fauna"):
+        row = raw.get(key)
+        if not isinstance(row, list) or len(row) != 3 or any(type(v) not in (int, float) or not 0 <= v <= 3 for v in row):
+            return None
+        home[key] = [int(v) for v in row]
+    return home
+
+
+def sanitize_gift(raw: dict[str, Any]) -> tuple[str, list[int], str] | None:
+    """Kind, place on the planet (a direction in hundredths) and colour of a gift."""
+    kind, spot, tint = raw.get("kind"), raw.get("spot"), raw.get("tint")
+    if kind not in HOME_GIFTS or not isinstance(tint, str) or not re.fullmatch(r"[0-9a-f]{6}", tint):
+        return None
+    if not isinstance(spot, list) or len(spot) != 3 or any(type(v) not in (int, float) or not -100 <= v <= 100 for v in spot):
+        return None
+    clean = [int(v) for v in spot]
+    return (kind, clean, tint) if 90 <= math.hypot(*clean) <= 110 else None
 
 
 def _reject_non_finite(token: str) -> Any:
@@ -775,6 +809,24 @@ CREATE TABLE IF NOT EXISTS courses (
 );
 CREATE INDEX IF NOT EXISTS courses_target ON courses (target, id);
 CREATE INDEX IF NOT EXISTS courses_winner ON courses (winner, created);
+CREATE TABLE IF NOT EXISTS homes (
+    player_id TEXT PRIMARY KEY,
+    planet TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS gifts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target TEXT NOT NULL,
+    giver TEXT NOT NULL,
+    giver_handle TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    spot TEXT NOT NULL,
+    tint TEXT NOT NULL,
+    look TEXT NOT NULL,
+    ship TEXT NOT NULL,
+    created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS gifts_target ON gifts (target, id);
+CREATE INDEX IF NOT EXISTS gifts_giver ON gifts (giver, created);
 """
 
 
@@ -868,6 +920,9 @@ class WorldStore:
         self._db.execute("DELETE FROM swims WHERE player_id NOT IN (SELECT player_id FROM players)")
         self._db.execute("DELETE FROM towns WHERE player_id NOT IN (SELECT player_id FROM players)")
         self._db.execute("DELETE FROM courses WHERE created < ? OR target NOT IN (SELECT player_id FROM players)", (cutoff,))
+        self._db.execute("DELETE FROM homes WHERE player_id NOT IN (SELECT player_id FROM players)")
+        # Gifts stand for good, as long as the planet does.
+        self._db.execute("DELETE FROM gifts WHERE target NOT IN (SELECT player_id FROM players)")
 
     def register(self, payload: dict[str, Any], client_ip: str = "") -> dict[str, Any]:
         """Create a player for a device. The token is only ever sent in this answer.
@@ -1076,6 +1131,8 @@ class WorldStore:
             self._db.execute("DELETE FROM swims WHERE player_id = ?", (player_id,))
             self._db.execute("DELETE FROM towns WHERE player_id = ?", (player_id,))
             self._db.execute("DELETE FROM courses WHERE target = ? OR winner = ?", (player_id, player_id))
+            self._db.execute("DELETE FROM homes WHERE player_id = ?", (player_id,))
+            self._db.execute("DELETE FROM gifts WHERE target = ? OR giver = ?", (player_id, player_id))
             self._db.execute("DELETE FROM players WHERE player_id = ?", (player_id,))
             self._peers.pop(player_id, None)
             self._live.pop(player_id, None)
@@ -1288,6 +1345,82 @@ class WorldStore:
                 "DELETE FROM courses WHERE target = ? AND created < ? AND id NOT IN"
                 " (SELECT id FROM courses WHERE target = ? ORDER BY id DESC LIMIT ?)",
                 (target, now - DAY_SEC, target, MAX_COURSES_KEPT),
+            )
+        return {"ok": True, "counted": True}
+
+    def sync_home(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Store the own home planet, return those of others with their gifts, and the gifts on the own one."""
+        player_id = sanitize_player_id(payload.get("player_id"))
+        planet = sanitize_home(payload.get("planet"))
+        if not player_id or planet is None:
+            raise ValueError("Invalid home planet")
+        with self._lock:
+            self._authorize_locked(player_id, token)
+            self._db.execute("INSERT OR REPLACE INTO homes (player_id, planet) VALUES (?, ?)", (player_id, json.dumps(planet)))
+            # Planets without a gift from this player come first.
+            rows = self._db.execute(
+                "SELECT h.player_id, h.planet, p.profile FROM homes h JOIN players p ON p.player_id = h.player_id"
+                " WHERE h.player_id != ? AND p.profile != ''"
+                " ORDER BY h.player_id IN (SELECT target FROM gifts WHERE giver = ?), RANDOM() LIMIT ?",
+                (player_id, player_id, MAX_HOMES),
+            ).fetchall()
+            homes = []
+            for row in rows:
+                profile = json.loads(row[2])
+                bundle = profile.get("dna_bundle") or {}
+                homes.append({
+                    "id": row[0], "planet": json.loads(row[1]), "by": str(profile.get("handle", "@Gloop")),
+                    "name": str(profile.get("planet_name", "Gloopia")), "species": str(profile.get("species_name", "Gloop")),
+                    "ship": bundle.get("spaceship") or {}, "hall": bundle.get("building") or {},
+                    "garden": self._gifts_locked(row[0], MAX_GARDEN_SHOWN, player_id),
+                })
+            return {"ok": True, "homes": homes, "gifts": self._gifts_locked(player_id, MAX_HOME_GIFTS_KEPT, "", True)}
+
+    def _gifts_locked(self, target: str, limit: int, without: str = "", with_ship: bool = False) -> list[dict[str, Any]]:
+        rows = self._db.execute(
+            "SELECT giver_handle, kind, spot, tint, look, ship, created FROM gifts WHERE target = ? AND giver != ? ORDER BY id DESC LIMIT ?",
+            (target, without, limit),
+        ).fetchall()
+        gifts = []
+        for row in rows:
+            gift = {"by": row[0], "kind": row[1], "spot": json.loads(row[2]), "tint": row[3], "look": json.loads(row[4]), "at": int(row[6] * 1000)}
+            if with_ship:
+                gift["ship"] = json.loads(row[5])
+            gifts.append(gift)
+        return gifts
+
+    def report_gift(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Put a gift on the home planet of another player. A new one from the same player takes the place of the old one."""
+        giver = sanitize_player_id(payload.get("player_id"))
+        target = sanitize_player_id(payload.get("target_id"))
+        gift = sanitize_gift(payload)
+        if not giver or not target or giver == target or gift is None:
+            raise ValueError("Invalid gift")
+        kind, spot, tint = gift
+        now = time.time()
+        with self._lock:
+            self._authorize_locked(giver, token)
+            known = self._db.execute("SELECT 1 FROM homes WHERE player_id = ?", (target,)).fetchone()
+            today = self._db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(target = ?), 0) FROM gifts WHERE giver = ? AND created > ?",
+                (target, giver, now - DAY_SEC),
+            ).fetchone()
+            if known is None or today[1] > 0 or today[0] >= MAX_SENT_PER_DAY:
+                return {"ok": True, "counted": False}
+            profile = self._stored_profile_locked(giver) or {}
+            bundle = profile.get("dna_bundle") or {}
+            look = (bundle.get("creature") or {}) if kind == "animal" else {}
+            self._db.execute("DELETE FROM gifts WHERE target = ? AND giver = ?", (target, giver))
+            self._db.execute(
+                "INSERT INTO gifts (target, giver, giver_handle, kind, spot, tint, look, ship, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (target, giver, str(profile.get("handle", "@Gloop")), kind, json.dumps(spot), tint,
+                 json.dumps(look, ensure_ascii=False), json.dumps(bundle.get("spaceship") or {}, ensure_ascii=False), now),
+            )
+            # Gifts of the last day stay longer, because the daily limits count them.
+            self._db.execute(
+                "DELETE FROM gifts WHERE target = ? AND created < ? AND id NOT IN"
+                " (SELECT id FROM gifts WHERE target = ? ORDER BY id DESC LIMIT ?)",
+                (target, now - DAY_SEC, target, MAX_HOME_GIFTS_KEPT),
             )
         return {"ok": True, "counted": True}
 
@@ -1731,7 +1864,7 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
-        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/duel/report", "/v1/duel/list", "/v1/swim/sync", "/v1/swim/news", "/v1/town/sync", "/v1/town/report"):
+        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/live", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/duel/report", "/v1/duel/list", "/v1/swim/sync", "/v1/swim/news", "/v1/town/sync", "/v1/town/report", "/v1/home/sync", "/v1/home/gift"):
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
             return
 
@@ -1770,6 +1903,10 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
                 return store.sync_town(payload, token)
             if route == "/v1/town/report":
                 return store.report_town(payload, token)
+            if route == "/v1/home/sync":
+                return store.sync_home(payload, token)
+            if route == "/v1/home/gift":
+                return store.report_gift(payload, token)
             if route == "/v1/swim/news":
                 return store.swim_news(payload, token)
             return store.announce_event(payload, token)
