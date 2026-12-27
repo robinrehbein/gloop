@@ -558,7 +558,7 @@ static func rebind_all_parts_to_spine(dna: Dictionary) -> void:
 				_to_vec3(p["local_dir"], Vector3.FORWARD),
 				embed_val
 			)
-			var pos: Vector3 = socket["pos"] as Vector3
+			var pos: Vector3 = (socket["pos"] as Vector3) + _to_vec3(p.get("offset", null), Vector3.ZERO)
 			p["pos"] = [pos.x, pos.y, pos.z]
 		else:
 			var proj: Dictionary = project_point_to_surface(
@@ -572,7 +572,14 @@ static func rebind_all_parts_to_spine(dna: Dictionary) -> void:
 			p["spine_t"] = float(proj["spine_t"])
 			p["local_dir"] = [ld.x, ld.y, ld.z]
 			p["embed"] = float(proj["embed"])
-			p["pos"] = [pos.x, pos.y, pos.z]
+			if mode in ["vehicle", "building", "spaceship"]:
+				# Parts of a machine are mounted where the design puts them, a hull even around the
+				# body. They follow it, but are not pulled onto its surface.
+				var seat: Dictionary = evaluate_socket(spine_nodes, float(p["spine_t"]), ld, float(p["embed"]))
+				var off: Vector3 = _to_vec3(p.get("pos", null), pos) - (seat["pos"] as Vector3)
+				p["offset"] = [off.x, off.y, off.z]
+			else:
+				p["pos"] = [pos.x, pos.y, pos.z]
 
 
 static func _normalized_node_arrays(spine_nodes: Array, min_radius: float, default_radius: float, use_fallback: bool) -> Dictionary:

@@ -117,6 +117,9 @@ static func sanitize(raw: Dictionary) -> Dictionary:
 					var ld_norm: Vector3 = ld.normalized()
 					if is_finite(ld_norm.x) and is_finite(ld_norm.y) and is_finite(ld_norm.z):
 						part_entry["local_dir"] = [ld_norm.x, ld_norm.y, ld_norm.z]
+			if pd.has("offset"):
+				var off: Vector3 = _clamp_vec3(_to_vec3_default(pd["offset"], Vector3.ZERO), -PART_POS_MAX, PART_POS_MAX)
+				part_entry["offset"] = [off.x, off.y, off.z]
 			if pd.has("embed"):
 				var emb_raw: Variant = pd["embed"]
 				if _is_finite_number(emb_raw):
@@ -325,82 +328,16 @@ static func generate_random_species(seed_val: int, mode: String = "creature", di
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = seed_val
 
-	var palette: Array[Array] = [
-		["#38d9a9", "#1971c2", "#ffe066"],
-		["#ff6b6b", "#845ef7", "#ffd43b"],
-		["#ffa94d", "#d9480f", "#fff3bf"],
-		["#74c0fc", "#2b8a3e", "#d8f5a2"],
-		["#e599f7", "#5f3dc4", "#ffdeeb"],
-		["#69db7c", "#087f5b", "#fff9db"],
-		["#4dabf7", "#f06595", "#ffe066"],
-		["#ff922b", "#20c997", "#fff4e6"],
-	]
-	var pal: Array = palette[rng.randi_range(0, palette.size() - 1)]
-
 	if clean_mode == "cell" or clean_mode == "creature" or clean_mode == "outfit":
 		var grown: Dictionary = SpeciesMaker.roll(seed_val, clean_mode, clean_diet, budget)
 		grown["mode"] = clean_mode
 		grown["name"] = _random_name(rng)
 		return sanitize(grown)
 
-	if clean_mode == "vehicle":
-		var hull_choices: Array[String] = ["veh_hull_buggy", "veh_hull_speeder", "veh_hull_ship"]
-		var wheel_choices: Array[String] = ["veh_wheels", "veh_treads", "veh_hover"]
-		var top_choices: Array[String] = ["veh_turret", "veh_cannon_heavy", "veh_speaker", "veh_holo_projector", "veh_cargo"]
-		return sanitize({
-			"mode": "vehicle",
-			"name": _random_name(rng) + "-Mobil",
-			"spine_nodes": [
-				{"pos": [0.0, 0.52, 0.72], "radius": 0.42},
-				{"pos": [0.0, 0.52, -0.72], "radius": 0.46},
-			],
-			"parts": [
-				{"id": hull_choices[rng.randi_range(0, hull_choices.size() - 1)], "pos": [0.0, 0.52, 0.0], "rot": [0.0, 0.0, 0.0], "scale": 1.1, "mirrored": false},
-				{"id": wheel_choices[rng.randi_range(0, wheel_choices.size() - 1)], "pos": [0.46, 0.24, 0.45], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": true},
-				{"id": wheel_choices[rng.randi_range(0, wheel_choices.size() - 1)], "pos": [0.46, 0.24, -0.45], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": true},
-				{"id": top_choices[rng.randi_range(0, top_choices.size() - 1)], "pos": [0.0, 0.88, 0.05], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": false},
-			],
-			"colors": {"base": pal[0], "coat": pal[1], "detail": pal[2], "pattern": rng.randi_range(0, PATTERNS.size() - 1)},
-		})
-
-	if clean_mode == "building":
-		var b_choices: Array[String] = ["bld_dome", "bld_spire", "bld_arch", "bld_clock_tower", "bld_greenhouse", "bld_monolith"]
-		var b_top: String = b_choices[rng.randi_range(0, b_choices.size() - 1)]
-		return sanitize({
-			"mode": "building",
-			"name": _random_name(rng) + "-Halle",
-			"spine_nodes": [
-				{"pos": [0.0, 0.45, 0.0], "radius": 0.65},
-				{"pos": [0.0, 1.35, 0.0], "radius": 0.48},
-			],
-			"parts": [
-				{"id": "bld_dome", "pos": [0.0, 1.45, 0.0], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": false},
-				{"id": b_top, "pos": [0.0, 1.85, 0.0], "rot": [0.0, 0.0, 0.0], "scale": 0.9, "mirrored": false},
-				{"id": "bld_solar_wing", "pos": [0.55, 0.95, 0.0], "rot": [0.0, 0.0, 0.0], "scale": 0.9, "mirrored": true},
-			],
-			"colors": {"base": pal[0], "coat": pal[1], "detail": pal[2], "pattern": rng.randi_range(0, PATTERNS.size() - 1)},
-		})
-
-	if clean_mode == "spaceship":
-		var sc_choices: Array[String] = ["ship_cockpit", "ship_hull_saucer", "ship_hull_needle"]
-		var sw_choices: Array[String] = ["ship_wings", "ship_wings_ring"]
-		var se_choices: Array[String] = ["ship_thruster", "ship_thruster_ion"]
-		return sanitize({
-			"mode": "spaceship",
-			"name": "USS " + _random_name(rng),
-			"spine_nodes": [
-				{"pos": [0.0, 0.85, 0.85], "radius": 0.36},
-				{"pos": [0.0, 0.85, 0.0], "radius": 0.52},
-				{"pos": [0.0, 0.85, -0.82], "radius": 0.34},
-			],
-			"parts": [
-				{"id": sc_choices[rng.randi_range(0, sc_choices.size() - 1)], "pos": [0.0, 1.05, 0.35], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": false},
-				{"id": sw_choices[rng.randi_range(0, sw_choices.size() - 1)], "pos": [0.48, 0.82, -0.08], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": true},
-				{"id": se_choices[rng.randi_range(0, se_choices.size() - 1)], "pos": [0.22, 0.82, -0.95], "rot": [0.0, 0.0, 0.0], "scale": 0.95, "mirrored": true},
-				{"id": "ship_beam", "pos": [0.0, 0.42, 0.0], "rot": [0.0, 0.0, 0.0], "scale": 1.0, "mirrored": false},
-			],
-			"colors": {"base": pal[0], "coat": pal[1], "detail": pal[2], "pattern": rng.randi_range(0, PATTERNS.size() - 1)},
-		})
+	if MachineMaker.TYPES.has(clean_mode):
+		var built: Dictionary = MachineMaker.roll(seed_val, clean_mode)
+		built["name"] = _random_name(rng) + str(built["title"])
+		return sanitize(built)
 
 	return sanitize({"mode": clean_mode})
 

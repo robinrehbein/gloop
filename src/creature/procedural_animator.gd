@@ -658,7 +658,7 @@ func _process(delta: float) -> void:
 			if _leg_is_wheel[i]:
 				var w_radius: float = maxf(MIN_WHEEL_RADIUS, WHEEL_BASE_RADIUS * absf(_finite_f(leg.scale.y, 1.0)))
 				_leg_wheel_phases[i] = _wrap_phase(_leg_wheel_phases[i] + dt * (_smooth_speed / w_radius))
-				leg.rotation.x = _finite_f(rest_rot.x + _leg_wheel_phases[i], rest_rot.x)
+				_roll_wheel(leg, _leg_wheel_phases[i], rest_rot.x)
 				leg.position.y = _damp_f(leg.position.y, rest_pos.y, k_pose)
 				continue
 			if _leg_is_rigid[i]:
@@ -931,7 +931,7 @@ func _process_rigid(
 		if _leg_is_wheel[i] and _is_vehicle:
 			var w_radius: float = maxf(MIN_WHEEL_RADIUS, WHEEL_BASE_RADIUS * absf(_finite_f(leg.scale.y, 1.0)))
 			_leg_wheel_phases[i] = _wrap_phase(_leg_wheel_phases[i] + dt * (_smooth_speed / w_radius))
-			leg.rotation.x = _finite_f(rest_rot.x + _leg_wheel_phases[i], rest_rot.x)
+			_roll_wheel(leg, _leg_wheel_phases[i], rest_rot.x)
 		else:
 			leg.rotation.x = _damp_f(leg.rotation.x, rest_rot.x, k_pose)
 			leg.rotation.y = _damp_f(leg.rotation.y, rest_rot.y, k_pose)
@@ -965,3 +965,12 @@ func _process_rigid(
 		var elbow: Node3D = _arm_elbows[i]
 		if elbow != null and is_instance_valid(elbow):
 			elbow.rotation.x = _damp_f(elbow.rotation.x, 0.0, k_soft)
+
+
+## Turns the wheel on its axle, so that the mudguard stays where it is.
+func _roll_wheel(leg: Node3D, phase: float, rest: float) -> void:
+	var axle: Node3D = leg.get_node_or_null("VehWheelAxle") as Node3D
+	if axle != null:
+		axle.rotation.x = _finite_f(phase, 0.0)
+	else:
+		leg.rotation.x = _finite_f(rest + phase, rest)

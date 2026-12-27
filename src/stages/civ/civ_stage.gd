@@ -717,7 +717,7 @@ func _populate_city_hall(holder: Node3D, is_player: bool, style: String = "playe
 	for ch: Node in holder.get_children():
 		ch.queue_free()
 	if is_player:
-		var custom_hall: Node3D = PartMeshFactory.build_creature_actor(GameState.building_dna)
+		var custom_hall: Node3D = MachineKit.baked(PartMeshFactory.build_creature_actor(GameState.building_dna), str(GameState.building_dna))
 		custom_hall.scale = Vector3.ONE * 0.42
 		holder.add_child(custom_hall)
 	else:
@@ -1827,28 +1827,36 @@ func _launch_vehicle(kind: String) -> void:
 
 func _build_vehicle_mesh(domain: String, kind: String, is_rival: bool) -> Node3D:
 	var root: Node3D = Node3D.new()
-	var body: Node3D
+	var dna: Dictionary = GameState.vehicle_dna
 	if is_rival:
-		body = PartMeshFactory._box(Vector3(0.58, 0.36, 0.85), PartMeshFactory.make_solid_material(Color(0.95, 0.28, 0.24), 0.35, 0.3))
-		root.add_child(body)
-	else:
-		body = PartMeshFactory.build_creature_actor(GameState.vehicle_dna)
-		body.scale = Vector3.ONE * 0.45
-		root.add_child(body)
+		dna = MachineMaker.roll(_vehicles.size() * 31 + 7, "vehicle", {"sea": "sailer", "air": "hover"}.get(domain, "tank"))
+		dna["colors"] = {"base": "#e2473b", "coat": "#3a2230", "detail": "#ffc7a8", "pattern": 0}
+	var body: Node3D = MachineKit.baked(PartMeshFactory.build_creature_actor(dna), str(dna))
+	body.scale = Vector3.ONE * 0.45
+	root.add_child(body)
 
 	var badge_col: Color = UITheme.ACCENT_RED if kind == "military" else (UITheme.ACCENT_AMBER if kind == "economic" else UITheme.ACCENT_GREEN)
-	var badge: MeshInstance3D = PartMeshFactory._sphere(0.18, PartMeshFactory.make_solid_material(badge_col, 0.15, 0.1, badge_col))
-	badge.position = Vector3(0.0, 0.56, 0.0)
+	var badge: MeshInstance3D = PartMeshFactory._sphere(0.10, PartMeshFactory.make_solid_material(badge_col, 0.15, 0.1, badge_col))
+	badge.position = Vector3(0.0, 0.72, 0.0)
 	root.add_child(badge)
+	if is_rival:
+		return root
 
+	# The player's own car goes to sea on a boat's hull and into the air on wings.
+	var paint: Variant = dna.get("colors", {})
+	var colors: Dictionary = paint as Dictionary if paint is Dictionary else {}
+	var skin: ShaderMaterial = PartMeshFactory.make_skin_material(colors)
 	if domain == "sea":
-		var hull: MeshInstance3D = PartMeshFactory._box(Vector3(0.70, 0.18, 1.25), PartMeshFactory.make_solid_material(Color(0.18, 0.65, 0.92), 0.25, 0.2, Color(0.10, 0.45, 0.82)))
-		hull.position = Vector3(0.0, -0.05, 0.0)
+		var hull: Node3D = MachineKit.baked(PartMeshFactory.create_part_node("veh_hull_ship", skin, colors), "boat" + str(colors))
+		hull.position = Vector3(0.0, -0.04, 0.0)
+		hull.scale = Vector3(1.05, 0.70, 0.92)
 		root.add_child(hull)
 	elif domain == "air":
-		var wings: MeshInstance3D = PartMeshFactory._box(Vector3(1.55, 0.08, 0.42), PartMeshFactory.make_solid_material(Color(0.88, 0.92, 0.98), 0.22, 0.4, Color(0.35, 0.65, 0.95)))
-		wings.position = Vector3(0.0, 0.22, 0.0)
-		root.add_child(wings)
+		for side: float in [1.0, -1.0]:
+			var wing: Node3D = MachineKit.baked(PartMeshFactory.create_part_node("ship_wings", skin, colors), "wing" + str(colors))
+			wing.position = Vector3(0.18 * side, 0.20, 0.0)
+			wing.scale = Vector3(0.75 * side, 0.75, 0.75)
+			root.add_child(wing)
 	return root
 
 

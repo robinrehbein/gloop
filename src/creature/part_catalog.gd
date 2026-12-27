@@ -657,7 +657,7 @@ const PARTS: Array[Dictionary] = [
 		"mode": "vehicle",
 		"dna_cost": 25,
 		"stats": {"speed": 4, "glide": 2},
-		"mesh_recipe": "ship_thruster",
+		"mesh_recipe": "veh_hover",
 	},
 	{
 		"id": "veh_sail",

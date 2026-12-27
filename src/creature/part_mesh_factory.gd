@@ -118,6 +118,9 @@ static func build_creature_actor(dna_raw: Dictionary) -> Node3D:
 		skin_mat.set_shader_parameter("roughness_val", 0.72)
 		skin_mat.set_shader_parameter("metallic_val", 0.14 if mode != "building" else 0.04)
 		skin_mat.set_shader_parameter("rim_strength", 0.24)
+		# The dotted light line along the flanks belongs to living skin and to ships.
+		if mode != "spaceship":
+			skin_mat.set_shader_parameter("glow_marks", 0.0)
 
 	# 1. Procedural spine mesh (with closed front/back pole caps to avoid nose/tail pinhole dots)
 	var spine_nodes_v: Variant = dna.get("spine_nodes", [])
@@ -128,6 +131,8 @@ static func build_creature_actor(dna_raw: Dictionary) -> Node3D:
 	body_mi.mesh = spine_mesh
 	body_mi.material_override = skin_mat
 	body_root.add_child(body_mi)
+	if mode == "building":
+		MachineKit.found(body_mi, make_solid_material(Color.from_string(str(colors.get("coat", "#f77f54")), Color(0.95, 0.50, 0.33)), 0.62, 0.04))
 
 	# For cell mode, add a glowing 3D inner nucleus & organelle specks visible through translucent membrane
 	if mode == "cell" and not spine_nodes.is_empty():
@@ -617,346 +622,7 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 			root.add_child(shield)
 			root.add_child(boss)
 
-		# === VEHICLES ===
-		"veh_hull", "veh_cargo":
-			var hull: MeshInstance3D = _box(Vector3(0.86, 0.24, 1.18), accent_mat if recipe == "veh_cargo" else skin_mat)
-			hull.name = "VehHullBody"
-			root.add_child(hull)
-			var trim: MeshInstance3D = _box(Vector3(0.92, 0.11, 1.12), coat_mat)
-			trim.name = "VehHullTrim"
-			trim.position = Vector3(0.0, -0.10, 0.0)
-			root.add_child(trim)
-			if recipe == "veh_hull":
-				var nose_hood: MeshInstance3D = _cone(0.46, 0.42, skin_mat)
-				nose_hood.name = "VehHullNose"
-				nose_hood.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-				nose_hood.scale = Vector3(0.95, 1.0, 0.46)
-				nose_hood.position = Vector3(0.0, -0.02, 0.72)
-				root.add_child(nose_hood)
-				var canopy: MeshInstance3D = _sphere(0.34, glass_mat)
-				canopy.name = "VehHullCanopy"
-				canopy.scale = Vector3(0.96, 0.56, 1.32)
-				canopy.position = Vector3(0.0, 0.18, 0.14)
-				root.add_child(canopy)
-				var light_l: MeshInstance3D = _sphere(0.052, glow_cyan)
-				light_l.name = "VehHullLightL"
-				light_l.position = Vector3(-0.28, -0.01, 0.62)
-				root.add_child(light_l)
-				var light_r: MeshInstance3D = _sphere(0.052, glow_cyan)
-				light_r.name = "VehHullLightR"
-				light_r.position = Vector3(0.28, -0.01, 0.62)
-				root.add_child(light_r)
-
-		"veh_hull_speeder":
-			var nose: MeshInstance3D = _cone(0.36, 1.15, skin_mat)
-			nose.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			var canopy: MeshInstance3D = _sphere(0.26, glass_mat)
-			canopy.scale = Vector3(0.9, 0.65, 1.3)
-			canopy.position = Vector3(0.0, 0.18, -0.05)
-			root.add_child(nose)
-			root.add_child(canopy)
-
-		"veh_hull_ship":
-			var deck: MeshInstance3D = _box(Vector3(0.84, 0.32, 1.15), skin_mat)
-			var prow: MeshInstance3D = _cone(0.42, 0.55, coat_mat)
-			prow.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			prow.position = Vector3(0.0, 0.0, 0.80)
-			root.add_child(deck)
-			root.add_child(prow)
-
-		"veh_wheel":
-			var wheel: MeshInstance3D = _cylinder(0.26, 0.20, dark_mat)
-			wheel.name = "VehWheelTire"
-			wheel.rotation_degrees = Vector3(0.0, 0.0, 90.0)
-			var hub: MeshInstance3D = _cylinder(0.125, 0.22, metal_mat)
-			hub.name = "VehWheelHub"
-			hub.rotation_degrees = Vector3(0.0, 0.0, 90.0)
-			var rim_t: TorusMesh = TorusMesh.new()
-			rim_t.inner_radius = 0.135
-			rim_t.outer_radius = 0.168
-			rim_t.rings = 20
-			rim_t.ring_segments = 8
-			var rim_out: MeshInstance3D = MeshInstance3D.new()
-			rim_out.name = "VehWheelRim"
-			rim_out.mesh = rim_t
-			rim_out.material_override = glow_cyan
-			rim_out.rotation_degrees = Vector3(0.0, 0.0, 90.0)
-			rim_out.scale = Vector3(1.0, 0.45, 1.0)
-			rim_out.position = Vector3(0.105, 0.0, 0.0)
-			var rim_in: MeshInstance3D = MeshInstance3D.new()
-			rim_in.name = "VehWheelRimIn"
-			rim_in.mesh = rim_t
-			rim_in.material_override = glow_cyan
-			rim_in.rotation_degrees = Vector3(0.0, 0.0, 90.0)
-			rim_in.scale = Vector3(1.0, 0.45, 1.0)
-			rim_in.position = Vector3(-0.105, 0.0, 0.0)
-			var fender: MeshInstance3D = _box(Vector3(0.24, 0.05, 0.42), coat_mat)
-			fender.name = "VehWheelFender"
-			fender.position = Vector3(0.0, 0.27, 0.0)
-			root.add_child(wheel)
-			root.add_child(hub)
-			root.add_child(rim_out)
-			root.add_child(rim_in)
-			root.add_child(fender)
-
-		"veh_treads":
-			var track: MeshInstance3D = _box(Vector3(0.22, 0.28, 0.86), dark_mat)
-			var guard: MeshInstance3D = _box(Vector3(0.26, 0.08, 0.90), metal_mat)
-			guard.position = Vector3(0.0, 0.16, 0.0)
-			root.add_child(track)
-			root.add_child(guard)
-
-		"veh_sail":
-			var mast: MeshInstance3D = _cylinder(0.04, 0.95, metal_mat)
-			mast.position = Vector3(0.0, 0.45, 0.0)
-			var cloth: MeshInstance3D = _box(Vector3(0.04, 0.68, 0.54), accent_mat)
-			cloth.position = Vector3(0.0, 0.56, -0.06)
-			root.add_child(mast)
-			root.add_child(cloth)
-
-		"veh_turret", "veh_cannon_heavy":
-			var is_heavy: bool = (recipe == "veh_cannon_heavy")
-			var base: MeshInstance3D = _cylinder(0.28 if is_heavy else 0.24, 0.20, metal_mat)
-			base.name = "VehTurretBase"
-			base.position = Vector3(0.0, 0.06, 0.0)
-			var dome: MeshInstance3D = _sphere(0.26 if is_heavy else 0.22, coat_mat)
-			dome.name = "VehTurretDome"
-			dome.scale = Vector3(1.0, 0.72, 1.08)
-			dome.position = Vector3(0.0, 0.18, 0.0)
-			var optic: MeshInstance3D = _box(Vector3(0.18, 0.075, 0.10), glass_mat)
-			optic.name = "VehTurretOptic"
-			optic.position = Vector3(0.0, 0.22, 0.20)
-			var b_rad: float = 0.080 if is_heavy else 0.052
-			var b_len: float = 0.76 if is_heavy else 0.56
-			var barrel: MeshInstance3D = _capsule(b_rad, b_len, dark_mat)
-			barrel.name = "VehTurretBarrel"
-			barrel.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			barrel.position = Vector3(0.0, 0.17, b_len * 0.54)
-			var muzzle: MeshInstance3D = MeshInstance3D.new()
-			muzzle.name = "VehTurretMuzzle"
-			var mz_t: TorusMesh = TorusMesh.new()
-			mz_t.inner_radius = b_rad * 0.92
-			mz_t.outer_radius = b_rad * 1.38
-			mz_t.rings = 16
-			mz_t.ring_segments = 8
-			muzzle.mesh = mz_t
-			muzzle.material_override = glow_cyan
-			muzzle.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			muzzle.position = Vector3(0.0, 0.17, b_len * 0.96)
-			root.add_child(base)
-			root.add_child(dome)
-			root.add_child(optic)
-			root.add_child(barrel)
-			root.add_child(muzzle)
-
-		"veh_speaker":
-			var dish: MeshInstance3D = _cone(0.28, 0.30, accent_mat)
-			dish.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			dish.position = Vector3(0.0, 0.08, 0.08)
-			var core_s: MeshInstance3D = _sphere(0.10, glow_amber)
-			core_s.position = Vector3(0.0, 0.08, 0.18)
-			root.add_child(dish)
-			root.add_child(core_s)
-
-		"veh_holo_projector":
-			var pad_h: MeshInstance3D = _cylinder(0.22, 0.10, metal_mat)
-			var holo_mat: StandardMaterial3D = make_solid_material(Color(0.35, 0.92, 1.0, 0.55), 0.18, 0.0, Color(0.20, 0.72, 0.88))
-			holo_mat.emission_energy_multiplier = 0.46
-			var holo: MeshInstance3D = _sphere(0.22, holo_mat)
-			holo.position = Vector3(0.0, 0.32, 0.0)
-			root.add_child(pad_h)
-			root.add_child(holo)
-
-		"veh_booster":
-			var pipe_b: MeshInstance3D = _cylinder(0.12, 0.42, metal_mat)
-			pipe_b.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			var flame_b: MeshInstance3D = _cone(0.10, 0.24, thruster_amber)
-			flame_b.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-			flame_b.position = Vector3(0.0, 0.0, -0.28)
-			root.add_child(pipe_b)
-			root.add_child(flame_b)
-
-		# === BUILDINGS ===
-		"bld_dome":
-			var dome: MeshInstance3D = _sphere(0.56, accent_mat)
-			dome.name = "BldDomeShell"
-			var base_d: MeshInstance3D = _cylinder(0.60, 0.20, metal_mat)
-			base_d.name = "BldDomeCollar"
-			base_d.position = Vector3(0.0, -0.18, 0.0)
-			var ring_d: MeshInstance3D = MeshInstance3D.new()
-			ring_d.name = "BldDomeRing"
-			var rd_t: TorusMesh = TorusMesh.new()
-			rd_t.inner_radius = 0.55
-			rd_t.outer_radius = 0.61
-			rd_t.rings = 28
-			rd_t.ring_segments = 8
-			ring_d.mesh = rd_t
-			ring_d.material_override = glow_cyan
-			ring_d.scale = Vector3(1.0, 0.38, 1.0)
-			ring_d.position = Vector3(0.0, -0.07, 0.0)
-			var finial: MeshInstance3D = _cone(0.06, 0.42, metal_mat)
-			finial.name = "BldDomeFinial"
-			finial.position = Vector3(0.0, 0.62, 0.0)
-			var beacon: MeshInstance3D = _sphere(0.085, glow_cyan)
-			beacon.name = "BldDomeBeacon"
-			beacon.position = Vector3(0.0, 0.86, 0.0)
-			root.add_child(dome)
-			root.add_child(base_d)
-			root.add_child(ring_d)
-			root.add_child(finial)
-			root.add_child(beacon)
-			for wi: int in range(4):
-				var wang: float = float(wi) * (TAU / 4.0)
-				var win_m: MeshInstance3D = _box(Vector3(0.14, 0.16, 0.05), glass_mat)
-				win_m.name = "BldDomeWin_%d" % wi
-				win_m.position = Vector3(sin(wang) * 0.59, -0.18, cos(wang) * 0.59)
-				win_m.rotation.y = wang
-				root.add_child(win_m)
-
-		"bld_spire":
-			var collar_s: MeshInstance3D = _cylinder(0.28, 0.18, coat_mat)
-			collar_s.name = "BldSpireCollar"
-			collar_s.position = Vector3(0.0, -0.06, 0.0)
-			var spire: MeshInstance3D = _cone(0.24, 1.06, metal_mat)
-			spire.name = "BldSpireShaft"
-			spire.position = Vector3(0.0, 0.42, 0.0)
-			var sring: MeshInstance3D = MeshInstance3D.new()
-			sring.name = "BldSpireRing"
-			var sr_t: TorusMesh = TorusMesh.new()
-			sr_t.inner_radius = 0.14
-			sr_t.outer_radius = 0.18
-			sr_t.rings = 20
-			sr_t.ring_segments = 8
-			sring.mesh = sr_t
-			sring.material_override = glow_cyan
-			sring.scale = Vector3(1.0, 0.40, 1.0)
-			sring.position = Vector3(0.0, 0.44, 0.0)
-			var tip_s: MeshInstance3D = _sphere(0.085, glow_cyan)
-			tip_s.name = "BldSpireTip"
-			tip_s.position = Vector3(0.0, 0.98, 0.0)
-			root.add_child(collar_s)
-			root.add_child(spire)
-			root.add_child(sring)
-			root.add_child(tip_s)
-
-		"bld_pipe":
-			var pipe: MeshInstance3D = _cylinder(0.15, 0.80, dark_mat)
-			pipe.position = Vector3(0.0, 0.36, 0.0)
-			var band: MeshInstance3D = _cylinder(0.17, 0.08, accent_mat)
-			band.position = Vector3(0.0, 0.62, 0.0)
-			root.add_child(pipe)
-			root.add_child(band)
-
-		"bld_arch":
-			var left_p: MeshInstance3D = _box(Vector3(0.16, 0.72, 0.22), accent_mat)
-			left_p.position = Vector3(-0.28, 0.34, 0.0)
-			var right_p: MeshInstance3D = _box(Vector3(0.16, 0.72, 0.22), accent_mat)
-			right_p.position = Vector3(0.28, 0.34, 0.0)
-			var top_bar: MeshInstance3D = _box(Vector3(0.78, 0.18, 0.26), coat_mat)
-			top_bar.position = Vector3(0.0, 0.70, 0.0)
-			var portal: MeshInstance3D = _box(Vector3(0.42, 0.56, 0.08), glass_mat)
-			portal.name = "BldArchPortal"
-			portal.position = Vector3(0.0, 0.28, 0.02)
-			var crest: MeshInstance3D = _sphere(0.11, glow_amber)
-			crest.name = "BldArchCrest"
-			crest.position = Vector3(0.0, 0.84, 0.06)
-			root.add_child(left_p)
-			root.add_child(right_p)
-			root.add_child(top_bar)
-			root.add_child(portal)
-			root.add_child(crest)
-
-		"bld_wind_turbine":
-			var pole_w: MeshInstance3D = _cylinder(0.07, 0.95, metal_mat)
-			pole_w.position = Vector3(0.0, 0.45, 0.0)
-			root.add_child(pole_w)
-			var blade_mat: StandardMaterial3D = make_solid_material(Color(0.90, 0.90, 0.88), 0.52, 0.06)
-			for bi: int in range(3):
-				var blade: MeshInstance3D = _box(Vector3(0.08, 0.42, 0.03), blade_mat)
-				var ang: float = float(bi) * (TAU / 3.0)
-				blade.position = Vector3(sin(ang) * 0.20, 0.90 + cos(ang) * 0.20, 0.08)
-				blade.rotation.z = -ang
-				root.add_child(blade)
-
-		"bld_solar_wing":
-			var solar_mat: StandardMaterial3D = make_solid_material(Color(0.12, 0.28, 0.62), 0.26, 0.48, Color(0.07, 0.20, 0.46))
-			solar_mat.emission_energy_multiplier = 0.36
-			var panel: MeshInstance3D = _box(Vector3(0.68, 0.05, 0.38), solar_mat)
-			panel.position = Vector3(0.32, 0.06, 0.0)
-			panel.rotation.x = 0.28
-			root.add_child(panel)
-
-		"bld_balcony":
-			var slab: MeshInstance3D = _box(Vector3(0.56, 0.08, 0.36), accent_mat)
-			var rail: MeshInstance3D = _box(Vector3(0.58, 0.14, 0.04), metal_mat)
-			rail.position = Vector3(0.0, 0.10, 0.17)
-			root.add_child(slab)
-			root.add_child(rail)
-
-		"bld_clock_tower":
-			var tower: MeshInstance3D = _box(Vector3(0.42, 1.05, 0.42), skin_mat)
-			tower.position = Vector3(0.0, 0.48, 0.0)
-			var face: MeshInstance3D = _cylinder(0.16, 0.04, glow_amber)
-			face.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			face.position = Vector3(0.0, 0.78, 0.22)
-			root.add_child(tower)
-			root.add_child(face)
-
-		"bld_greenhouse":
-			var glass_g_mat: StandardMaterial3D = make_solid_material(Color(0.45, 0.95, 0.68, 0.62), 0.18, 0.06, Color(0.15, 0.52, 0.30))
-			glass_g_mat.emission_energy_multiplier = 0.34
-			var glass_g: MeshInstance3D = _sphere(0.44, glass_g_mat)
-			glass_g.scale = Vector3(1.1, 0.85, 1.3)
-			var tree_in: MeshInstance3D = _sphere(0.20, leaf_mat)
-			root.add_child(tree_in)
-			root.add_child(glass_g)
-
-		"bld_monolith":
-			var obelisk_mat: StandardMaterial3D = make_solid_material(Color(0.52, 0.35, 0.95), 0.28, 0.26, Color(0.30, 0.18, 0.74))
-			obelisk_mat.emission_energy_multiplier = 0.46
-			var obelisk: MeshInstance3D = _cone(0.22, 1.15, obelisk_mat)
-			obelisk.position = Vector3(0.0, 0.52, 0.0)
-			root.add_child(obelisk)
-
-		# === SPACESHIPS ===
-		"ship_cockpit":
-			var glass: MeshInstance3D = _sphere(0.34, glass_mat)
-			glass.scale = Vector3(1.0, 0.72, 1.25)
-			var frame: MeshInstance3D = _cylinder(0.35, 0.08, metal_mat)
-			frame.position = Vector3(0.0, -0.10, 0.0)
-			root.add_child(glass)
-			root.add_child(frame)
-
-		"ship_hull_saucer":
-			var disc: MeshInstance3D = _cylinder(0.86, 0.16, skin_mat)
-			disc.name = "ShipSaucerDisc"
-			var trim_s: MeshInstance3D = _cylinder(0.90, 0.075, coat_mat)
-			trim_s.name = "ShipSaucerTrim"
-			var rim_s: MeshInstance3D = MeshInstance3D.new()
-			rim_s.name = "ShipSaucerRim"
-			var rs_t: TorusMesh = TorusMesh.new()
-			rs_t.inner_radius = 0.86
-			rs_t.outer_radius = 0.92
-			rs_t.rings = 36
-			rs_t.ring_segments = 10
-			rim_s.mesh = rs_t
-			rim_s.material_override = glow_cyan
-			rim_s.scale = Vector3(1.0, 0.42, 1.0)
-			var dome_s: MeshInstance3D = _sphere(0.38, glass_mat)
-			dome_s.name = "ShipSaucerDome"
-			dome_s.scale = Vector3(1.0, 0.56, 1.08)
-			dome_s.position = Vector3(0.0, 0.12, 0.0)
-			root.add_child(disc)
-			root.add_child(trim_s)
-			root.add_child(rim_s)
-			root.add_child(dome_s)
-
-		"ship_hull_needle":
-			var cone_n: MeshInstance3D = _cone(0.28, 1.10, metal_mat)
-			cone_n.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			cone_n.position = Vector3(0.0, 0.0, 0.22)
-			root.add_child(cone_n)
-
+		# === MACHINES (everything but the delta wing comes from MachineKit) ===
 		"ship_wings":
 			var wing_mesh: MeshInstance3D = _make_delta_wing_mesh(metal_mat)
 			wing_mesh.name = "DeltaWingBody"
@@ -995,65 +661,18 @@ static func create_part_node(part_id: String, skin_mat: Material, colors: Dictio
 			tip_w.position = Vector3(0.872, 0.256, -0.35)
 			root.add_child(tip_w)
 
-		"ship_wings_ring":
-			var ring_w: MeshInstance3D = MeshInstance3D.new()
-			var tm_w: TorusMesh = TorusMesh.new()
-			tm_w.inner_radius = 0.56
-			tm_w.outer_radius = 0.68
-			ring_w.mesh = tm_w
-			ring_w.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			ring_w.material_override = glow_cyan
-			root.add_child(ring_w)
-
-		"ship_thruster", "ship_thruster_ion":
-			var eng: MeshInstance3D = _cylinder(0.16, 0.38, metal_mat)
-			eng.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			var flame_mat: Material = thruster_amber if recipe == "ship_thruster_ion" else thruster_cyan
-			var flame: MeshInstance3D = _cone(0.13, 0.32, flame_mat)
-			flame.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-			flame.position = Vector3(0.0, 0.0, -0.30)
-			root.add_child(eng)
-			root.add_child(flame)
-
-		"ship_beam":
-			var ring: MeshInstance3D = MeshInstance3D.new()
-			var tm: TorusMesh = TorusMesh.new()
-			tm.inner_radius = 0.22
-			tm.outer_radius = 0.32
-			ring.mesh = tm
-			ring.material_override = glow_cyan
-			root.add_child(ring)
-
-		"ship_radar_dish":
-			var dish_r: MeshInstance3D = _cone(0.30, 0.16, metal_mat)
-			dish_r.rotation_degrees = Vector3(135.0, 0.0, 0.0)
-			var pin: MeshInstance3D = _capsule(0.025, 0.24, glow_amber)
-			pin.position = Vector3(0.0, 0.10, 0.10)
-			root.add_child(dish_r)
-			root.add_child(pin)
-
-		"ship_laser_turret":
-			var pod: MeshInstance3D = _sphere(0.18, metal_mat)
-			var gun_l: MeshInstance3D = _cylinder(0.035, 0.42, glow_cyan)
-			gun_l.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			gun_l.position = Vector3(-0.07, 0.0, 0.24)
-			var gun_r: MeshInstance3D = _cylinder(0.035, 0.42, glow_cyan)
-			gun_r.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-			gun_r.position = Vector3(0.07, 0.0, 0.24)
-			root.add_child(pod)
-			root.add_child(gun_l)
-			root.add_child(gun_r)
-
-		"ship_shield_gen":
-			var core_g: MeshInstance3D = _sphere(0.20, metal_mat)
-			var halo_mat: StandardMaterial3D = make_solid_material(Color(0.35, 0.85, 1.0, 0.42), 0.18, 0.0, Color(0.20, 0.68, 0.88))
-			halo_mat.emission_energy_multiplier = 0.44
-			var halo: MeshInstance3D = _sphere(0.28, halo_mat)
-			root.add_child(core_g)
-			root.add_child(halo)
-
 		_:
-			root.add_child(_sphere(0.15, accent_mat))
+			if not MachineKit.build(recipe, root, {
+				"skin": skin_mat, "coat": coat_mat, "accent": accent_mat, "metal": metal_mat, "dark": dark_mat,
+				"glass": glass_mat, "cyan": glow_cyan, "amber": glow_amber, "leaf": leaf_mat,
+				"flame_cyan": thruster_cyan, "flame_amber": thruster_amber,
+				"holo": make_solid_material(Color(0.35, 0.90, 1.0, 0.34), 0.18, 0.0, Color(0.20, 0.70, 0.88)),
+				"pane": make_solid_material(Color(0.62, 0.98, 0.86, 0.30), 0.12, 0.06, Color(0.10, 0.34, 0.24)),
+				"solar": make_solid_material(Color(0.12, 0.28, 0.62), 0.26, 0.48, Color(0.07, 0.20, 0.46)),
+				"gem": make_solid_material(Color(0.56, 0.40, 0.98), 0.22, 0.20, Color(0.30, 0.18, 0.74)),
+				"smoke": make_solid_material(Color(0.90, 0.93, 0.95), 0.80, 0.0),
+			}):
+				root.add_child(_sphere(0.15, accent_mat))
 
 	return root
 
