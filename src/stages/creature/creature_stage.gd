@@ -2465,6 +2465,17 @@ func _spawn_world_float(world_pos: Vector3, text: String, col: Color = Color(1.0
 	GloopHUD.spawn_floating_text(_canvas, screen_pos, text, col, font_size)
 
 
+## 1 right beside a giant beast, 0 from 16 m on. The camera steps back so that its head fits in the picture.
+func _giant_nearness() -> float:
+	var nearest: float = INF
+	for r: Dictionary in _rivals:
+		if bool(r.get("is_epic", false)) and not bool(r.get("extinct", false)):
+			var beast: Node3D = r.get("node", null) as Node3D
+			if beast != null and is_instance_valid(beast):
+				nearest = minf(nearest, beast.position.distance_to(_player.position))
+	return 1.0 - smoothstep(8.0, 16.0, nearest)
+
+
 func _update_camera(delta: float) -> void:
 	if _cam == null or not is_instance_valid(_cam) or _player == null or not is_instance_valid(_player):
 		return
@@ -2492,7 +2503,8 @@ func _update_camera(delta: float) -> void:
 	_cam_pitch_now = lerpf(_cam_pitch_now, _cam_pitch, 1.0 - exp(-delta * 22.0))
 
 	# Close to the creature at rest, a little further back at full speed to see what is coming.
-	_cam_dist_now = lerpf(_cam_dist_now, _cam_dist * (1.0 + 0.22 * clampf(speed / 11.0, 0.0, 1.0)), 1.0 - exp(-delta * 3.0))
+	var room: float = 1.0 + maxf(0.22 * clampf(speed / 11.0, 0.0, 1.0), 0.55 * _giant_nearness())
+	_cam_dist_now = lerpf(_cam_dist_now, _cam_dist * room, 1.0 - exp(-delta * 3.0))
 	var horiz: float = cos(_cam_pitch_now) * _cam_dist_now
 	var offset: Vector3 = Vector3(sin(_cam_yaw_now) * horiz, sin(_cam_pitch_now) * _cam_dist_now + 1.0, cos(_cam_yaw_now) * horiz)
 	var look_target: Vector3 = _cam_focus + Vector3(0.0, 1.05, 0.0)

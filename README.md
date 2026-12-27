@@ -34,6 +34,7 @@ Ohne `--db` liegt die Welt nur im Arbeitsspeicher. Zwei Spieler auf einem Rechne
 - **Dauerhafter Speicher:** Volume auf `/data` anlegen, sonst ist die Welt nach jedem Deployment leer. Bei einem Bind-Mount muss der Ordner UID 65534 gehören.
 - **Port 8787 nicht direkt veröffentlichen**, nur über den Proxy. Der Server vertraut dessen `X-Forwarded-For`.
 - **Prüfen:** `https://<deine-domain>/v1/health` antwortet mit `"ok": true`.
+- **Ins Spiel einbauen:** `online/server_url="https://<deine-domain>"` im Abschnitt `[gloop]` von `project.godot` und neu exportieren. Eine selbst eingetragene Adresse in den Einstellungen hat Vorrang.
 
 | Variable | Im Dockerfile | Zweck |
 |---|---|---|
