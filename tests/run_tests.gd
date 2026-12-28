@@ -7681,6 +7681,7 @@ func _test_planet_looks() -> void:
 	await _test_city_builder()
 	_test_toy_land()
 	await _test_friend_help()
+	await _test_strikes()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -8897,3 +8898,52 @@ func _test_friend_help() -> void:
 	stage.free()
 	gs.set_stage_run(gs.Stage.CREATURE, run)
 	_assert(root.get_node("SharedWorldManager").call("inbox_text", {"counts": {"helped": 2}}) == "Deine Kreatur wurde 2-mal zu Hilfe gerufen", "R253: The other side reads about it")
+
+
+func _test_strikes() -> void:
+	print("--- R254: enemies announce a bite, whoever steps back is not hurt ---")
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.CREATURE).duplicate(true)
+	gs.set_stage_run(gs.Stage.CREATURE, {})
+	var stage: Node = load("res://src/stages/creature/creature_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	var hero: Node3D = stage._player
+	for kind: String in ["is_alpha", "is_epic"]:
+		var foe: Dictionary = stage._rivals.filter(func(r: Dictionary) -> bool: return r[kind])[0]
+		var rn: Node3D = foe["node"]
+		hero.position = rn.position + Vector3(2.4, 0.0, 0.0)
+		foe["aggro_timer"] = 99.0
+		foe["attack_cd"] = 0.0
+		stage._player_hp = stage._player_max_hp
+		stage._damage_cd = 0.0
+		stage._start_strike(foe, rn, hero.position)
+		var mark: StrikeMark = foe.get("mark")
+		stage._wind_up(foe, rn, null, 0.3)
+		_assert(float(foe["wind"]) > 0.0 and mark != null and mark.visible and stage._player_hp == stage._player_max_hp, "R254: The wind-up shows the danger zone and does not hurt yet (%s)" % kind)
+		_assert(absf(mark.mesh.get_aabb().end.x - stage.strike_reach(foe)) < 0.01, "R254: The zone is as large as the reach (%s)" % kind)
+		stage._wind_up(foe, rn, null, 1.0)
+		_assert(stage._player_hp < stage._player_max_hp and float(foe["wind"]) == 0.0 and float(foe["attack_cd"]) < 1.0, "R254: Whoever stays inside gets bitten (%s)" % kind)
+		stage._player_hp = stage._player_max_hp
+		stage._damage_cd = 0.0
+		foe["attack_cd"] = 0.0
+		stage._start_strike(foe, rn, hero.position)
+		hero.position = rn.position + Vector3(stage.strike_reach(foe) + 0.2, 0.0, 0.0)
+		stage._wind_up(foe, rn, null, 1.0)
+		_assert(stage._player_hp == stage._player_max_hp and float(foe["attack_cd"]) > 1.5, "R254: Whoever steps out is safe and gets time to hit back (%s)" % kind)
+	var alpha: Dictionary = stage._rivals.filter(func(r: Dictionary) -> bool: return r["is_alpha"])[0]
+	var beast: Node3D = alpha["node"]
+	hero.position = beast.position + Vector3(2.4, 0.0, 0.0)
+	alpha["attack_cd"] = 0.0
+	alpha["hp"] = float(alpha["max_hp"]) * 0.5
+	stage._start_strike(alpha, beast, hero.position)
+	alpha["stun"] = 1.0
+	stage._update_rivals(0.05)
+	_assert(float(alpha["wind"]) == 0.0, "R254: A stun breaks the wind-up")
+	var bar: Node3D = beast.get_node("HpBar")
+	var tag: Label3D = alpha["name_tag"]
+	_assert(is_equal_approx(bar.position.y, tag.position.y) and tag.offset.y > 0.0 and not tag.text.contains("Alpha · Alpha"), "R254: The name sits above the life bar and says Alpha once")
+	_assert(float(alpha["top"]) > 1.0 and beast.find_children("AlphaAuraRing", "", true, false).is_empty(), "R254: No ring cuts through the alpha any more")
+	root.remove_child(stage)
+	stage.free()
+	gs.set_stage_run(gs.Stage.CREATURE, run)
