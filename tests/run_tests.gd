@@ -7688,6 +7688,7 @@ func _test_planet_looks() -> void:
 	_test_village_guests()
 	_test_city_seas()
 	await _test_way_signs()
+	await _test_island_finds()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -8991,7 +8992,7 @@ func _test_city_signs() -> void:
 			boxes.append(one.box)
 			clear = clear and signs.hit(one.box.get_center()) == ci
 	_assert(clear, "R255: Flags cover neither each other nor buttons, and none shines through the planet")
-	_assert(seen.size() == stage._cities.size(), "R255: Every city shows its flag from some side (%d)" % seen.size())
+	_assert(seen.size() == stage._cities.size() + stage._finds.places.size(), "R255: Every city and every find shows its flag from some side (%d)" % seen.size())
 	var foe: RefCounted = signs.flags[1]
 	_assert(foe.title == str(stage._cities[1]["name"]) and foe.note == "@Mia" and is_equal_approx(foe.part, 0.4) and foe.tone == UITheme.ACCENT_RED and foe.icon != null and signs.flags[0].icon != null, "R255: A flag tells name, player, mood and progress")
 	var n: Vector3 = stage._cities[1]["normal"]
@@ -9326,3 +9327,75 @@ func _test_way_signs() -> void:
 	root.remove_child(stage)
 	stage.free()
 	gs.set_stage_run(gs.Stage.SPACE, run)
+
+
+## R263: Wrecks, temples, bones and machines wait on the islands to be dug out.
+func _test_island_finds() -> void:
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.CIV).duplicate(true)
+	var purse: int = gs.sporebucks
+	gs.set_stage_run(gs.Stage.CIV, {})
+	var stage: Node3D = load("res://src/stages/civ/civ_stage.gd").new()
+	root.add_child(stage)
+	stage.set_process(false)
+	var finds: RefCounted = stage._finds
+	var nav: GDScript = load("res://src/stages/civ/civ_globe_nav.gd")
+	var good: bool = finds.places.size() == 8
+	for one: Dictionary in finds.places:
+		good = good and nav.is_land(one["normal"]) and (one["node"] as Node3D).get_child_count() == 2
+		stage._selected_find_idx = int(one["index"])
+		good = good and stage._ways_to_target() == (["sea", "air"] as Array[String])
+	_assert(good, "R263: Every find lies on dry land and is reached by sea and air, never by road")
+
+	stage._process(0.016)
+	for i: int in range(40):
+		stage._update_signs(0.05)
+	var marks: Array = stage._signs.flags.filter(func(f: RefCounted) -> bool: return f.key.begins_with("find_"))
+	_assert(marks.size() == 8 and marks.all(func(f: RefCounted) -> bool: return f.title == "?"), "R263: Unknown finds carry a question mark")
+	stage._choose_find(0)
+	stage._update_signs(0.05)
+	_assert(stage._signs.flag("find_0").title == "Altes Wrack" and stage._orders.visible and stage._get_launch_plan()["type"] == "find", "R263: A chosen find has a name and takes orders")
+
+	gs.sporebucks = 5000
+	stage._launch_vehicle("economic")
+	var cost: int = 5000 - gs.sporebucks
+	_assert(cost > 0 and stage._vehicles.size() == 1 and stage._vehicles[0]["target_type"] == "find", "R263: An expedition sets out")
+	stage._vehicles[0]["t"] = 0.9999
+	stage._process(0.05)
+	var gain: int = gs.sporebucks - (5000 - cost)
+	_assert(gain >= 2100 and gain < 2300 and finds.dug() == 1 and stage._selected_find_idx == -1, "R263: A wreck sold brings Lumen (%d)" % gain)
+	var before: int = gs.sporebucks
+	stage._dig_out(0, "economic", 550)
+	_assert(gs.sporebucks == before + 550 and finds.dug() == 1, "R263: Who comes too late gets the unit paid back")
+
+	stage._dig_out(2, "military", 550)
+	stage._dig_out(1, "religious", 550)
+	_assert(finds.boost == {"military": 4, "religious": 4}, "R263: Machine and temple strengthen the units they suit")
+	var city: Dictionary = stage._cities[1]
+	var life: float = city["hp"]
+	var hit: Dictionary = {"faction": "player", "kind": "military", "domain": "air", "target_type": "city", "target_idx": 1}
+	stage._resolve_vehicle_arrival(hit)
+	var strong: float = life - float(city["hp"])
+	finds.boost["military"] = 0
+	city["hp"] = life
+	city["diplomacy_status"] = "neutral"
+	stage._resolve_vehicle_arrival(hit)
+	_assert(is_equal_approx(strong / (life - float(city["hp"])), 1.6), "R263: A strengthened attack hits 60 % harder and is used up")
+
+	var kept: Dictionary = finds.store()
+	stage.store_run()
+	root.remove_child(stage)
+	stage.free()
+	var again: Node3D = load("res://src/stages/civ/civ_stage.gd").new()
+	root.add_child(again)
+	again.set_process(false)
+	_assert(again._finds.store() == kept and again._finds.dug() == 3, "R263: What was dug out stays dug out")
+	var other: RefCounted = load("res://src/stages/civ/civ_finds.gd").new()
+	other.build(again._globe_root)
+	for junk: Variant in [null, 3, [], {"dug": "x", "boost": 7}, {"dug": [1, "a", null], "boost": {"military": "many", "religious": -5}}]:
+		other.restore(junk)
+	_assert(other.dug() == 0 and other.boost == {"military": 0, "religious": 0}, "R263: Saves without finds or with odd values start fresh")
+	root.remove_child(again)
+	again.free()
+	gs.sporebucks = purse
+	gs.set_stage_run(gs.Stage.CIV, run)
