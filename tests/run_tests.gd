@@ -8267,6 +8267,7 @@ func _test_later_rounds() -> void:
 	_test_life_hold()
 	await _test_ride_visit()
 	_test_race_show()
+	_test_cell_feast()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -10932,3 +10933,66 @@ func _test_race_show() -> void:
 	stage.free()
 	gs.sporebucks = purse
 	gs.set_stage_run(gs.Stage.CIV, run)
+
+
+func _test_cell_feast() -> void:
+	# R279: food goes down in bites, prey comes apart, and whoever is swallowed hatches again.
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.CELL).duplicate(true)
+	var dna: int = gs.dna_points
+	gs.set_stage_run(gs.Stage.CELL, {"growth": 0.45})
+	var stage: Node3D = load("res://src/stages/cell/cell_stage.gd").new()
+	root.add_child(stage)
+	stage.set_process(false)
+	stage._intro_active = false
+	stage._stats["diet"] = "omnivore"
+	stage._growth_progress = 0.45
+	stage._apply_growth_scale(false)
+	for ai: Dictionary in stage._ai_cells:
+		(ai["node"] as Node3D).position = stage._player.position + Vector3(30.0, 0.0, 30.0)
+	for one: Dictionary in stage._foods:
+		(one["node"] as Node3D).position = stage._player.position + Vector3(-30.0, 0.0, 30.0)
+	var feast: Node3D = stage._feast
+	var food: Node3D = stage._foods[0]["node"]
+	var size: float = stage._player_base_scale
+	food.position = feast.mouth_of(stage._player) + Vector3(0.0, 0.0, 1.6 * size)
+	var was: float = food.position.distance_to(stage._player.position)
+	stage._update_foods_and_drops(0.05)
+	_assert(food.position.distance_to(stage._player.position) < was and feast.pull(Vector3(90.0, 0.0, 0.0), stage._player, size, 0.05) == Vector3.ZERO, "R279: Food in front of the jaws is drawn in, far food is not")
+	food.position = stage._player.position
+	stage._update_foods_and_drops(0.05)
+	_assert(feast._morsels.size() == 1 and food.position.distance_to(stage._player.position) > 5.0, "R279: Eaten food is still seen going down")
+	for i: int in range(12):
+		feast.tick(0.05)
+	_assert(feast._morsels.is_empty(), "R279: Three bites and it is gone")
+	var prey: Dictionary = stage._ai_cells.filter(func(ai: Dictionary) -> bool: return int(ai["tier"]) < stage._growth_level)[0]
+	(prey["node"] as Node3D).position = stage._player.position
+	prey["hp"] = 0.01
+	stage._update_ai_cells(0.05)
+	# Hunters among the others may have caught something in the same moment.
+	_assert(feast._morsels.size() >= 7 and feast._morsels.size() % 7 == 0, "R279: Prey comes apart in lumps and eyes")
+	for i: int in range(40):
+		feast.tick(0.05)
+	_assert(feast._morsels.is_empty(), "R279: All of it is swallowed")
+
+	var giant: Dictionary = stage._ai_cells.filter(func(ai: Dictionary) -> bool: return int(ai["tier"]) > stage._growth_level)[0]
+	var home: Vector3 = stage._player.position
+	(giant["node"] as Node3D).position = home + Vector3(0.0, 0.0, 0.8)
+	stage._safe_timer = 0.0
+	stage._player_hp = 0.01
+	stage._update_ai_cells(0.05)
+	var held: bool = feast.is_held()
+	for i: int in range(10):
+		feast.tick(0.05)
+	var small: bool = stage._player.scale.x < 0.4 * size
+	for i: int in range(60):
+		feast.tick(0.05)
+	stage._update_player(0.5) # The hop out of the shell settles.
+	_assert(held and small and not feast.is_held() and is_equal_approx(stage._player.scale.x, size) and stage._player.position.distance_to(home) < 2.0, "R279: Swallowed, hatched and back at full size")
+	_assert((giant["node"] as Node3D).position.distance_to(home) > 20.0 and stage._player_hp > 1.0 and stage._safe_timer > 2.0 and not feast._veil.visible, "R279: The giant is gone and there is time to flee")
+	for i: int in range(20):
+		feast.tick(0.05)
+	root.remove_child(stage)
+	stage.free()
+	gs.dna_points = dna
+	gs.set_stage_run(gs.Stage.CELL, run)

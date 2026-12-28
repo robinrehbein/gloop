@@ -130,6 +130,8 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 
 - [x] Zelle: Wettschwimmen gegen gespeicherte Bahnen anderer, Bestzeiten je Gewässer, offline gegen Stammgäste
 - [x] Zelle: Das Wasser ist ruhig mit Lichtschächten statt fleckig, Pflanzen und Steine zeigen Farbe und Form, die eigene Zelle hebt sich in jedem Gebiet ab
+- [x] Zelle: Fressen sieht man. Passendes Futter wird vor dem Maul eingesogen und in drei Bissen verschluckt, Beute zerfällt in Brocken ihrer Farbe und zwei Augen, auch zwischen fremden Zellen. Wer gefressen wird, verschwindet im Maul und schlüpft aus einem Ei; die Riesen wechseln dabei unsichtbar den Ort (`cell_feast.gd`)
+- [ ] Zelle: Beim Aufstieg in die nächste Wasserschicht verschwinden kleine Zellen noch von einem Bild aufs andere
 - [ ] Wettschwimmen: mit dem Finger auf einem Handy testen, ob Tempo und Torgröße stimmen; bisher nur mit gelenkter Testzelle geschwommen
 - [ ] Wettschwimmen: Bestzeiten überstehen ohne Netz keinen neuen Spielstand
 - [x] Kreatur: Zweikampf in Runden mit jeder Kreatur am Nest, der andere sieht ihn später an seinem eigenen Nest als Wiederholung
