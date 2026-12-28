@@ -93,6 +93,7 @@ var _unification_announced: bool = false
 
 # HUD references
 var _hud_canvas: CanvasLayer = null
+var _signs: CitySigns = null
 var _root_margin: MarginContainer
 var _top_margin: MarginContainer = null
 var _money_chip: Dictionary = {}
@@ -1245,6 +1246,7 @@ func _process(delta: float) -> void:
 	if _replay != null:
 		_replay.run(delta)
 		return
+	_update_signs(delta)
 
 	# Rotate globe with virtual joystick / move vector
 	var mv: Vector2 = TouchInput.move_vector
@@ -1742,22 +1744,6 @@ func _settle_guest(c: Dictionary, guest: Dictionary) -> void:
 	c["guest_hall"] = guest["hall"]
 	c["course"] = []
 	_paint_city(c)
-	var tag: Label3D = Label3D.new()
-	tag.text = guest["by"]
-	tag.font = UITheme.get_ui_font(700)
-	tag.font_size = 58
-	tag.outline_size = 14
-	tag.pixel_size = 0.0085
-	tag.modulate = Color(1.0, 0.95, 0.75)
-	tag.outline_modulate = Color(0.02, 0.08, 0.11, 0.9)
-	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	tag.position.y = 0.6
-	tag.offset.y = 124.0
-	tag.no_depth_test = true
-	tag.render_priority = 6
-	tag.outline_render_priority = 5
-	c["tag"] = tag
-	(c["node"] as Node3D).add_child(tag)
 
 
 func _note_step(c: Dictionary, path: String, route: String) -> void:
@@ -1771,9 +1757,6 @@ func _faces_camera(n: Vector3, least: float = 0.42) -> bool:
 
 
 func _update_town_news(delta: float) -> void:
-	for c: Dictionary in _cities:
-		if c.has("tag"):
-			(c["tag"] as Label3D).visible = _faces_camera(c["normal"])
 	if _town_wait >= 0.0 and SharedWorldManager.online_enabled:
 		_town_wait -= delta
 		if _town_wait < 0.0:
@@ -1790,6 +1773,44 @@ func _update_town_news(delta: float) -> void:
 	var n: Vector3 = _cities[0]["normal"]
 	_town_mark.position = n * (CivGlobeNav.surface_radius_at(n) + 0.8) + _globe_root.global_basis.inverse() * _cam.global_basis.y * (1.75 + 0.08 * sin(_ambient_time * 2.4))
 	_town_mark.visible = _faces_camera(n)
+
+
+## Flags at the cities: the icon says how a nation lives, the colour how it feels about the player.
+func _update_signs(delta: float) -> void:
+	_signs.visible = not _is_modal_open() and not _transitioning_to_space
+	if not _signs.visible:
+		return
+	while _signs.flags.size() < _cities.size():
+		_signs.flags.append(CitySigns.Flag.new())
+	var eye: Vector3 = _globe_root.to_local(_cam.global_position).normalized()
+	for ci: int in range(_cities.size()):
+		var c: Dictionary = _cities[ci]
+		var one: CitySigns.Flag = _signs.flags[ci]
+		var own: bool = str(c["owner"]) == "player"
+		var n: Vector3 = c["normal"]
+		one.title = str(c["name"])
+		one.guest = "" if own else str(c["owner_handle"]).strip_edges()
+		one.tone = UITheme.ACCENT_CYAN if own else CivDiplomacy.status_color(str(c["diplomacy_status"]))
+		one.icon = AssetLib.icon("city" if own else str(TownRules.ICONS.get(str(c["style"]), "city")), 24)
+		one.chosen = _selected_geyser_idx < 0 and ci == _selected_city_idx
+		one.spot = _globe_root.to_global(n * CivGlobeNav.surface_radius_at(n))
+		one.facing = n.dot(eye)
+		one.part = 0.0
+		if own:
+			var life: float = float(c["hp"]) / maxf(1.0, float(c["max_hp"]))
+			one.part = life if life < 0.98 else 0.0
+			one.part_tone = UITheme.ACCENT_RED if life < 0.35 else UITheme.ACCENT_CYAN
+		else:
+			for path: String in TownRules.PATHS:
+				var won: float = float(TownRules.progress(c, path)) * 0.01
+				if won > one.part:
+					one.part = won
+					one.part_tone = {"military": UITheme.ACCENT_RED, "economic": UITheme.ACCENT_AMBER, "religious": UITheme.ACCENT_GREEN}[path]
+	# Card and orders change their size while they are open, so they are measured fresh.
+	_signs.passing = _orders.rects()
+	if _info_pill != null and is_instance_valid(_info_pill) and _info_pill.visible:
+		_signs.passing.append(_info_pill.get_global_rect())
+	_signs.arrange(_cam, _globe_root.global_position, delta)
 
 
 func _is_town_news_at(screen_pos: Vector2) -> bool:
@@ -2163,6 +2184,10 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 	if _is_town_news_at(screen_pos):
 		_watch_town_news()
 		return
+	var flag: int = _signs.hit(screen_pos)
+	if flag >= 0:
+		_choose_city(flag)
+		return
 	var origin: Vector3 = _cam.project_ray_origin(screen_pos)
 	var dir: Vector3 = _cam.project_ray_normal(screen_pos)
 
@@ -2195,15 +2220,7 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 			best_geyser = gi
 
 	if best_city >= 0 and (best_geyser < 0 or best_city_d <= best_geyser_d):
-		_selected_city_idx = best_city
-		_selected_geyser_idx = -1
-		_update_selection_ring()
-		AudioSynth.play_click()
-		if str(_cities[best_city].get("owner", "")) == "player":
-			_orders.close()
-			_open_city_planner(best_city)
-		else:
-			_open_orders()
+		_choose_city(best_city)
 	elif best_geyser >= 0:
 		_selected_geyser_idx = best_geyser
 		_update_selection_ring()
@@ -2214,6 +2231,18 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 			_set_status("Jede Einheit kann den Schlot erobern, Angriff geht am schnellsten.")
 	else:
 		_orders.close()
+
+
+func _choose_city(ci: int) -> void:
+	_selected_city_idx = ci
+	_selected_geyser_idx = -1
+	_update_selection_ring()
+	AudioSynth.play_click()
+	if str(_cities[ci].get("owner", "")) == "player":
+		_orders.close()
+		_open_city_planner(ci)
+	else:
+		_open_orders()
 
 
 func _update_selection_ring() -> void:
@@ -2287,6 +2316,8 @@ func _build_ui() -> void:
 	_hud_canvas = CanvasLayer.new()
 	_hud_canvas.layer = 12
 	add_child(_hud_canvas)
+	_signs = CitySigns.new()
+	_hud_canvas.add_child(_signs)
 
 	_root_margin = MarginContainer.new()
 	_root_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -2895,6 +2926,9 @@ func _refresh_hud_exclusion_rects() -> void:
 	if _orders != null:
 		rects.append_array(_orders.rects())
 	TouchInput.set_hud_exclusion_rects(rects)
+	_signs.blockers = rects.duplicate()
+	var gear: float = 76.0
+	_signs.blockers.append(Rect2(_signs.get_viewport_rect().size.x - gear, 0.0, gear, gear))
 
 
 # ------------------------------------------------------------------------------
