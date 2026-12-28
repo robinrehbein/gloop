@@ -7683,6 +7683,7 @@ func _test_planet_looks() -> void:
 	await _test_friend_help()
 	await _test_strikes()
 	await _test_city_signs()
+	_test_space_signs()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -8336,16 +8337,19 @@ func _test_system_view() -> void:
 	stage.set_process(false)
 	var apart: bool = true
 	var named: bool = true
+	stage._set_zoom_tier(stage.ZoomTier.SYSTEM)
 	for idx: int in range(stage._systems.size()):
 		stage._current_sys_idx = idx
 		stage.call("_rebuild_system_view")
 		var spots: Array = []
 		for p: Dictionary in stage._systems[idx]["planets"]:
 			var node: Node3D = p["sys_node"]
-			named = named and node.has_node("SystemTag")
 			for other: Vector3 in spots:
 				apart = apart and other.distance_to(node.position) > 6.0
 			spots.append(node.position)
+		stage.call("_tick_signs", 0.016)
+		var titles: Array = stage._signs.flags.map(func(one: RefCounted) -> String: return one.title)
+		named = named and (stage._systems[idx]["planets"] as Array).all(func(p: Dictionary) -> bool: return titles.has(str(p["name"])))
 	_assert(apart and named, "R243: Planets of a system stand apart and carry a name")
 	stage.call("_jump_to_system", stage._home_sys_idx)
 	stage.call("_process", 0.016)
@@ -8985,7 +8989,7 @@ func _test_city_signs() -> void:
 	_assert(clear, "R255: Flags cover neither each other nor buttons, and none shines through the planet")
 	_assert(seen.size() == stage._cities.size(), "R255: Every city shows its flag from some side (%d)" % seen.size())
 	var foe: RefCounted = signs.flags[1]
-	_assert(foe.title == str(stage._cities[1]["name"]) and foe.guest == "@Mia" and is_equal_approx(foe.part, 0.4) and foe.tone == UITheme.ACCENT_RED and foe.icon != null and signs.flags[0].icon != null, "R255: A flag tells name, player, mood and progress")
+	_assert(foe.title == str(stage._cities[1]["name"]) and foe.note == "@Mia" and is_equal_approx(foe.part, 0.4) and foe.tone == UITheme.ACCENT_RED and foe.icon != null and signs.flags[0].icon != null, "R255: A flag tells name, player, mood and progress")
 	var n: Vector3 = stage._cities[1]["normal"]
 	stage._orbit_yaw = atan2(n.x, n.z)
 	stage._orbit_pitch = asin(n.y)
@@ -9001,3 +9005,50 @@ func _test_city_signs() -> void:
 	root.remove_child(stage)
 	stage.free()
 	gs.set_stage_run(gs.Stage.CIV, run)
+
+
+func _test_space_signs() -> void:
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = (gs.get_stage_run(gs.Stage.SPACE) as Dictionary).duplicate(true)
+	gs.set_stage_run(gs.Stage.SPACE, {})
+	var stage: Node3D = (load("res://src/stages/space/space_stage.gd") as GDScript).new()
+	root.add_child(stage)
+	stage.set_process(false)
+	stage._visits.homes.clear()
+	var signs: Control = stage._signs
+	var home: Dictionary = stage._systems[stage._home_sys_idx]["planets"][0]
+	home["spice_stored"] = 5
+	var clear: bool = true
+	var drawn: int = 0
+	for tier: int in [stage.ZoomTier.SYSTEM, stage.ZoomTier.GALAXY]:
+		stage._set_zoom_tier(tier)
+		stage._process(0.016)
+		for i: int in range(30):
+			stage._tick_signs(0.05)
+		var boxes: Array[Rect2] = []
+		for one: RefCounted in signs.flags:
+			if one.fade > 0.99:
+				drawn += 1
+				for other: Rect2 in boxes + signs.blockers:
+					clear = clear and not one.box.intersects(other)
+				boxes.append(one.box)
+	_assert(clear and drawn >= 8, "R256: Flags in space cover neither each other nor buttons (%d)" % drawn)
+	var far: int = 0
+	for i: int in range(stage._systems.size()):
+		if (stage._systems[i]["pos"] as Vector3).distance_to(stage._systems[stage._home_sys_idx]["pos"]) > (stage._systems[far]["pos"] as Vector3).distance_to(stage._systems[stage._home_sys_idx]["pos"]):
+			far = i
+	stage._follow_flag("star_%d" % far)
+	_assert(stage._current_sys_idx == stage._home_sys_idx and stage._zoom_tier == stage.ZoomTier.GALAXY, "R256: A flag beyond the reach of the drive does not jump")
+	stage._set_zoom_tier(stage.ZoomTier.SYSTEM)
+	stage._process(0.016)
+	for i: int in range(30):
+		stage._tick_signs(0.05)
+	var mine: RefCounted = signs.flag("planet_0")
+	_assert(mine.title == str(home["name"]) and mine.note == "5 Glimmersalz" and is_equal_approx(mine.part, 5.0 / float(home["spice_cap"])), "R256: The flag of a colony tells what waits there")
+	stage._on_world_tap(mine.box.get_center())
+	_assert(stage._zoom_tier == stage.ZoomTier.PLANET and stage._current_planet_idx == 0, "R256: A tap on a flag flies to its planet")
+	stage._tick_signs(0.05)
+	_assert(not signs.visible, "R256: Above a planet no flags are in the way")
+	root.remove_child(stage)
+	stage.free()
+	gs.set_stage_run(gs.Stage.SPACE, run)
