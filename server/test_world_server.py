@@ -23,6 +23,7 @@ if SERVER_DIR not in sys.path:
     sys.path.insert(0, SERVER_DIR)
 
 import gloop_world_server as gws  # noqa: E402
+import raid_battle  # noqa: E402
 
 
 def add_player(server: Any, player_id: str, token: str) -> None:
@@ -38,6 +39,13 @@ VILLAGE: dict[str, Any] = {
     "name": "Moor", "chief": "Orra", "color": "e06040", "looks": 7, "level": 1,
     "items": [["fire", 17, 17], ["hut", 9, 9], ["tower", 13, 17]],
 }
+# What it takes to win three stars there, and what never wins one.
+WINNING: list[list[Any]] = [
+    [0, kind, 1700 + 20 * i, 2300 + 10 * i]
+    for i, kind in enumerate(kind for kind, count in gws.RAID_TROOPS.items() for _ in range(count))
+]
+LOSING: list[list[Any]] = [[0, "warrior", 1, 1]]
+FIGHTS: str = os.path.join(SERVER_DIR, "..", "tests", "data", "raid_fights.json")
 
 
 class TestGloopWorldServer(unittest.TestCase):
@@ -130,14 +138,14 @@ class TestGloopWorldServer(unittest.TestCase):
         self.assertFalse(report()[1]["counted"], "only one raid a day on the same village")
         self.assertEqual(sync("angreifer")[1]["targets"], [])
         raid = sync("ziel")[1]["raids"][0]
-        self.assertEqual((raid["by"], raid["orders"], raid["stars"], raid["village"]["items"]), ("@Rauf", orders, 2, VILLAGE["items"]))
+        self.assertEqual((raid["by"], raid["orders"], raid["stars"], raid["village"]["items"]), ("@Rauf", orders, 0, VILLAGE["items"]), "the claimed stars are not believed")
 
     def test_fame_grows_with_raids_and_picks_the_opponents(self) -> None:
         def sync(player: str) -> dict[str, Any]:
             return self._post_json("/v1/raid/sync", {"player_id": player, "village": VILLAGE})[1]
 
         def raid(player: str, target: str, stars: int) -> bool:
-            body = {"player_id": player, "target_id": target, "rev": 1, "orders": [[0, "warrior", 1, 1]], "stars": stars, "percent": 40}
+            body = {"player_id": player, "target_id": target, "rev": 1, "orders": WINNING if stars == 3 else LOSING}
             return self._post_json("/v1/raid/report", body)[1]["counted"]
 
         for player in ("anna", "ben", "cleo", "dora"):
@@ -158,6 +166,51 @@ class TestGloopWorldServer(unittest.TestCase):
         self.assertEqual(sync("cleo")["targets"][-1]["id"] in ("anna", "dora"), True, "villages of the same fame come first")
         self._post_json("/v1/forget", {"player_id": "anna"})
         self.assertNotIn("@anna", [row["handle"] for row in sync("cleo")["fame"]["best"]])
+
+    def test_the_server_fights_like_the_game(self) -> None:
+        with open(FIGHTS, encoding="utf-8") as file:
+            fights = json.load(file)
+        self.assertGreaterEqual(len(fights), 16)
+        self.assertEqual({fight["stars"] for fight in fights}, {0, 1, 2, 3})
+        for i, fight in enumerate(fights):
+            self.assertEqual(gws.sanitize_orders(fight["orders"]), fight["orders"])
+            battle = raid_battle.RaidBattle(fight["village"]).play(fight["orders"])
+            self.assertEqual(
+                (battle.stars(), battle.percent(), battle.tick, [b.hp for b in battle.buildings], [[t.x, t.z, t.hp] for t in battle.troops]),
+                (fight["stars"], fight["percent"], fight["tick"], fight["houses"], fight["party"]), f"fight {i}")
+        self.assertEqual(gws.RAID_TROOPS, raid_battle.PARTY)
+        self.assertEqual((gws.RAID_GRID, gws.RAID_TICKS), (raid_battle.GRID, raid_battle.TIME_LIMIT))
+        self.assertEqual({kind: size for kind, (size, _) in gws.RAID_BUILDINGS.items()}, {kind: rule["size"] for kind, rule in raid_battle.BUILDINGS.items()})
+
+    def test_only_the_orders_make_famous(self) -> None:
+        def sync(player: str, **more: Any) -> dict[str, Any]:
+            return self._post_json("/v1/raid/sync", {"player_id": player, "village": {**VILLAGE, **more}})[1]
+
+        def report(target: str, orders: Any) -> tuple[int, dict[str, Any]]:
+            return self._post_json("/v1/raid/report", {"player_id": "anna", "target_id": target, "rev": 1, "orders": orders, "stars": 3, "percent": 100})
+
+        sync("anna"), sync("ben"), sync("cleo"), sync("dora", v=raid_battle.VERSION + 1)
+        self.assertEqual(report("ben", [[0, "stop"]])[0], 400, "somebody has to land")
+        self.assertEqual(report("ben", [[0, "warrior", 1800, 1800]])[0], 400, "not in the middle of the village")
+        self.assertEqual(report("ben", LOSING)[1], {"ok": True, "counted": True, "fame": 0})
+        seen = sync("ben")["raids"][0]
+        self.assertEqual((seen["stars"], seen["percent"]), (0, 25))
+        self.assertEqual(report("cleo", WINNING)[1]["fame"], 26)
+        # A village of newer rules can be raided and seen, but this server cannot tell what it was worth.
+        self.assertEqual(report("dora", WINNING)[1], {"ok": True, "counted": True, "fame": 0})
+        self.assertEqual((sync("dora", v=raid_battle.VERSION + 1)["fame"]["points"], len(sync("dora", v=raid_battle.VERSION + 1)["raids"])), (0, 1))
+
+    def test_the_same_raid_sent_at_once_counts_once(self) -> None:
+        for player in ("anna", "ben"):
+            self._post_json("/v1/raid/sync", {"player_id": player, "village": VILLAGE})
+        counted: list[bool] = []
+        body = {"player_id": "anna", "target_id": "ben", "rev": 1, "orders": WINNING}
+        threads = [threading.Thread(target=lambda: counted.append(self._post_json("/v1/raid/report", body)[1]["counted"])) for _ in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(sorted(counted), [False] * 5 + [True])
 
     def test_a_raid_can_be_answered_once(self) -> None:
         def sync(player: str) -> dict[str, Any]:
