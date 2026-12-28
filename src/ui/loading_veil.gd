@@ -22,6 +22,7 @@ const LOOKS: Dictionary = {
 
 var _title: Label
 var _tip: Label
+var _bar: ProgressBar
 var _tween: Tween = null
 var _run: int = 0
 
@@ -50,6 +51,17 @@ func _init() -> void:
 	_tip = _make_label(UITheme.get_ui_font(), 16, Color(0.88, 0.96, 0.98, 0.92))
 	_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_tip)
+	# Its room is always there, so that the title does not jump.
+	_bar = ProgressBar.new()
+	_bar.name = "LoadingBar"
+	_bar.show_percentage = false
+	_bar.max_value = 1.0
+	_bar.step = 0.0
+	_bar.custom_minimum_size = Vector2(190.0, 8.0)
+	_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bar.modulate.a = 0.0
+	box.add_child(_bar)
 
 
 func _make_label(font: Font, font_size: int, color: Color) -> Label:
@@ -69,6 +81,13 @@ func dress(stage: int) -> void:
 	_title.text = look[0]
 	_tip.text = look[1]
 	_tip.visible = not _tip.text.is_empty()
+	_bar.value = 0.0
+	_bar.modulate.a = 0.0
+	for part: Array in [["background", Color((look[2] as Color).lerp(Color.WHITE, 0.12), 0.7)], ["fill", (look[3] as Color).lerp(Color.WHITE, 0.45)]]:
+		var box: StyleBoxFlat = StyleBoxFlat.new()
+		box.bg_color = part[1]
+		box.set_corner_radius_all(4)
+		_bar.add_theme_stylebox_override(part[0], box)
 	var mat: ShaderMaterial = material as ShaderMaterial
 	mat.set_shader_parameter("dark", look[2])
 	mat.set_shader_parameter("bright", look[3])
@@ -77,12 +96,21 @@ func dress(stage: int) -> void:
 	_tip.custom_minimum_size.x = clampf(vp.x - 48.0, 120.0, 460.0)
 
 
+## How much of the next world is there. The bar only comes up if there is something to wait for.
+func show_share(share: float) -> void:
+	_bar.value = maxf(_bar.value, clampf(share, 0.0, 1.0))
+	if share < 1.0:
+		_bar.modulate.a = minf(1.0, _bar.modulate.a + 0.08)
+
+
 ## Returns once the veil covers everything and has been drawn.
 func cover(stage: int) -> void:
 	_stop()
 	var run: int = _run
 	dress(stage)
 	visible = true
+	# Nobody presses buttons of a world that is no longer there.
+	mouse_filter = Control.MOUSE_FILTER_STOP
 	var from: float = modulate.a
 	var start: int = Time.get_ticks_msec()
 	while modulate.a < 1.0:
@@ -106,6 +134,7 @@ func lift() -> void:
 		await get_tree().process_frame
 		if run != _run or not is_inside_tree():
 			return
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_tween = create_tween()
 	_tween.tween_property(self, "modulate:a", 0.0, FADE_OUT).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	_tween.tween_callback(hide)

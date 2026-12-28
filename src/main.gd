@@ -20,6 +20,7 @@ var _pause_tween: Tween = null
 var _transition_layer: CanvasLayer = null
 var _veil: LoadingVeil = null
 var _warmth: ShaderWarmth = null
+var _stock: StageStock = null
 var _has_loaded_first_stage: bool = false
 var _prev_capture_state: bool = false
 var _is_transitioning: bool = false
@@ -162,6 +163,15 @@ func _run_transition_queue(initial_request: Dictionary) -> void:
 			if not _pending_transition.is_empty():
 				req = _pending_transition.duplicate()
 				continue
+			if str(req.get("kind", "stage")) == "stage" and _get_stock() != null:
+				# The old world goes first, so that there is never more than one in memory.
+				_leave_scene()
+				await _stock.fetch(get_tree(), _get_stage_script_path(int(req.get("stage", 0))), _veil.show_share)
+				if not is_inside_tree():
+					break
+				if not _pending_transition.is_empty():
+					req = _pending_transition.duplicate()
+					continue
 		var kind: String = str(req.get("kind", "stage"))
 		if kind == "cutscene":
 			_execute_story_cutscene(
@@ -175,6 +185,19 @@ func _run_transition_queue(initial_request: Dictionary) -> void:
 		req = _pending_transition.duplicate()
 		_pending_transition.clear()
 	_is_transitioning = false
+
+
+func _get_stock() -> StageStock:
+	if _stock == null and ResourceLoader.exists(StageStock.PATH):
+		_stock = load(StageStock.PATH) as StageStock
+	return _stock
+
+
+func _leave_scene() -> void:
+	_hide_submodals()
+	_close_pause_modal(false)
+	TouchInput.set_gameplay_capture(false)
+	_clear_current_scene()
 
 
 func _play_story_cutscene(cutscene_id: String, next_stage: int) -> void:
@@ -191,10 +214,7 @@ func _play_story_cutscene(cutscene_id: String, next_stage: int) -> void:
 
 func _execute_story_cutscene(cutscene_id: String, next_stage: int) -> void:
 	var safe_next_stage: int = next_stage if GameState.STAGE_NAMES.has(next_stage) else GameState.Stage.CELL
-	_hide_submodals()
-	_close_pause_modal(false)
-	TouchInput.set_gameplay_capture(false)
-	_clear_current_scene()
+	_leave_scene()
 	if not _pending_transition.is_empty() or not is_inside_tree():
 		return
 	var cs: StoryCutscene = StoryCutscene.new()
@@ -213,6 +233,9 @@ func _execute_story_cutscene(cutscene_id: String, next_stage: int) -> void:
 		return
 	if _quick_layer != null and is_instance_valid(_quick_layer):
 		_quick_layer.visible = false
+	if DisplayServer.get_name() != "headless" and _get_stock() != null:
+		# While the story is told there is time to load.
+		_stock.ahead(_get_stage_script_path(safe_next_stage))
 	if _has_loaded_first_stage:
 		_veil.lift()
 	_has_loaded_first_stage = true
@@ -236,10 +259,7 @@ func _execute_switch_stage(stage: int, params: Dictionary) -> void:
 		push_warning("Main: invalid stage id %d; falling back to MAIN_MENU." % resolved_stage)
 		resolved_stage = GameState.Stage.MAIN_MENU
 		GameState.current_stage = resolved_stage
-	_hide_submodals()
-	_close_pause_modal(false)
-	TouchInput.set_gameplay_capture(false)
-	_clear_current_scene()
+	_leave_scene()
 	if not _pending_transition.is_empty() or not is_inside_tree():
 		return
 
