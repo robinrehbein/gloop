@@ -65,7 +65,8 @@ var _day_phase_name: String = "Morgen"
 # Player physics & survival
 var _player: Node3D
 var _visit: NestVisit = null # At the nest of somebody met on the way.
-var _friends: Array[Dictionary] = [] # {id, by, day} of everybody danced with; each has flowers at the own nest.
+var _help: FriendHelp
+var _friends: Array[Dictionary] = [] # {id, by, day, look} of everybody danced with; each has flowers at the own nest.
 var _garland: Node3D = null
 var _dance_news: Array[Dictionary] = [] # Dances others had with the own creature, not watched yet.
 var _dance_mark: Node3D = null
@@ -271,6 +272,12 @@ func _ready() -> void:
 	_visit.film_over.connect(_on_dance_film_over)
 	add_child(_visit)
 	_traces.met.connect(_on_trace_met)
+	_help = FriendHelp.new()
+	_help.setup(_player, func(x: float, z: float) -> float: return _footing(island_height(x, z)), _can_stand)
+	_help.said.connect(_on_help_said)
+	_help.struck.connect(_on_help_struck)
+	_help.cheered.connect(_on_help_cheered)
+	add_child(_help)
 	_show_garland()
 	_ask_duels()
 
@@ -315,7 +322,7 @@ func store_run() -> void:
 		"wonders": _wonders_found.keys(),
 		"herds": _life.fates.duplicate(),
 		"biomes": _discovered_biomes.keys(),
-		"friends": _friends.map(func(f: Dictionary) -> Array: return [f["id"], f["by"], f["day"]]),
+		"friends": _friends.map(func(f: Dictionary) -> Array: return [f["id"], f["by"], f["day"], f["look"]]),
 		"dance_back": _dance_back.map(func(b: Dictionary) -> Array: return [b["id"], b["by"]]),
 	})
 
@@ -967,6 +974,8 @@ func _process(delta: float) -> void:
 	_update_nest_aura(delta)
 	_update_duel_news()
 	_update_dance_news(delta)
+	_help.watch(_worst_fight(), _friends, "" if _visit.phase == NestVisit.Phase.IDLE else str(_visit.host.get("id", "")), delta)
+	_help.run(delta)
 	_visit.run(delta)
 	if _visit.is_dancing():
 		# Turns to the host, unless somebody is looking around.
@@ -1462,9 +1471,9 @@ func _on_dance_finished(result: Dictionary) -> void:
 	AudioSynth.play_evolve()
 	TouchInput.vibrate(25)
 	_spawn_world_float(_player.position + Vector3(0.0, 2.6, 0.0), "+%d DNA" % gain, Color(1.0, 0.94, 0.45), 20)
-	_set_status("%s Bei dir am Nest blühen jetzt Blumen von %s. (+%d DNA)" % [["Ihr habt viel gelacht!", "Schön getanzt!", "Was für ein Tanz!", "Perfekt getanzt!"][hearts], result["by"], gain])
+	_set_status("%s %s schickt dir Blumen ans Nest und hilft dir, wenn ein Kampf ernst wird. (+%d DNA)" % [["Ihr habt viel gelacht!", "Schön getanzt!", "Was für ein Tanz!", "Perfekt getanzt!"][hearts], result["by"], gain])
 	_friends = _friends.filter(func(f: Dictionary) -> bool: return f["id"] != result["id"])
-	_friends.append({"id": result["id"], "by": result["by"], "day": _today()})
+	_friends.append({"id": result["id"], "by": result["by"], "day": _today(), "look": {} if bool(result["regular"]) else result["look"]})
 	_friends = _friends.slice(-MAX_FRIENDS)
 	_refresh_away()
 	_show_garland()
@@ -1473,6 +1482,51 @@ func _on_dance_finished(result: Dictionary) -> void:
 	else:
 		SharedWorldManager.report_encounter(str(result["id"]), "befriended")
 		SharedWorldManager.send_report("/v1/dance/report", {"target_id": result["id"], "rounds": result["rounds"]})
+
+
+## The enemy that is worth calling a friend for: a strong one, or anybody once the own life runs low.
+func _worst_fight() -> Dictionary:
+	var out: Dictionary = {}
+	if _visit.is_dancing():
+		return out
+	var weak: bool = _player_hp < _player_max_hp * 0.45
+	for r: Dictionary in _rivals:
+		if bool(r["extinct"]) or bool(r["allied"]) or not is_instance_valid(r["node"]):
+			continue
+		var gap: float = _player.position.distance_to((r["node"] as Node3D).position)
+		if gap > 11.0 or float(r["aggro_timer"]) <= 0.0 and not (bool(r["is_epic"]) and gap < 9.5):
+			continue
+		if (weak or bool(r["is_alpha"]) or bool(r["is_rogue"]) or bool(r["is_epic"])) and (out.is_empty() or float(r["max_hp"]) > float(out["max_hp"])):
+			out = r
+	return out
+
+
+func _on_help_said(text: String) -> void:
+	_set_status(text)
+	if _help.phase == FriendHelp.Phase.COME:
+		AudioSynth.play_vocal("happy", 1.15)
+		TouchInput.vibrate(20)
+
+
+func _on_help_struck(foe: Dictionary, damage: float, stun: float) -> void:
+	if stun > 0.0:
+		foe["stun"] = maxf(float(foe.get("stun", 0.0)), stun)
+		_shake = maxf(_shake, 0.25)
+		GameFeel.sound(["play_bite"])
+		_spawn_dust_puff((foe["node"] as Node3D).position)
+	_apply_damage_to_rival(foe, damage, true)
+
+
+func _on_help_cheered(friend: Dictionary, at: Vector3) -> void:
+	var heal: float = minf(_player_max_hp * 0.3, _player_max_hp - _player_hp)
+	_player_hp += heal
+	_hunger = minf(100.0, _hunger + 15.0)
+	_spawn_social_vfx(at + Vector3(0.0, 1.9, 0.0), "charm", 5, true)
+	AudioSynth.play_sing(1.3)
+	if heal >= 1.0:
+		_spawn_world_float(_player.position + Vector3(0.0, 2.4, 0.0), "+%d LP" % int(heal), UITheme.ACCENT_GREEN, 20)
+	_set_status("Gemeinsam geschafft! %s teilt noch Beeren mit dir." % friend["by"])
+	SharedWorldManager.report_encounter(str(friend["id"]) if not str(friend["id"]).begins_with("regular_") else "", "helped")
 
 
 ## Flowers around the own nest, one bunch for every friend.
@@ -1491,8 +1545,9 @@ func _show_garland() -> void:
 
 func _restore_friends(run: Dictionary) -> void:
 	for row: Variant in (run.get("friends") if run.get("friends") is Array else []):
-		if row is Array and row.size() == 3 and _friends.size() < MAX_FRIENDS:
-			_friends.append({"id": str(row[0]), "by": str(row[1]), "day": int(row[2])})
+		# Older saves have no look.
+		if row is Array and row.size() in [3, 4] and _friends.size() < MAX_FRIENDS:
+			_friends.append({"id": str(row[0]), "by": str(row[1]), "day": int(row[2]), "look": row[3] if row.size() == 4 and row[3] is Dictionary else {}})
 	for row: Variant in (run.get("dance_back") if run.get("dance_back") is Array else []):
 		if row is Array and row.size() == 2:
 			_dance_back.append({"id": str(row[0]), "by": str(row[1]), "wait": RETURN_VISIT * 0.25})
@@ -2083,6 +2138,7 @@ func _update_rivals(delta: float) -> void:
 
 		var target: Vector3
 		var move_spd: float = 1.35
+		var bait: Node3D = _help.decoy(r)
 
 		if is_epic:
 			_show_giant_life(r, d_player)
@@ -2096,10 +2152,12 @@ func _update_rivals(delta: float) -> void:
 			# Giant Epic patrols wide loop around outer island; lunges if player gets close
 			r["wander_ang"] = float(r["wander_ang"]) + delta * 0.14 / WORLD_SCALE
 			var ang: float = float(r["wander_ang"])
-			if d_player < 9.5:
-				target = _player.position
+			if d_player < 9.5 or bait != null:
+				target = bait.position if bait != null else _player.position
 				move_spd = 2.6
-				if d_player < 4.6 and float(r["attack_cd"]) <= 0.0:
+				if bait != null:
+					_bite_friend(r, rn, bait, 4.6)
+				elif d_player < 4.6 and float(r["attack_cd"]) <= 0.0:
 					r["attack_cd"] = 1.6
 					_damage_player(float(r.get("attack_dmg", 28.0)), "Urgigant! (-%d LP)" % int(r.get("attack_dmg", 28.0)), r)
 					var e_anim: ProceduralAnimator = rn.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
@@ -2112,9 +2170,11 @@ func _update_rivals(delta: float) -> void:
 				move_spd = 1.8
 		elif float(r["aggro_timer"]) > 0.0 and not is_allied:
 			# Retaliates when attacked
-			target = _player.position
+			target = bait.position if bait != null else _player.position
 			move_spd = 2.8 if is_alpha or is_rogue else 2.2
-			if d_player < 3.0 and float(r["attack_cd"]) <= 0.0:
+			if bait != null:
+				_bite_friend(r, rn, bait, 3.0)
+			elif d_player < 3.0 and float(r["attack_cd"]) <= 0.0:
 				r["attack_cd"] = 1.45
 				var dmg: float = float(r.get("attack_dmg", 16.0 if (is_alpha or is_rogue) else 10.0))
 				_damage_player(dmg, "%s! (-%d LP)" % [str(r["name"]), int(round(dmg))], r)
@@ -2133,13 +2193,17 @@ func _update_rivals(delta: float) -> void:
 			var home: Vector3 = r["home"] as Vector3
 			target = home + Vector3(cos(float(r["wander_ang"])) * 3.8, 0.0, sin(float(r["wander_ang"])) * 3.8)
 
+		# Whoever attacks stops in front of its prey, not inside of it.
+		var keep: float = 0.0
+		if target == _player.position or bait != null and target == bait.position:
+			keep = 3.0 if is_epic else 2.1
 		target.y = _footing(island_height(target.x, target.z))
 		var diff: Vector3 = target - rn.position
 		if not diff.is_finite():
 			diff = Vector3.ZERO
 		var diff_len: float = diff.length()
 		var max_step: float = move_spd * delta * 2.2
-		var step_v: Vector3 = (diff / diff_len) * minf(diff_len, max_step) if (diff_len > 0.001 and is_finite(max_step) and max_step > 0.0) else Vector3.ZERO
+		var step_v: Vector3 = (diff / diff_len) * minf(maxf(0.0, diff_len - keep), max_step) if (diff_len > 0.001 and is_finite(max_step) and max_step > 0.0) else Vector3.ZERO
 		rn.position += step_v
 		rn.position.y = _footing(island_height(rn.position.x, rn.position.z))
 		if diff_len > 0.15:
@@ -2161,6 +2225,16 @@ func _update_rivals(delta: float) -> void:
 	_alpha_was_near = alpha_near
 
 	_show_threat(alpha_near_tier)
+
+
+func _bite_friend(r: Dictionary, rn: Node3D, bait: Node3D, reach: float) -> void:
+	if rn.position.distance_to(bait.position) >= reach or float(r["attack_cd"]) > 0.0:
+		return
+	r["attack_cd"] = 1.45
+	var anim: ProceduralAnimator = rn.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+	if anim != null:
+		anim.trigger_emote("bite", 0.65)
+	_help.take_hit()
 
 
 ## Names the worst danger nearby and points at it. The corners belong to goals and buttons, so it stands in the middle.
@@ -2206,6 +2280,10 @@ func _show_threat(alpha_tier: int) -> void:
 		if rank > worst:
 			worst = rank
 			who = r
+	if _help.phase == FriendHelp.Phase.COME:
+		var from: Vector3 = _cam.global_transform.basis.inverse() * (_help.where() - _player.position)
+		_threat.warn("%s kommt dir zu Hilfe!" % _help.friend["by"], UITheme.ACCENT_GREEN, Vector2(from.x, from.z))
+		return
 	if worst == 0:
 		_threat.calm_down()
 		return

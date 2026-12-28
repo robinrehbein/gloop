@@ -45,7 +45,7 @@ MAX_PEER_RESPONSE: int = 40
 MAX_PEER_BYTES: int = 380_000
 
 DAY_SEC: int = 86400
-ENCOUNTER_DNA: dict[str, int] = {"befriended": 10, "defeated": 3, "visited": 2, "gift": 10}
+ENCOUNTER_DNA: dict[str, int] = {"befriended": 10, "defeated": 3, "visited": 2, "gift": 10, "helped": 8}
 MAX_GIFT_DNA: int = 25
 MAX_DNA_PER_DAY: int = 120
 MAX_DNA_PER_INBOX: int = 300
