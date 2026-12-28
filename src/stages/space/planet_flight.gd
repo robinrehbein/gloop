@@ -18,6 +18,8 @@ var up: Vector3:
 	get: return _frame.y
 ## y points away from the planet, x to the right and z to the bottom of the screen.
 var _frame: Basis = Basis.IDENTITY
+## 1 while the camera has come down to watch what happens below the ship.
+var closeness: float = 0.0
 var _seen_from: Basis = Basis.IDENTITY
 var _speed: Vector2 = Vector2.ZERO
 var _heading: float = PI
@@ -37,6 +39,7 @@ func arrive() -> void:
 	_lean = 0.0
 	_goal = Vector3.ZERO
 	_steered = false
+	closeness = 0.0
 
 
 func height() -> Vector3:
@@ -98,8 +101,15 @@ func place_ship(ship: Node3D, time: float) -> void:
 
 func place_camera(cam: Camera3D, upright: bool) -> void:
 	var away: float = 20.5 if upright else 17.5
-	var eye: Vector3 = _seen_from * (Vector3(0.0, cos(CAMERA_LEAN), sin(CAMERA_LEAN)) * away)
-	cam.look_at_from_position(eye, _seen_from.y * (0.6 if upright else 0.2), -_seen_from.z)
+	var near: float = smoothstep(0.0, 1.0, closeness)
+	var lean: float = lerpf(CAMERA_LEAN, 0.52, near)
+	var eye: Vector3 = _seen_from * (Vector3(0.0, cos(lean), sin(lean)) * lerpf(away, away * 0.66, near))
+	cam.look_at_from_position(eye, _seen_from.y * lerpf(0.6 if upright else 0.2, 6.5, near), -_seen_from.z)
+
+
+## The camera comes down while there is something to watch, and goes back up afterwards.
+func watch(something: bool, delta: float) -> void:
+	closeness = move_toward(closeness, 1.0 if something else 0.0, delta * (1.6 if something else 0.8))
 
 
 ## Where a finger touches the globe, or zero beside it.

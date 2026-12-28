@@ -7692,6 +7692,7 @@ func _test_planet_looks() -> void:
 	await _test_travel_crate()
 	await _test_planet_work()
 	await _test_shader_book()
+	await _test_life_beam()
 	await _test_own_town()
 	await _test_tribe_work()
 	await _test_nest_visit()
@@ -9729,3 +9730,75 @@ func _test_own_town() -> void:
 	stage.free()
 	if "CIVILIZATION" in gs.Stage:
 		gs.set_stage_run(gs.Stage.CIVILIZATION, run)
+
+
+func _test_life_beam() -> void:
+	print("\n--- R269: Animals travel in the glow thread ---")
+	var Beam: GDScript = load("res://src/stages/space/life_beam.gd")
+	var ground: Transform3D = PlanetLand.standing(Vector3.UP, 6.48, 1.0, Vector3.ONE * 0.4)
+	var belly: Vector3 = Vector3.UP * 7.8
+	var top: Transform3D = Beam.path(ground, belly, Vector3.UP, 1.0, 5.0)
+	_assert(Beam.path(ground, belly, Vector3.UP, 0.0, 5.0).is_equal_approx(ground) and top.origin.is_equal_approx(belly) and top.basis.get_scale().x < 0.1, "R269: A trip starts where the animal stands and ends small in the hatch")
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.SPACE)
+	var purse: int = gs.sporebucks
+	gs.set_stage_run(gs.Stage.SPACE, {})
+	var stage: Node3D = load("res://src/stages/space/space_stage.gd").new()
+	root.add_child(stage)
+	stage.set_process(false)
+	stage._enter_planet(0)
+	var step: Callable = func(seconds: float) -> void:
+		for i: int in range(int(seconds * 30.0)):
+			stage._flight.fly(Vector2.ZERO, 1.0, 1.0 / 30.0)
+			stage._flight.place_ship(stage._ship, 0.0)
+			stage._ship_pos = stage._ship.position
+			stage._work.tick(1.0 / 30.0)
+			stage._tick_beam(1.0 / 30.0)
+	step.call(0.1)
+	var beast: Dictionary = stage._work.nearest_beast(stage._flight.up)
+	var stand: Transform3D = beast["at"]
+	_assert(absf(stand.origin.length() - 6.48) < 0.1, "R269: Herds walk on the ground")
+	step.call(3.0)
+	_assert(stage._work.beast_at(beast["pack"], beast["index"]).origin.distance_to(stand.origin) > 0.02, "R269: Herds move about")
+	var far: Vector3 = stand.origin.normalized().rotated(Vector3.UP.cross(stand.origin).normalized(), 1.2)
+	stage._flight.go(far)
+	step.call(6.0)
+	stage._bio_samples = 3
+	var away: bool = stage._work.nearest_beast(stage._flight.up)["at"].origin.angle_to(stage._flight.up) > Beam.REACH
+	stage._use_tool("abduction_beam")
+	_assert(not away or (stage._beam.wants_beast and stage._bio_samples == 3), "R269: The ship flies to the herd first")
+	step.call(8.0 if away else 0.5)
+	_assert(stage._bio_samples == 5 and not stage._beam.wants_beast, "R269: Two animals come aboard, as many samples as before (%d)" % stage._bio_samples)
+	step.call(12.0)
+	await process_frame
+	_assert(not stage._beam.is_busy() and stage._beam.get_child_count() == 1 and stage._beam._gone.is_empty(), "R269: Afterwards nothing hangs in the air and the herd is complete again")
+	stage._bio_samples = 12
+	stage._tool_cooldowns.clear()
+	stage._use_tool("abduction_beam")
+	_assert(stage._bio_samples == 12 and not stage._beam.is_busy(), "R269: A full hold takes no more")
+
+	stage._captain_xp = 999999
+	stage._jump_to_system(stage._home_sys_idx + 1)
+	for i: int in range((stage._systems[stage._current_sys_idx]["planets"] as Array).size()):
+		if stage._get_planet_kind(stage._systems[stage._current_sys_idx]["planets"][i]) != "gas":
+			stage._enter_planet(i)
+	var world: Dictionary = stage._get_current_planet()
+	world["temp"] = 0.0
+	world["atmo"] = 0.0
+	world["flora"] = {"small": 1, "medium": 1, "large": 1}
+	world["fauna"] = {"herbivore_1": 0, "herbivore_2": 0, "carnivore": 0}
+	stage._refresh_planet_visuals()
+	stage._tool_cooldowns.clear()
+	stage._use_tool("abduction_beam")
+	var herd: MultiMeshInstance3D = stage._work.newest_pack
+	_assert(stage._bio_samples == 11 and herd != null and stage._beam._riders.size() == herd.multimesh.instance_count, "R269: A new herd is still aboard when it is set down")
+	step.call(8.0)
+	_assert(is_instance_valid(herd) and not stage._beam.is_busy(), "R269: Then it stands on the ground")
+	stage._tool_cooldowns.clear()
+	stage._use_tool("abduction_beam")
+	stage._set_zoom_tier(1)
+	_assert(not stage._beam.is_busy() and stage._beam.get_child_count() >= 1, "R269: Leaving the planet ends every trip")
+	root.remove_child(stage)
+	stage.free()
+	gs.sporebucks = purse
+	gs.set_stage_run(gs.Stage.SPACE, run)

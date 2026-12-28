@@ -275,7 +275,7 @@ const SPACE_TOOLS: Array[Dictionary] = [
 		"cost": 0,
 		"min_rank": 1,
 		"cooldown": 0.8,
-		"desc": "Sammelt oder setzt Flora/Fauna-Proben ab.",
+		"desc": "Holt Tiere und Pflanzen an Bord und setzt sie auf jungen Welten ab.",
 	},
 	{
 		"id": "scanner",

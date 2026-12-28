@@ -35,6 +35,7 @@ var _weapon_level: int = 1
 var _spice_cargo: int = 2
 var _spice_cargo_cap: int = 12
 var _bio_samples: int = 3
+const MOST_SAMPLES: int = 12
 ## Sparks the player carries away after rekindling the First Glow at the core.
 const CORE_SPARK_CHARGES: int = 12
 var _staff_charges: int = 0
@@ -102,8 +103,7 @@ var _jump_range_ring: MeshInstance3D
 var _jump_range_ring_r: float = -1.0
 var _home_star_inner_ring: MeshInstance3D = null
 var _home_star_outer_ring: MeshInstance3D = null
-var _tractor_beam_mesh: MeshInstance3D
-var _tractor_beam_timer: float = 0.0
+var _beam: LifeBeam
 var _radar: GloopHUD.RadarMinimap = null
 var _radar_wrap: MarginContainer = null
 var _core_patrols: Array[Dictionary] = []
@@ -871,21 +871,8 @@ func _build_3d_universe() -> void:
 	add_child(_combat_group)
 
 	# Glow thread: a petrol light strand the ship lowers to gather life
-	_tractor_beam_mesh = MeshInstance3D.new()
-	var tb_cyl: CylinderMesh = CylinderMesh.new()
-	tb_cyl.top_radius = 0.25
-	tb_cyl.bottom_radius = 1.65
-	tb_cyl.height = 4.2
-	_tractor_beam_mesh.mesh = tb_cyl
-	var tb_mat: StandardMaterial3D = StandardMaterial3D.new()
-	tb_mat.albedo_color = Color(0.22, 0.94, 0.80, 0.42)
-	tb_mat.emission = Color(0.20, 0.90, 0.76)
-	tb_mat.emission_energy_multiplier = 1.4
-	tb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	tb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_tractor_beam_mesh.material_override = tb_mat
-	_tractor_beam_mesh.visible = false
-	add_child(_tractor_beam_mesh)
+	_beam = LifeBeam.new()
+	add_child(_beam)
 
 	_vfx_group = Node3D.new()
 	add_child(_vfx_group)
@@ -1980,6 +1967,7 @@ func _set_zoom_tier(tier: int) -> void:
 	if tier != _zoom_tier:
 		_clear_fire()
 		_work.stop()
+		_beam.clear()
 	_zoom_tier = tier
 	_fire.size = 0.62 if tier == ZoomTier.PLANET else 1.0
 	_galaxy_group.visible = (tier == ZoomTier.GALAXY)
@@ -2178,6 +2166,7 @@ func _process(delta: float) -> void:
 						snode.scale = Vector3.ONE * spulse
 		_work.tick(delta)
 		_flight.place_ship(_ship, _anim_time)
+		_flight.watch(_beam.is_worth_a_look(), delta)
 		_flight.place_camera(_cam, LayoutManager.is_portrait)
 		var night: float = smoothstep(0.75, 0.0, _flight.up.dot(_sun_way))
 		_moon.visible = night > 0.02
@@ -2202,14 +2191,8 @@ func _process(delta: float) -> void:
 		_jump_range_ring.rotation.y += delta * 0.08
 		_jump_range_ring.visible = (_zoom_tier == ZoomTier.GALAXY)
 
-	if _tractor_beam_mesh != null:
-		if _tractor_beam_timer > 0.0 and _zoom_tier == ZoomTier.PLANET:
-			_tractor_beam_timer -= delta
-			_tractor_beam_mesh.visible = true
-			_tractor_beam_mesh.basis = _ship_frame() * Basis.from_scale(Vector3(0.55, PlanetFlight.HEIGHT / 4.2, 0.55))
-			_tractor_beam_mesh.position = _ship_pos - _ship_frame().y * PlanetFlight.HEIGHT * 0.5
-		else:
-			_tractor_beam_mesh.visible = false
+	if _zoom_tier == ZoomTier.PLANET:
+		_tick_beam(delta)
 
 	_visits.tick(delta)
 	_bond.tick(delta)
@@ -2997,6 +2980,7 @@ func _follow_flag(key: String) -> void:
 
 
 func _enter_planet(pi: int) -> void:
+	_beam.clear()
 	_current_planet_idx = pi
 	_refresh_planet_visuals()
 	_set_zoom_tier(ZoomTier.PLANET)
@@ -3265,7 +3249,6 @@ func _use_tool(tool_id: String) -> void:
 
 		# --- ERKUNDUNG & DIPLOMATIE / EXPLORE ---
 		"abduction_beam":
-			_tractor_beam_timer = 1.6
 			var stab_t: int = compute_stabilized_t_score(p)
 			var flora_var: Variant = p.get("flora", {})
 			var flora_small: int = int((flora_var as Dictionary).get("small", 0)) if flora_var is Dictionary else 0
@@ -3276,16 +3259,17 @@ func _use_tool(tool_id: String) -> void:
 					_sow(p, free)
 					AudioSynth.play_evolve()
 					spent = true
-			elif stab_t >= 1 or flora_small > 0:
-				_bio_samples = mini(12, _bio_samples + 2)
-				AudioSynth.play_dna()
-				_set_status("Leuchtfaden: +2 Lebensproben gesammelt (Vorrat: %d)!" % _bio_samples)
-				spent = true
+			elif _bio_samples >= MOST_SAMPLES:
+				_set_status("Der Laderaum für Leben ist voll (%d). Setz Tiere und Pflanzen auf einer jungen Welt ab." % _bio_samples)
 			else:
-				_bio_samples = mini(12, _bio_samples + 1)
-				AudioSynth.play_dna()
-				_set_status("Leuchtfaden: +1 Mikro-Probe gesammelt (Vorrat: %d)." % _bio_samples)
-				spent = true
+				var beast: Dictionary = _work.nearest_beast(_flight.up, _beam.is_taken)
+				if not beast.is_empty() and (beast["at"] as Transform3D).origin.angle_to(_flight.up) > LifeBeam.REACH:
+					_flight.go((beast["at"] as Transform3D).origin)
+					_beam.wants_beast = true
+					_set_status("Kurs auf die nächste Herde.")
+				else:
+					_take_life(not beast.is_empty(), stab_t >= 1 or flora_small > 0)
+					spent = true
 		"scanner":
 			if not bool(p.get("scanned", false)):
 				p["scanned"] = true
@@ -3423,6 +3407,9 @@ static func _shift_climate(p: Dictionary, tool: Dictionary) -> void:
 func _sow(p: Dictionary, slot: Array) -> void:
 	var kinds: Array[String] = LifeBoard.PLANTS if slot[0] == "flora" else LifeBoard.ANIMALS
 	_work_planet(p, UITheme.ACCENT_GREEN, slot[0], maxi(0, kinds.find(slot[1])))
+	_beam.shine(1.0)
+	if _work.newest_pack != null and slot[0] == "fauna":
+		_beam.set_down(_work.newest_pack, _work)
 
 
 func _fill_next_eco_slot(p: Dictionary) -> bool:
@@ -3450,6 +3437,49 @@ func _fill_next_eco_slot(p: Dictionary) -> bool:
 	return true
 
 
+## The thread draws up what is below: two animals of a herd, two plants, or a drop of tiny life.
+func _take_life(herd: bool, green: bool) -> void:
+	_beam.wants_beast = false
+	var count: int = mini(2 if herd or green else 1, MOST_SAMPLES - _bio_samples)
+	_bio_samples += count
+	_beam.shine(1.2)
+	AudioSynth.play_dna()
+	for i: int in range(count):
+		var wait: float = float(i) * 0.3
+		var beast: Dictionary = _work.nearest_beast(_flight.up, _beam.is_taken) if herd else {}
+		if not beast.is_empty():
+			_beam.take_beast(beast, wait, _work)
+			_work.frighten(beast["sort"])
+			continue
+		var at: Vector3 = _flight.up.rotated(_flight.beside_frame().z, 0.05 * (float(i) - 0.5)).rotated(_flight.beside_frame().x, 0.06)
+		if green:
+			_beam.take_thing(PlanetLand.standing(at, PlanetWork.GROUND, float(i), Vector3.ONE * 0.42), PlanetLand.tree_mesh(), Color(0.34, 0.78, 0.26), wait, false)
+		else:
+			_beam.take_thing(PlanetLand.standing(at, PlanetWork.GROUND, 0.0, Vector3.ONE * 0.26), PlanetWork.drop_mesh(), LifeBeam.LIFE, wait, true)
+	if herd:
+		AudioSynth.play_vocal("curious", 1.7)
+		_set_status("%s an Bord (Vorrat: %d)." % ["Zwei Tiere" if count == 2 else "Ein Tier", _bio_samples])
+	elif green:
+		_set_status("%s an Bord (Vorrat: %d)." % ["Zwei Setzlinge" if count == 2 else "Ein Setzling", _bio_samples])
+	else:
+		_set_status("Eine Probe winziges Leben an Bord (Vorrat: %d)." % _bio_samples)
+
+
+func _tick_beam(delta: float) -> void:
+	_beam.tick(delta, _ship_pos, _flight.up)
+	if not _beam.wants_beast:
+		return
+	var beast: Dictionary = _work.nearest_beast(_flight.up, _beam.is_taken)
+	if beast.is_empty() or _bio_samples >= MOST_SAMPLES:
+		_beam.wants_beast = false
+	elif (beast["at"] as Transform3D).origin.angle_to(_flight.up) <= LifeBeam.REACH * 0.6:
+		_take_life(true, true)
+		_tool_cooldowns["abduction_beam"] = float(SpaceCatalogScript.get_tool("abduction_beam").get("cooldown", 0.8))
+	elif not _flight.is_flying_to():
+		# Whoever takes the stick decides where to go.
+		_beam.wants_beast = false
+
+
 ## Brings Glimmersalz aboard, as much as there is room for.
 func _harvest(p: Dictionary, wanted: int) -> void:
 	_spice_cargo = maxi(0, _spice_cargo)
@@ -3458,7 +3488,10 @@ func _harvest(p: Dictionary, wanted: int) -> void:
 		return
 	_spice_cargo += gained
 	p["spice_stored"] = maxi(0, int(p.get("spice_stored", 0)) - gained)
-	_tractor_beam_timer = 0.8
+	_beam.shine(0.9, LifeBeam.SALT)
+	for i: int in range(mini(gained, 4)):
+		var at: Vector3 = _flight.nearest_vent() if _flight.nearest_vent() != Vector3.ZERO else _flight.up
+		_beam.take_thing(PlanetLand.standing(at, PlanetWork.GROUND, float(i), Vector3.ONE * 0.26), PlanetWork.drop_mesh(), Color(1.0, 0.66, 0.92), float(i) * 0.12, true)
 	AudioSynth.play_dna()
 	_spawn_world_float(_ship_pos + _ship_frame().y * 0.9, "+%d Glimmersalz" % gained, Color(1.0, 0.74, 0.96), 18)
 	_set_status("%d %s geerntet! Fracht: %d/%d." % [gained, str(p["spice"]), _spice_cargo, _spice_cargo_cap])
