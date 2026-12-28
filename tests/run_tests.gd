@@ -7692,6 +7692,7 @@ func _test_planet_looks() -> void:
 	await _test_travel_crate()
 	await _test_planet_work()
 	await _test_shader_book()
+	await _test_stage_stock()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -9856,3 +9857,40 @@ func _test_editor_view() -> void:
 	_assert(is_equal_approx(editor._fit_goal, goal), "R270: The picture keeps still while a part is dragged")
 	root.remove_child(editor)
 	editor.free()
+
+
+func _test_stage_stock() -> void:
+	print("\n--- R271: The next phase is loaded behind the veil ---")
+	var stock: StageStock = load(StageStock.PATH)
+	var main: Node = load("res://src/main.gd").new()
+	var gs: Node = root.get_node("GameState")
+	var bare: Array = []
+	for stage: int in gs.STAGE_NAMES:
+		if stage != gs.Stage.ORIENTATION_SPIKE and (stock.needs.get(main._get_stage_script_path(stage), []) as PackedStringArray).size() < 10:
+			bare.append(stage)
+	main.free()
+	_assert(bare.is_empty(), "R271: Every phase has its list %s" % [bare])
+	var lost: Array = []
+	for script: String in stock.needs:
+		for path: String in stock.needs[script]:
+			if not ResourceLoader.exists(path):
+				lost.append(path)
+	_assert(lost.is_empty(), "R271: Everything on the lists is there, else run tools/stage_stock/collect.py %s" % [lost])
+	var own: StageStock = StageStock.new()
+	own.needs = {"res://src/stages/cell/cell_stage.gd": PackedStringArray(["res://assets/icons/dna.png", "res://gone.png"])}
+	var seen: Array[float] = []
+	await own.fetch(self, "res://src/stages/cell/cell_stage.gd", func(share: float) -> void: seen.append(share))
+	_assert(own._held.size() == 2 and own._asked.is_empty() and seen[-1] == 1.0, "R271: What is there arrives, what is missing does no harm")
+	own.ahead("res://src/stages/cell/cell_stage.gd")
+	own.ahead("res://src/stages/civ/civ_stage.gd")
+	await own.fetch(self, "res://src/stages/civ/civ_stage.gd", func(_share: float) -> void: pass)
+	_assert(own._held.size() == 1 and own._asked.is_empty(), "R271: A change of plans leaves nothing behind (%d)" % own._held.size())
+	var veil: LoadingVeil = LoadingVeil.new()
+	root.add_child(veil)
+	veil.dress(gs.Stage.CIV)
+	veil.show_share(0.6)
+	veil.show_share(0.4)
+	_assert(is_equal_approx(veil._bar.value, 0.6) and veil._bar.modulate.a > 0.0, "R271: The bar never goes back")
+	veil.dress(gs.Stage.CELL)
+	_assert(veil._bar.value == 0.0, "R271: The next veil starts with an empty bar")
+	veil.free()
