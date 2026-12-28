@@ -90,7 +90,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Zivilisation: Befehle stehen erst nach dem Antippen direkt um die fremde Stadt oder den Schlot, ein Tipp schickt die Einheit; der günstigste Weg ist vorgewählt, Superkräfte erscheinen erst, wenn es sie gibt, und Orte hinter dem Planeten lassen sich nicht mehr treffen
 - [x] Zivilisation: Gebaut wird in der Stadt selbst. Die Kamera fliegt hin, Gebäude zieht man auf leuchtende Plätze oder von Platz zu Platz, Zahlen zeigen vorher die Wirkung, Lichtbögen verbinden gute Nachbarn
 - [ ] Zivilisation: Stadt drehen und bauen mit Finger und Controller am Gerät ausprobieren
-- [ ] Zivilisation: Aus der Nähe wirken Wald und Schlote grob, dort fehlen Details
+- [x] Zivilisation aus der Nähe: Berge mit Graten, Gesteinsschichten und Schnee nach Höhe, dichte Haine aus Laubbäumen und Tannen mit Schatten am Boden, Schlote auf Sinterhügeln mit heißen Quellen
+- [ ] Zivilisation: Der eigene Stadtkern wirkt von oben glatt und leer, die Rückseite des Planeten ist fast nur Meer
 - [ ] Stamm: Am Boot ist noch nicht zu sehen, wenn das eigene Dorf angegriffen oder besucht wurde
 - [ ] Bündnisse und Ranglisten auch außerhalb des Weltraums, falls sie zu einer Phase passen
 - [x] Live-Anzeige anderer Spieler (Position in Echtzeit) durch asynchrone Spuren ersetzt, die Route `/v1/live` gibt es nicht mehr

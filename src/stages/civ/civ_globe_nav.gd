@@ -556,6 +556,10 @@ static func decorate_continents(globe_root: Node3D, avoid_normals: Array[Vector3
 	var nature: Dictionary = place_nature(avoid_normals)
 	props_root.add_child(PlanetLand.crowd("Mountains", PlanetLand.peak_mesh(), nature["rocks"], nature["rock_tints"]))
 	props_root.add_child(PlanetLand.crowd("Groves", PlanetLand.tree_mesh(), nature["trees"], nature["tree_tints"]))
+	props_root.add_child(PlanetLand.crowd("Firs", PlanetLand.fir_mesh(), nature["firs"], nature["fir_tints"]))
+	var land: MeshInstance3D = globe_root.get_node_or_null("ContinentTerrain") as MeshInstance3D
+	if land != null and land.material_override is ShaderMaterial:
+		(land.material_override as ShaderMaterial).set_shader_parameter("ground_map", PlanetLand.ground_map(nature["ground"]))
 
 
 static func place_nature(avoid_normals: Array[Vector3]) -> Dictionary:
@@ -567,6 +571,10 @@ static func place_nature(avoid_normals: Array[Vector3]) -> Dictionary:
 	var rock_tints: Array[Color] = []
 	var trees: Array[Transform3D] = []
 	var tree_tints: Array[Color] = []
+	var firs: Array[Transform3D] = []
+	var fir_tints: Array[Color] = []
+	# Shade under trees and scree around rocks, painted onto the land.
+	var ground: Array = []
 	var count: int = 2600
 	for i: int in range(count):
 		var dir: Vector3 = _spiral_dir(i, count)
@@ -576,6 +584,7 @@ static func place_nature(avoid_normals: Array[Vector3]) -> Dictionary:
 		peaks.append(dir)
 		var size: float = lerpf(0.42, 0.92, smoothstep(0.40, 0.68, h)) * dice.randf_range(0.75, 1.2)
 		var wide: float = size * dice.randf_range(0.95, 1.25)
+		ground.append([dir, wide * 1.35 / GLOBE_RADIUS, 0.0, 1.0])
 		rocks.append(PlanetLand.standing(dir, surface_radius_at(dir) - 0.06, dice.randf() * TAU, Vector3(wide, size * 0.82, wide)))
 		rock_tints.append(Color.WHITE.darkened(dice.randf() * 0.14))
 	for i: int in range(count):
@@ -587,13 +596,21 @@ static func place_nature(avoid_normals: Array[Vector3]) -> Dictionary:
 		var leaf: Color = Color(0.20, 0.52, 0.20).lerp(Color(0.46, 0.68, 0.22), dice.randf())
 		if hearts.size() % 7 == 3:
 			leaf = Color(0.80, 0.44, 0.18)
-		for t: int in range(12):
-			var at: Vector3 = (dir + Vector3(dice.randfn(), dice.randfn(), dice.randfn()) * 0.026).normalized()
+		for t: int in range(26):
+			var at: Vector3 = (dir + Vector3(dice.randfn(), dice.randfn(), dice.randfn()) * 0.030).normalized()
 			if sample_height(at) < 0.09 or _is_too_close_to_list(at, avoid_normals, 0.18) or _is_too_close_to_list(at, peaks, 0.055):
 				continue
-			trees.append(PlanetLand.standing(at, surface_radius_at(at) - 0.02, dice.randf() * TAU, Vector3.ONE * dice.randf_range(0.24, 0.42)))
-			tree_tints.append(leaf.lerp(Color.WHITE, dice.randf() * 0.12))
-	return {"rocks": rocks, "rock_tints": rock_tints, "trees": trees, "tree_tints": tree_tints}
+			# Tall in the middle of a grove, bushes at its edge.
+			var tall: float = lerpf(0.36, 0.17, smoothstep(0.0, 0.07, at.distance_to(dir))) * dice.randf_range(0.8, 1.2)
+			var stand: Transform3D = PlanetLand.standing(at, surface_radius_at(at) - 0.02, dice.randf() * TAU, Vector3(1.0, dice.randf_range(0.9, 1.2), 1.0) * tall)
+			ground.append([at, tall * 0.75 / GLOBE_RADIUS, 0.85, 0.0])
+			if h > 0.30:
+				firs.append(stand)
+				fir_tints.append(Color(0.22, 0.56, 0.40).lerp(Color(0.38, 0.68, 0.40), dice.randf()))
+			else:
+				trees.append(stand)
+				tree_tints.append(leaf.lerp(Color(0.72, 0.78, 0.30), dice.randf() * 0.25))
+	return {"rocks": rocks, "rock_tints": rock_tints, "trees": trees, "tree_tints": tree_tints, "firs": firs, "fir_tints": fir_tints, "ground": ground}
 
 
 static func _spiral_dir(i: int, count: int) -> Vector3:
