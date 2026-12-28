@@ -17,6 +17,8 @@ var _time: float = 0.0
 var _bubble: Node3D = null
 ## Who raided the own village, empty without news.
 var news_by: String = ""
+## Village that waits for a visit in return.
+var invited_by: String = ""
 var _messenger: Node3D = null
 var _shout: float = 1.0
 
@@ -52,6 +54,13 @@ func bring_news(by: String, look: Dictionary, ground: float) -> void:
 	add_child(_bubble)
 	_bubble.top_level = true
 	_bubble.global_position = _messenger.global_position + Vector3.UP * 3.3
+
+
+## A guest was welcomed: the next trip goes to their village.
+func invite(by: String) -> void:
+	invited_by = by
+	if news_by.is_empty():
+		((_bubble as Node3D).get_node("Icon") as Sprite3D).texture = AssetLib.icon("heart", 96)
 
 
 ## Boat and bubble are both easy to hit, however far away the camera is.

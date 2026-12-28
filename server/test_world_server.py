@@ -179,6 +179,30 @@ class TestGloopWorldServer(unittest.TestCase):
         self._post_json("/v1/forget", {"player_id": "anna"})
         self.assertEqual(self._post_json("/v1/duel/list", {"player_id": "ben"})[1]["duels"], [])
 
+    def test_a_visit_reaches_the_host(self) -> None:
+        def sync(player: str) -> dict[str, Any]:
+            return self._post_json("/v1/raid/sync", {"player_id": player, "village": VILLAGE})[1]
+
+        def visit(player: str, target: str, friends: Any = 3, gift: Any = False) -> tuple[int, dict[str, Any]]:
+            return self._post_json("/v1/raid/visit", {"player_id": player, "target_id": target, "friends": friends, "gift": gift})
+
+        self._post_json("/v1/presence/sync", {"player_id": "anna", "handle": "@anna", "species_name": "A", "stage": "tribal",
+                                              "dna_bundle": {"creature": {"mode": "creature", "name": "anna"}}})
+        self.assertFalse(visit("anna", "ben")[1]["counted"], "nobody can visit a village that is not shared")
+        self.assertEqual(sync("ben")["guests"], [])
+        self.assertTrue(visit("anna", "ben", 5, True)[1]["counted"])
+        self.assertFalse(visit("anna", "ben")[1]["counted"], "one visit a day")
+        guest = sync("ben")["guests"][0]
+        self.assertEqual((guest["by"], guest["look"]["name"], guest["friends"], guest["gift"]), ("@anna", "anna", 5, True))
+        self.assertNotIn("back", guest, "a guest without a shared village cannot be visited in return")
+        sync("anna")
+        self.assertEqual((sync("ben")["guests"][0]["back"]["id"], sync("anna")["guests"]), ("anna", []))
+        for friends, gift in ((0, False), (None, True), ("x", True), (2, 1), (2, None)):
+            self.assertEqual(visit("ben", "anna", friends, gift)[0], 400, (friends, gift))
+        self.assertEqual(visit("ben", "ben")[0], 400)
+        self._post_json("/v1/forget", {"player_id": "anna"})
+        self.assertEqual(sync("ben")["guests"], [])
+
     def test_a_dance_reaches_the_owner_of_the_nest(self) -> None:
         for player in ("anna", "ben"):
             self._post_json("/v1/presence/sync", {"player_id": player, "handle": "@" + player, "species_name": "A", "stage": "creature",

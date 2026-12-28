@@ -16,6 +16,7 @@ const MAX_NOTES: int = 60
 var hosts: Array[Dictionary] = []
 var guest: Dictionary = {}
 var hint: String = ""
+var gave: bool = false
 
 var _grid: AStarGrid2D = AStarGrid2D.new()
 var _fire: Vector2i = Vector2i.ONE * (RaidBattle.GRID / 2)
@@ -322,6 +323,7 @@ func _move(who: Dictionary, delta: float) -> void:
 
 ## A basket for the village, put down beside the guest, where the camera sees it.
 func leave_gift() -> void:
+	gave = true
 	var basket: Node3D = TribalProps.build_gift_basket()
 	var node: Node3D = guest["node"]
 	basket.position = node.position + Vector3(1.5, 0.0, 0.3)
