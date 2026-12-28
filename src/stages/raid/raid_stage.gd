@@ -19,6 +19,9 @@ const HINTS: Dictionary = {
 	"shaman": "Heiler machen alle in der Nähe gesund.",
 }
 const STEP: float = 1.0 / float(RaidBattle.TICKS_PER_SEC)
+## Beside the field, upright phones only show what stands behind it.
+const POLE: Vector3 = Vector3(15.6, 0.0, -2.8)
+const POLE_UPRIGHT: Vector3 = Vector3(1.5, 0.0, -17.5)
 const VIEW: Vector3 = Vector3(0.0, 0.7, 1.6)
 
 var battle: RaidBattle = null
@@ -32,6 +35,8 @@ var _next_order: int = 0
 var _owed: float = 0.0
 var _speed: float = 1.0
 var _shown_dna: int = 0
+var _shown_fame: int = 0
+var _new_rank: String = ""
 
 ## Where the village on show comes from: bot, online, home (a trial against the own one).
 var _source: String = "bot"
@@ -68,6 +73,14 @@ var _visit_bar: HBoxContainer = null
 var _friends_chip: Dictionary = {}
 var _gift_btn: Button = null
 var _bye_btn: Button = null
+
+## Fame among other players as the server counts it, {} without one.
+var _league: Dictionary = {}
+var _rank_btn: Button = null
+var _rank_box: PanelContainer = null
+var _rank_rows: VBoxContainer = null
+var _rank_text: Label = null
+var _pole: Node3D = null
 
 var _land: Node3D = null
 var _houses: Array[Dictionary] = []
@@ -201,6 +214,7 @@ func _set_up(new_village: Dictionary) -> void:
 	for b: Dictionary in battle.buildings:
 		_add_house(b, color, _guard_dna())
 	_make_border()
+	_put_up_pole()
 
 
 func _guard_dna() -> Dictionary:
@@ -289,7 +303,7 @@ func _make_border() -> void:
 func _choose(pick: int) -> void:
 	_book["pick"] = pick
 	# Every third village is one step easier, the others test the highest open level.
-	var level: int = maxi(1, int(_book["level"]) - int(pick % 3 == 2))
+	var level: int = maxi(1, int(_book["level"]) - maxi(int(pick % 3 == 2), RaidFame.ease(_book)))
 	_source = "bot"
 	_set_up(RaidVillages.make(pick, level))
 	_go("choose")
@@ -408,6 +422,7 @@ func _take_villages(answer: Dictionary) -> void:
 	if not str(_invited.get("id", "")).is_empty():
 		_targets = _targets.filter(func(t: Dictionary) -> bool: return t["id"] != _invited["id"])
 		_targets.push_front(_invited)
+	_league = RaidFame.from_server(answer.get("fame"), str(GameState.player_handle))
 	_revenge.clear()
 	# An older server knows no revenge, then there are just no buttons for it.
 	for theirs: Dictionary in _read_targets(answer.get("revenge")):
@@ -428,7 +443,7 @@ static func _read_targets(raw: Variant) -> Array[Dictionary]:
 			var e: Dictionary = entry
 			var theirs: Dictionary = RaidHome.from_server(e.get("village"), e.get("look"))
 			if not theirs.is_empty():
-				found.append({"id": str(e.get("id", "")), "rev": int(e.get("rev", 0)), "handle": str(e.get("handle", "@Gloop")).left(32), "village": theirs})
+				found.append({"id": str(e.get("id", "")), "rev": int(e.get("rev", 0)), "handle": str(e.get("handle", "@Gloop")).left(32), "village": theirs, "fame": clampi(int(e.get("fame", 0)), 0, RaidFame.MOST)})
 	return found
 
 
@@ -733,6 +748,9 @@ func _show_plate() -> void:
 ## Seeing it once settles a raid on the own village; what it held pays off then.
 func _note_watched(record: Dictionary) -> void:
 	var dna: int = VillageWatch.watched(_book, record)
+	if dna > 0 and record.get("back") is Dictionary:
+		# Raids of other players are counted by the server.
+		_book["fame"] = RaidFame.points(_book) + RaidFame.held(int(record.get("stars", 0)))
 	RaidVillages.save_book(_book)
 	if dna > 0 and SharedWorldManager.is_game_live():
 		_held_dna = dna
@@ -761,6 +779,8 @@ func _go(new_mode: String) -> void:
 	_held = -1
 	if _plate != null:
 		_plate.visible = false
+	_rank_box.visible = false
+	_refresh_rank()
 	_party.visible = mode == "fight"
 	_hint.visible = _top.visible or mode == "home" or mode == "visit"
 	_border.visible = mode == "fight"
@@ -799,15 +819,17 @@ func _finish() -> void:
 	if mode == "fight" and _source == "home":
 		# A trial against the own village counts for nothing.
 		_shown_dna = 0
+		_shown_fame = 0
 		_record = {"v": RaidBattle.VERSION, "village": village, "orders": battle.orders.duplicate(true), "by": str(GameState.player_handle), "stars": battle.stars(), "percent": battle.percent()}
 	elif mode == "fight":
 		_record = RaidVillages.note(battle, village, str(GameState.player_handle))
 		_book = RaidVillages.open_book()
 		var counts: bool = _source == "bot" or not _target.is_empty()
+		_count_fame(battle.stars(), counts)
 		_shown_dna = RaidVillages.reward(battle.stars(), battle.percent()) if counts and SharedWorldManager.is_game_live() else 0
 		if _source == "online" and counts:
 			# The defender gets the orders and can watch the raid. Each village only counts once.
-			SharedWorldManager.ask_server("/v1/raid/report", {"target_id": _target["id"], "rev": _target["rev"],
+			_report({"target_id": _target["id"], "rev": _target["rev"],
 				"orders": battle.orders, "stars": battle.stars(), "percent": battle.percent()})
 			if _target.get("revenge") == true and battle.stars() > 0 and _shown_dna > 0:
 				_shown_dna += RaidVillages.REVENGE_DNA
@@ -827,6 +849,7 @@ func _finish() -> void:
 				(f["anim"] as ProceduralAnimator).trigger_emote("dance", 4.0)
 	else:
 		_shown_dna = _held_dna
+		_shown_fame = 0
 		_held_dna = 0
 	_go("over")
 	# What was calculated here counts, not what somebody else claims.
@@ -1358,6 +1381,7 @@ func _build_ui() -> void:
 		_party.add_child(cell)
 		_orbs[kind] = {"orb": orb, "count": count}
 
+	_build_rank()
 	_over_box = _panel()
 	_over_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_over_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1435,7 +1459,7 @@ func _fill_choose() -> void:
 		_title.text = "Dörfer anderer"
 		_facts.text = _online_note
 		if _online_note.is_empty() and not joined:
-			_facts.text = "Besuche Dörfer anderer oder greif sie an und sieh dir an, wer bei dir war. Dafür schickt Gloop dein Dorf, deine Besuche und Überfälle an den Server. Niemand verliert etwas."
+			_facts.text = "Besuche Dörfer anderer oder greif sie an und sieh dir an, wer bei dir war. Dafür schickt Gloop dein Dorf, deine Besuche und Überfälle an den Server, und dein Name steht in der Rangliste. Niemand verliert etwas."
 	else:
 		var avenge: bool = _source == "online" and _target.get("revenge") == true
 		_title.text = "Rache an " + str(_target["handle"]) if avenge else str(village["name"])
@@ -1489,6 +1513,11 @@ func _fill_over(stars: int, percent: int) -> void:
 			_over_text.text += " Stell dein Dorf um, dann hält es mehr aus."
 	if _shown_dna > 0:
 		_over_text.text += " +%d DNA" % _shown_dna
+	if _shown_fame != 0:
+		_over_text.text += " %+d Ruhm" % _shown_fame
+		if not _new_rank.is_empty():
+			_over_text.text += "\nNeuer Rang: %s! In deinem Dorf wächst der Ruhmespfahl." % _new_rank
+			_new_rank = ""
 	for i: int in range(3):
 		var star: TextureRect = _over_stars.get_child(i) as TextureRect
 		star.modulate = Color.WHITE if i < stars else Color(0.35, 0.45, 0.55, 0.45)
@@ -1526,7 +1555,174 @@ func _refresh_chips() -> void:
 	GloopHUD.update_stat_chip(_stars_chip, "%d/3" % battle.stars())
 
 
+# --- Fame ---------------------------------------------------------------------
+
+func _is_abroad() -> bool:
+	return _source == "online" and not _league.is_empty()
+
+
+func _own_fame() -> int:
+	return maxi(RaidFame.points(_book), int(_league.get("points", 0)))
+
+
+func _count_fame(stars: int, counts: bool) -> void:
+	_shown_fame = 0
+	_new_rank = ""
+	if not counts or _source == "online" and _league.is_empty():
+		return
+	var before: int = RaidFame.rank_of(_own_fame())
+	if _source == "online":
+		var mine: int = int(_league["points"])
+		_shown_fame = RaidFame.gain(stars, mine, int(_target.get("fame", 0)))
+		# The table comes fresh from the server with the next question.
+		_league["points"] = mine + _shown_fame
+	else:
+		_shown_fame = RaidFame.gain(stars, RaidFame.points(_book), RaidFame.of_bot(int(village.get("level", 1))))
+		_book["fame"] = RaidFame.points(_book) + _shown_fame
+		RaidVillages.save_book(_book)
+	var after: int = RaidFame.rank_of(_own_fame())
+	if after > before:
+		_new_rank = RaidFame.RANKS[after]
+
+
+## The server knows better what a raid was worth, for example nothing for the second one of a day.
+func _report(raid: Dictionary) -> void:
+	var fought: RaidBattle = battle
+	var answer: Dictionary = await SharedWorldManager.ask_server("/v1/raid/report", raid)
+	if not is_inside_tree() or not answer.has("fame") or _league.is_empty():
+		return
+	var real: int = int(answer["fame"])
+	if real == _shown_fame or battle != fought or mode != "over":
+		return
+	_league["points"] = maxi(0, int(_league["points"]) + real - _shown_fame)
+	_shown_fame = real
+	_new_rank = ""
+	_fill_over(battle.stars(), battle.percent())
+
+
+## The village shows how famous it is, beside the field where nothing can be built.
+func _put_up_pole() -> void:
+	if _pole != null:
+		_pole.queue_free()
+		_pole = null
+	var fame: int = RaidFame.of_bot(int(village.get("level", 1)))
+	var on_film: bool = _record.get("defence") == true and _record["village"] == village
+	if on_film or _source == "home" or _source == "online" and _target.is_empty():
+		fame = _own_fame()
+	elif _source == "online":
+		fame = int(_target.get("fame", 0))
+	_pole = RaidFame.build_pole(fame)
+	# It leans back a little, so the faces look at the camera.
+	_pole.rotation = Vector3(-0.16, -0.30, 0.0)
+	_pole.scale = Vector3.ONE * 1.15
+	add_child(_pole)
+	_place_pole()
+	var rank: int = RaidFame.rank_of(fame)
+	if _source == "home" and rank > int(_book.get("pole", 0)):
+		_book["pole"] = rank
+		RaidVillages.save_book(_book)
+		var head: Node3D = _pole.get_node("Head%d" % rank)
+		var size: Vector3 = head.scale
+		head.scale = Vector3.ONE * 0.01
+		head.create_tween().tween_property(head, "scale", size, 0.7).set_delay(0.5).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_BACK)
+		_wave(_pole.position, RaidFame.COLORS[rank], 5.0)
+		AudioSynth.play_milestone()
+
+
+func _place_pole() -> void:
+	var at: Vector3 = POLE_UPRIGHT if LayoutManager.is_portrait else POLE
+	_pole.position = Vector3(at.x, RaidProps.height(at.x, at.z), at.z)
+
+
+func _build_rank() -> void:
+	_rank_btn = UITheme.make_secondary_button("", Vector2(0.0, 44.0), "star")
+	_rank_btn.pressed.connect(_show_rank)
+	_margin.add_child(_rank_btn)
+	_rank_box = _panel()
+	_rank_box.visible = false
+	_rank_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_rank_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_margin.add_child(_rank_box)
+	var rows: VBoxContainer = VBoxContainer.new()
+	rows.custom_minimum_size.x = 300.0
+	rows.add_theme_constant_override("separation", 6)
+	_rank_box.add_child(rows)
+	rows.add_child(_label("Rangliste", 23, UITheme.TEXT_PRIMARY, true))
+	_rank_text = _label("", 14, UITheme.TEXT_MUTED)
+	rows.add_child(_rank_text)
+	_rank_rows = VBoxContainer.new()
+	_rank_rows.add_theme_constant_override("separation", 4)
+	rows.add_child(_rank_rows)
+	var back: Button = UITheme.make_primary_button("Zurück", Vector2(0.0, 46.0))
+	back.pressed.connect(func() -> void: _go("choose"))
+	rows.add_child(back)
+
+
+func _league_here() -> Dictionary:
+	if _is_abroad():
+		return _league
+	return RaidFame.bot_league(_book, str(GameState.planet_name), int(Time.get_unix_time_from_system()) / 86400)
+
+
+func _refresh_rank() -> void:
+	_rank_btn.visible = mode == "choose" and not (_source == "online" and _league.is_empty())
+	if _rank_btn.visible:
+		var league: Dictionary = _league_here()
+		_rank_btn.text = "%s · %d Ruhm · Platz %d" % [RaidFame.RANKS[RaidFame.rank_of(int(league["points"]))], int(league["points"]), int(league["place"])]
+
+
+func _show_rank() -> void:
+	_choose_box.visible = false
+	_rank_btn.visible = false
+	_rank_box.visible = true
+	var league: Dictionary = _league_here()
+	var own: int = int(league["points"])
+	var rank: int = RaidFame.rank_of(own)
+	_rank_text.text = "%s. Platz %d von %d." % ["Dörfer anderer" if _is_abroad() else "Bot-Dörfer auf diesem Gerät", int(league["place"]), int(league["of"])]
+	if rank + 1 < RaidFame.RANKS.size():
+		_rank_text.text += " Noch %d Ruhm bis zum Rang %s." % [RaidFame.NEEDS[rank + 1] - own, RaidFame.RANKS[rank + 1]]
+	for old: Node in _rank_rows.get_children():
+		old.queue_free()
+	var last: int = 0
+	for row: Dictionary in league["rows"] as Array:
+		if int(row["place"]) > last + 1:
+			var gap: Label = _label("…", 14, UITheme.TEXT_MUTED)
+			gap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			_rank_rows.add_child(gap)
+		last = int(row["place"])
+		_rank_rows.add_child(_rank_row(row))
+
+
+func _rank_row(row: Dictionary) -> Control:
+	var tier: int = RaidFame.rank_of(int(row["points"]))
+	var plate: PanelContainer = PanelContainer.new()
+	var mine: bool = bool(row["own"])
+	var look: StyleBoxFlat = UITheme.make_panel_style(Color(0.10, 0.34, 0.36, 0.95) if mine else Color(0.05, 0.16, 0.19, 0.80), UITheme.ACCENT_AMBER if mine else Color(0.34, 0.88, 0.94, 0.14), 12, 1)
+	look.set_content_margin_all(6.0)
+	look.content_margin_left = 12.0
+	look.content_margin_right = 12.0
+	plate.add_theme_stylebox_override("panel", look)
+	var line: HBoxContainer = HBoxContainer.new()
+	line.add_theme_constant_override("separation", 10)
+	plate.add_child(line)
+	for part: Array in [["%d." % int(row["place"]), 30.0, UITheme.TEXT_MUTED], [str(row["name"]), 0.0, UITheme.TEXT_PRIMARY], [RaidFame.RANKS[tier], 62.0, RaidFame.COLORS[tier].lightened(0.25)], [str(int(row["points"])), 40.0, UITheme.TEXT_PRIMARY]]:
+		var cell: Label = _label(str(part[0]), 15, part[2] as Color)
+		cell.autowrap_mode = TextServer.AUTOWRAP_OFF
+		cell.custom_minimum_size.x = float(part[1])
+		if float(part[1]) == 0.0:
+			cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cell.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		elif cell.text.is_valid_int():
+			cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		line.add_child(cell)
+	return plate
+
+
 func _on_layout_changed(_info: Dictionary) -> void:
+	_rank_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if LayoutManager.is_portrait else Control.SIZE_SHRINK_CENTER
+	_rank_btn.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	if _pole != null:
+		_place_pole()
 	LayoutManager.apply_safe_margins(_margin, 14)
 	var upright: bool = LayoutManager.is_portrait
 	_choose_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER if upright else Control.SIZE_SHRINK_BEGIN

@@ -9484,6 +9484,7 @@ func _test_later_rounds() -> void:
 	_test_rival_work()
 	_test_travel_sound()
 	_test_cell_rise()
+	_test_raid_fame()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -12344,3 +12345,36 @@ func _test_cell_rise() -> void:
 	stage.free()
 	gs.set_stage_run(gs.Stage.CELL, run)
 	gs.dna_points = dna
+
+
+func _test_raid_fame() -> void:
+	# R283: raids make a village famous, and being raided never costs anything.
+	var fame: GDScript = load("res://src/stages/raid/raid_fame.gd")
+	var villages: GDScript = load("res://src/stages/raid/raid_villages.gd")
+	_assert(fame.gain(3, 0, 0) == 26 and fame.gain(3, 51, 0) == 24 and fame.gain(1, 0, 900) == 16 and fame.gain(1, 900, 0) == 4, "R283: Strong villages are worth more, with the numbers of the server")
+	_assert(fame.gain(0, 0, 0) == 0 and fame.gain(0, 83, 0) == -3 and fame.gain(0, 120, 0) == -6 and fame.held(0) == 6 and fame.held(3) == 0, "R283: A lost raid never costs a rank")
+	_assert(fame.rank_of(0) == 0 and fame.rank_of(79) == 1 and fame.rank_of(80) == 2 and fame.rank_of(99999) == fame.RANKS.size() - 1, "R283: Ranks begin where they should")
+	var path_before: String = villages.book_path
+	villages.book_path = "user://test_fame.json"
+	villages.save_book({"level": 3, "pick": 1, "raids": []})
+	var book: Dictionary = villages.open_book()
+	_assert(fame.points(book) == 0 and fame.ease(book) == 0, "R283: Books from before begin without fame")
+	book["fame"] = 200
+	book["pole"] = 3
+	villages.save_book(book)
+	book = villages.open_book()
+	var league: Dictionary = fame.bot_league(book, "Test", 20000)
+	var rows: Array = league["rows"]
+	var own: Array = rows.filter(func(row: Dictionary) -> bool: return bool(row["own"]))
+	_assert(fame.points(book) == 200 and int(book["pole"]) == 3 and int(league["of"]) == 13 and own.size() == 1 and int(own[0]["place"]) == int(league["place"]) and int(rows[0]["place"]) == 1, "R283: The league shows the best and the own place")
+	book["raids"] = [{"stars": 0}, {"stars": 0}, {"stars": 3}]
+	var tired: int = fame.ease(book)
+	book["raids"] = [{"stars": 0}, {"stars": 1}]
+	_assert(tired == 1 and fame.ease(book) == 0, "R283: After two failed raids the next village is easier")
+	var far: Dictionary = fame.from_server({"points": 12, "place": 40, "of": 50, "best": [{"handle": "@Eins", "points": 900}, 7]}, "@Ich")
+	_assert(fame.from_server(null, "x").is_empty() and (far["rows"] as Array).size() == 2 and int(far["rows"][1]["place"]) == 40 and bool(far["rows"][1]["own"]), "R283: The league of the server always holds the own row, an old server has none")
+	var pole: Node3D = fame.build_pole(160)
+	_assert(pole.has_node("Head3") and not pole.has_node("Head4"), "R283: The pole has a head for every rank")
+	pole.free()
+	DirAccess.remove_absolute("user://test_fame.json")
+	villages.book_path = path_before
