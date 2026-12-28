@@ -7692,6 +7692,7 @@ func _test_planet_looks() -> void:
 	await _test_travel_crate()
 	await _test_planet_work()
 	await _test_shader_book()
+	await _test_tribe_work()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -9598,3 +9599,75 @@ func _test_shader_book() -> void:
 		done[str(one)] = null
 	_assert(done.size() == menu.size() and Warmth.plan(book, gs.Stage.MAIN_MENU, gs.Stage.SPACE, done).is_empty(), "R266: Nothing is made ready twice")
 	_assert(Warmth.plan(book, 99, 99, {}).is_empty(), "R266: An unknown phase asks for nothing")
+
+
+## R267: One sees how the tribe fetches food, and a tap lends a hand. The amounts stay as they were.
+func _test_tribe_work() -> void:
+	print("\n--- R267: Tribe at work ---")
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.TRIBAL)
+	gs.set_stage_run(gs.Stage.TRIBAL, {})
+	var purse: int = gs.food_points
+	var stage: Node = load("res://src/stages/tribal/tribal_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	stage.set_process(false)
+	var work: RefCounted = stage._work
+	var Terrain: GDScript = load("res://src/stages/tribal/tribal_terrain.gd")
+	var food: Array = stage._food_nodes
+	var wet: int = 0
+	var off_deck: int = 0
+	var crowded: int = 0
+	for fi: int in range(food.size()):
+		for n: int in range(12):
+			var at: Vector3 = work.spot(fi, n)
+			if food[fi]["kind"] == "fish":
+				off_deck += 1 if n < 6 and work._deck_at(at) != fi else 0
+			else:
+				wet += 1 if n < 4 and Terrain.is_water(at.x, at.z) else 0
+			for other: int in range(n):
+				crowded += 1 if at.distance_to(work.spot(fi, other)) < 0.9 else 0
+	_assert(wet == 0 and off_deck == 0 and crowded == 0, "R267: Everyone has a dry place of their own at trees and on the planks (%d, %d, %d)" % [wet, off_deck, crowded])
+	var man: Dictionary = stage._members[0]
+	var node: Node3D = man["node"]
+	for fi: int in [0, 2]:
+		stage._selected_indices.assign([0])
+		stage._send_selected("gather", food[fi]["pos"], fi)
+		var before: int = gs.food_points
+		var loads: int = food[fi]["loads"]
+		var steps: int = 0
+		while steps < 1500 and not man["carrying"]:
+			stage._update_members(1.0 / 60.0)
+			work.tick(1.0 / 60.0)
+			steps += 1
+		var there: float = Vector2(node.position.x - work.spot(fi, 0).x, node.position.z - work.spot(fi, 0).z).length()
+		_assert(man["carrying"] and int(food[fi]["loads"]) == loads - 1 and there < 0.6, "R267: Food is fetched at the right place, %s (%.2f)" % [food[fi]["kind"], there])
+		_assert(fi != 0 or node.position.y > 0.6, "R267: One stands on the planks, not in the water")
+		while steps < 3000 and man["carrying"]:
+			stage._update_members(1.0 / 60.0)
+			work.tick(1.0 / 60.0)
+			steps += 1
+		_assert(gs.food_points - before == 5, "R267: A load brings as much as before (%d)" % (gs.food_points - before))
+	var tree: Dictionary = work._places[2]
+	food[2]["loads"] = 3
+	food[2]["regrow"] = 0.0
+	tree["falling"] = 0
+	work.tick(0.0)
+	var ripe: int = 0
+	for k: int in range(8):
+		ripe += 1 if (tree["many"] as MultiMesh).get_instance_transform(k).basis.get_scale().x > 0.5 else 0
+	_assert(ripe == 3 or DisplayServer.get_name() == "headless", "R267: As many fruits hang there as can be fetched (%d)" % ripe)
+	_assert(is_equal_approx(float(tree["shown"]), 3.0), "R267: The tree knows how full it is")
+	_assert(stage._is_working_at(2) and not stage._is_working_at(3), "R267: The game knows where the chosen ones work")
+	var slow: float = work.work(man, 2, 0.05, 0.1)
+	work.help(2)
+	var fast: float = work.work(man, 2, 0.06, 0.1)
+	for k: int in range(60):
+		work.tick(1.0 / 60.0)
+	_assert(slow == 0.0 and is_equal_approx(fast, 0.2) and work.work(man, 2, 0.07, 0.1) == 0.0, "R267: A tap speeds the work up for a moment only")
+	work.rest(man)
+	_assert(is_equal_approx(node.position.y, work.floor_at(node.position)), "R267: After work everyone is back on the ground")
+	root.remove_child(stage)
+	stage.free()
+	gs.food_points = purse
+	gs.set_stage_run(gs.Stage.TRIBAL, run)
