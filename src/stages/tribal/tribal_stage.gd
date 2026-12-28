@@ -557,6 +557,7 @@ func store_run() -> void:
 		"rivals": rivals,
 		"tamed": tamed,
 		"hunts": _hunt.hunts,
+		"friend": _hunt.friend.is_here(),
 	})
 
 
@@ -602,6 +603,8 @@ func _restore_run() -> void:
 	_apply_talents()
 	_hunt.hunts = maxi(0, int(run.get("hunts", 0)))
 	_hunt.put_up_trophies()
+	if run.get("friend") is bool and run["friend"]:
+		_hunt.friend.move_in()
 	var tamed: Variant = run.get("tamed", [])
 	if tamed is Array:
 		for wv: Variant in (tamed as Array):
@@ -997,9 +1000,15 @@ func _process(delta: float) -> void:
 
 	# Camera pan from touch drag/joystick
 	var mv: Vector2 = TouchInput.move_vector
-	if mv.is_finite() and mv.length() > 0.05:
-		var fwd: Vector3 = Vector3(-sin(_cam_yaw), 0.0, -cos(_cam_yaw))
-		var right: Vector3 = Vector3(cos(_cam_yaw), 0.0, -sin(_cam_yaw))
+	var fwd: Vector3 = Vector3(-sin(_cam_yaw), 0.0, -cos(_cam_yaw))
+	var right: Vector3 = Vector3(cos(_cam_yaw), 0.0, -sin(_cam_yaw))
+	_hunt.friend.tick(safe_delta, right * mv.x - fwd * mv.y if mv.is_finite() else Vector3.ZERO)
+	if _hunt.friend.is_ridden():
+		# The stick leads the animal, the camera stays with it.
+		var seat: Vector3 = _hunt.friend.beast.position + Vector3.UP * 2.2
+		_cam_focus = _cam_focus.lerp(seat, 1.0 - exp(-5.0 * safe_delta))
+		_glide = Vector3.INF
+	elif mv.is_finite() and mv.length() > 0.05:
 		_cam_focus += (right * mv.x - fwd * mv.y) * safe_delta * 18.0
 		_cam_focus.x = clampf(_cam_focus.x, -38.0, 38.0)
 		_cam_focus.z = clampf(_cam_focus.z, -38.0, 38.0)
@@ -1193,6 +1202,8 @@ func _update_members(delta: float) -> void:
 					m["role"] = "idle"
 			elif role == "haul":
 				_hunt.haul(m)
+			elif role == "serenade":
+				_hunt.sway(m)
 			elif role == "defend":
 				var rdi: int = _find_nearest_raider(node.position, 2.6)
 				if rdi >= 0:
@@ -1224,7 +1235,7 @@ func _animate_member_tool(m: Dictionary, delta: float, role: String) -> void:
 	if role == "raid" or role == "defend" or role == "hunt":
 		sock.rotation.x = sin(ph * 1.4) * 0.75
 		sock.rotation.z = 0.0
-	elif role == "music":
+	elif role == "music" or role == "serenade":
 		sock.rotation.z = sin(ph * 1.6) * 0.45
 		sock.rotation.x = cos(ph * 1.2) * 0.25
 	else:
@@ -1241,7 +1252,7 @@ func _refresh_member_tool(m: Dictionary) -> void:
 	if role == "gather":
 		# Hands free for fruit, a spear for fish.
 		desired = "spear" if str(m["gather_kind"]) == "fish" else ""
-	elif role == "haul":
+	elif role == "haul" or role == "ride" or (role == "serenade" and _owned_instruments.is_empty()):
 		desired = ""
 	elif role == "hunt" and _owned_weapons.is_empty():
 		desired = "spear"
@@ -1249,7 +1260,7 @@ func _refresh_member_tool(m: Dictionary) -> void:
 		desired = "gift"
 	elif role in ["raid", "defend", "hunt"] and not _owned_weapons.is_empty():
 		desired = _owned_weapons[_owned_weapons.size() - 1]
-	elif role == "music" and not _owned_instruments.is_empty():
+	elif role in ["music", "serenade"] and not _owned_instruments.is_empty():
 		if _owned_instruments.has(_requested_inst):
 			desired = _requested_inst
 		else:
@@ -2020,6 +2031,9 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 	if _hunt.is_hit(_cam, screen_pos, hit):
 		_tap_beast()
 		return
+	if _hunt.friend.is_hit(_cam, screen_pos, hit):
+		_set_status(_hunt.friend.tap())
+		return
 	if not hit.is_finite():
 		return
 
@@ -2061,7 +2075,10 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 			_set_status("Der Stamm geht fischen. Tippe weiter ins Wasser und treib ihm die Fische zu!" if str(_food_nodes[fi]["kind"]) == "fish" else "Der Stamm pflückt Früchte. Tippe weiter auf den Baum und rüttle mit!")
 		return
 
-	# 5. Otherwise move selected members cleanly around obstacles
+	# 5. Otherwise the ride goes on there, or the chosen ones walk
+	if _hunt.friend.is_ridden():
+		_hunt.friend.ride_to(hit)
+		return
 	_send_selected("idle", hit, -1)
 
 
@@ -2091,20 +2108,36 @@ func _tap_sign(idx: int) -> void:
 	_board_travel_boat()
 
 
-## Jump back while it rears up, otherwise go there: to hunt it or to fetch what is left of it.
+## Jump back while it rears up, otherwise ask what to do with it, or fetch what lies there.
 func _tap_beast() -> void:
 	if _hunt.jump_back():
 		return
 	var at: Vector3 = _hunt.spot()
-	if not at.is_finite() or _hunt.step == TribeHunt.Step.FALLING:
+	if not at.is_finite() or _hunt.step in [TribeHunt.Step.FALLING, TribeHunt.Step.LISTENING, TribeHunt.Step.DIGGING]:
 		return
 	if not _hunt.can_be_hunted():
 		_send_selected("haul", at, -1)
 		return
 	_glide = Vector3(at.x, _cam_focus.y, at.z)
-	if _selected_indices.all(func(i: int) -> bool: return i < 0 or i >= _members.size() or str(_members[i]["role"]) in ["hunt", "rest"]):
+	if not _hunt.hunters().is_empty():
+		_hunt_beast()
+	else:
+		AudioSynth.play_click()
+		_hunt.song.ask()
+		_set_status("Das %s lässt euch heran. Jagen oder mit ihm singen?" % TribeHunt.TITLE)
+
+
+func _sing_to_beast() -> void:
+	if not _hunt.can_be_hunted():
 		return
-	_send_selected("hunt", at, -1)
+	_send_selected("serenade", _hunt.spot(), -1)
+	_set_status("Der Stamm geht hin, um mit dem %s zu singen." % TribeHunt.TITLE)
+
+
+func _hunt_beast() -> void:
+	if not _hunt.can_be_hunted() or _selected_indices.all(func(i: int) -> bool: return i < 0 or i >= _members.size() or str(_members[i]["role"]) in ["hunt", "rest"]):
+		return
+	_send_selected("hunt", _hunt.spot(), -1)
 	_set_status("Auf zur Jagd! Tippt, sobald sich das %s aufbäumt, dann springen alle zurück." % TribeHunt.TITLE)
 
 
@@ -2151,7 +2184,7 @@ func _update_signs(delta: float) -> void:
 		if neutral and float(r["hp"]) < float(r["max_hp"]) - 0.5:
 			one.bars.append([float(r["hp"]) / maxf(1.0, float(r["max_hp"])), UITheme.ACCENT_RED])
 	var beast: VillageSigns.Sign = _signs.signs[_rivals.size() + 2]
-	beast.hidden = not _hunt.is_here() or _hunt.step == TribeHunt.Step.FALLING
+	beast.hidden = not _hunt.is_here() or _hunt.step in [TribeHunt.Step.FALLING, TribeHunt.Step.DIGGING]
 	if not beast.hidden:
 		var rears: bool = _hunt.step == TribeHunt.Step.REARING and not _hunt.hunters().is_empty()
 		beast.spot = _hunt.spot()
@@ -2160,6 +2193,16 @@ func _update_signs(delta: float) -> void:
 		beast.mood = UITheme.ACCENT_RED if rears else UITheme.ACCENT_AMBER
 		beast.word = "Tippen: Zurück!" if rears else ("Benommen! Drauf!" if _hunt.step == TribeHunt.Step.DAZED else "Gleich bäumt es sich auf")
 		beast.above = BEAST_LOW if _hunt.step == TribeHunt.Step.SPOILS else BEAST_HIGH
+		if _hunt.step == TribeHunt.Step.LISTENING:
+			beast.chosen = true
+			beast.bars = [[_hunt.song.trust(), UITheme.ACCENT_GREEN]]
+			beast.mood = UITheme.ACCENT_GREEN
+			beast.word = _hunt.song.words()
+	if _hunt.beast != null:
+		_hunt.song.follow(_cam.unproject_position(_hunt.beast.position + Vector3.UP * 1.4), delta)
+	else:
+		_hunt.song.close()
+		_hunt.song.visible = false
 	_signs.visible = _travel_boat.sailing < 0.0
 	_signs.arrange(_cam, _cam_focus, _cam_yaw, delta)
 
@@ -2858,6 +2901,8 @@ func _build_ui() -> void:
 	_signs = VillageSigns.new()
 	_canvas.add_child(_signs)
 	_canvas.move_child(_signs, 0)
+	_canvas.add_child(_hunt.song)
+	_canvas.move_child(_hunt.song, 1)
 	var faces: Array[Dictionary] = []
 	for r: Dictionary in _rivals:
 		var owner_handle: String = str(r["owner_handle"])
@@ -3842,6 +3887,10 @@ func _refresh_goal() -> void:
 
 
 func _next_goal() -> String:
+	if _hunt.step == TribeHunt.Step.LISTENING:
+		return "Hör gut zu, dann sing dieselben Töne nach. Drei Lieder, und es ist euer Freund."
+	if _hunt.friend.is_ridden():
+		return "Lenk mit dem Stick oder tipp, wohin es laufen soll. Ein Tipp aufs %s, und ihr steigt ab." % TribeHunt.TITLE
 	var united: int = _united_count()
 	if united >= _rivals.size():
 		if GameState.food_points < TribalRules.HALL_COST:
@@ -3947,6 +3996,8 @@ func _update_hud() -> void:
 		tblips.append({"pos": Vector2(TravelBoat.BERTH.x, TravelBoat.BERTH.z), "color": Color.WHITE, "radius": 3.4})
 		if _hunt.is_here():
 			tblips.append({"pos": Vector2(_hunt.spot().x, _hunt.spot().z), "color": UITheme.ACCENT_RED, "radius": 3.8})
+		if _hunt.friend.is_here():
+			tblips.append({"pos": Vector2(_hunt.friend.beast.position.x, _hunt.friend.beast.position.z), "color": UITheme.ACCENT_GREEN, "radius": 3.8})
 		_radar.set_radar_data(Vector2(_cam_focus.x, _cam_focus.z), _cam_yaw, tblips, 46.0)
 
 	# Update Concert Mini-Game HUD
@@ -4082,6 +4133,7 @@ func _update_hud_exclusion_rects() -> void:
 		rects.append(_concert_panel.get_global_rect().grow(4.0))
 	if _feast_panel != null and _feast_panel.visible:
 		rects.append(_feast_panel.get_global_rect().grow(4.0))
+	rects.append_array(_hunt.song.rects())
 	TouchInput.set_hud_exclusion_rects(rects)
 	# The signs also keep clear of the hint and of the gear, which belongs to the main scene.
 	var gear: float = LayoutManager.get_top_right_gear_clearance()
@@ -4485,6 +4537,17 @@ func _spawn_totem_upgrade_burst(outcome: String, tribe_color: Color, height_off:
 			"rot_speed": 0.0,
 			"base_alpha": 0.95,
 		})
+
+
+## A ring in the colour of a tone.
+func _spawn_tone_wave(world_pos: Vector3, tone: Color, wide: float) -> void:
+	var ring: MeshInstance3D = TribalProps.build_effect_ring(Color(tone, 0.85), 0.52, 0.66, 1.35)
+	ring.position = world_pos
+	_vfx_root.add_child(ring)
+	_ephemeral_fx.append({
+		"node": ring, "mat": ring.material_override as StandardMaterial3D, "kind": "ring", "age": 0.0, "max_age": 0.8,
+		"start_scale": 0.6, "end_scale": wide, "vel": Vector3(0.0, 1.0, 0.0), "rot_speed": 0.0, "base_alpha": 0.85,
+	})
 
 
 func _spawn_world_text(world_pos: Vector3, text: String, col: Color, font_size: int = 18) -> void:
