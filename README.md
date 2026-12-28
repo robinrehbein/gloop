@@ -66,6 +66,8 @@ godot --headless --path . -s res://tools/shader_book/collect.gd
 
 ```bash
 godot --headless --path . --script res://tests/run_tests.gd
+# Schneller in zwei Hälften nebeneinander, jede mit eigenem Speicherordner:
+for h in a b; do XDG_DATA_HOME=$(mktemp -d) godot --headless --path . --script res://tests/run_tests.gd -- $h & done; wait
 ```
 
 ### Python Shared-World-Server Tests

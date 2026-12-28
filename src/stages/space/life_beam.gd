@@ -17,6 +17,8 @@ const SALT: Color = Color(1.0, 0.62, 0.94)
 
 ## True while the ship is on its way to a herd in order to take animals aboard.
 var wants_beast: bool = false
+## Which sort the captain has pointed at, or -1 if any will do.
+var wanted_sort: int = -1
 
 var _cone: MeshInstance3D
 var _mat: ShaderMaterial
@@ -74,6 +76,7 @@ func clear() -> void:
 	_watch = 0.0
 	_cone.visible = false
 	wants_beast = false
+	wanted_sort = -1
 
 
 ## An animal of a herd comes up. `beast` is what PlanetWork.nearest_beast() found.
