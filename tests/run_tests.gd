@@ -7380,6 +7380,8 @@ func _test_planet_looks() -> void:
 	var t_wet: int = int(sp.call("compute_t_score", 0.0, 0.0))
 	_assert(t_wet > t_dry and float(wetter.get_shader_parameter("sea")) > float(dry.get_shader_parameter("sea")), "R178-B: Terraforming bringt sichtbar Wasser (T%d %.2f, T%d %.2f)" % [t_dry, dry.get_shader_parameter("sea"), t_wet, wetter.get_shader_parameter("sea")])
 	_assert((sp.call("_make_planet_look", garden, "gas") as ShaderMaterial).shader == load("res://src/shaders/gas_world.gdshader") and sp.call("_make_planet_look", {"destroyed": true}, "gaia") is StandardMaterial3D, "R178-C: Gasriesen und zerstörte Welten behalten ihr eigenes Aussehen")
+	_assert(float(one.get_shader_parameter("frost")) == 1.0 and float(dry.get_shader_parameter("frost")) == 0.0 and float(wetter.get_shader_parameter("frost")) > 0.9, "R258: Summits of a desert stay bare until the climate is mild enough for snow")
+	_assert(float(dry.get_shader_parameter("dunes")) == 1.0 and float(wetter.get_shader_parameter("dunes")) == 0.0 and float(one.get_shader_parameter("dunes")) == 0.0, "R258: Dunes disappear when a desert turns green")
 	sp.free()
 	var veil: LoadingVeil = LoadingVeil.new()
 	root.add_child(veil)
