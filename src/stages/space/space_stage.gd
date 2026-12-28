@@ -21,6 +21,7 @@ var _zoom_tier: int = ZoomTier.SYSTEM
 var _cam: Camera3D
 var _ship: Node3D
 var _visits: HomeVisits = null
+var _bond: StarBond = null
 var _ship_drive_halo: MeshInstance3D = null
 var _ship_pos: Vector3 = Vector3(0.0, 2.2, 8.0)
 var _ship_hp: float = 180.0
@@ -266,12 +267,15 @@ func _ready() -> void:
 	for sys: Dictionary in _systems:
 		_galaxy_blank.append(_plain_system(sys).hash())
 	_visits = HomeVisits.new(self)
+	_bond = StarBond.new(self)
 	_restore_run()
 	add_to_group("stage_run")
 	_build_3d_universe()
 	_build_ui()
 	add_child(_visits)
 	_visits.begin()
+	add_child(_bond)
+	_bond.begin()
 	_set_zoom_tier(ZoomTier.SYSTEM)
 	LayoutManager.layout_changed.connect(_on_layout_changed)
 	_on_layout_changed(LayoutManager.get_layout_info())
@@ -322,6 +326,7 @@ func store_run() -> void:
 	run["systems"] = systems
 	if _visits != null:
 		run["visits"] = _visits.store()
+		run["bond"] = _bond.store()
 	GameState.set_stage_run(GameState.Stage.SPACE, run)
 
 
@@ -359,6 +364,7 @@ func _restore_run() -> void:
 			_systems_visited[int(v)] = true
 	if _visits != null:
 		_visits.restore(run.get("visits"))
+		_bond.restore(run.get("bond"))
 	var systems: Variant = run.get("systems", {})
 	if systems is Dictionary:
 		for key: Variant in (systems as Dictionary).keys():
@@ -2132,6 +2138,7 @@ func _process(delta: float) -> void:
 			_tractor_beam_mesh.visible = false
 
 	_visits.tick(delta)
+	_bond.tick(delta)
 	_update_hud()
 
 
@@ -2770,7 +2777,7 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 	if _finale_overlay != null and _finale_overlay.visible:
 		return
 
-	if _visits.tap(screen_pos):
+	if _visits.tap(screen_pos) or _bond.tap(screen_pos):
 		return
 
 	var origin: Vector3 = _cam.project_ray_origin(screen_pos)
@@ -4914,7 +4921,7 @@ func _sync_hud_geometry() -> void:
 	if TouchInput.is_gameplay_capture_enabled():
 		TouchInput.set_joystick_bottom_clearance(clearance)
 		var rects: Array[Rect2] = []
-		for c: Control in [_top_bar, _quick_orb_bar, _bot_panel, _eco_bar_panel, _radar, _info_pill, _visits.gift_row() if _visits != null else null]:
+		for c: Control in [_top_bar, _quick_orb_bar, _bot_panel, _eco_bar_panel, _radar, _info_pill, _visits.gift_row() if _visits != null else null, _bond.offer_row() if _bond != null else null]:
 			if c != null and c.visible and c.size.x > 1.0 and c.size.y > 1.0:
 				rects.append(c.get_global_rect())
 		TouchInput.set_hud_exclusion_rects(rects)

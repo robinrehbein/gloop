@@ -92,7 +92,7 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [ ] Zivilisation: Stadt drehen und bauen mit Finger und Controller am Gerät ausprobieren
 - [ ] Zivilisation: Aus der Nähe wirken Wald und Schlote grob, dort fehlen Details
 - [ ] Stamm: Am Boot ist noch nicht zu sehen, wenn das eigene Dorf angegriffen oder besucht wurde
-- [ ] Bündnisse und Ranglisten
+- [ ] Bündnisse und Ranglisten auch außerhalb des Weltraums, falls sie zu einer Phase passen
 - [x] Live-Anzeige anderer Spieler (Position in Echtzeit) durch asynchrone Spuren ersetzt, die Route `/v1/live` gibt es nicht mehr
 
 ### Multiplayer je Phase
@@ -116,7 +116,8 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [x] Zelle und Kreatur: Andere ziehen auf ihren gespeicherten Wegen durch die Welt, mit Pfotenabdrücken oder Ringen hinter sich. Singen, Tanzen oder Berühren wird erwidert, der andere bekommt Post. Offline spazieren Stammgäste. Im Stamm übernimmt das Boot diese Rolle
 - [ ] Kreatur: Aus einem erwiderten Gruß könnte mehr werden (Nest des anderen besuchen, gemeinsam tanzen)
 - [x] Weltraum: Heimatplaneten anderer liegen in der eigenen Galaxie, man lässt ein Geschenk da, und der andere sieht im Film, wie es gebracht wird. Die Live-Positionen sind hier weg
-- [ ] Weltraum: Bündnisse und Rangliste der Reiche
+- [x] Weltraum: Bund mit bis zu fünf Reichen. Wer beschenkt hat, fragt an, der andere antwortet später; zusammen speist man ein Leuchtfeuer mit Glimmersalz, die hellsten der Woche stehen als Lichtsäulen nebeneinander. Offline machen Völker der Galaxie mit
+- [ ] Weltraum: Ein Bund könnte mehr gemeinsam tun (ein Riff, ein Riesenkristall oder ein Festplanet, an dem alle nacheinander bauen)
 - [x] Weltraum: Das Schiff fliegt mit Stick oder Tipp rund um den Planeten, holt über Schloten Glimmersalz hoch, die Nachtseite liegt im Mondlicht
 - [ ] Weltraum: Auf dem Heimatplaneten sind die Schneeflächen im Sonnenlicht überstrahlt
 - [ ] Weltraum: Geschosse sind schlichte Kugeln, und beim Flug um den Planeten gehen sie durch den Boden

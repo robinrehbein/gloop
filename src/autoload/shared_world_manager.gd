@@ -320,6 +320,25 @@ func mark_gift_seen(at: int) -> void:
 	_store_device_setting("gift_seen", maxi(at, gift_seen()))
 
 
+## The bond the player has been told of, empty without one.
+func bond_known() -> String:
+	return str(_device_settings.get("bond_known", ""))
+
+
+func mark_bond_known(bond_name: String) -> void:
+	_store_device_setting("bond_known", bond_name)
+
+
+## Up to which step of its beacon the bond has thanked here in this week.
+func bond_thanked(week: int) -> int:
+	var both: int = _clamp_number(_device_settings.get("bond_thanked"), 9007199254740991)
+	return both % 10 if both / 10 == week else 0
+
+
+func mark_bond_thanked(week: int, level: int) -> void:
+	_store_device_setting("bond_thanked", week * 10 + clampi(level, 0, 9))
+
+
 func auth_headers() -> PackedStringArray:
 	var headers: PackedStringArray = PackedStringArray(["Content-Type: application/json"])
 	var token: String = _current_token()
