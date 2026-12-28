@@ -425,6 +425,11 @@ static func raid_ships(total_notes: int) -> int:
 	return RAID_SHIPS_HIGH if total_notes >= RAID_HIGH_NOTES else RAID_SHIPS_BASE
 
 
+## Seconds from the end of one trouble to the next. Who has promised to fight need not wait long.
+static func event_pause(wants_fight: bool) -> float:
+	return randf_range(18.0, 28.0) if wants_fight else randf_range(50.0, 80.0)
+
+
 static func colony_xp(outer_colonies_before: int) -> int:
 	return XP_COLONY_EARLY if outer_colonies_before < XP_COLONY_EARLY_LIMIT else XP_COLONY_LATE
 

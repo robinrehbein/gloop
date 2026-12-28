@@ -98,6 +98,7 @@ var _systems_visited: Dictionary = {}
 var _enemies_defeated: int = 0
 var _wormholes_used: int = 0
 var _event_timer: float = 28.0
+var _calm: float = 240.0
 var _spice_tick_timer: float = 0.0
 var _eco_drift_timer: float = 0.0
 
@@ -2848,10 +2849,17 @@ func _tick_economy_and_eco(delta: float) -> void:
 func _tick_random_events(delta: float) -> void:
 	if _bulwark_fight or _core_fight or _is_combat_paused():
 		return
+	# Whoever is still learning to harvest and sell is left alone, for a few minutes at most.
+	if _calm > 0.0 and _missions_done == 0 and str(_active_mission.get("title", "")) == "Erste Ernte":
+		_calm -= delta
+		return
+	# One trouble at a time: The clock runs again once the last enemy is gone.
+	if not _enemies.is_empty():
+		return
 	_event_timer -= delta
 	if _event_timer > 0.0:
 		return
-	_event_timer = 32.0
+	_event_timer = SpaceRulesScript.event_pause(str(_active_mission.get("type", "")) == "defend_colony")
 	if _zoom_tier == ZoomTier.GALAXY:
 		return
 
