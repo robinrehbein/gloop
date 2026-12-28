@@ -298,6 +298,13 @@ func trigger_emote(emote: String, duration: float = 0.75) -> void:
 	_emote_timer = _emote_duration
 
 
+## Where food goes in, in the space the creature stands in. Infinite without a mouth.
+func mouth_point() -> Vector3:
+	if _mouths.is_empty() or not is_instance_valid(_mouths[0]) or not _mouths[0].is_inside_tree():
+		return Vector3.INF
+	return _mouths[0].global_position
+
+
 ## How far the jaw is open, 0 shut to 1 wide. Below zero it hangs at rest. Follows the emote
 ## directly, because a bite can be over in a quarter of a second.
 func _jaw_opening(prog: float) -> float:
