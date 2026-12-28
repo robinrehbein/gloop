@@ -289,6 +289,26 @@ func mark_duel_seen(at: int) -> void:
 	_store_device_setting("duel_seen", maxi(at, _clamp_number(_device_settings.get("duel_seen"), 9007199254740991)))
 
 
+## Dances others had at the nest of the own creature that nobody has watched here yet, oldest first.
+func fresh_dances(raw: Array) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var seen: int = _clamp_number(_device_settings.get("dance_seen"), 9007199254740991)
+	for item: Variant in raw.slice(0, MAX_DUEL_NEWS):
+		if not (item is Dictionary) or not ((item as Dictionary).get("look") is Dictionary) or ((item as Dictionary)["look"] as Dictionary).is_empty():
+			continue
+		var at: int = _clamp_number((item as Dictionary).get("at"), 9007199254740991)
+		var rounds: Array = DanceRules.clean((item as Dictionary).get("rounds"))
+		if at > seen and not rounds.is_empty():
+			var look: Dictionary = CreatureDNA.sanitize(((item as Dictionary)["look"] as Dictionary).duplicate(true))
+			out.append({"at": at, "by": _sanitize_handle((item as Dictionary).get("by")), "look": look, "rounds": rounds})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["at"]) < int(b["at"]))
+	return out
+
+
+func mark_dance_seen(at: int) -> void:
+	_store_device_setting("dance_seen", maxi(at, _clamp_number(_device_settings.get("dance_seen"), 9007199254740991)))
+
+
 ## Visits to the own capital that nobody has watched here yet, oldest first.
 func fresh_courses(raw: Array) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []

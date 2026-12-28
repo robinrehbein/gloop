@@ -179,6 +179,30 @@ class TestGloopWorldServer(unittest.TestCase):
         self._post_json("/v1/forget", {"player_id": "anna"})
         self.assertEqual(self._post_json("/v1/duel/list", {"player_id": "ben"})[1]["duels"], [])
 
+    def test_a_dance_reaches_the_owner_of_the_nest(self) -> None:
+        for player in ("anna", "ben"):
+            self._post_json("/v1/presence/sync", {"player_id": player, "handle": "@" + player, "species_name": "A", "stage": "creature",
+                                                  "dna_bundle": {"creature": {"mode": "creature", "name": player}}})
+
+        def report(player: str, target: str, rounds: Any) -> tuple[int, dict[str, Any]]:
+            return self._post_json("/v1/dance/report", {"player_id": player, "target_id": target, "rounds": rounds})
+
+        def seen(player: str) -> list[dict[str, Any]]:
+            return self._post_json("/v1/dance/list", {"player_id": player})[1]["dances"]
+
+        dance = [[[0, 1], 1], [[2, 3, 0], 0], [[1, 2, 1, 3], 1]]
+        self.assertTrue(report("anna", "ben", dance)[1]["counted"])
+        self.assertFalse(report("anna", "ben", dance)[1]["counted"], "only one a day with the same creature")
+        self.assertFalse(report("anna", "niemand", dance)[1]["counted"])
+        self.assertEqual([(d["by"], d["rounds"], d["look"]["name"]) for d in seen("ben")], [("@anna", dance, "anna")])
+        self.assertEqual(seen("anna"), [])
+        for bad in (None, [], dance[:2], dance * 2, [[[0, 4], 1]] + dance[1:], [[[0, 0.5], 1]] + dance[1:], [[[0, True], 1]] + dance[1:],
+                    [[[0, 1], 2]] + dance[1:], [[[0, 1], None]] + dance[1:], [[[0, "x"], 1]] + dance[1:], [[0, 1]] + dance[1:]):
+            self.assertEqual(report("ben", "anna", bad)[0], 400, bad)
+        self.assertEqual(report("ben", "ben", dance)[0], 400)
+        self._post_json("/v1/forget", {"player_id": "anna"})
+        self.assertEqual(seen("ben"), [])
+
     def test_a_city_is_won_on_another_planet(self) -> None:
         plan = ["house", "entertainment", "factory", "turret", "turret", "empty", "empty", "empty"]
         steps = [["economic", "land", 40], ["economic", "power", 58], ["economic", "talk", 100]]

@@ -8,7 +8,7 @@ const SHARED: Array = [
 	["tribe", "Dein Spielername und die Namen von Art und Planet"],
 	["dna", "Aussehen deiner Kreaturen, Gebäude und Schiffe, deine Phase und dein Spielstil"],
 	["radar", "Deine letzte Minute Weg als Zelle und Kreatur, samt Gesang und Tanz. Andere sehen sie später"],
-	["heart", "Begegnungen, Geschenke und Bünde zwischen dir und anderen, samt Rangliste der Bünde"],
+	["heart", "Begegnungen, Tänze, Geschenke und Bünde zwischen dir und anderen, samt Rangliste der Bünde"],
 	["combat", "Dein Dorf und deine Überfälle, aber erst, wenn du dort auf „Mitmachen“ tippst"],
 ]
 const PRIVATE: String = "Nicht dabei: E-Mail, Kontakte, Standort und dein Spielstand. Ohne Online-Spiel bleibt alles spielbar. Du kannst jederzeit abschalten und deine Daten in den Einstellungen löschen."

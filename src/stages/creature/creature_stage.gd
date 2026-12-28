@@ -1,5 +1,8 @@
 extends Node3D
 
+const MAX_FRIENDS: int = 12
+## Seconds until a regular returns a visit.
+const RETURN_VISIT: float = 100.0
 const GameFeel: Script = preload("res://src/visual/game_feel.gd")
 const MeshFuse: Script = preload("res://src/visual/mesh_fuse.gd")
 
@@ -61,6 +64,12 @@ var _day_phase_name: String = "Morgen"
 
 # Player physics & survival
 var _player: Node3D
+var _visit: NestVisit = null # At the nest of somebody met on the way.
+var _friends: Array[Dictionary] = [] # {id, by, day} of everybody danced with; each has flowers at the own nest.
+var _garland: Node3D = null
+var _dance_news: Array[Dictionary] = [] # Dances others had with the own creature, not watched yet.
+var _dance_mark: Node3D = null
+var _dance_back: Array[Dictionary] = [] # Regulars who will return the visit: {id, by, wait}.
 var _traces: Traces = null # Others on the ways they once took.
 var _player_vel: Vector3 = Vector3.ZERO
 var _player_vy: float = 0.0
@@ -254,6 +263,15 @@ func _ready() -> void:
 	_traces.greeted.connect(_on_trace_greeted)
 	_traces.called.connect(func(kind: String, at: Vector3) -> void: _spawn_social_vfx(at + Vector3(0.0, 1.9, 0.0), kind, 2, false))
 	add_child(_traces)
+	_visit = NestVisit.new()
+	_visit.setup(_player, func(x: float, z: float) -> float: return _footing(island_height(x, z)), _can_stand, _is_room_for_nest, _canvas)
+	_visit.said.connect(_set_status)
+	_visit.danced.connect(func(kind: String, at: Vector3, strong: bool) -> void: _spawn_social_vfx(at + Vector3(0.0, 1.9, 0.0), kind, 4 if strong else 2, strong))
+	_visit.finished.connect(_on_dance_finished)
+	_visit.film_over.connect(_on_dance_film_over)
+	add_child(_visit)
+	_traces.met.connect(_on_trace_met)
+	_show_garland()
 	_ask_duels()
 
 
@@ -297,6 +315,8 @@ func store_run() -> void:
 		"wonders": _wonders_found.keys(),
 		"herds": _life.fates.duplicate(),
 		"biomes": _discovered_biomes.keys(),
+		"friends": _friends.map(func(f: Dictionary) -> Array: return [f["id"], f["by"], f["day"]]),
+		"dance_back": _dance_back.map(func(b: Dictionary) -> Array: return [b["id"], b["by"]]),
 	})
 
 
@@ -371,6 +391,7 @@ func _restore_run() -> void:
 		for b: Variant in seen_biomes as Array:
 			_discovered_biomes[int(b)] = true
 
+	_restore_friends(run)
 	var pos: Variant = run.get("pos", null)
 	if pos is Array and (pos as Array).size() == 2:
 		var px: float = clampf(float((pos as Array)[0]), Continent.CENTER.x - EDGE, Continent.CENTER.x + EDGE)
@@ -900,6 +921,10 @@ func _process(delta: float) -> void:
 	if _duel != null:
 		_duel.run(delta)
 		return
+	if _visit != null and _visit.phase == NestVisit.Phase.FILM:
+		_visit.run(delta)
+		_update_vfx(delta)
+		return
 
 	_world_time += delta
 	_micro_run_elapsed += delta
@@ -941,6 +966,16 @@ func _process(delta: float) -> void:
 	_update_ambient_motes(delta)
 	_update_nest_aura(delta)
 	_update_duel_news()
+	_update_dance_news(delta)
+	_visit.run(delta)
+	if _visit.is_dancing():
+		# Turns to the host, unless somebody is looking around.
+		_active_social_target = {}
+		if _wheel_mode != "social":
+			_toggle_wheel()
+		if _look_idle > 0.9:
+			var back: Vector3 = _player.position - _visit.nest_at
+			_cam_yaw = lerp_angle(_cam_yaw, atan2(back.x, back.z) + lerpf(1.0, 0.42, _upright(get_viewport().get_visible_rect().size)), 1.0 - exp(-delta * 2.5))
 	_update_hatchlings(delta)
 	_update_vfx(delta)
 
@@ -1176,6 +1211,9 @@ func _toggle_wheel() -> void:
 func _on_pad_button(id: String) -> void:
 	if _player == null or not is_instance_valid(_player) or _map_view != null or _transitioning_to_tribal:
 		return
+	if _visit.phase == NestVisit.Phase.FILM:
+		_visit.stop_film()
+		return
 	if _duel != null:
 		if id == "b":
 			_duel.close()
@@ -1216,6 +1254,12 @@ func _open_foods() -> Array[Dictionary]:
 
 func _on_world_tap(screen_pos: Vector2) -> void:
 	if _tap == null or _cam == null or _player == null or _map_view != null or _transitioning_to_tribal or _duel != null:
+		return
+	if _visit.phase == NestVisit.Phase.FILM:
+		_visit.stop_film()
+		return
+	if _is_news_at(_dance_mark, screen_pos):
+		_watch_dance_news()
 		return
 	if _is_duel_news_at(screen_pos):
 		_watch_duel_news()
@@ -1276,6 +1320,7 @@ func _open_duel(rival: Dictionary, near: Vector3, rounds: Array) -> void:
 	_canvas.visible = false
 	_tap.visible = false
 	_traces.active = false
+	_visit.visible = false
 	_player_vel = Vector3.ZERO
 	_duel = CreatureDuel.new()
 	add_child(_duel)
@@ -1291,6 +1336,7 @@ func _close_duel() -> void:
 	_duel.queue_free()
 	_duel = null
 	_traces.active = true
+	_visit.visible = true
 	_canvas.visible = true
 	_tap.visible = true
 	_tap.deselect()
@@ -1336,9 +1382,11 @@ func _ask_duels() -> void:
 	if not SharedWorldManager.online_enabled:
 		return
 	var answer: Dictionary = await SharedWorldManager.ask_server("/v1/duel/list", {})
-	if not is_inside_tree() or not (answer.get("duels") is Array):
-		return
-	take_duels(answer["duels"])
+	if is_inside_tree() and answer.get("duels") is Array:
+		take_duels(answer["duels"])
+	answer = await SharedWorldManager.ask_server("/v1/dance/list", {})
+	if is_inside_tree() and answer.get("dances") is Array:
+		_dance_news = SharedWorldManager.fresh_dances(answer["dances"])
 
 
 func take_duels(raw: Array) -> void:
@@ -1360,10 +1408,153 @@ func _update_duel_news() -> void:
 
 
 func _is_duel_news_at(screen: Vector2) -> bool:
+	return _is_news_at(_duel_mark, screen)
+
+
+func _is_news_at(mark: Node3D, screen: Vector2) -> bool:
 	return (
-		_duel_mark != null and _duel_mark.visible and not _cam.is_position_behind(_duel_mark.position)
-		and _cam.unproject_position(_duel_mark.position).distance_to(screen) < 46.0
+		mark != null and mark.visible and not _cam.is_position_behind(mark.position)
+		and _cam.unproject_position(mark.position).distance_to(screen) < 46.0
 	)
+
+
+# --- At the nests of others ------------------------------------------------------------------------
+
+func _is_room_for_nest(at: Vector2) -> bool:
+	if at.distance_to(Vector2(_nest_pos.x, _nest_pos.z)) < 15.0:
+		return false
+	return not _rivals.any(func(r: Dictionary) -> bool:
+		var home: Vector3 = r["home"]
+		return not bool(r["extinct"]) and Vector2(home.x, home.z).distance_to(at) < 17.0
+	)
+
+
+static func _today() -> int:
+	return int(Time.get_unix_time_from_system() / 86400.0)
+
+
+## Everybody invites once a day; a nest is only left alone while a dance is going on there.
+func _on_trace_met(w: Dictionary) -> void:
+	if not _visit.can_invite() or _duel != null or _friends.any(func(f: Dictionary) -> bool: return f["id"] == w["id"] and int(f["day"]) == _today()):
+		return
+	var from: Vector3 = (w["node"] as Node3D).position
+	var before: String = str(_visit.host.get("id", ""))
+	if not _visit.plan_from(Vector2(from.x, from.z), str(w["id"])):
+		return
+	_traces.hand_over(w)
+	_traces.away.erase(before)
+	_visit.lead(w)
+	_refresh_away()
+
+
+## Regulars who are friends already make room for new faces.
+func _refresh_away() -> void:
+	for f: Dictionary in _friends:
+		if str(f["id"]).begins_with("regular_") or int(f["day"]) == _today():
+			_traces.away[f["id"]] = true
+
+
+func _on_dance_finished(result: Dictionary) -> void:
+	var hearts: int = DanceRules.hearts(result["rounds"])
+	var gain: int = _grant_dna(10 + 10 * hearts)
+	_social_score += 1
+	_add_brain_progress(0.04 + 0.03 * float(hearts))
+	AudioSynth.play_evolve()
+	TouchInput.vibrate(25)
+	_spawn_world_float(_player.position + Vector3(0.0, 2.6, 0.0), "+%d DNA" % gain, Color(1.0, 0.94, 0.45), 20)
+	_set_status("%s Bei dir am Nest blühen jetzt Blumen von %s. (+%d DNA)" % [["Ihr habt viel gelacht!", "Schön getanzt!", "Was für ein Tanz!", "Perfekt getanzt!"][hearts], result["by"], gain])
+	_friends = _friends.filter(func(f: Dictionary) -> bool: return f["id"] != result["id"])
+	_friends.append({"id": result["id"], "by": result["by"], "day": _today()})
+	_friends = _friends.slice(-MAX_FRIENDS)
+	_refresh_away()
+	_show_garland()
+	if bool(result["regular"]):
+		_dance_back.append({"id": result["id"], "by": result["by"], "wait": RETURN_VISIT})
+	else:
+		SharedWorldManager.report_encounter(str(result["id"]), "befriended")
+		SharedWorldManager.send_report("/v1/dance/report", {"target_id": result["id"], "rounds": result["rounds"]})
+
+
+## Flowers around the own nest, one bunch for every friend.
+func _show_garland() -> void:
+	if _garland != null:
+		_garland.queue_free()
+	_garland = Node3D.new()
+	_garland.name = "FriendFlowers"
+	_nest_ring.add_child(_garland)
+	for i: int in range(_friends.size()):
+		var bunch: MeshInstance3D = FloraKit.make_flowers(absi(hash(_friends[i]["id"])) % FloraKit.FLOWER_VARIANTS, 1.25)
+		var at: Vector2 = Vector2.from_angle(float(i) * TAU / float(MAX_FRIENDS) + 0.9) * 3.5
+		bunch.position = Vector3(at.x, island_height(_nest_pos.x + at.x, _nest_pos.z + at.y) - _nest_pos.y, at.y)
+		_garland.add_child(bunch)
+
+
+func _restore_friends(run: Dictionary) -> void:
+	for row: Variant in (run.get("friends") if run.get("friends") is Array else []):
+		if row is Array and row.size() == 3 and _friends.size() < MAX_FRIENDS:
+			_friends.append({"id": str(row[0]), "by": str(row[1]), "day": int(row[2])})
+	for row: Variant in (run.get("dance_back") if run.get("dance_back") is Array else []):
+		if row is Array and row.size() == 2:
+			_dance_back.append({"id": str(row[0]), "by": str(row[1]), "wait": RETURN_VISIT * 0.25})
+
+
+func _update_dance_news(delta: float) -> void:
+	for b: Dictionary in _dance_back.duplicate():
+		b["wait"] = float(b["wait"]) - delta
+		if float(b["wait"]) <= 0.0:
+			_dance_back.erase(b)
+			var steps: Array = DanceRules.make(absi(hash(b["id"])))
+			var rounds: Array = []
+			for i: int in range(steps.size()):
+				rounds.append([steps[i], int(i < 2 or hash(b["id"]) % 2 == 0)])
+			_dance_news.append({"at": 0, "by": b["by"], "look": Traces.regular_look(int(str(b["id"]).get_slice("_", 1)), "creature"), "rounds": rounds})
+	# A challenge comes first, both would cover each other.
+	if _dance_news.is_empty() or not _duel_news.is_empty():
+		if _dance_mark != null:
+			_dance_mark.queue_free()
+			_dance_mark = null
+		return
+	if _dance_mark == null:
+		_dance_mark = RaidVisit.bubble("dance", 1)
+		add_child(_dance_mark)
+		_set_status("%s war an deinem Nest und hat getanzt! Tipp dort auf die Blase." % str(_dance_news[0]["by"]))
+	_dance_mark.position = _nest_pos + Vector3.UP * (2.6 + 0.12 * sin(_world_time * 2.2))
+	_dance_mark.visible = _nest_pos.distance_to(_player.position) < 60.0
+
+
+func _watch_dance_news() -> void:
+	if not _visit.can_invite():
+		_set_status("Erst der Besuch, dann der Rückblick.")
+		return
+	var news: Dictionary = _dance_news.pop_front()
+	AudioSynth.play_click()
+	if int(news["at"]) > 0:
+		SharedWorldManager.mark_dance_seen(int(news["at"]))
+	_dance_mark.queue_free()
+	_dance_mark = null
+	_traces.away.erase(str(_visit.host.get("id", "")))
+	_refresh_away()
+	_set_stage_quiet(true)
+	_player_vel = Vector3.ZERO
+	_visit.play(news, _nest_pos, _cam)
+
+
+## Films have the picture to themselves.
+func _set_stage_quiet(quiet: bool) -> void:
+	_canvas.visible = not quiet
+	_tap.visible = not quiet
+	_traces.active = not quiet
+	_traces.visible = not quiet
+	_tap.deselect()
+	for pd: Dictionary in _packmates + _hatchlings:
+		(pd["node"] as Node3D).visible = not quiet
+
+
+func _on_dance_film_over(by: String, hearts: int) -> void:
+	_set_stage_quiet(false)
+	_cam_focus = Vector3.INF
+	var gain: int = _grant_dna(8)
+	_set_status("%s hat mit deiner Kreatur getanzt und %d von %d Runden geschafft. (+%d DNA)" % [by, hearts, DanceRules.ROUNDS.size(), gain])
 
 
 ## The own creature stands at its nest and the visitor comes again, blow by blow.
@@ -2762,6 +2953,9 @@ func _update_camera(delta: float) -> void:
 	if giant != null:
 		var side: Vector3 = Vector3(cos(_cam_yaw_now), 0.0, -sin(_cam_yaw_now))
 		lean = side * clampf(side.dot(giant.position - _player.position) * 0.5, -3.5, 3.5) * near * upright
+	if _visit != null and _visit.is_dancing():
+		# Both dancers share the picture.
+		lean = ((_visit.host["node"] as Node3D).position - _player.position) * 0.5
 	_cam_lean = _cam_lean.lerp(lean, 1.0 - exp(-delta * 3.0))
 	var look_target: Vector3 = _cam_focus + _cam_lean + Vector3(0.0, 1.05, 0.0)
 	var eye: Vector3 = _cam_focus + _cam_lean + offset
@@ -2801,7 +2995,10 @@ func _trigger_wheel_action(idx: int) -> void:
 		if anim != null:
 			anim.trigger_emote(act, 0.85)
 		if _traces != null:
-			_traces.call_out(idx)
+			if _visit.is_dancing():
+				_visit.step(idx)
+			else:
+				_traces.call_out(idx)
 		AudioSynth.play_sing(1.0 + float(idx) * 0.15)
 		_spawn_social_vfx(_player.position + Vector3(0.0, 1.9, 0.0), act, 3, false)
 
@@ -3574,6 +3771,8 @@ func _next_goal() -> String:
 	var brain_pct: int = int(floorf(_brain_progress * 100.0))
 	if _hunger < 25.0:
 		return "Ziel: Friss etwas, bevor der Hunger dich schwächt."
+	if _visit != null and not _visit.goal().is_empty():
+		return _visit.goal()
 	if _migration_active:
 		return "Ziel: Führe dein Rudel zum grünen Leuchtfeuer."
 	if _brain_progress >= 1.0 or GameState.has_milestone("creature_complete"):
@@ -3675,6 +3874,8 @@ func _update_hud() -> void:
 			blips.append({"pos": Vector2(bn.position.x, bn.position.z), "color": b_col, "radius": b_rad})
 		for spot: Vector2 in (_traces.places() if _traces != null else []):
 			blips.append({"pos": spot, "color": Color(0.56, 1.0, 0.88), "radius": 3.5})
+		if _visit != null and _visit.place().is_finite():
+			blips.append({"pos": _visit.place(), "color": Color(1.0, 0.84, 0.40), "radius": 4.5})
 		_radar.set_radar_data(Vector2(_player.position.x, _player.position.z), _player.rotation.y, blips, sense_rad)
 
 	if _migration_panel != null and is_instance_valid(_migration_panel):
@@ -3686,7 +3887,7 @@ func _update_hud() -> void:
 	# Highlight requested rhythm emote orb via UITheme.set_orb_active
 	var desired_idx: int = -1
 	if _wheel_mode == "social" and _rhythm != null:
-		desired_idx = _rhythm.get_desired_emote_index()
+		desired_idx = _visit.shown() if _visit != null and _visit.is_dancing() else _rhythm.get_desired_emote_index()
 	for i: int in range(_wheel_buttons.size()):
 		if is_instance_valid(_wheel_buttons[i]):
 			UITheme.set_orb_active(_wheel_buttons[i], i == desired_idx, UITheme.ACCENT_AMBER)
