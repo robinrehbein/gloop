@@ -178,8 +178,7 @@ var _zoom_orbs: Dictionary = {}
 var _cat_orbs: Dictionary = {}
 var _tool_orbs: Dictionary = {}
 var _planet_lbl: Label
-var _eco_lbl: Label
-var _eco_info_row: HBoxContainer
+var _life_board: LifeBoard
 var _status_lbl: Label
 var _mission_lbl: Label
 var _tool_info_lbl: Label
@@ -3021,58 +3020,55 @@ func _use_tool(tool_id: String) -> void:
 	match tool_id:
 		# --- TERRAFORMING ---
 		"heater":
-			p["temp"] = clampf(float(p["temp"]) + 0.22, -1.0, 1.0)
+			_shift_climate(p, info)
 			_refresh_planet_visuals()
 			_spawn_terraform_ring(UITheme.ACCENT_AMBER, 0.92, 1.55, 0.72)
 			AudioSynth.play_build()
-			_set_status("Wärmestrahl: Temperatur +0.22 (T%d)." % compute_t_score(float(p["temp"]), float(p["atmo"])))
+			_set_status("Wärmer: Das Klima trägt Leben der Stufe %d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
 			spent = true
 		"cooler":
-			p["temp"] = clampf(float(p["temp"]) - 0.22, -1.0, 1.0)
+			_shift_climate(p, info)
 			_refresh_planet_visuals()
 			_spawn_terraform_ring(UITheme.ACCENT_CYAN, 0.92, 1.55, 0.72)
 			AudioSynth.play_build()
-			_set_status("Kühlstrahl: Temperatur -0.22 (T%d)." % compute_t_score(float(p["temp"]), float(p["atmo"])))
+			_set_status("Kühler: Das Klima trägt Leben der Stufe %d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
 			spent = true
 		"atmo_gen":
-			p["atmo"] = clampf(float(p["atmo"]) + 0.22, -1.0, 1.0)
+			_shift_climate(p, info)
 			_refresh_planet_visuals()
 			_spawn_terraform_ring(UITheme.ACCENT_GREEN, 0.92, 1.65, 0.78)
 			AudioSynth.play_build()
-			_set_status("Atmo-Gen+: Atmosphäre +0.22 (T%d)." % compute_t_score(float(p["temp"]), float(p["atmo"])))
+			_set_status("Dichtere Luft: Das Klima trägt Leben der Stufe %d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
 			spent = true
 		"atmo_drain":
-			p["atmo"] = clampf(float(p["atmo"]) - 0.22, -1.0, 1.0)
+			_shift_climate(p, info)
 			_refresh_planet_visuals()
 			_spawn_terraform_ring(UITheme.ACCENT_PURPLE, 1.45, 0.88, 0.72)
 			AudioSynth.play_build()
-			_set_status("Atmo-Sog-: Atmosphäre -0.22 (T%d)." % compute_t_score(float(p["temp"]), float(p["atmo"])))
+			_set_status("Dünnere Luft: Das Klima trägt Leben der Stufe %d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
 			spent = true
 		"cloud_vacuum":
-			p["temp"] = clampf(float(p["temp"]) - 0.18, -1.0, 1.0)
-			p["atmo"] = clampf(float(p["atmo"]) - 0.22, -1.0, 1.0)
+			_shift_climate(p, info)
 			_refresh_planet_visuals()
 			_spawn_terraform_ring(Color(0.76, 0.90, 1.0), 1.5, 0.9, 0.78)
 			AudioSynth.play_build()
-			_set_status("Wolken-Vakuum angewendet! Klima: T%d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
+			_set_status("Wolken abgesaugt: Das Klima trägt Leben der Stufe %d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
 			spent = true
 		"ice_asteroid":
-			p["temp"] = clampf(float(p["temp"]) - 0.28, -1.0, 1.0)
-			p["atmo"] = clampf(float(p["atmo"]) + 0.24, -1.0, 1.0)
+			_shift_climate(p, info)
 			_refresh_planet_visuals()
 			_spawn_terraform_ring(UITheme.ACCENT_CYAN, 0.88, 1.85, 0.85)
 			_spawn_vfx_burst(Vector3.ZERO, UITheme.ACCENT_CYAN, 5.5, 0.7)
 			AudioSynth.play_build()
-			_set_status("Eis-Asteroid eingeschlagen! Klima: T%d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
+			_set_status("Eis-Asteroid eingeschlagen: Das Klima trägt Leben der Stufe %d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
 			spent = true
 		"volcano":
-			p["temp"] = clampf(float(p["temp"]) + 0.28, -1.0, 1.0)
-			p["atmo"] = clampf(float(p["atmo"]) + 0.24, -1.0, 1.0)
+			_shift_climate(p, info)
 			_refresh_planet_visuals()
 			_spawn_terraform_ring(UITheme.ACCENT_RED, 0.88, 1.85, 0.85)
 			_spawn_vfx_burst(Vector3.ZERO, UITheme.ACCENT_RED, 5.5, 0.7)
 			AudioSynth.play_build()
-			_set_status("Vulkan-Zünder ausgelöst! Klima: T%d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
+			_set_status("Vulkan ausgebrochen: Das Klima trägt Leben der Stufe %d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
 			spent = true
 		"eco_seed":
 			if _fill_next_eco_slot(p):
@@ -3082,7 +3078,7 @@ func _use_tool(tool_id: String) -> void:
 				AudioSynth.play_evolve()
 				spent = true
 			else:
-				_set_status("Ökosystem auf %s ist bereits komplett für T%d!" % [str(p["name"]), compute_t_score(float(p["temp"]), float(p["atmo"]))])
+				_set_status("%s ist voller Leben, mehr trägt das Klima nicht (Stufe %d)." % [str(p["name"]), compute_t_score(float(p["temp"]), float(p["atmo"]))])
 		"staff_of_life":
 			p["temp"] = 0.0
 			p["atmo"] = 0.0
@@ -3098,7 +3094,7 @@ func _use_tool(tool_id: String) -> void:
 			_award_badge("Terraformer", 3)
 			_advance_mission("terraform_planet", 1)
 			AudioSynth.play_superpower()
-			_set_status("STAB DES LEBENS! %s ist sofort ein stabiles T3-Paradies!" % str(p["name"]))
+			_set_status("Der Urfunke macht %s auf einen Schlag zum Paradies!" % str(p["name"]))
 			spent = true
 
 		# --- WAFFEN / WEAPONS ---
@@ -3158,7 +3154,7 @@ func _use_tool(tool_id: String) -> void:
 			if bool(p.get("destroyed", false)):
 				_set_status("Zerstörter Planet kann nicht kolonisiert werden.")
 			elif cur_lvl >= max_cap:
-				_set_status("Kolonie-Limit (%d/%d) erreicht! Erhöhe T-Score für mehr Kolonien." % [cur_lvl, max_cap])
+				_set_status("Mehr als %d von %d Kolonien trägt dieser Planet nicht. Mit mehr Leben passen mehr darauf." % [cur_lvl, max_cap])
 			else:
 				p["colonized"] = true
 				p["colony_level"] = cur_lvl + 1
@@ -3190,7 +3186,7 @@ func _use_tool(tool_id: String) -> void:
 			_award_xp(45)
 			_advance_mission("terraform_planet", 1)
 			AudioSynth.play_evolve()
-			_set_status("Öko-Stabilisator aktiv! T-Score von %s ist dauerhaft fixiert." % str(p["name"]))
+			_set_status("Öko-Stabilisator aktiv: Das Leben auf %s bleibt erhalten." % str(p["name"]))
 			spent = true
 		"bio_protector":
 			p["bio_protected"] = true
@@ -3238,7 +3234,7 @@ func _use_tool(tool_id: String) -> void:
 				_spawn_world_float(float_anchor, "+%d Lumen" % bonus_sb, UITheme.ACCENT_AMBER, 18)
 				_set_status("Scan erfolgreich! Seltene Daten auf %s: +%d LM & +45 XP!" % [str(p["name"]), bonus_sb])
 			else:
-				_set_status("Planet %s bereits gescannt (%s, T%d)." % [str(p["name"]), str(p["spice"]), compute_stabilized_t_score(p)])
+				_set_status("Planet %s bereits gescannt (%s, Leben Stufe %d)." % [str(p["name"]), str(p["spice"]), compute_stabilized_t_score(p)])
 			spent = true
 		"happy_ray":
 			if str(sys["owner"]) != GameState.species_name and str(sys["owner"]) != "Unbesiedelt":
@@ -3272,7 +3268,7 @@ func _use_tool(tool_id: String) -> void:
 				_set_status("Weckstein errichtet! %s ist erwacht und dir verbündet (85/100)!" % new_emp)
 				spent = true
 			else:
-				_set_status("Weckstein benötigt einen unbesiedelten Planeten mit mindestens T1!")
+				_set_status("Weckstein benötigt einen unbesiedelten Planeten mit Klima im grünen Ring!")
 		"embassy":
 			var ename: String = str(sys["owner"])
 			if ename != GameState.species_name and ename != "Unbesiedelt":
@@ -3352,36 +3348,39 @@ func _use_tool(tool_id: String) -> void:
 		var new_raw_t: int = compute_t_score(float(p["temp"]), float(p["atmo"]))
 		var new_stab_t: int = compute_stabilized_t_score(p)
 		if new_stab_t > old_stab_t or new_raw_t > old_raw_t:
-			_spawn_world_float(float_anchor, "T-Score ↑", UITheme.ACCENT_GREEN, 20)
+			_spawn_world_float(float_anchor, "Mehr Leben!", UITheme.ACCENT_GREEN, 20)
 			_record_space_terra_upgrade(p, new_raw_t, new_stab_t, float_anchor)
+
+
+static func _shift_climate(p: Dictionary, tool: Dictionary) -> void:
+	var push: Vector2 = tool.get("shift", Vector2.ZERO)
+	p["temp"] = clampf(float(p["temp"]) + push.x, -1.0, 1.0)
+	p["atmo"] = clampf(float(p["atmo"]) + push.y, -1.0, 1.0)
 
 
 func _fill_next_eco_slot(p: Dictionary) -> bool:
 	var raw_t: int = compute_t_score(float(p["temp"]), float(p["atmo"]))
 	if raw_t <= 0:
-		_set_status("Klima ist T0! Terraforme Temperatur & Atmosphäre zuerst auf T1+.")
+		_set_status("Hier wächst noch nichts: Rück zuerst den Klima-Punkt in den grünen Ring.")
 		return false
 	var flora: Dictionary = p["flora"]
 	var fauna: Dictionary = p["fauna"]
-	var flora_labels: Dictionary = {"small": "Klein", "medium": "Mittel", "large": "Groß"}
-	var fauna_labels: Dictionary = {"herbivore_1": "Pflanzenfresser 1", "herbivore_2": "Pflanzenfresser 2", "carnivore": "Fleischfresser"}
-	for fk: String in ["small", "medium", "large"]:
-		if int(flora.get(fk, 0)) < raw_t:
-			flora[fk] = int(flora.get(fk, 0)) + 1
-			_set_status("Flora (%s) auf %s gepflanzt! Stabilisiert: T%d" % [str(flora_labels.get(fk, fk)), str(p["name"]), compute_stabilized_t_score(p)])
-			if compute_stabilized_t_score(p) >= 1:
-				_advance_mission("terraform_planet", 1)
-				_award_badge("Terraformer", compute_stabilized_t_score(p))
-			return true
-	for ak: String in ["herbivore_1", "herbivore_2", "carnivore"]:
-		if int(fauna.get(ak, 0)) < raw_t:
-			fauna[ak] = int(fauna.get(ak, 0)) + 1
-			_set_status("Fauna (%s) auf %s angesiedelt! Stabilisiert: T%d" % [str(fauna_labels.get(ak, ak)), str(p["name"]), compute_stabilized_t_score(p)])
-			if compute_stabilized_t_score(p) >= 1:
-				_advance_mission("terraform_planet", 1)
-				_award_badge("Terraformer", compute_stabilized_t_score(p))
-			return true
-	return false
+	var flora_labels: Dictionary = {"small": "Gräser", "medium": "Büsche", "large": "Bäume"}
+	var fauna_labels: Dictionary = {"herbivore_1": "Kleine Pflanzenfresser", "herbivore_2": "Große Pflanzenfresser", "carnivore": "Fleischfresser"}
+	var slot: Array = LifeBoard.next_slot(p, raw_t)
+	if slot.is_empty():
+		return false
+	var kind: String = slot[1]
+	if slot[0] == "flora":
+		flora[kind] = int(flora.get(kind, 0)) + 1
+		_set_status("%s wachsen auf %s. Leben: Stufe %d von 3." % [str(flora_labels.get(kind, kind)), str(p["name"]), compute_stabilized_t_score(p)])
+	else:
+		fauna[kind] = int(fauna.get(kind, 0)) + 1
+		_set_status("%s leben jetzt auf %s. Leben: Stufe %d von 3." % [str(fauna_labels.get(kind, kind)), str(p["name"]), compute_stabilized_t_score(p)])
+	if compute_stabilized_t_score(p) >= 1:
+		_advance_mission("terraform_planet", 1)
+		_award_badge("Terraformer", compute_stabilized_t_score(p))
+	return true
 
 
 ## Brings Glimmersalz aboard, as much as there is room for.
@@ -4441,28 +4440,13 @@ func _build_ui() -> void:
 	eco_row.add_theme_constant_override("separation", 12)
 	_eco_bar_panel.add_child(eco_row)
 
-	_eco_info_row = HBoxContainer.new()
-	_eco_info_row.name = "EcoBarInfoRow"
-	_eco_info_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_eco_info_row.add_theme_constant_override("separation", 7)
-	eco_row.add_child(_eco_info_row)
-
-	var eco_icon: TextureRect = TextureRect.new()
-	eco_icon.name = "EcoBarIcon"
-	eco_icon.texture = AssetLib.icon("leaf", 16)
-	eco_icon.custom_minimum_size = Vector2(16.0, 16.0)
-	eco_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	eco_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	eco_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	eco_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_eco_info_row.add_child(eco_icon)
-
-	_eco_lbl = Label.new()
-	_eco_lbl.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_eco_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_eco_lbl.add_theme_font_size_override("font_size", 12)
-	_eco_lbl.add_theme_color_override("font_color", UITheme.TEXT_PRIMARY)
-	_eco_info_row.add_child(_eco_lbl)
+	_life_board = LifeBoard.new()
+	_life_board.name = "LifeBoard"
+	_life_board.gui_input.connect(func(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			_set_status(_life_board.words())
+	)
+	eco_row.add_child(_life_board)
 
 	_next_p_btn = UITheme.make_button("Nächster", UITheme.ACCENT_BLUE, Vector2(104.0, 36.0), "planet")
 	_next_p_btn.pressed.connect(func() -> void:
@@ -4470,6 +4454,7 @@ func _build_ui() -> void:
 		_current_planet_idx = (_current_planet_idx + 1) % maxi(1, planets.size())
 		_refresh_planet_visuals()
 	)
+	_next_p_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	eco_row.add_child(_next_p_btn)
 
 	# Sleek Mobile Orb Tool Dock (32 Tools across 4 Categories + Superpower Orb)
@@ -4715,15 +4700,11 @@ func _apply_responsive_hud_layout() -> void:
 		_eco_bar_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if eco_wide_hug else Control.SIZE_EXPAND_FILL
 		_eco_bar_panel.add_theme_stylebox_override("panel", _make_eco_bar_style(short_land))
 		_eco_bar_panel.queue_redraw()
-	var eco_wide_lbl: bool = (not short_land) and (LayoutManager.viewport_size.x >= 860.0)
-	if _eco_info_row != null:
-		_eco_info_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if eco_wide_lbl else Control.SIZE_EXPAND_FILL
-	if _eco_lbl != null:
-		_eco_lbl.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if eco_wide_lbl else Control.SIZE_EXPAND_FILL
-		_eco_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF if eco_wide_lbl else TextServer.AUTOWRAP_WORD_SMART
-		_eco_lbl.add_theme_font_size_override("font_size", 11 if short_land else 12)
+	if _life_board != null:
+		_life_board.big = 1.0 if short_land or _is_upright_phone() else 1.5
 	if _next_p_btn != null:
-		_next_p_btn.custom_minimum_size = Vector2(92.0, 32.0) if short_land else Vector2(104.0, 36.0)
+		_next_p_btn.text = "›" if _is_upright_phone() else "Nächster"
+		_next_p_btn.custom_minimum_size = Vector2(58.0, 48.0) if _is_upright_phone() else (Vector2(92.0, 32.0) if short_land else Vector2(104.0, 36.0))
 	if _eco_margin != null:
 		_eco_margin.add_theme_constant_override("margin_left", 168 if short_land else 0)
 		_eco_margin.add_theme_constant_override("margin_right", int(radar_sz.x) + 18 if short_land else 0)
@@ -4943,7 +4924,7 @@ func _update_hud() -> void:
 
 	if _planet_lbl != null:
 		var enemy_str: String = (" · FEINDE: %d" % _enemies.size()) if not _enemies.is_empty() else ""
-		_planet_lbl.text = "%s (%s, Bez.%d) · %s: T%d (Klima T%d) · %s · Antrieb Lv.%d%s" % [
+		_planet_lbl.text = "%s (%s, Bez.%d) · %s: Leben %d von 3 (möglich %d) · %s · Antrieb Lv.%d%s" % [
 			str(sys["name"]),
 			str(sys["owner"]),
 			int(sys["relation"]),
@@ -4955,29 +4936,9 @@ func _update_hud() -> void:
 			enemy_str,
 		]
 
-	if _eco_lbl != null:
-		var fl: Dictionary = p["flora"]
-		var fa: Dictionary = p["fauna"]
-		_eco_lbl.text = "Öko T%d/%d · Flora S:%d M:%d L:%d · Fauna P1:%d P2:%d R:%d · Kolonien: %d/%d · Proben: %d" % [
-			stab_t,
-			raw_t,
-			int(fl["small"]),
-			int(fl["medium"]),
-			int(fl["large"]),
-			int(fa["herbivore_1"]),
-			int(fa["herbivore_2"]),
-			int(fa["carnivore"]),
-			int(p.get("colony_level", 0)),
-			1 + stab_t,
-			_bio_samples,
-		]
-
-		if _is_upright_phone():
-			_eco_lbl.text = "Öko T%d/%d · Kolonien %d/%d · Proben %d\nFlora %d·%d·%d · Fauna %d·%d·%d" % [
-				stab_t, raw_t, int(p.get("colony_level", 0)), 1 + stab_t, _bio_samples,
-				int(fl["small"]), int(fl["medium"]), int(fl["large"]),
-				int(fa["herbivore_1"]), int(fa["herbivore_2"]), int(fa["carnivore"]),
-			]
+	if _life_board != null:
+		var chosen: Dictionary = SpaceCatalogScript.get_tool(_selected_tool_id)
+		_life_board.show_planet(p, raw_t, stab_t, _bio_samples, chosen.get("shift", Vector2.ZERO))
 
 	if _mission_lbl != null:
 		if _active_mission.is_empty():

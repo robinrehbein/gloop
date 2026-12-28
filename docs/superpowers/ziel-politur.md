@@ -127,7 +127,7 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [ ] Weltraum: Ein Bund könnte mehr gemeinsam tun (ein Riff, ein Riesenkristall oder ein Festplanet, an dem alle nacheinander bauen)
 - [x] Weltraum: Das Schiff fliegt mit Stick oder Tipp rund um den Planeten, holt über Schloten Glimmersalz hoch, die Nachtseite liegt im Mondlicht
 - [x] Weltraum: Schnee und Eis haben blaue Schatten, Falten und Risse statt weißer Flecken, Gebirge und Wüsten haben feines Relief und Dünen; der Planeten-Shader rechnet dabei etwas weniger als vorher
-- [ ] Weltraum: Die Zeile „Öko T3/3 · Flora S:3 M:3 …“ in der Planetenansicht ist kaum verständlich, Bilder wären besser
+- [x] Weltraum: Statt der Zahlenzeile zeigt eine gezeichnete Tafel das Klima als Zielscheibe (ein Pfeil zeigt, wohin das gewählte Werkzeug schiebt), Pflanzen und Tiere je Stufe und in Worten, was fehlt. Gesät wird Stufe für Stufe
 - [x] Weltraum: Jede Waffe hat ihr eigenes Geschoss (Bolzen, Lanze, Rakete mit Schweif, dunkle Kugel mit Ringen), Schüsse folgen der Rundung des Planeten, Schiffe zerbrechen in Funken und Trümmer, der Schild leuchtet an der Trefferstelle, gezielt wird auf den nächsten Feind
 - [x] Weltraum: Ein Tipp auf einen Feind markiert ihn, das Schiff schießt mit dem Laser weiter, bis alle besiegt sind, die Waffen öffnen sich von selbst, und Pfeile am Rand zeigen Feinde außerhalb des Bildes
 - [ ] Weltraum: Zielen durch Antippen mit Finger und Controller am Gerät ausprobieren

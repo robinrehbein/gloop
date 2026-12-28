@@ -4383,15 +4383,12 @@ func test_round44_ui_and_retry_ramp() -> void:
 		"R132: TimelineModal renders non-null section header icons (star/dna/timeline)"
 	)
 
-	# R133: SpaceStage EcoBarIcon (leaf.png) & GloopediaModal 6-icon stat grid
+	# R133: SpaceStage LifeBoard & GloopediaModal 6-icon stat grid
 	var sp_src_r133: String = FileAccess.get_file_as_string("res://src/stages/space/space_stage.gd")
 	_assert(
-		sp_src_r133.contains('eco_icon.name = "EcoBarIcon"')
-		and sp_src_r133.contains('_eco_info_row.name = "EcoBarInfoRow"')
-		and sp_src_r133.contains('AssetLib.icon("leaf", 16)')
-		and sp_src_r133.contains("_eco_info_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if eco_wide_lbl else Control.SIZE_EXPAND_FILL")
-		and AssetLib.icon("leaf", 16) != null,
-		"R133: SpaceStage wires EcoBarInfoRow/EcoBarIcon (leaf.png) with responsive width sync"
+		sp_src_r133.contains('_life_board.name = "LifeBoard"')
+		and AssetLib.icon("city", 20) != null and AssetLib.icon("dna", 20) != null,
+		"R133: SpaceStage shows the life of a planet as a drawn board"
 	)
 
 	var gm_ok_r133: bool = false
@@ -7687,6 +7684,7 @@ func _test_planet_looks() -> void:
 	await _test_city_signs()
 	_test_space_signs()
 	_test_village_watch()
+	_test_life_board()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -9127,3 +9125,26 @@ func _test_village_watch() -> void:
 	manager.online_enabled = online_before
 	DirAccess.remove_absolute("user://test_watch.json")
 	villages.book_path = path_before
+
+
+func _test_life_board() -> void:
+	var board: GDScript = load("res://src/stages/space/life_board.gd")
+	var catalog: GDScript = load("res://src/stages/space/space_catalog.gd")
+	var blank: Dictionary = {"name": "A", "temp": 0.9, "atmo": 0.2, "flora": {"small": 0, "medium": 0, "large": 0}, "fauna": {"herbivore_1": 0, "herbivore_2": 0, "carnivore": 0}}
+	_assert(board.call("advice", blank, 0) == "Viel zu heiß" and board.call("next_slot", blank, 0) == [], "R259: A dead planet says what is wrong with its climate")
+	for step: Array in [["heater", 1, 0], ["cooler", -1, 0], ["atmo_gen", 0, 1], ["atmo_drain", 0, -1], ["cloud_vacuum", -1, -1], ["ice_asteroid", -1, 1], ["volcano", 1, 1]]:
+		var p: Dictionary = {"temp": 0.0, "atmo": 0.0}
+		_space_script.call("_shift_climate", p, catalog.call("get_tool", step[0]))
+		_assert(signf(p["temp"]) == step[1] and signf(p["atmo"]) == step[2], "R259: %s pushes the climate where its arrow points" % step[0])
+	blank["temp"] = 0.0
+	var sown: Array = []
+	for i: int in range(18):
+		var slot: Array = board.call("next_slot", blank, 3)
+		blank[slot[0]][slot[1]] += 1
+		sown.append(int(_space_script.call("compute_foodweb_tier", blank)))
+	_assert(sown[4] == 0 and sown[5] == 1 and sown[11] == 2 and sown[17] == 3, "R259: Life is sown one step after the other")
+	_assert(board.call("next_slot", blank, 3) == [] and board.call("advice", blank, 3) == "Ein Paradies!", "R259: A planet full of life is a paradise")
+	var one: Control = board.new()
+	one.call("show_planet", {"name": "Alt", "temp": 0.4, "atmo": 0.0, "flora": {}, "fauna": {}}, 2, 0, 0, Vector2.ZERO)
+	_assert(str(one.call("words")).begins_with("Es fehlen Pflanzen"), "R259: Planets of old saves without entries can be shown")
+	one.free()
