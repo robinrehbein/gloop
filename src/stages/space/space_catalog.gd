@@ -369,15 +369,15 @@ const SPACE_TOOLS: Array[Dictionary] = [
 
 const CAPTAIN_RANKS: Array[Dictionary] = [
 	{"rank": 1, "name": "Neuling", "xp": 0, "drive_bonus": 0.0, "desc": "Basis-Werkzeuge freigeschaltet."},
-	{"rank": 2, "name": "Kundschafter", "xp": 150, "drive_bonus": 5.0, "desc": "Wurmloch-Schlüssel, Schild & Auto-Geschütz."},
-	{"rank": 3, "name": "Kommandant", "xp": 380, "drive_bonus": 10.0, "desc": "Mega-Laser, Botschaft & Öko-Stabilisator."},
-	{"rank": 4, "name": "Kapitän", "xp": 700, "drive_bonus": 16.0, "desc": "Protonenrakete, Über-Geschütz & Bio-Protektor."},
-	{"rank": 5, "name": "Admiral", "xp": 1100, "drive_bonus": 22.0, "desc": "Weckstein & erweiterte Reichweite."},
-	{"rank": 6, "name": "Sternenlord", "xp": 1600, "drive_bonus": 29.0, "desc": "Antimaterie-Bombe freigeschaltet."},
-	{"rank": 7, "name": "Galaxiewächter", "xp": 2200, "drive_bonus": 36.0, "desc": "Hohe Schild- & Antriebseffizienz."},
-	{"rank": 8, "name": "Kosmischer Meister", "xp": 2900, "drive_bonus": 44.0, "desc": "Urfunke nutzbar."},
-	{"rank": 9, "name": "Sternen-Legende", "xp": 3700, "drive_bonus": 54.0, "desc": "Planeten-Sprenger & maximale Sensorik."},
-	{"rank": 10, "name": "Allmächtiger", "xp": 4600, "drive_bonus": 68.0, "desc": "Meister der gesamten Galaxie!"},
+	{"rank": 2, "name": "Kundschafter", "xp": 250, "drive_bonus": 5.0, "desc": "Wurmloch-Schlüssel, Schild & Auto-Geschütz."},
+	{"rank": 3, "name": "Kommandant", "xp": 700, "drive_bonus": 10.0, "desc": "Mega-Laser, Botschaft & Öko-Stabilisator."},
+	{"rank": 4, "name": "Kapitän", "xp": 1400, "drive_bonus": 16.0, "desc": "Protonenrakete, Über-Geschütz & Bio-Protektor."},
+	{"rank": 5, "name": "Admiral", "xp": 2300, "drive_bonus": 22.0, "desc": "Weckstein & erweiterte Reichweite."},
+	{"rank": 6, "name": "Sternenlord", "xp": 3500, "drive_bonus": 29.0, "desc": "Antimaterie-Bombe freigeschaltet."},
+	{"rank": 7, "name": "Galaxiewächter", "xp": 5000, "drive_bonus": 36.0, "desc": "Hohe Schild- & Antriebseffizienz."},
+	{"rank": 8, "name": "Kosmischer Meister", "xp": 6800, "drive_bonus": 44.0, "desc": "Urfunke nutzbar."},
+	{"rank": 9, "name": "Sternen-Legende", "xp": 9000, "drive_bonus": 54.0, "desc": "Planeten-Sprenger & maximale Sensorik."},
+	{"rank": 10, "name": "Allmächtiger", "xp": 12000, "drive_bonus": 68.0, "desc": "Meister der gesamten Galaxie!"},
 ]
 
 const SPICE_PRICES: Dictionary = {

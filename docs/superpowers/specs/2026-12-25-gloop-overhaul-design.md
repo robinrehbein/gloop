@@ -148,3 +148,13 @@ Gilt für Insel und Stamm, die Zwischensequenzen nutzen Wasser- und Bodenshader 
 - **Superkräfte:** Sie helfen, entscheiden die Phase aber nicht mehr allein.
 - **Alte Spielstände:** Ohne gespeicherte Räte gelten die fälligen als abgehalten.
 - **Messen:** `tests/tools/civ_playthrough.gd` spielt die Phase. Vorher 2,2 bis 3,9 Minuten, jetzt 7,2 bis 9,3 Minuten.
+
+## Raumfahrtphase: Lied des Leuchtens
+
+- **Bogen:** Das Erste Leuchten im Kern antwortet auf ein Lied aus vier Strophen: Leben, Freundschaft, Weite und Mut. Jede Strophe hat drei Töne. Der Kern öffnet sich ab Rang 5 mit neun der zwölf Töne, darunter mindestens einer je Strophe. Die Reihenfolge ist frei. Alle Zahlen stehen in `space_rules.gd`.
+- **Leben:** Welten, die der Spieler selbst belebt hat. **Freundschaft:** verbündete Völker, und ein Volk verbündet sich erst nach einem erfüllten Gefallen. **Weite:** besuchte Systeme und Kolonien. **Mut:** befreite Bollwerke des Eisenschwarms, das sind Gefechte in mehreren Wellen.
+- **Belohnung:** Jeder Ton stärkt das Schiff: Hülle, Geleitschutz, Frachtraum oder Waffen.
+- **Geld:** Ein Markt, der viel Glimmersalz gekauft hat, zahlt weniger und erholt sich langsam. Kolonien und Geschenke werden mit der Zahl teurer.
+- **Gefallen:** Jedes Volk bietet zwei Missionen an, die zu ihm passen und mit der Zeit größer werden. Den Dank gibt es bei dem Volk, das gefragt hat.
+- **Alte Spielstände:** Der Rang bleibt erhalten. Wer Rang 5 schon hatte, kommt ohne Lied in den Kern.
+- **Messen:** `tests/tools/space_playthrough.gd` spielt die Phase.

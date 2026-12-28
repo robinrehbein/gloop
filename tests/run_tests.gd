@@ -62,6 +62,7 @@ func _run_all() -> void:
 	_test_cell_ecology(gs)
 	_test_tribal_rules()
 	_test_civ_rules()
+	_test_space_rules()
 	_test_cell_world_and_graphics(gs)
 	_test_species_maker()
 	await _test_planet_looks()
@@ -3626,13 +3627,17 @@ func test_round44_ui_and_retry_ramp() -> void:
 
 	# R108: Space Missions semantic icons & Galaxy Core Finale reward card
 	var spd_src_r108: String = FileAccess.get_file_as_string("res://src/stages/space/space_diplomacy_dialog.gd")
-	var mis_icons_ok_r108: bool = (
-		spd_src_r108.contains('"icon": "gold"')
-		and spd_src_r108.contains('"icon": "combat"')
-		and spd_src_r108.contains('"icon": "leaf"')
-		and spd_src_r108.contains('"icon": "diplomacy"')
-		and spd_src_r108.contains('title_row.name = "MissionTitleRow"')
-	)
+	var expected_icons_r108: Array[String] = ["gold", "combat", "leaf", "diplomacy"]
+	var real_offers_r108: Array[Dictionary] = [
+		SpaceRules.offers("Kristall-Bund", 0, 0)[0],
+		SpaceRules.offers("Sternen-Gilde", 2, 0)[0],
+		SpaceRules.offers("Blatt-Republik", 0, 0)[0],
+		SpaceRules.offers("Heimat", 1, 0)[0],
+	]
+	var mis_icons_ok_r108: bool = spd_src_r108.contains('title_row.name = "MissionTitleRow"')
+	for idx_r108: int in range(expected_icons_r108.size()):
+		if str(real_offers_r108[idx_r108].get("icon", "")) != expected_icons_r108[idx_r108]:
+			mis_icons_ok_r108 = false
 	var mis_nodes_ok_r108: bool = false
 	if spd_scr_r107 != null:
 		var dlg_r108: Control = spd_scr_r107.new() as Control
@@ -3642,14 +3647,19 @@ func test_round44_ui_and_retry_ramp() -> void:
 			"is_own": true,
 			"relation": 100,
 			"active_mission": {},
+			"offers": real_offers_r108,
 		})
 		var mbox: Node = dlg_r108.get("_mis_box") as Node
 		var icon_rows: int = 0
+		var seen_tex_r108: Dictionary = {}
 		if mbox != null:
 			for ch: Node in mbox.find_children("MissionTitleRow", "HBoxContainer", true, false):
-				if ch.get_child_count() >= 2 and ch.get_child(0) is TextureRect and (ch.get_child(0) as TextureRect).texture != null:
-					icon_rows += 1
-		mis_nodes_ok_r108 = (icon_rows == 4)
+				if ch.get_child_count() >= 2 and ch.get_child(0) is TextureRect:
+					var ic_tex_r108: Texture2D = (ch.get_child(0) as TextureRect).texture
+					if ic_tex_r108 != null:
+						icon_rows += 1
+						seen_tex_r108[ic_tex_r108] = true
+		mis_nodes_ok_r108 = (icon_rows == 4 and seen_tex_r108.size() == 4)
 		root.remove_child(dlg_r108)
 		dlg_r108.free()
 	_assert(
@@ -3800,7 +3810,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 			"empire_name": "Gloopito",
 			"is_own": true,
 			"relation": 100,
-			"captain_xp": 420,
+			"captain_xp": 750,
 		})
 		var rbox_r112: Node = dlg_r112.get("_rank_box") as Node
 		var earned_cnt: int = 0
@@ -4160,7 +4170,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 	# R124: Semantic icons on SpaceDiplomacyDialog action & mission accept buttons
 	var spd_src_r124: String = FileAccess.get_file_as_string("res://src/stages/space/space_diplomacy_dialog.gd")
 	_assert(
-		spd_src_r124.contains('"Geschenk (-500 LM, +15)", UITheme.ACCENT_GREEN, Vector2(btn_w_gift, 42.0), "charm"')
+		spd_src_r124.contains('"Geschenk (-%d LM, +%d)" % [gift_cost_val, gift_rel_val], UITheme.ACCENT_GREEN, Vector2(btn_w_gift, 42.0), "charm"')
 		and spd_src_r124.contains('"Glimmersalz handeln (%d)" % safe_spice, UITheme.ACCENT_AMBER, Vector2(156.0, 42.0), "gold"')
 		and spd_src_r124.contains('"Botschaft (-1200 LM, +25)", UITheme.ACCENT_CYAN, Vector2(btn_w_gift + 6.0, 42.0), "city"')
 		and spd_src_r124.contains('"Bündnis schließen!", UITheme.ACCENT_GREEN, Vector2(160.0, 42.0), "diplomacy"')
@@ -4457,7 +4467,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 	if sd_scr_r135 != null:
 		var sd_r135: Node = sd_scr_r135.new() as Node
 		root.add_child(sd_r135)
-		sd_r135.call("open_with_state", {"is_own": true, "colony_count": 2, "ally_count": 1, "rank": 2, "xp": 200}, "diplomacy")
+		sd_r135.call("open_with_state", {"is_own": true, "colony_count": 2, "ally_count": 1, "rank": 2, "xp": 200, "offers": SpaceRules.offers("Heimat", 0, 0)}, "diplomacy")
 		var b_box_r135: VBoxContainer = sd_r135.find_child("BreakdownRows", true, false) as VBoxContainer
 		var own_ok: bool = (b_box_r135 != null and b_box_r135.get_child_count() == 3)
 		for bi: int in range(3):
@@ -6060,7 +6070,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 			"empire_name": "Gloopito",
 			"is_own": true,
 			"relation": 100,
-			"captain_xp": 420,
+			"captain_xp": 750,
 		})
 		var rbox_r163: Node = dlg_r163b.get("_rank_box") as Node
 		var cur_cards: Array[Node] = rbox_r163.find_children("CurrentRankCard", "PanelContainer", true, false) if rbox_r163 != null else []
@@ -6974,6 +6984,528 @@ func _test_civ_rules() -> void:
 	gs.call("deserialize_state", backup)
 
 
+func _test_space_rules() -> void:
+	var gs: Node = root.get_node("GameState")
+	var backup: Dictionary = (gs.call("serialize_state") as Dictionary).duplicate(true)
+	gs.call("reset_new_game")
+
+	# A: colony price rises 1500, 1950, ... in steps of 50
+	var col_costs_ok: bool = (
+		SpaceRules.colony_cost(0) == 1500
+		and SpaceRules.colony_cost(1) == 1950
+		and SpaceRules.colony_cost(2) == 2550
+		and SpaceRules.colony_cost(3) == 3300
+		and SpaceRules.colony_cost(-3) == 1500
+	)
+	for ci: int in range(1, 10):
+		var c_prev: int = SpaceRules.colony_cost(ci - 1)
+		var c_cur: int = SpaceRules.colony_cost(ci)
+		if c_cur <= c_prev or c_cur % SpaceRules.COLONY_COST_STEP != 0:
+			col_costs_ok = false
+	var sp: Node = _open_stage(_space_script)
+	var col_tool_info: Dictionary = SpaceCatalog.get_tool("colony_pack")
+	var col_cost_0: int = int(sp.call("_tool_cost", col_tool_info))
+	var systems_a: Array = sp.get("_systems") as Array
+	var home_idx: int = int(sp.get("_home_sys_idx"))
+	var outer_idx: int = -1
+	var bw_idx: int = -1
+	var bw2_idx: int = -1
+	var emp_idx: int = -1
+	var emp2_idx: int = -1
+	var first_emp_name: String = ""
+	for si: int in range(systems_a.size()):
+		if si == home_idx:
+			continue
+		var s_dict: Dictionary = systems_a[si] as Dictionary
+		var s_owner: String = str(s_dict.get("owner", ""))
+		if bool(sp.call("_is_bulwark", si)):
+			if bw_idx < 0:
+				bw_idx = si
+			elif bw2_idx < 0:
+				bw2_idx = si
+		elif s_owner == "Unbesiedelt" and outer_idx < 0:
+			outer_idx = si
+		elif s_owner != "Unbesiedelt" and s_owner != "Eisenschwarm" and s_owner != str(gs.get("species_name")) and not bool(s_dict.get("hostile", false)):
+			if emp_idx < 0:
+				emp_idx = si
+				first_emp_name = s_owner
+			elif emp2_idx < 0 and s_owner != first_emp_name:
+				emp2_idx = si
+	var outer_p0: Dictionary = ((systems_a[outer_idx] as Dictionary)["planets"] as Array)[0] as Dictionary
+	outer_p0["colonized"] = true
+	outer_p0["colony_level"] = 1
+	var col_cost_1: int = int(sp.call("_tool_cost", col_tool_info))
+	_assert(
+		col_costs_ok and col_cost_0 == 1500 and col_cost_1 == 1950,
+		"R300-A: Colony price rises 1500, 1950, ... in steps of 50"
+	)
+	_close_stage(sp)
+
+	# B: market saturation (unit by unit falling factor, floor, recovery through _tick_market)
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var sale_1: Dictionary = SpaceRules.sell_value(3, 100.0, 0)
+	var sale_floor: Dictionary = SpaceRules.sell_value(1, 100.0, 20)
+	var m_factors_ok: bool = (
+		is_equal_approx(SpaceRules.market_factor(0), 1.0)
+		and is_equal_approx(SpaceRules.market_factor(1), 0.95)
+		and is_equal_approx(SpaceRules.market_factor(2), 0.90)
+		and is_equal_approx(SpaceRules.market_factor(16), SpaceRules.MARKET_MIN_FACTOR)
+		and is_equal_approx(SpaceRules.market_factor(30), SpaceRules.MARKET_MIN_FACTOR)
+		and int(sale_1["gain"]) == 285
+		and is_equal_approx(float(sale_1["last_factor"]), 0.90)
+		and not bool(sale_1["saturated"])
+		and int(sale_floor["gain"]) == 20
+		and is_equal_approx(float(sale_floor["last_factor"]), SpaceRules.MARKET_MIN_FACTOR)
+		and bool(sale_floor["saturated"])
+	)
+	var m_key: String = str(sp.get("_current_sys_idx"))
+	var st_sale_1: Dictionary = sp.call("_sell_spice_here", 3, 100.0) as Dictionary
+	var st_sale_2: Dictionary = sp.call("_sell_spice_here", 1, 100.0) as Dictionary
+	var m_after_sell: int = int((sp.get("_market") as Dictionary).get(m_key, -1))
+	sp.call("_tick_market", SpaceRules.MARKET_RECOVER_SEC - 0.5)
+	var m_before_step: int = int((sp.get("_market") as Dictionary).get(m_key, -1))
+	sp.call("_tick_market", 0.5)
+	var m_after_one: int = int((sp.get("_market") as Dictionary).get(m_key, -1))
+	sp.call("_tick_market", SpaceRules.MARKET_RECOVER_SEC * 5.0)
+	var m_cleared: bool = not (sp.get("_market") as Dictionary).has(m_key)
+	_assert(
+		m_factors_ok
+		and int(st_sale_1["gain"]) == 285
+		and int(st_sale_2["gain"]) == 85
+		and m_after_sell == 4
+		and m_before_step == 4
+		and m_after_one == 3
+		and m_cleared,
+		"R300-B: Market factor falls per unit to its floor and recovers through _tick_market"
+	)
+
+	# C: song gate (closed with 9 notes and one empty strophe, open with 3/2/2/2, pass opens)
+	_assert(
+		not SpaceRules.song_is_open({"life": 3, "friends": 3, "reach": 3, "courage": 0}, false)
+		and SpaceRules.song_is_open({"life": 3, "friends": 2, "reach": 2, "courage": 2}, false)
+		and not SpaceRules.song_is_open({"life": 2, "friends": 2, "reach": 2, "courage": 2}, false)
+		and SpaceRules.song_is_open({"life": 0, "friends": 0, "reach": 0, "courage": 0}, true)
+		and SpaceRules.song_total({"life": 5, "friends": 3, "reach": 3, "courage": 0}) == 9,
+		"R300-C: Song stays closed with an empty strophe, opens at 3/2/2/2 and with pass"
+	)
+
+	# D: life notes thresholds; the home planet never counts
+	var empty_lv: Array[int] = []
+	var one_t1: Array[int] = [1]
+	var one_t2: Array[int] = [2]
+	var two_t2: Array[int] = [2, 2]
+	var t3_two_t2: Array[int] = [3, 2]
+	var three_t2: Array[int] = [2, 2, 2]
+	var t3_three_t2: Array[int] = [3, 2, 2]
+	var life_thresholds_ok: bool = (
+		SpaceRules.life_notes(empty_lv) == 0
+		and SpaceRules.life_notes(one_t1) == 1
+		and SpaceRules.life_notes(one_t2) == 1
+		and SpaceRules.life_notes(two_t2) == 2
+		and SpaceRules.life_notes(t3_two_t2) == 2
+		and SpaceRules.life_notes(three_t2) == 2
+		and SpaceRules.life_notes(t3_three_t2) == 3
+	)
+	var home_sys_d: Dictionary = (sp.get("_systems") as Array)[int(sp.get("_home_sys_idx"))] as Dictionary
+	var home_p_d: Dictionary = (home_sys_d["planets"] as Array)[0] as Dictionary
+	home_p_d["grown"] = 0
+	sp.set("_current_sys_idx", int(sp.get("_home_sys_idx")))
+	sp.set("_current_planet_idx", 0)
+	sp.call("_on_planet_life_raised", home_p_d, 3)
+	var home_ignored: bool = (
+		int(home_p_d.get("grown", 0)) == 0
+		and (sp.call("_grown_levels") as Array).is_empty()
+		and int((sp.get("_song_notes") as Dictionary).get("life", 0)) == 0
+	)
+	var out_p_d: Dictionary = (((sp.get("_systems") as Array)[outer_idx] as Dictionary)["planets"] as Array)[0] as Dictionary
+	sp.set("_current_sys_idx", outer_idx)
+	sp.set("_current_planet_idx", 0)
+	sp.call("_on_planet_life_raised", out_p_d, 1)
+	var outer_counts: bool = (
+		int(out_p_d.get("grown", 0)) == 1
+		and int((sp.get("_song_notes") as Dictionary).get("life", 0)) == 1
+	)
+	_assert(
+		life_thresholds_ok and home_ignored and outer_counts,
+		"R300-D: Life notes follow thresholds and the home planet never counts"
+	)
+	_close_stage(sp)
+
+	# E: note gifts are not added twice (even with a silo bought)
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	gs.set("sporebucks", 5000)
+	sp.set("_captain_xp", SpaceRules.NEW_RANK_XP[1])
+	sp.call("_use_tool", "spice_storage")
+	var silo_ok: bool = int(sp.get("_silo_cargo_bonus")) == SpaceRules.SILO_CARGO_BONUS
+	sp.set("_song_notes", {"life": 2, "friends": 1, "reach": 3, "courage": 2})
+	sp.call("_apply_song_gifts")
+	var exp_max_hp: float = float(sp.get("_base_ship_max_hp")) + 2.0 * SpaceRules.LIFE_HULL_PER_NOTE
+	var exp_cargo_cap: int = SpaceRules.BASE_CARGO_CAP + SpaceRules.SILO_CARGO_BONUS + 3 * SpaceRules.REACH_CARGO_PER_NOTE
+	var exp_wpn: int = 3
+	for _i: int in range(4):
+		sp.call("_apply_song_gifts")
+	_assert(
+		silo_ok
+		and is_equal_approx(float(sp.get("_ship_max_hp")), exp_max_hp)
+		and int(sp.get("_spice_cargo_cap")) == exp_cargo_cap
+		and int(sp.get("_weapon_level")) == exp_wpn,
+		"R300-E: Song note gifts apply once across repeated _apply_song_gifts calls with silo bonus"
+	)
+	_close_stage(sp)
+
+	# F: old save migration (1100 XP keeps rank 5 + pass + colony counts; 380 XP keeps rank 3 without pass)
+	gs.call("reset_new_game")
+	var old_run_5: Dictionary = {
+		"_captain_xp": 1100,
+		"systems": {
+			str(outer_idx): {
+				"relation": 50,
+				"planets": [{"colonized": true, "colony_level": 1}],
+			},
+		},
+	}
+	gs.call("set_stage_run", _gs_script.Stage.SPACE, old_run_5)
+	sp = _open_stage(_space_script)
+	var rank_old_5: int = int(SpaceCatalog.get_rank_for_xp(int(sp.get("_captain_xp"))).get("rank", 0))
+	var pass_old_5: bool = bool(sp.get("_song_pass"))
+	var col_old_5: Dictionary = (((sp.get("_systems") as Array)[outer_idx] as Dictionary)["planets"] as Array)[0] as Dictionary
+	var col_grown_5: int = int(col_old_5.get("grown", 0))
+	var life_note_5: int = int((sp.get("_song_notes") as Dictionary).get("life", 0))
+	var outer_cnt_5: int = int(sp.call("_count_outer_colonies"))
+	_close_stage(sp)
+
+	gs.call("reset_new_game")
+	var old_run_3: Dictionary = {"_captain_xp": 380}
+	gs.call("set_stage_run", _gs_script.Stage.SPACE, old_run_3)
+	sp = _open_stage(_space_script)
+	var rank_old_3: int = int(SpaceCatalog.get_rank_for_xp(int(sp.get("_captain_xp"))).get("rank", 0))
+	var pass_old_3: bool = bool(sp.get("_song_pass"))
+	_close_stage(sp)
+	_assert(
+		rank_old_5 == 5 and pass_old_5 and col_grown_5 >= 1 and life_note_5 >= 1 and outer_cnt_5 == 1
+		and rank_old_3 == 3 and not pass_old_3,
+		"R300-F: Old saves keep their rank, grant pass only at rank 5+, and count existing colonies"
+	)
+
+	# G: save and restore of a new run keeps notes, freed systems, colony ownership and market
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var g_systems: Array = sp.get("_systems") as Array
+	var g_bw_sys: Dictionary = g_systems[bw_idx] as Dictionary
+	var g_col_sys: Dictionary = g_systems[outer_idx] as Dictionary
+	var g_col_p: Dictionary = (g_col_sys["planets"] as Array)[0] as Dictionary
+	var g_bw_was: bool = bool(sp.call("_is_bulwark", bw_idx))
+	sp.set("_song_notes", {"life": 2, "friends": 1, "reach": 2, "courage": 1})
+	var g_freed: Dictionary = sp.get("_freed") as Dictionary
+	g_freed[str(bw_idx)] = true
+	g_bw_sys["owner"] = "Unbesiedelt"
+	g_bw_sys["hostile"] = false
+	g_bw_sys["relation"] = 50
+	g_col_p["colonized"] = true
+	g_col_p["colony_level"] = 1
+	g_col_sys["owner"] = str(gs.get("species_name"))
+	g_col_sys["hostile"] = false
+	sp.set("_market", {str(outer_idx): 5, str(bw_idx): 2})
+	sp.call("store_run")
+	var saved_g: Dictionary = JSON.parse_string(JSON.stringify(gs.call("get_stage_run", _gs_script.Stage.SPACE))) as Dictionary
+	_close_stage(sp)
+
+	gs.call("set_stage_run", _gs_script.Stage.SPACE, saved_g)
+	sp = _open_stage(_space_script)
+	var r_notes: Dictionary = sp.get("_song_notes") as Dictionary
+	var r_bw_sys: Dictionary = (sp.get("_systems") as Array)[bw_idx] as Dictionary
+	var r_col_sys: Dictionary = (sp.get("_systems") as Array)[outer_idx] as Dictionary
+	var r_col_p: Dictionary = (r_col_sys["planets"] as Array)[0] as Dictionary
+	var r_market: Dictionary = sp.get("_market") as Dictionary
+	_assert(
+		g_bw_was
+		and int(r_notes.get("life", 0)) == 2
+		and int(r_notes.get("friends", 0)) == 1
+		and int(r_notes.get("reach", 0)) == 2
+		and int(r_notes.get("courage", 0)) == 1
+		and bool((sp.get("_freed") as Dictionary).get(str(bw_idx), false))
+		and str(r_bw_sys.get("owner", "")) != "Eisenschwarm"
+		and not bool(r_bw_sys.get("hostile", true))
+		and bool(r_col_p.get("colonized", false))
+		and str(r_col_sys.get("owner", "")) == str(gs.get("species_name"))
+		and not bool(r_col_sys.get("hostile", true))
+		and int(r_market.get(str(outer_idx), 0)) == 5
+		and int(r_market.get(str(bw_idx), 0)) == 2,
+		"R300-G: New run save/restore preserves notes, freed systems, colony ownership and market"
+	)
+	_close_stage(sp)
+
+	# H: bulwark fight lifecycle, tool restrictions, breather and rewards
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var h_bw_sys: Dictionary = (sp.get("_systems") as Array)[bw_idx] as Dictionary
+	var h_bw_p: Dictionary = (h_bw_sys["planets"] as Array)[0] as Dictionary
+	h_bw_p["scanned"] = false
+	h_bw_p["colonized"] = false
+	h_bw_p["colony_level"] = 0
+	h_bw_p["destroyed"] = false
+	sp.set("_spice_cargo", 3)
+	gs.set("sporebucks", 5000)
+	sp.call("_jump_to_system", bw_idx)
+	var h_started: bool = bool(sp.get("_bulwark_fight")) and not (sp.get("_enemies") as Array).is_empty()
+	(sp.get("_tool_cooldowns") as Dictionary).clear()
+	sp.call("_use_tool", "colony_pack")
+	sp.call("_use_tool", "scanner")
+	sp.call("_use_tool", "cash_converter")
+	var h_cds: Dictionary = sp.get("_tool_cooldowns") as Dictionary
+	var h_blocked_ok: bool = (
+		not bool(h_bw_p.get("colonized", false))
+		and int(h_bw_p.get("colony_level", 0)) == 0
+		and not bool(h_bw_p.get("scanned", false))
+		and int(sp.get("_spice_cargo")) == 3
+		and int(gs.get("sporebucks")) == 5000
+		and not h_cds.has("colony_pack")
+		and not h_cds.has("scanner")
+		and not h_cds.has("cash_converter")
+	)
+	sp.call("_jump_to_system", home_idx)
+	var h_left_ok: bool = not bool(sp.get("_bulwark_fight")) and bool(sp.call("_is_bulwark", bw_idx))
+	sp.call("_jump_to_system", bw_idx)
+	var h_sb_before: int = int(gs.get("sporebucks"))
+	var h_killed_before: int = int(sp.get("_enemies_defeated"))
+	var h_exp_waves: int = SpaceRules.bulwark_waves(0).size()
+	var h_waves_cleared: int = 0
+	var h_ticks: int = 0
+	while bool(sp.get("_bulwark_fight")) and h_ticks < 20:
+		h_ticks += 1
+		var h_enemies: Array = sp.get("_enemies") as Array
+		if not h_enemies.is_empty():
+			for e: Dictionary in h_enemies:
+				e["hp"] = 0.0
+			sp.call("_tick_combat", 0.016)
+			h_waves_cleared += 1
+		sp.call("_tick_bulwark_fight", 0.016)
+		var h_wait: float = float(sp.get("_bulwark_wait"))
+		if h_wait > 0.0:
+			sp.call("_tick_bulwark_fight", h_wait + 0.05)
+	var h_killed: int = int(sp.get("_enemies_defeated")) - h_killed_before
+	var h_reward_ok: bool = int(gs.get("sporebucks")) - h_sb_before == h_killed * SpaceRules.SWARM_REWARD_SB + 900
+	_assert(
+		h_started
+		and h_blocked_ok
+		and h_left_ok
+		and not bool(sp.get("_bulwark_fight"))
+		and not bool(sp.call("_is_bulwark", bw_idx))
+		and h_waves_cleared == h_exp_waves
+		and int((sp.get("_song_notes") as Dictionary).get("courage", 0)) == 1
+		and h_reward_ok,
+		"R300-H: Bulwark starts/ends on entry/exit, blocks 3 tools, and frees with courage note and 900 Lumen"
+	)
+
+	# I: losing the ship in a bulwark brings it home and leaves no fight running
+	sp.call("_jump_to_system", bw2_idx)
+	var i_started: bool = bool(sp.get("_bulwark_fight"))
+	sp.set("_ship_shield", 0.0)
+	sp.set("_ship_hp", 10.0)
+	sp.call("_damage_player", 50.0)
+	_assert(
+		i_started
+		and int(sp.get("_current_sys_idx")) == home_idx
+		and not bool(sp.get("_bulwark_fight"))
+		and bool(sp.call("_is_bulwark", bw2_idx))
+		and float(sp.get("_ship_hp")) > 0.0
+		and (sp.get("_enemies") as Array).is_empty(),
+		"R300-I: Losing the ship in a bulwark warps home and leaves no fight running"
+	)
+	_close_stage(sp)
+
+	# J: relation stops at 79 without favour and ally is refused; after a claimed mission it succeeds
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var j_sys: Dictionary = (sp.get("_systems") as Array)[emp_idx] as Dictionary
+	var j_name: String = str(j_sys.get("owner", ""))
+	sp.call("_jump_to_system", emp_idx)
+	j_sys["relation"] = 70
+	var j_capped: int = int(sp.call("_apply_relation_delta", j_sys, 20))
+	var j_needs_fav_before: bool = bool(sp.call("_needs_favour_for_ally", j_sys))
+	sp.call("_on_diplomacy_action", "ally", {"empire": j_name})
+	var j_refused_rel: int = int(j_sys.get("relation", 0))
+	j_sys["relation"] = 58
+	sp.set("_active_mission", {
+		"type": "visit_systems",
+		"title": "Gefallen",
+		"desc": "Test",
+		"target": 1,
+		"progress": 1,
+		"reward_sb": 500,
+		"reward_xp": 90,
+		"giver": j_name,
+	})
+	sp.call("_on_diplomacy_action", "claim_mission", {})
+	var j_after_claim_rel: int = int(j_sys.get("relation", 0))
+	var j_needs_fav_after: bool = bool(sp.call("_needs_favour_for_ally", j_sys))
+	sp.call("_on_diplomacy_action", "ally", {"empire": j_name})
+	_assert(
+		j_capped == 79
+		and j_needs_fav_before
+		and j_refused_rel == 79
+		and j_after_claim_rel == 76
+		and not j_needs_fav_after
+		and int(j_sys.get("relation", 0)) == 100,
+		"R300-J: Relation caps at 79 without favour, ally is refused until a mission is claimed"
+	)
+
+	# K: a mission can only be claimed at its giver
+	var k_giver_name: String = str(((sp.get("_systems") as Array)[emp_idx] as Dictionary).get("owner", ""))
+	gs.set("sporebucks", 1000)
+	sp.set("_active_mission", {
+		"type": "visit_systems",
+		"title": "Rückgabe",
+		"desc": "Test",
+		"target": 1,
+		"progress": 1,
+		"reward_sb": 650,
+		"reward_xp": 90,
+		"giver": k_giver_name,
+	})
+	sp.call("_jump_to_system", emp2_idx)
+	sp.call("_on_diplomacy_action", "claim_mission", {})
+	var k_blocked_elsewhere: bool = (
+		not (sp.get("_active_mission") as Dictionary).is_empty()
+		and int(gs.get("sporebucks")) == 1000
+	)
+	sp.call("_jump_to_system", emp_idx)
+	sp.call("_on_diplomacy_action", "claim_mission", {})
+	_assert(
+		k_blocked_elsewhere
+		and (sp.get("_active_mission") as Dictionary).is_empty()
+		and int(gs.get("sporebucks")) == 1650,
+		"R300-K: A completed mission can only be claimed at its giver"
+	)
+	_close_stage(sp)
+
+	# L: every empire except Eisenschwarm has two different valid offers for done_here 0..5
+	var valid_m_types: Array[String] = ["spice_delivery", "defend_colony", "terraform_planet", "visit_systems", "colonize", "ally_empire"]
+	var offers_ok: bool = SpaceRules.offers("Eisenschwarm", 0, 0).is_empty()
+	var non_swarm_count: int = 0
+	for ep: Dictionary in SpaceCatalog.EMPIRE_PROFILES:
+		var ep_name: String = str(ep.get("name", ""))
+		if ep_name == "Eisenschwarm":
+			continue
+		non_swarm_count += 1
+		for done_here: int in range(6):
+			var list: Array[Dictionary] = SpaceRules.offers(ep_name, done_here, done_here)
+			if list.size() != 2 or str(list[0].get("type", "")) == str(list[1].get("type", "")):
+				offers_ok = false
+				continue
+			for off: Dictionary in list:
+				var o_title: String = str(off.get("title", ""))
+				var o_desc: String = str(off.get("desc", ""))
+				if not valid_m_types.has(str(off.get("type", ""))):
+					offers_ok = false
+				if int(off.get("target", 0)) < 1:
+					offers_ok = false
+				if o_title.is_empty() or o_title.contains("%") or o_desc.is_empty() or o_desc.contains("%"):
+					offers_ok = false
+				if str(off.get("giver", "")) != ep_name:
+					offers_ok = false
+	_assert(
+		offers_ok and non_swarm_count == 6,
+		"R300-L: Every empire except Eisenschwarm offers 2 distinct valid missions without % signs"
+	)
+
+	# M: gift price rises, effect falls to at least 5
+	var gifts_ok: bool = (
+		SpaceRules.gift_cost(0) == 500
+		and SpaceRules.gift_relation(0) == 15
+		and SpaceRules.gift_relation(5) == 5
+		and SpaceRules.gift_relation(20) == 5
+	)
+	for gi: int in range(1, 10):
+		if SpaceRules.gift_cost(gi) <= SpaceRules.gift_cost(gi - 1):
+			gifts_ok = false
+		if SpaceRules.gift_relation(gi) > SpaceRules.gift_relation(gi - 1) or SpaceRules.gift_relation(gi) < 5:
+			gifts_ok = false
+	_assert(
+		gifts_ok,
+		"R300-M: Gift price rises and relation gain falls down to at least 5"
+	)
+
+	# N: core refuses rank 5 without song and accepts with song; last wave has a leader
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	sp.call("_set_zoom_tier", 2)
+	sp.set("_captain_xp", SpaceRules.NEW_RANK_XP[4])
+	sp.set("_song_notes", {"life": 3, "friends": 3, "reach": 3, "courage": 0})
+	sp.set("_song_pass", false)
+	sp.set("_ship_pos", Vector3(1.0, 2.0, 0.0))
+	sp.call("_tick_core_guard", 0.1)
+	var n_refused: bool = (
+		not bool(sp.get("_core_fight"))
+		and not bool(sp.get("_core_reached"))
+		and Vector2((sp.get("_ship_pos") as Vector3).x, (sp.get("_ship_pos") as Vector3).z).length() >= 6.4
+	)
+	sp.set("_song_notes", {"life": 3, "friends": 2, "reach": 2, "courage": 2})
+	sp.set("_ship_pos", Vector3(1.0, 2.0, 0.0))
+	sp.call("_tick_core_guard", 0.1)
+	var n_started: bool = bool(sp.get("_core_fight"))
+	var n_last_leaders: int = 0
+	var n_last_size: int = 0
+	var n_ticks: int = 0
+	while bool(sp.get("_core_fight")) and n_ticks < 6:
+		n_ticks += 1
+		var n_enemies: Array = sp.get("_enemies") as Array
+		if int(sp.get("_core_wave")) == SpaceRules.CORE_WAVES.size() - 1:
+			n_last_size = n_enemies.size()
+			for e: Dictionary in n_enemies:
+				if bool(e.get("is_leader", false)):
+					n_last_leaders += 1
+		for e: Dictionary in n_enemies:
+			e["hp"] = 0.0
+		sp.call("_tick_core_guard", 0.1)
+	_assert(
+		n_refused
+		and n_started
+		and n_last_size == SpaceRules.CORE_WAVES[SpaceRules.CORE_WAVES.size() - 1]
+		and n_last_leaders == 1
+		and bool(sp.get("_core_reached")),
+		"R300-N: Core refuses rank 5 without song, accepts with song, and spawns a leader in the last wave"
+	)
+
+	# O: harvester gives nothing on an empty planet
+	var o_p: Dictionary = sp.call("_get_current_planet") as Dictionary
+	o_p["spice_stored"] = 0
+	sp.set("_spice_cargo", 2)
+	(sp.get("_tool_cooldowns") as Dictionary).clear()
+	sp.call("_use_tool", "spice_harvester")
+	_assert(
+		int(sp.get("_spice_cargo")) == 2
+		and int(o_p.get("spice_stored", 0)) == 0
+		and not (sp.get("_tool_cooldowns") as Dictionary).has("spice_harvester"),
+		"R300-O: Spice harvester gives nothing on an empty planet"
+	)
+
+	# P: rank tab shows SongOfGlowCard with four strophes
+	var dip_scr_p: GDScript = load("res://src/stages/space/space_diplomacy_dialog.gd") as GDScript
+	var dlg_p: Control = dip_scr_p.new() as Control
+	root.add_child(dlg_p)
+	dlg_p.call("refresh_state", sp.call("_build_diplomacy_state"))
+	var song_card_p: Node = (dlg_p.get("_rank_box") as Node).get_node_or_null("SongOfGlowCard")
+	var strophe_ok: bool = song_card_p != null
+	if strophe_ok:
+		var found_strophes: Array[Node] = song_card_p.find_children("SongStrophe_*", "Control", true, false)
+		strophe_ok = found_strophes.size() == 4
+		for st_id: String in SpaceRules.STROPHE_ORDER:
+			if song_card_p.find_child("SongStrophe_" + st_id, true, false) == null:
+				strophe_ok = false
+	_assert(
+		strophe_ok,
+		"R300-P: Rank tab shows SongOfGlowCard with all four strophes"
+	)
+	root.remove_child(dlg_p)
+	dlg_p.free()
+	_close_stage(sp)
+
+	gs.call("deserialize_state", backup)
+
+
 func _test_goals_and_kept_progress(gs: Node, sm: Node) -> void:
 	var backup: Dictionary = (gs.call("serialize_state") as Dictionary).duplicate(true)
 	var router: Callable = gs.get("stage_router") as Callable
@@ -7119,7 +7651,8 @@ func _test_goals_and_kept_progress(gs: Node, sm: Node) -> void:
 	sp.set("_ship_pos", Vector3(1.0, 2.0, 0.0))
 	sp.call("_tick_core_guard", 0.1)
 	_assert(not bool(sp.get("_core_reached")) and not bool(sp.get("_core_fight")) and (sp.get("_ship_pos") as Vector3).length() > 6.0, "R168-Q: Swarm keeps low ranks out of the core")
-	sp.set("_captain_xp", 1200)
+	sp.set("_captain_xp", 2300)
+	sp.set("_song_notes", {"life": 3, "friends": 2, "reach": 2, "courage": 2})
 	sp.set("_ship_pos", Vector3(1.0, 2.0, 0.0))
 	sp.call("_tick_core_guard", 0.1)
 	var waves: int = 0
@@ -7138,7 +7671,7 @@ func _test_goals_and_kept_progress(gs: Node, sm: Node) -> void:
 	sm.call("load_game", 7, dir)
 	sp = _open_stage(_space_script)
 	_assert(
-		changed == 1 and int(sp.get("_captain_xp")) >= 1200 and bool(sp.get("_core_reached"))
+		changed == 1 and int(sp.get("_captain_xp")) >= 2300 and bool(sp.get("_core_reached"))
 		and bool((((sp.get("_systems") as Array)[3]["planets"] as Array)[0] as Dictionary)["colonized"]),
 		"R168-S: Captain rank, core and colonies survive editor and save file"
 	)

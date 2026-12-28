@@ -2,6 +2,7 @@ class_name SpaceDiplomacyDialog
 extends Control
 
 const SpaceCatalogScript = preload("res://src/stages/space/space_catalog.gd")
+const SpaceRulesScript = preload("res://src/stages/space/space_rules.gd")
 const AQUA_MINT_BORDER: Color = Color(0.36, 0.95, 0.88, 0.55)
 const AQUA_MINT_DIVIDER: Color = Color(0.36, 0.95, 0.88, 0.30)
 const AQUA_MINT_CARD_RIM: Color = Color(0.36, 0.95, 0.88, 0.34)
@@ -868,13 +869,14 @@ func refresh_state(state: Dictionary) -> void:
 		if _rel_lbl != null and is_instance_valid(_rel_lbl):
 			_rel_lbl.text = "%s (%d/100)" % [SpaceCatalogScript.get_relation_label(rel), rel]
 			_rel_lbl.add_theme_color_override("font_color", SpaceCatalogScript.get_relation_color(rel))
+		var gift_rel_sum: int = SpaceRulesScript.gift_relation_total(gifts_given)
 		var b_lines: Array[String] = [
-			"Geschenke: +%d" % (gifts_given * 15),
+			"Geschenke: +%d" % gift_rel_sum,
 			"Missionen: +%d" % (missions_done * 18),
 			"Botschaft: %s" % ("+25" if has_embassy else "Keine"),
 		]
 		var b_rows: Array = [
-			["gold", "Geschenke: +%d" % (gifts_given * 15)],
+			["gold", "Geschenke: +%d" % gift_rel_sum],
 			["radar", "Missionen: +%d" % (missions_done * 18)],
 			["city", "Botschaft: %s" % ("+25" if has_embassy else "Keine")],
 		]
@@ -886,7 +888,7 @@ func refresh_state(state: Dictionary) -> void:
 		_set_breakdown_rows(b_rows)
 		_rebuild_hologram(captain_seed, false)
 
-	_rebuild_diplomacy_tab(empire_name, rel, is_own, is_uncolonized, has_embassy, spice_cargo)
+	_rebuild_diplomacy_tab(empire_name, rel, is_own, is_uncolonized, has_embassy, spice_cargo, gifts_given)
 	_rebuild_missions_tab(state)
 	_rebuild_rank_tab(state)
 
@@ -978,7 +980,7 @@ func _rebuild_hologram(seed_val: int, use_player: bool) -> void:
 	_holo_root.add_child(_holo_captain)
 
 
-func _rebuild_diplomacy_tab(empire_name: String, rel: int, is_own: bool, is_uncolonized: bool, has_embassy: bool, spice_cargo: int) -> void:
+func _rebuild_diplomacy_tab(empire_name: String, rel: int, is_own: bool, is_uncolonized: bool, has_embassy: bool, spice_cargo: int, gifts_given: int = 0) -> void:
 	if _dip_box == null or not is_instance_valid(_dip_box):
 		return
 	for c: Node in _dip_box.get_children():
@@ -1101,7 +1103,9 @@ func _rebuild_diplomacy_tab(empire_name: String, rel: int, is_own: bool, is_unco
 	_dip_box.add_child(actions)
 
 	var btn_w_gift: float = 160.0 if (LayoutManager.is_narrow_phone() or LayoutManager.is_portrait) else 182.0
-	var b_gift: Button = UITheme.make_button("Geschenk (-500 LM, +15)", UITheme.ACCENT_GREEN, Vector2(btn_w_gift, 42.0), "charm")
+	var gift_cost_val: int = SpaceRulesScript.gift_cost(gifts_given)
+	var gift_rel_val: int = SpaceRulesScript.gift_relation(gifts_given)
+	var b_gift: Button = UITheme.make_button("Geschenk (-%d LM, +%d)" % [gift_cost_val, gift_rel_val], UITheme.ACCENT_GREEN, Vector2(btn_w_gift, 42.0), "charm")
 	b_gift.pressed.connect(func() -> void:
 		if is_instance_valid(self) and not safe_empire.is_empty():
 			action_requested.emit("gift", {"empire": safe_empire})
@@ -1155,6 +1159,10 @@ static func _mission_icon_for_type(m_type: String) -> String:
 			return "combat"
 		"terraform_planet":
 			return "leaf"
+		"visit_systems":
+			return "galaxy"
+		"colonize":
+			return "city"
 		"ally_empire":
 			return "diplomacy"
 		_:
@@ -1246,8 +1254,11 @@ func _rebuild_missions_tab(state: Dictionary) -> void:
 
 		var md: Label = Label.new()
 		md.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		md.text = "%s\nBelohnung: +%d LM & +%d XP" % [
+		var m_giver: String = _safe_str(active_m.get("giver", ""), "").strip_edges()
+		var giver_line: String = ("\nAuftraggeber: %s" % m_giver) if not m_giver.is_empty() else ""
+		md.text = "%s%s\nBelohnung: +%d LM & +%d XP" % [
 			m_desc,
+			giver_line,
 			m_reward_sb,
 			m_reward_xp,
 		]
@@ -1277,49 +1288,30 @@ func _rebuild_missions_tab(state: Dictionary) -> void:
 		row.add_child(b_cancel)
 		return
 
+	var offers_raw: Variant = state.get("offers", [])
+	var offers: Array[Dictionary] = []
+	if offers_raw is Array:
+		for item: Variant in (offers_raw as Array):
+			if item is Dictionary:
+				offers.append(item as Dictionary)
+
+	if offers.is_empty():
+		var none_lbl: Label = Label.new()
+		none_lbl.name = "NoOffersLabel"
+		none_lbl.text = "Hier braucht gerade niemand Hilfe."
+		none_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		none_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		none_lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
+		none_lbl.add_theme_font_size_override("font_size", 13)
+		none_lbl.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
+		_mis_box.add_child(none_lbl)
+		return
+
 	_mis_box.add_child(_make_section_header(
 		"MissionsSectionHeader", "radar", "MissionsSectionIcon",
-		"Wiederholbare Galaxie-Missionen:", UITheme.ACCENT_AMBER, 16
+		"Hier wird Hilfe gebraucht:", UITheme.ACCENT_AMBER, 16
 	))
 
-	var offers: Array[Dictionary] = [
-		{
-			"type": "spice_delivery",
-			"icon": "gold",
-			"title": "Glimmersalz-Lieferung",
-			"desc": "Ernte & liefere 4 Einheiten Glimmersalz an ein Imperium.",
-			"target": 4,
-			"reward_sb": 1400,
-			"reward_xp": 140,
-		},
-		{
-			"type": "defend_colony",
-			"icon": "combat",
-			"title": "Kolonie verteidigen",
-			"desc": "Zerstöre 2 Piraten- oder Eisenschwarm-Schiffe im Gefecht.",
-			"target": 2,
-			"reward_sb": 1800,
-			"reward_xp": 180,
-		},
-		{
-			"type": "terraform_planet",
-			"icon": "leaf",
-			"title": "Planet terraformen",
-			"desc": "Stabilisiere einen Planeten auf T1+ mit Flora & Fauna.",
-			"target": 1,
-			"reward_sb": 1600,
-			"reward_xp": 170,
-		},
-		{
-			"type": "ally_empire",
-			"icon": "diplomacy",
-			"title": "Imperium verbünden",
-			"desc": "Erreiche Verbündeten-Status (>= 80) bei einem fremden Reich.",
-			"target": 1,
-			"reward_sb": 2200,
-			"reward_xp": 220,
-		},
-	]
 	for off: Dictionary in offers:
 		var oc: PanelContainer = PanelContainer.new()
 		oc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1490,6 +1482,134 @@ func _rebuild_rank_tab(state: Dictionary) -> void:
 	sub_lbl.add_theme_font_size_override("font_size", 12)
 	sub_lbl.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
 	rank_vb.add_child(sub_lbl)
+
+	var song_raw: Variant = state.get("song", [])
+	var song_list: Array[Dictionary] = []
+	if song_raw is Array:
+		for item: Variant in (song_raw as Array):
+			if item is Dictionary:
+				song_list.append(item as Dictionary)
+	if not song_list.is_empty():
+		var song_total: int = 0
+		for st_sum: Dictionary in song_list:
+			song_total += clampi(_safe_int(st_sum.get("notes", 0), 0), 0, SpaceRulesScript.NOTES_PER_STROPHE)
+		var song_open: bool = bool(state.get("song_open", false))
+
+		var song_card: PanelContainer = PanelContainer.new()
+		song_card.name = "SongOfGlowCard"
+		song_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		song_card.add_theme_stylebox_override("panel", _make_jewel_glass_style(Color(0.040, 0.154, 0.185, 0.86), AQUA_MINT_CARD_RIM, 14, 1, 12, 10))
+		_rank_box.add_child(song_card)
+
+		var song_vb: VBoxContainer = VBoxContainer.new()
+		song_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		song_vb.add_theme_constant_override("separation", 7)
+		song_card.add_child(song_vb)
+
+		var song_hdr: HBoxContainer = HBoxContainer.new()
+		song_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		song_hdr.add_theme_constant_override("separation", 7)
+		song_vb.add_child(song_hdr)
+
+		var song_ic_tex: Texture2D = AssetLib.icon("star", 18)
+		if song_ic_tex != null:
+			var song_ic: TextureRect = TextureRect.new()
+			song_ic.texture = song_ic_tex
+			song_ic.custom_minimum_size = Vector2(18.0, 18.0)
+			song_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			song_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			song_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			song_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			song_hdr.add_child(song_ic)
+
+		var song_title: Label = Label.new()
+		song_title.text = "Lied des Leuchtens"
+		song_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		song_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		song_title.add_theme_font_override("font", UITheme.get_display_font(650))
+		song_title.add_theme_font_size_override("font_size", 15)
+		song_title.add_theme_color_override("font_color", UITheme.ACCENT_CYAN)
+		song_hdr.add_child(song_title)
+
+		var song_cnt: Label = Label.new()
+		song_cnt.text = ("%d/9 · Offen" % mini(song_total, SpaceRulesScript.SONG_OPEN_TOTAL)) if song_open else ("%d / %d" % [song_total, SpaceRulesScript.SONG_OPEN_TOTAL])
+		song_cnt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		song_cnt.add_theme_font_override("font", UITheme.get_display_font(650))
+		song_cnt.add_theme_font_size_override("font_size", 12)
+		song_cnt.add_theme_color_override("font_color", UITheme.ACCENT_GREEN if song_open else UITheme.ACCENT_AMBER)
+		song_hdr.add_child(song_cnt)
+
+		var dot_on_sb: StyleBoxFlat = StyleBoxFlat.new()
+		dot_on_sb.bg_color = UITheme.ACCENT_AMBER
+		dot_on_sb.set_corner_radius_all(5)
+		dot_on_sb.anti_aliasing = true
+
+		var dot_off_sb: StyleBoxFlat = StyleBoxFlat.new()
+		dot_off_sb.bg_color = Color(0.06, 0.18, 0.22, 0.90)
+		dot_off_sb.border_color = Color(0.36, 0.95, 0.88, 0.35)
+		dot_off_sb.set_border_width_all(1)
+		dot_off_sb.set_corner_radius_all(5)
+		dot_off_sb.anti_aliasing = true
+
+		for st: Dictionary in song_list:
+			var st_id: String = _safe_str(st.get("id", ""), "")
+			var st_name: String = _safe_str(st.get("name", st_id), st_id)
+			var st_notes: int = clampi(_safe_int(st.get("notes", 0), 0), 0, SpaceRulesScript.NOTES_PER_STROPHE)
+			var st_text: String = _safe_str(st.get("text", ""), "")
+			var st_icon_name: String = str(SpaceRulesScript.STROPHE_ICONS.get(st_id, "star"))
+
+			var st_box: VBoxContainer = VBoxContainer.new()
+			st_box.name = "SongStrophe_" + st_id
+			st_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			st_box.add_theme_constant_override("separation", 2)
+			song_vb.add_child(st_box)
+
+			var top_row: HBoxContainer = HBoxContainer.new()
+			top_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			top_row.alignment = BoxContainer.ALIGNMENT_CENTER
+			top_row.add_theme_constant_override("separation", 6)
+			st_box.add_child(top_row)
+
+			var st_tex: Texture2D = AssetLib.icon(st_icon_name, 16)
+			if st_tex != null:
+				var st_ic: TextureRect = TextureRect.new()
+				st_ic.texture = st_tex
+				st_ic.custom_minimum_size = Vector2(16.0, 16.0)
+				st_ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				st_ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				st_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				st_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				top_row.add_child(st_ic)
+
+			var st_name_lbl: Label = Label.new()
+			st_name_lbl.text = st_name
+			st_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			st_name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			st_name_lbl.add_theme_font_override("font", UITheme.get_display_font(650))
+			st_name_lbl.add_theme_font_size_override("font_size", 13)
+			st_name_lbl.add_theme_color_override("font_color", UITheme.ACCENT_GREEN if st_notes >= SpaceRulesScript.NOTES_PER_STROPHE else UITheme.TEXT_PRIMARY)
+			top_row.add_child(st_name_lbl)
+
+			var dots_row: HBoxContainer = HBoxContainer.new()
+			dots_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			dots_row.add_theme_constant_override("separation", 4)
+			top_row.add_child(dots_row)
+
+			for di: int in range(SpaceRulesScript.NOTES_PER_STROPHE):
+				var dot: Panel = Panel.new()
+				dot.custom_minimum_size = Vector2(9.0, 9.0)
+				dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				dot.add_theme_stylebox_override("panel", dot_on_sb if di < st_notes else dot_off_sb)
+				dots_row.add_child(dot)
+
+			var st_desc_lbl: Label = Label.new()
+			st_desc_lbl.text = st_text
+			st_desc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			st_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			st_desc_lbl.add_theme_font_override("font", UITheme.get_ui_font(650))
+			st_desc_lbl.add_theme_font_size_override("font_size", 12)
+			st_desc_lbl.add_theme_color_override("font_color", UITheme.ACCENT_GREEN if st_notes >= SpaceRulesScript.NOTES_PER_STROPHE else UITheme.TEXT_MUTED)
+			st_box.add_child(st_desc_lbl)
 
 	var badges_raw: Variant = state.get("badges", {})
 	var badges: Dictionary = badges_raw if badges_raw is Dictionary else {}

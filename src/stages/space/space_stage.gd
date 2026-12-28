@@ -9,6 +9,7 @@ enum ZoomTier {
 const GameFeel: Script = preload("res://src/visual/game_feel.gd")
 const SpaceCatalogScript = preload("res://src/stages/space/space_catalog.gd")
 const SpaceDiplomacyScript = preload("res://src/stages/space/space_diplomacy_dialog.gd")
+const SpaceRulesScript = preload("res://src/stages/space/space_rules.gd")
 
 const SPACE_TOOLS: Array[Dictionary] = SpaceCatalogScript.SPACE_TOOLS
 
@@ -28,12 +29,14 @@ var _ship_drive_halo: MeshInstance3D = null
 var _ship_pos: Vector3 = Vector3(0.0, 2.2, 8.0)
 var _ship_hp: float = 180.0
 var _ship_max_hp: float = 180.0
+var _base_ship_max_hp: float = 180.0
 var _ship_shield: float = 100.0
 var _ship_max_shield: float = 100.0
 var _drive_level: int = 1
 var _weapon_level: int = 1
 var _spice_cargo: int = 2
 var _spice_cargo_cap: int = 12
+var _silo_cargo_bonus: int = 0
 var _bio_samples: int = 3
 const MOST_SAMPLES: int = 12
 ## Sparks the player carries away after rekindling the First Glow at the core.
@@ -52,10 +55,23 @@ const CORE_RANGE: float = 6.5
 const STAR_TAGS: int = 14
 const MOON_POWER: float = 0.85
 const PLANET_TILT: Vector3 = Vector3(-72.0, 0.0, 14.0)
-const CORE_WAVES: Array[int] = [3, 4, 6]
+const CORE_WAVES: Array[int] = SpaceRulesScript.CORE_WAVES
 var _core_fight: bool = false
 var _core_wave: int = 0
 var _core_hint_cd: float = 0.0
+var _song_notes: Dictionary = {"life": 0, "friends": 0, "reach": 0, "courage": 0}
+var _song_pass: bool = false
+var _song_version: int = SpaceRulesScript.SONG_VERSION
+var _song_check_timer: float = 0.0
+var _freed: Dictionary = {}
+var _market: Dictionary = {}
+var _market_timer: float = 0.0
+var _missions_done: int = 0
+var _bulwark_fight: bool = false
+var _bulwark_wave: int = 0
+var _bulwark_waves: Array[int] = []
+var _bulwark_wait: float = 0.0
+var _favour_cap_hit: bool = false
 var _shake: float = 0.0
 var _status_ms: int = 0
 var _galaxy_blank: Array[int] = []
@@ -296,6 +312,7 @@ const RUN_KEYS: Array[String] = [
 	"_ship_hp", "_ship_shield", "_drive_level", "_spice_cargo", "_spice_cargo_cap", "_bio_samples",
 	"_staff_charges", "_wormhole_unlocked", "_core_reached", "_captain_xp", "_badges",
 	"_active_mission", "_enemies_defeated", "_wormholes_used", "_empire_stats", "_current_sys_idx",
+	"_song_notes", "_song_pass", "_freed", "_market", "_missions_done", "_song_version",
 ]
 
 
@@ -347,7 +364,9 @@ func _restore_run() -> void:
 			"reward_sb": 1200,
 			"reward_xp": 150,
 		}
+		_apply_song_gifts()
 		return
+	var is_old_save: bool = not run.has("_song_version")
 	var live: Dictionary = {}
 	for key: String in RUN_KEYS:
 		live[key] = get(key)
@@ -358,10 +377,24 @@ func _restore_run() -> void:
 	GameState.merge_run(live, saved)
 	for key: String in RUN_KEYS:
 		set(key, live[key])
-	_drive_level = clampi(_drive_level, 1, 5)
-	_ship_hp = clampf(_ship_hp, 1.0, _ship_max_hp)
-	_ship_shield = clampf(_ship_shield, 0.0, _ship_max_shield)
-	_current_sys_idx = clampi(_current_sys_idx, 0, _systems.size() - 1)
+	for st_key: String in SpaceRulesScript.STROPHE_ORDER:
+		_song_notes[st_key] = clampi(int(_song_notes.get(st_key, 0)), 0, SpaceRulesScript.NOTES_PER_STROPHE)
+	var clean_freed: Dictionary = {}
+	for fk: Variant in _freed.keys():
+		if bool(_freed[fk]):
+			clean_freed[str(fk)] = true
+	_freed = clean_freed
+	var clean_market: Dictionary = {}
+	for mk: Variant in _market.keys():
+		var m_amt: int = int(_market[mk])
+		if m_amt > 0:
+			clean_market[str(mk)] = m_amt
+	_market = clean_market
+	if is_old_save:
+		_silo_cargo_bonus = maxi(0, _spice_cargo_cap - SpaceRulesScript.BASE_CARGO_CAP)
+	else:
+		var saved_reach: int = clampi(int(_song_notes.get("reach", 0)), 0, SpaceRulesScript.NOTES_PER_STROPHE)
+		_silo_cargo_bonus = maxi(0, _spice_cargo_cap - SpaceRulesScript.BASE_CARGO_CAP - saved_reach * SpaceRulesScript.REACH_CARGO_PER_NOTE)
 	var visited: Variant = run.get("visited", [])
 	if visited is Array:
 		for v: Variant in (visited as Array):
@@ -369,6 +402,13 @@ func _restore_run() -> void:
 	if _visits != null:
 		_visits.restore(run.get("visits"))
 		_bond.restore(run.get("bond"))
+	var fresh_stab: Array = []
+	if is_old_save:
+		for si: int in range(_systems.size()):
+			var row: Array = []
+			for p: Dictionary in (_systems[si]["planets"] as Array):
+				row.append(compute_stabilized_t_score(p))
+			fresh_stab.append(row)
 	var systems: Variant = run.get("systems", {})
 	if systems is Dictionary:
 		for key: Variant in (systems as Dictionary).keys():
@@ -386,6 +426,58 @@ func _restore_run() -> void:
 						GameState.merge_run(planets[pi] as Dictionary, (saved_planets as Array)[pi] as Dictionary)
 						if StarNames.is_number(str(planets[pi]["name"])):
 							planets[pi]["name"] = fresh
+	for i: int in range(_systems.size()):
+		var sys: Dictionary = _systems[i]
+		var planets: Array = sys["planets"] as Array
+		var has_player_colony: bool = false
+		var has_monolith: bool = false
+		for p: Dictionary in planets:
+			if bool(p.get("colonized", false)) and not bool(p.get("destroyed", false)):
+				has_player_colony = true
+			if bool(p.get("monolith_placed", false)):
+				has_monolith = true
+		if bool(_freed.get(str(i), false)):
+			sys["hostile"] = false
+			if str(sys.get("owner", "")) == "Eisenschwarm":
+				sys["owner"] = "Unbesiedelt"
+				if int(sys.get("relation", 50)) < 50:
+					sys["relation"] = 50
+		if has_player_colony:
+			sys["owner"] = GameState.species_name
+			sys["hostile"] = false
+		elif has_monolith and (str(sys.get("owner", "")) == "Unbesiedelt" or str(sys.get("owner", "")) == "Eisenschwarm"):
+			var mono_emp: String = "Neu-Gloopia-%d" % (i + 1)
+			sys["owner"] = mono_emp
+			sys["hostile"] = false
+			if not _empire_stats.has(mono_emp):
+				_empire_stats[mono_emp] = {"gifts": 0, "missions": 0, "embassy": false, "conflict": 0}
+	if is_old_save:
+		_captain_xp = SpaceRulesScript.convert_old_xp(_captain_xp)
+		var rank_after: int = int(SpaceCatalogScript.get_rank_for_xp(_captain_xp).get("rank", 1))
+		if rank_after >= CORE_RANK or _core_reached:
+			_song_pass = true
+		for si: int in range(_systems.size()):
+			if _visits != null and _visits.homes.has(si):
+				continue
+			var planets: Array = _systems[si]["planets"] as Array
+			for pi: int in range(planets.size()):
+				if si == _home_sys_idx and pi == 0:
+					continue
+				var p: Dictionary = planets[pi]
+				if bool(p.get("destroyed", false)):
+					continue
+				var cur_s: int = compute_stabilized_t_score(p)
+				var base_s: int = int(fresh_stab[si][pi]) if si < fresh_stab.size() and pi < fresh_stab[si].size() else 0
+				if bool(p.get("colonized", false)) or cur_s > base_s:
+					var grown_val: int = maxi(1, cur_s) if bool(p.get("colonized", false)) else cur_s
+					p["grown"] = maxi(int(p.get("grown", 0)), grown_val)
+		_check_song(true)
+	_song_version = SpaceRulesScript.SONG_VERSION
+	_apply_song_gifts()
+	_drive_level = clampi(_drive_level, 1, 5)
+	_ship_hp = clampf(_ship_hp, 1.0, _ship_max_hp)
+	_ship_shield = clampf(_ship_shield, 0.0, _ship_max_shield)
+	_current_sys_idx = clampi(_current_sys_idx, 0, _systems.size() - 1)
 
 
 func _exit_tree() -> void:
@@ -428,7 +520,8 @@ func _apply_consequence_bonuses() -> void:
 	var h_mult: float = float(bon.get("health_mult", 1.0))
 	if not is_finite(h_mult) or h_mult <= 0.0:
 		h_mult = 1.0
-	_ship_max_hp = maxf(1.0, 180.0 * h_mult)
+	_base_ship_max_hp = maxf(1.0, SpaceRulesScript.BASE_SHIP_HP * h_mult)
+	_ship_max_hp = _base_ship_max_hp
 	_ship_hp = _ship_max_hp
 	_ship_max_shield = maxf(1.0, 100.0 * h_mult)
 	_ship_shield = _ship_max_shield
@@ -519,13 +612,14 @@ func _generate_galaxy() -> void:
 				"colonized": is_home_planet,
 				"colony_level": p_col_lvl,
 				"spice": spice_types[(i + pi) % spice_types.size()],
-				"spice_stored": 4 if is_home_planet else 0,
+				"spice_stored": 4 if is_home_planet else SpaceRulesScript.WILD_SPICE,
 				"spice_cap": 10 if is_home_planet else 6,
 				"eco_stabilized": is_home_planet,
 				"bio_protected": false,
 				"uber_turret": is_home_planet,
 				"scanned": is_home_planet,
 				"destroyed": false,
+				"grown": 0,
 				"_best_t_score": maxi(base_t, start_eco if is_home_planet else 0),
 			})
 
@@ -1563,11 +1657,9 @@ func _rebuild_system_view() -> void:
 					"arc_h": srng.randf_range(1.6, 3.0),
 				})
 
-	# Spawn Iron Swarm interceptors when entering hostile Iron Swarm systems
-	if bool(sys.get("hostile", false)) or int(sys.get("relation", 50)) < 15:
-		var is_swarm: bool = (str(sys.get("owner", "")) == "Eisenschwarm")
-		var count: int = 3 if is_swarm else 2
-		_spawn_enemy_wave(count, is_swarm)
+	# Spawn interceptors when entering non-bulwark hostile systems; standing bulwarks start their own fight.
+	if not _is_bulwark(_current_sys_idx) and (bool(sys.get("hostile", false)) or int(sys.get("relation", 50)) < 15):
+		_spawn_enemy_wave(2, false)
 
 
 func _refresh_planet_visuals() -> void:
@@ -1969,6 +2061,8 @@ func _planet_color_for_tscore(t_sc: int) -> Color:
 func _set_zoom_tier(tier: int) -> void:
 	if tier != ZoomTier.GALAXY:
 		_end_core_fight()
+	if tier != ZoomTier.SYSTEM:
+		_end_bulwark_fight()
 	if tier != _zoom_tier:
 		_clear_fire()
 		_work.stop()
@@ -1999,6 +2093,8 @@ func _set_zoom_tier(tier: int) -> void:
 		_moon.visible = false
 		_ship.basis = Basis(Vector3.UP, PI).scaled(Vector3.ONE * 0.75)
 	_apply_tier_tools()
+	if tier == ZoomTier.SYSTEM and _is_bulwark(_current_sys_idx) and not _bulwark_fight:
+		_start_bulwark_fight()
 	call_deferred("_sync_hud_geometry")
 
 
@@ -2104,8 +2200,10 @@ func _process(delta: float) -> void:
 
 	_shake = GameFeel.shake(_cam, _shake, delta)
 
-	# Passive spice production & climate drift
+	# Passive spice production, market recovery, song check & climate drift
 	_tick_economy_and_eco(delta)
+	_tick_market(delta)
+	_tick_song_check(delta)
 	_tick_random_events(delta)
 	_tick_vfx(delta)
 	_tick_warp_trail(delta)
@@ -2144,6 +2242,8 @@ func _process(delta: float) -> void:
 		_ship.position = _ship_pos
 		_cam.look_at_from_position(_ship_pos + Vector3(0.0, 16.5, 14.5) * (1.3 if LayoutManager.is_portrait else 1.0), _ship_pos)
 		_tick_combat(delta)
+		if _bulwark_fight:
+			_tick_bulwark_fight(delta)
 	else:
 		if _active_clouds_mesh != null and _active_clouds_mesh.visible:
 			_active_clouds_mesh.rotation.y += delta * 0.07
@@ -2461,7 +2561,7 @@ func _tick_economy_and_eco(delta: float) -> void:
 	if not is_finite(delta) or delta <= 0.0:
 		return
 	_spice_tick_timer += delta
-	if _spice_tick_timer >= 6.0:
+	if _spice_tick_timer >= SpaceRulesScript.SPICE_TICK_SEC:
 		_spice_tick_timer = 0.0
 		for sys: Dictionary in _systems:
 			var planets: Array = sys["planets"]
@@ -2488,6 +2588,8 @@ func _tick_economy_and_eco(delta: float) -> void:
 
 
 func _tick_random_events(delta: float) -> void:
+	if _bulwark_fight or _core_fight:
+		return
 	_event_timer -= delta
 	if _event_timer > 0.0:
 		return
@@ -2495,10 +2597,11 @@ func _tick_random_events(delta: float) -> void:
 	if _zoom_tier == ZoomTier.GALAXY:
 		return
 
+	var raid_count: int = SpaceRulesScript.raid_ships(_song_total())
 	var roll: int = randi() % 3
 	if roll == 0:
 		# Pirate Raid
-		_spawn_enemy_wave(2, false)
+		_spawn_enemy_wave(raid_count, false)
 		_set_status("ALARM: Piraten-Überfall im System! Verteidige dein Schiff & Kolonien!")
 		AudioSynth.play_laser()
 	elif roll == 1:
@@ -2509,18 +2612,19 @@ func _tick_random_events(delta: float) -> void:
 			_refresh_planet_visuals()
 			_set_status("ÖKO-KATASTROPHE auf %s! Stabilisiere das Klima oder nutze Bio-Protektor!" % str(p["name"]))
 		else:
-			_spawn_enemy_wave(2, false)
+			_spawn_enemy_wave(raid_count, false)
 			_set_status("Piraten-Späher gesichtet! Waffensysteme bereit.")
 	else:
 		# Iron Swarm Interceptor
-		_spawn_enemy_wave(2, true)
+		_spawn_enemy_wave(raid_count, true)
 		_set_status("WARNUNG: Eisenschwarm-Abfangjäger aus dem Galaxiekern eingetroffen!")
 		AudioSynth.play_laser()
 
 
-func _spawn_enemy_wave(count: int, is_iron_swarm: bool) -> void:
+func _spawn_enemy_wave(count: int, is_iron_swarm: bool, leader_hp_mult: float = 0.0) -> void:
 	if _enemies.size() >= 8:
 		return
+	var threat_mult: float = SpaceRulesScript.threat(_song_total())
 	for i: int in range(count):
 		var ang: float = randf_range(0.0, TAU)
 		var dist: float = randf_range(10.0, 15.0)
@@ -2529,13 +2633,24 @@ func _spawn_enemy_wave(count: int, is_iron_swarm: bool) -> void:
 		if _zoom_tier == ZoomTier.PLANET:
 			e_node.position = e_node.position.normalized() * _ship_pos.length()
 			e_node.scale *= 0.62
+		var is_leader: bool = leader_hp_mult > 0.0 and i == 0
+		var max_hp: float = (95.0 if is_iron_swarm else 65.0) * GameState.get_difficulty_health_mult() * threat_mult
+		var dmg_mult: float = threat_mult
+		var fire_mult: float = 1.0
+		if is_leader:
+			max_hp *= leader_hp_mult
+			e_node.scale *= SpaceRulesScript.LEADER_SIZE_MULT
+			dmg_mult *= SpaceRulesScript.LEADER_DMG_MULT
+			fire_mult = SpaceRulesScript.LEADER_FIRE_CD_MULT
 		_combat_group.add_child(e_node)
-		var max_hp: float = (95.0 if is_iron_swarm else 65.0) * GameState.get_difficulty_health_mult()
 		_enemies.append({
 			"node": e_node,
 			"hp": max_hp,
 			"max_hp": max_hp,
 			"is_swarm": is_iron_swarm,
+			"is_leader": is_leader,
+			"dmg_mult": dmg_mult,
+			"fire_mult": fire_mult,
 			"fire_cd": randf_range(0.9, 1.8),
 			"stasis": 0.0,
 			"orbit_dir": 1.0 if (i % 2 == 0) else -1.0,
@@ -2805,8 +2920,8 @@ func _tick_combat(delta: float) -> void:
 
 			var fcd: float = float(e["fire_cd"]) - delta
 			if fcd <= 0.0 and dist < (9.0 if _zoom_tier == ZoomTier.PLANET else 24.0):
-				fcd = 1.65 if bool(e["is_swarm"]) else 2.2
-				var dmg: float = (14.0 if bool(e["is_swarm"]) else 9.0) * GameState.get_difficulty_damage_mult()
+				fcd = (1.65 if bool(e["is_swarm"]) else 2.2) * float(e.get("fire_mult", 1.0))
+				var dmg: float = (14.0 if bool(e["is_swarm"]) else 9.0) * GameState.get_difficulty_damage_mult() * float(e.get("dmg_mult", 1.0))
 				if bool(cur_p.get("bio_protected", false)):
 					dmg *= 0.5
 				_spawn_projectile(en.position, to_ship, false, dmg, 18.0, Color(1.0, 0.20, 0.13))
@@ -2884,6 +2999,8 @@ func _damage_player(dmg: float) -> void:
 		_ship_hp = maxf(0.0, _ship_hp - safe_dmg)
 	if _ship_hp <= 0.0:
 		GameFeel.sound(["play_player_down", "play_splash"])
+		_end_bulwark_fight()
+		_end_core_fight()
 		# Emergency warp back to homeworld with hull restored
 		_ship_hp = _ship_max_hp * 0.75
 		_ship_shield = _ship_max_shield
@@ -2897,8 +3014,8 @@ func _damage_player(dmg: float) -> void:
 
 func _on_enemy_destroyed(is_swarm: bool, at: Vector3) -> void:
 	_enemies_defeated += 1
-	var reward_sb: int = 450 if is_swarm else 280
-	var reward_xp: int = 55 if is_swarm else 35
+	var reward_sb: int = SpaceRulesScript.SWARM_REWARD_SB if is_swarm else SpaceRulesScript.PIRATE_REWARD_SB
+	var reward_xp: int = SpaceRulesScript.XP_SWARM_SHIP if is_swarm else SpaceRulesScript.XP_PIRATE
 	GameState.add_sporebucks(reward_sb)
 	_award_xp(reward_xp)
 	_award_badge("Raumjäger", _enemies_defeated)
@@ -3002,18 +3119,24 @@ func _try_jump(idx: int) -> void:
 
 
 func _jump_to_system(target_idx: int) -> void:
+	_end_bulwark_fight()
 	_current_sys_idx = target_idx
 	_current_planet_idx = 0
-	if not _systems_visited.has(target_idx):
+	var is_new_sys: bool = not _systems_visited.has(target_idx)
+	if is_new_sys:
 		_systems_visited[target_idx] = true
 		SharedWorldManager.report_encounter(str(_systems[target_idx].get("player_id", "")), "visited")
-		_award_xp(25)
+		_award_xp(SpaceRulesScript.XP_VISIT_SYSTEM)
 		_award_badge("Entdecker", _systems_visited.size())
+		_advance_mission("visit_systems", 1)
 	_rebuild_system_view()
 	_refresh_planet_visuals()
 	_set_zoom_tier(ZoomTier.SYSTEM)
 	AudioSynth.play_evolve()
-	_set_status("Willkommen in %s (%s)" % [str(_systems[target_idx]["name"]), str(_systems[target_idx]["owner"])])
+	if not _bulwark_fight:
+		_set_status("Willkommen in %s (%s)" % [str(_systems[target_idx]["name"]), str(_systems[target_idx]["owner"])])
+	if is_new_sys:
+		_check_song()
 
 
 func _try_use_wormhole(wh: Dictionary, dest_sys_idx: int) -> void:
@@ -3021,10 +3144,11 @@ func _try_use_wormhole(wh: Dictionary, dest_sys_idx: int) -> void:
 		_set_status("Wurmloch gesperrt! Aktiviere den Wurmloch-Schlüssel unter 'Erkund.'.")
 		return
 	_wormholes_used += 1
-	_award_xp(60)
+	_award_xp(SpaceRulesScript.XP_WORMHOLE)
 	_award_badge("Wurmloch-Springer", _wormholes_used)
 	_jump_to_system(dest_sys_idx)
-	_set_status("%s durchquert! Sprung nach %s!" % [str(wh["name"]), str(_systems[dest_sys_idx]["name"])])
+	if not _bulwark_fight:
+		_set_status("%s durchquert! Sprung nach %s!" % [str(wh["name"]), str(_systems[dest_sys_idx]["name"])])
 
 
 func _on_pinch(d: float) -> void:
@@ -3063,7 +3187,7 @@ func _use_tool(tool_id: String) -> void:
 		_set_status("%s benötigt Kapitäns-Rang %d (aktuell Rang %d)." % [str(info["name"]), min_rank, cur_rank])
 		return
 
-	var cost: int = maxi(0, int(info.get("cost", 0)))
+	var cost: int = _tool_cost(info)
 	if cost > 0 and GameState.sporebucks < cost:
 		_set_status("Nicht genug Lumen (%d benötigt)." % cost)
 		return
@@ -3125,7 +3249,7 @@ func _use_tool(tool_id: String) -> void:
 			var next: Array = LifeBoard.next_slot(p, old_raw_t)
 			if _fill_next_eco_slot(p):
 				_sow(p, next)
-				_award_xp(25)
+				_award_xp(SpaceRulesScript.XP_PLANT_SLOT)
 				AudioSynth.play_evolve()
 				spent = true
 			else:
@@ -3142,7 +3266,6 @@ func _use_tool(tool_id: String) -> void:
 			_spawn_terraform_ring(UITheme.ACCENT_GREEN, 0.85, 2.15, 1.05)
 			_award_xp(120)
 			_award_badge("Terraformer", 3)
-			_advance_mission("terraform_planet", 1)
 			AudioSynth.play_superpower()
 			_set_status("Der Urfunke macht %s auf einen Schlag zum Paradies!" % str(p["name"]))
 			spent = true
@@ -3192,6 +3315,7 @@ func _use_tool(tool_id: String) -> void:
 						_apply_relation_delta(s, -35)
 				_clear_combat_entities()
 				_refresh_planet_visuals()
+				_refresh_colony_tool_cost()
 				_spawn_vfx_burst(Vector3.ZERO, UITheme.ACCENT_RED, 12.0, 1.1)
 				AudioSynth.play_superpower()
 				_set_status("PLANETEN-SPRENGER! %s zerstört! Galaxie-Beziehungen -35!" % str(p["name"]))
@@ -3201,26 +3325,35 @@ func _use_tool(tool_id: String) -> void:
 		"colony_pack":
 			var max_cap: int = 1 + compute_stabilized_t_score(p)
 			var cur_lvl: int = int(p.get("colony_level", 0))
-			if bool(p.get("destroyed", false)):
+			if _is_bulwark(_current_sys_idx):
+				_set_status("Erst muss das Bollwerk fallen.")
+			elif bool(p.get("destroyed", false)):
 				_set_status("Zerstörter Planet kann nicht kolonisiert werden.")
 			elif cur_lvl >= max_cap:
 				_set_status("Mehr als %d von %d Kolonien trägt dieser Planet nicht. Mit mehr Leben passen mehr darauf." % [cur_lvl, max_cap])
 			else:
+				var was_colonized: bool = bool(p.get("colonized", false))
+				var outer_before: int = _count_outer_colonies()
 				p["colonized"] = true
 				p["colony_level"] = cur_lvl + 1
 				sys["owner"] = GameState.species_name
 				sys["hostile"] = false
 				_refresh_planet_visuals()
 				_rebuild_allied_starlanes()
-				_award_xp(85)
+				_award_xp(SpaceRulesScript.colony_xp(outer_before))
+				if not was_colonized:
+					_advance_mission("colonize", 1)
 				_award_badge("Kolonisator", _count_player_colonies())
 				AudioSynth.play_evolve()
 				_spawn_world_float(float_anchor, "Kolonie gegründet!", UITheme.ACCENT_AMBER, 20)
 				_set_status("Kolonie Stufe %d/%d auf %s errichtet!" % [int(p["colony_level"]), max_cap, str(p["name"])])
+				_refresh_colony_tool_cost()
+				_check_song()
 				spent = true
 		"spice_storage":
 			p["spice_cap"] = maxi(0, int(p.get("spice_cap", 10))) + 10
-			_spice_cargo_cap = maxi(0, _spice_cargo_cap) + 6
+			_silo_cargo_bonus += SpaceRulesScript.SILO_CARGO_BONUS
+			_apply_song_gifts()
 			AudioSynth.play_build()
 			_set_status("Glimmersalz-Silo gebaut! Planetenspeicher: %d, Schiffsfracht: %d." % [int(p["spice_cap"]), _spice_cargo_cap])
 			spent = true
@@ -3234,7 +3367,6 @@ func _use_tool(tool_id: String) -> void:
 			p["eco_stabilized"] = true
 			_refresh_planet_visuals()
 			_award_xp(45)
-			_advance_mission("terraform_planet", 1)
 			AudioSynth.play_evolve()
 			_set_status("Öko-Stabilisator aktiv: Das Leben auf %s bleibt erhalten." % str(p["name"]))
 			spent = true
@@ -3246,10 +3378,12 @@ func _use_tool(tool_id: String) -> void:
 		"spice_harvester":
 			if _spice_cargo >= _spice_cargo_cap:
 				_set_status("Frachtraum voll (%d/%d)! Verkaufe Glimmersalz zuerst." % [_spice_cargo, _spice_cargo_cap])
+			elif int(p.get("spice_stored", 0)) <= 0:
+				_set_status("Hier ist gerade kein Glimmersalz. In deinen Kolonien wächst es nach.")
 			else:
 				if _zoom_tier == ZoomTier.PLANET and _flight.nearest_vent() != Vector3.ZERO:
 					_flight.go(_flight.nearest_vent())
-				_harvest(p, maxi(1, int(p.get("spice_stored", 0))))
+				_harvest(p, int(p.get("spice_stored", 0)))
 				spent = true
 
 		# --- ERKUNDUNG & DIPLOMATIE / EXPLORE ---
@@ -3276,34 +3410,46 @@ func _use_tool(tool_id: String) -> void:
 					_take_life(not beast.is_empty(), stab_t >= 1 or flora_small > 0)
 					spent = true
 		"scanner":
-			if not bool(p.get("scanned", false)):
+			if _is_bulwark(_current_sys_idx):
+				_set_status("Erst muss das Bollwerk fallen.")
+			elif not bool(p.get("scanned", false)):
 				p["scanned"] = true
-				var bonus_sb: int = 350 + randi_range(0, 350)
+				var bonus_sb: int = randi_range(SpaceRulesScript.SCANNER_MIN_SB, SpaceRulesScript.SCANNER_MAX_SB)
 				GameState.add_sporebucks(bonus_sb)
-				_award_xp(45)
+				_award_xp(SpaceRulesScript.XP_SCAN)
 				AudioSynth.play_dna()
 				_spawn_world_float(float_anchor, "+%d Lumen" % bonus_sb, UITheme.ACCENT_AMBER, 18)
-				_set_status("Scan erfolgreich! Seltene Daten auf %s: +%d LM & +45 XP!" % [str(p["name"]), bonus_sb])
+				_set_status("Scan erfolgreich! Seltene Daten auf %s: +%d LM & +%d XP!" % [str(p["name"]), bonus_sb, SpaceRulesScript.XP_SCAN])
+				spent = true
 			else:
 				_set_status("Planet %s bereits gescannt (%s, Leben Stufe %d)." % [str(p["name"]), str(p["spice"]), compute_stabilized_t_score(p)])
-			spent = true
+				spent = true
 		"happy_ray":
-			if str(sys["owner"]) != GameState.species_name and str(sys["owner"]) != "Unbesiedelt":
+			if _is_bulwark(_current_sys_idx):
+				_set_status("Erst muss das Bollwerk fallen.")
+			elif str(sys["owner"]) != GameState.species_name and str(sys["owner"]) != "Unbesiedelt":
 				var prev_rel_hr: int = clampi(int(sys.get("relation", 50)), 0, 100)
+				_favour_cap_hit = false
 				var next_rel_hr: int = _apply_relation_delta(sys, 15)
 				_award_xp(30)
-				if next_rel_hr >= 80 and prev_rel_hr < 80:
+				var allied_hr: bool = next_rel_hr >= 80 and prev_rel_hr < 80
+				if allied_hr:
 					_advance_mission("ally_empire", 1)
 					_rebuild_allied_starlanes()
 					_spawn_world_float(float_anchor, "Allianz!", UITheme.ACCENT_GREEN, 20)
 					_record_space_empire_ally(str(sys["owner"]), float_anchor)
 				AudioSynth.play_sing(1.2)
-				_set_status("Glücks-Strahl! Beziehung zu %s jetzt %d/100." % [str(sys["owner"]), next_rel_hr])
+				if not _favour_cap_hit:
+					_set_status("Glücks-Strahl! Beziehung zu %s jetzt %d/100." % [str(sys["owner"]), next_rel_hr])
+				if allied_hr:
+					_check_song()
 				spent = true
 			else:
 				_set_status("Glücks-Strahl wirkt nur in Systemen fremder Imperien.")
 		"monolith":
-			if str(sys["owner"]) == "Unbesiedelt" and compute_t_score(float(p["temp"]), float(p["atmo"])) >= 1:
+			if _is_bulwark(_current_sys_idx):
+				_set_status("Erst muss das Bollwerk fallen.")
+			elif str(sys["owner"]) == "Unbesiedelt" and compute_t_score(float(p["temp"]), float(p["atmo"])) >= 1:
 				var new_emp: String = "Neu-Gloopia-%d" % (_current_sys_idx + 1)
 				sys["owner"] = new_emp
 				sys["relation"] = 85
@@ -3317,25 +3463,33 @@ func _use_tool(tool_id: String) -> void:
 				_spawn_world_float(float_anchor, "Allianz!", UITheme.ACCENT_GREEN, 20)
 				_record_space_empire_ally(new_emp, float_anchor)
 				_set_status("Weckstein errichtet! %s ist erwacht und dir verbündet (85/100)!" % new_emp)
+				_check_song()
 				spent = true
 			else:
 				_set_status("Weckstein benötigt einen unbesiedelten Planeten mit Klima im grünen Ring!")
 		"embassy":
 			var ename: String = str(sys["owner"])
-			if ename != GameState.species_name and ename != "Unbesiedelt":
+			if _is_bulwark(_current_sys_idx):
+				_set_status("Erst muss das Bollwerk fallen.")
+			elif ename != GameState.species_name and ename != "Unbesiedelt":
 				var est: Dictionary = _empire_stats.get(ename, {"gifts": 0, "missions": 0, "embassy": false, "conflict": 0})
 				est["embassy"] = true
 				_empire_stats[ename] = est
 				var prev_rel_em: int = clampi(int(sys.get("relation", 50)), 0, 100)
+				_favour_cap_hit = false
 				var next_rel_em: int = _apply_relation_delta(sys, 25)
-				_award_xp(75)
-				if next_rel_em >= 80 and prev_rel_em < 80:
+				_award_xp(SpaceRulesScript.XP_EMBASSY)
+				var allied_em: bool = next_rel_em >= 80 and prev_rel_em < 80
+				if allied_em:
 					_advance_mission("ally_empire", 1)
 					_rebuild_allied_starlanes()
 					_spawn_world_float(float_anchor, "Allianz!", UITheme.ACCENT_GREEN, 20)
 					_record_space_empire_ally(ename, float_anchor)
 				AudioSynth.play_evolve()
-				_set_status("Botschaft bei %s eröffnet! Beziehung dauerhaft +25." % ename)
+				if not _favour_cap_hit:
+					_set_status("Botschaft bei %s eröffnet! Beziehung dauerhaft +25." % ename)
+				if allied_em:
+					_check_song()
 				spent = true
 			else:
 				_set_status("Botschaft kann nur bei einem fremden Imperium gebaut werden.")
@@ -3360,26 +3514,29 @@ func _use_tool(tool_id: String) -> void:
 			spent = true
 		"cash_converter":
 			_spice_cargo = maxi(0, _spice_cargo)
-			if _spice_cargo <= 0:
+			if _is_bulwark(_current_sys_idx):
+				_set_status("Erst muss das Bollwerk fallen.")
+			elif _spice_cargo <= 0:
 				_set_status("Kein Glimmersalz in der Fracht zum Verkaufen.")
 			else:
-				var base_p: int = maxi(1, int(SpaceCatalogScript.SPICE_PRICES.get(str(p.get("spice", "")), 500)))
+				var base_p: float = float(maxi(1, int(SpaceCatalogScript.SPICE_PRICES.get(str(p.get("spice", "")), 500)))) * SpaceRulesScript.PRICE_SCALE
 				var raw_inc_mult: float = float(bon.get("income_mult", 1.0))
 				if not is_finite(raw_inc_mult) or raw_inc_mult <= 0.0:
 					raw_inc_mult = 1.0
-				var inc_mult: float = raw_inc_mult * 1.25
-				var raw_gain: float = float(_spice_cargo * base_p) * inc_mult
-				var gain: int = maxi(0, int(round(raw_gain))) if is_finite(raw_gain) else 0
+				var unit_price: float = base_p * raw_inc_mult * 1.25
 				var sold_amt: int = _spice_cargo
+				var sale: Dictionary = _sell_spice_here(sold_amt, unit_price)
+				var gain: int = int(sale["gain"])
 				_spice_cargo = 0
 				if gain > 0:
 					GameState.add_sporebucks(gain)
-				_award_xp(sold_amt * 12)
+				_award_xp(sold_amt * SpaceRulesScript.XP_CONVERTER_PER_UNIT)
 				_award_badge("Handelsmogul", sold_amt)
 				_advance_mission("spice_delivery", sold_amt)
 				AudioSynth.play_dna()
 				_spawn_world_float(float_anchor, "+%d Lumen" % gain, UITheme.ACCENT_AMBER, 19)
-				_set_status("%d Glimmersalz verkauft für %d Lumen (+25%% Handelskonverter-Bonus)!" % [sold_amt, gain])
+				var sat_hint: String = " Der Markt hier ist satt, anderswo zahlt man mehr." if bool(sale["saturated"]) else ""
+				_set_status("%d Glimmersalz verkauft für %d Lumen (+25%% Handelskonverter-Bonus)!%s" % [sold_amt, gain, sat_hint])
 				spent = true
 		"super_drive":
 			if _drive_level >= 5:
@@ -3398,6 +3555,8 @@ func _use_tool(tool_id: String) -> void:
 		_tool_cooldowns[tool_id] = tool_cd if (is_finite(tool_cd) and tool_cd >= 0.0) else 0.5
 		var new_raw_t: int = compute_t_score(float(p["temp"]), float(p["atmo"]))
 		var new_stab_t: int = compute_stabilized_t_score(p)
+		if new_stab_t > old_stab_t and SpaceRulesScript.is_life_work_tool(tool_id):
+			_on_planet_life_raised(p, new_stab_t)
 		if new_stab_t > old_stab_t or new_raw_t > old_raw_t:
 			_spawn_world_float(float_anchor, "Mehr Leben!", UITheme.ACCENT_GREEN, 20)
 			_record_space_terra_upgrade(p, new_raw_t, new_stab_t, float_anchor)
@@ -3437,7 +3596,6 @@ func _fill_next_eco_slot(p: Dictionary) -> bool:
 		fauna[kind] = int(fauna.get(kind, 0)) + 1
 		_set_status("%s leben jetzt auf %s. Leben: Stufe %d von 3." % [str(fauna_labels.get(kind, kind)), str(p["name"]), compute_stabilized_t_score(p)])
 	if compute_stabilized_t_score(p) >= 1:
-		_advance_mission("terraform_planet", 1)
 		_award_badge("Terraformer", compute_stabilized_t_score(p))
 	return true
 
@@ -3569,36 +3727,51 @@ func _trigger_superpower() -> void:
 			_set_status("Rückfluss: Du bist zu Hause. Schilde +50 %.")
 		"cash_infusion":
 			_spice_cargo = maxi(0, _spice_cargo)
-			var bonus_cargo: int = _spice_cargo * 700
+			var bonus_cargo: int = _spice_cargo * SpaceRulesScript.CASH_INFUSION_PER_UNIT
 			_spice_cargo = 0
-			var total_gain: int = maxi(0, 3500 + bonus_cargo)
+			var total_gain: int = maxi(0, SpaceRulesScript.CASH_INFUSION_BASE + bonus_cargo)
 			GameState.add_sporebucks(total_gain)
 			_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+%d Lumen" % total_gain, UITheme.ACCENT_AMBER, 20)
 			_set_status("Lumenregen: +%d Lumen!" % total_gain)
 		"fanatical_frenzy":
 			var sys: Dictionary = _systems[_current_sys_idx]
 			var p: Dictionary = _get_current_planet()
-			sys["owner"] = GameState.species_name
-			sys["hostile"] = false
-			p["colonized"] = true
-			p["colony_level"] = maxi(1, int(p.get("colony_level", 0)))
-			_refresh_planet_visuals()
-			_rebuild_allied_starlanes()
-			_award_xp(90)
-			_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "Kolonie gegründet!", UITheme.ACCENT_AMBER, 20)
-			_set_status("Mitströmen: %s schließt sich dir an!" % str(sys["name"]))
+			var owner_n: String = str(sys.get("owner", "Unbesiedelt"))
+			var rel_val: int = clampi(int(sys.get("relation", 50)), 0, 100)
+			if _is_bulwark(_current_sys_idx):
+				_superpower_cd = 0.0
+				_set_status("Erst muss das Bollwerk fallen.")
+			elif owner_n != "Unbesiedelt" and owner_n != GameState.species_name and rel_val < SpaceRulesScript.FRENZY_MIN_RELATION:
+				_superpower_cd = 0.0
+				_set_status("Mitströmen wirkt nur in freien Systemen oder ab Beziehung %d." % SpaceRulesScript.FRENZY_MIN_RELATION)
+			else:
+				var was_col: bool = bool(p.get("colonized", false))
+				sys["owner"] = GameState.species_name
+				sys["hostile"] = false
+				p["colonized"] = true
+				p["colony_level"] = maxi(1, int(p.get("colony_level", 0)))
+				_refresh_planet_visuals()
+				_rebuild_allied_starlanes()
+				_award_xp(90)
+				if not was_col:
+					_advance_mission("colonize", 1)
+				_refresh_colony_tool_cost()
+				_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "Kolonie gegründet!", UITheme.ACCENT_AMBER, 20)
+				_set_status("Mitströmen: %s schließt sich dir an!" % str(sys["name"]))
+				_check_song()
 		"gravitation_wave":
 			_spawn_vfx_burst(_ship_pos, Color(0.72, 0.42, 1.0), 14.0, 0.9)
 			for e: Dictionary in _enemies:
-				e["hp"] = 0.0
-			_set_status("Druckstoß! Alle Feindschiffe im Sektor zerschellt!")
+				e["hp"] = float(e["hp"]) - SpaceRulesScript.GRAVITATION_WAVE_DMG
+			_set_status("Druckstoß! Alle Feindschiffe im Sektor erleiden %d Schaden!" % int(SpaceRulesScript.GRAVITATION_WAVE_DMG))
 		"soothing_song":
 			for s: Dictionary in _systems:
 				if str(s["owner"]) != "Unbesiedelt":
-					_apply_relation_delta(s, 25)
-			_clear_combat_entities()
+					_apply_relation_delta(s, SpaceRulesScript.SOOTHING_SONG_REL)
+			if not _bulwark_fight and not _core_fight:
+				_clear_combat_entities()
 			_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_CYAN, 7.0, 0.7)
-			_set_status("Ruhige See: Alle Reiche +25 Beziehung, Frieden im Sektor!")
+			_set_status("Ruhige See: Alle Reiche +%d Beziehung, Frieden im Sektor!" % SpaceRulesScript.SOOTHING_SONG_REL)
 		"safari_vacuum":
 			var p2: Dictionary = _get_current_planet()
 			var sv_old_raw: int = compute_t_score(float(p2["temp"]), float(p2["atmo"]))
@@ -3609,10 +3782,12 @@ func _trigger_superpower() -> void:
 			_fill_next_eco_slot(p2)
 			var sv_new_raw: int = compute_t_score(float(p2["temp"]), float(p2["atmo"]))
 			var sv_new_stab: int = compute_stabilized_t_score(p2)
-			if sv_new_stab > sv_old_stab or sv_new_raw > sv_old_raw:
-				_record_space_terra_upgrade(p2, sv_new_raw, sv_new_stab, _ship_pos + Vector3(0.0, 1.8, 0.0))
 			_refresh_planet_visuals()
 			_set_status("Grüner Regen: Klima und zwei Lebensräume geheilt!")
+			if sv_new_stab > sv_old_stab:
+				_on_planet_life_raised(p2, sv_new_stab)
+			if sv_new_stab > sv_old_stab or sv_new_raw > sv_old_raw:
+				_record_space_terra_upgrade(p2, sv_new_raw, sv_new_stab, _ship_pos + Vector3(0.0, 1.8, 0.0))
 		"static_cling":
 			for e: Dictionary in _enemies:
 				e["stasis"] = 12.0
@@ -3633,9 +3808,29 @@ func _trigger_superpower() -> void:
 			_set_status("Quellschub: Hülle & Schild 100%, Turbo 12s & +3 Glimmersalz!")
 
 
+func _needs_favour_for_ally(sys: Dictionary) -> bool:
+	var ename: String = str(sys.get("owner", ""))
+	if ename.is_empty() or ename == GameState.species_name or ename == "Unbesiedelt":
+		return false
+	if clampi(int(sys.get("relation", 50)), 0, 100) >= SpaceRulesScript.ALLY_RELATION:
+		return false
+	if not str(sys.get("player_id", "")).is_empty():
+		return false
+	for p: Dictionary in (sys.get("planets", []) as Array):
+		if bool(p.get("monolith_placed", false)):
+			return false
+	var est: Dictionary = _empire_stats.get(ename, {}) as Dictionary
+	return int(est.get("missions", 0)) <= 0
+
+
 func _apply_relation_delta(sys: Dictionary, delta_rel: int) -> int:
 	var cur_rel: int = clampi(int(sys.get("relation", 50)), 0, 100)
 	var next_rel: int = clampi(cur_rel + delta_rel, 0, 100)
+	if delta_rel > 0 and next_rel > SpaceRulesScript.NO_FAVOUR_REL_CAP and _needs_favour_for_ally(sys):
+		next_rel = SpaceRulesScript.NO_FAVOUR_REL_CAP
+		if _current_sys_idx >= 0 and _current_sys_idx < _systems.size() and is_same(sys, _systems[_current_sys_idx]):
+			_favour_cap_hit = true
+			_set_status("Erst ein Gefallen, dann das Bündnis: Schau bei den Missionen.")
 	sys["relation"] = next_rel
 	return next_rel
 
@@ -3675,7 +3870,11 @@ func _advance_mission(m_type: String, amount: int) -> void:
 	var prog: int = mini(targ, cur_prog + amount)
 	_active_mission["progress"] = prog
 	if prog >= targ:
-		_set_status("Mission '%s' erfüllt! Öffne Diplomatie für deine Belohnung!" % str(_active_mission.get("title", "")))
+		var giver: String = str(_active_mission.get("giver", "")).strip_edges()
+		if not giver.is_empty():
+			_set_status("Mission '%s' erfüllt! Hol dir den Dank bei %s ab." % [str(_active_mission.get("title", "")), giver])
+		else:
+			_set_status("Mission '%s' erfüllt! Öffne Diplomatie für deine Belohnung!" % str(_active_mission.get("title", "")))
 
 
 func _count_player_colonies() -> int:
@@ -3686,6 +3885,277 @@ func _count_player_colonies() -> int:
 			if bool(p.get("colonized", false)):
 				total += 1
 	return total
+
+
+func _count_outer_colonies() -> int:
+	var total: int = 0
+	for si: int in range(_systems.size()):
+		var planets: Array = _systems[si]["planets"]
+		for pi: int in range(planets.size()):
+			if si == _home_sys_idx and pi == 0:
+				continue
+			var p: Dictionary = planets[pi]
+			if bool(p.get("colonized", false)) and not bool(p.get("destroyed", false)):
+				total += 1
+	return total
+
+
+func _grown_levels() -> Array[int]:
+	var levels: Array[int] = []
+	for si: int in range(_systems.size()):
+		var planets: Array = _systems[si]["planets"]
+		for pi: int in range(planets.size()):
+			if si == _home_sys_idx and pi == 0:
+				continue
+			var p: Dictionary = planets[pi]
+			if bool(p.get("destroyed", false)):
+				continue
+			var g: int = int(p.get("grown", 0))
+			if g > 0:
+				levels.append(g)
+	return levels
+
+
+func _on_planet_life_raised(p: Dictionary, new_stab_t: int) -> void:
+	_advance_mission("terraform_planet", 1)
+	if not (_current_sys_idx == _home_sys_idx and _current_planet_idx == 0) and not bool(p.get("destroyed", false)):
+		p["grown"] = maxi(int(p.get("grown", 0)), new_stab_t)
+	_check_song()
+
+
+func _song_total() -> int:
+	return SpaceRulesScript.song_total(_song_notes)
+
+
+func _song_open() -> bool:
+	return SpaceRulesScript.song_is_open(_song_notes, _song_pass)
+
+
+func _song_progress() -> Array[Dictionary]:
+	return SpaceRulesScript.song_progress(
+		_grown_levels(),
+		_count_allies(),
+		_systems_visited.size(),
+		_count_outer_colonies(),
+		_freed.size(),
+		_song_notes
+	)
+
+
+func _apply_song_gifts() -> void:
+	var life_n: int = clampi(int(_song_notes.get("life", 0)), 0, SpaceRulesScript.NOTES_PER_STROPHE)
+	var reach_n: int = clampi(int(_song_notes.get("reach", 0)), 0, SpaceRulesScript.NOTES_PER_STROPHE)
+	var courage_n: int = clampi(int(_song_notes.get("courage", 0)), 0, SpaceRulesScript.NOTES_PER_STROPHE)
+	_ship_max_hp = _base_ship_max_hp + float(life_n) * SpaceRulesScript.LIFE_HULL_PER_NOTE
+	_ship_hp = clampf(_ship_hp, 1.0, _ship_max_hp)
+	_spice_cargo_cap = SpaceRulesScript.BASE_CARGO_CAP + _silo_cargo_bonus + reach_n * SpaceRulesScript.REACH_CARGO_PER_NOTE
+	_weapon_level = 1 + courage_n
+
+
+func _tick_song_check(delta: float) -> void:
+	_song_check_timer += delta
+	if _song_check_timer >= SpaceRulesScript.SONG_CHECK_INTERVAL:
+		_song_check_timer = 0.0
+		_check_song()
+
+
+func _check_song(silent: bool = false) -> void:
+	var eval: Dictionary = SpaceRulesScript.song_eval(
+		_grown_levels(),
+		_count_allies(),
+		_systems_visited.size(),
+		_count_outer_colonies(),
+		_freed.size()
+	)
+	var earned_count: int = 0
+	var last_id: String = ""
+	var last_note: int = 0
+	for st_id: String in SpaceRulesScript.STROPHE_ORDER:
+		var prev: int = clampi(int(_song_notes.get(st_id, 0)), 0, SpaceRulesScript.NOTES_PER_STROPHE)
+		var now: int = clampi(int(eval.get(st_id, 0)), 0, SpaceRulesScript.NOTES_PER_STROPHE)
+		if now > prev:
+			_song_notes[st_id] = now
+			earned_count += now - prev
+			last_id = st_id
+			last_note = now
+	if earned_count <= 0:
+		return
+	var old_max_hp: float = _ship_max_hp
+	_apply_song_gifts()
+	if silent:
+		return
+	if _ship_max_hp > old_max_hp:
+		_ship_hp = minf(_ship_max_hp, _ship_hp + (_ship_max_hp - old_max_hp))
+	AudioSynth.play_milestone()
+	_spawn_world_float(_ship_pos + _ship_frame().y * 1.4, "Ein neuer Ton!", UITheme.ACCENT_AMBER, 20)
+	_award_xp(SpaceRulesScript.XP_SONG_NOTE * earned_count)
+	var note_msg: String = SpaceRulesScript.note_status_text(last_id, last_note)
+	if _status_lbl != null and _status_lbl.text.begins_with("Bollwerk gefallen!"):
+		_set_status("%s %s" % [_status_lbl.text, note_msg])
+	else:
+		_set_status(note_msg)
+
+
+func _missing_song_hint() -> String:
+	var missing: Array[String] = []
+	for st_id: String in SpaceRulesScript.STROPHE_ORDER:
+		if int(_song_notes.get(st_id, 0)) < SpaceRulesScript.SONG_OPEN_EACH:
+			missing.append(str(SpaceRulesScript.STROPHE_NAMES[st_id]))
+	if not missing.is_empty():
+		return "Es fehlt mindestens ein Ton in %s (%d/%d Töne)." % [", ".join(missing), _song_total(), SpaceRulesScript.SONG_OPEN_TOTAL]
+	return "Dir fehlen noch Töne im Lied des Leuchtens (%d/%d Töne)." % [_song_total(), SpaceRulesScript.SONG_OPEN_TOTAL]
+
+
+func _is_bulwark(idx: int) -> bool:
+	if idx < 0 or idx >= _systems.size():
+		return false
+	if bool(_freed.get(str(idx), false)):
+		return false
+	return str(_systems[idx].get("owner", "")) == "Eisenschwarm"
+
+
+func _start_bulwark_fight() -> void:
+	_clear_combat_entities()
+	_bulwark_fight = true
+	_bulwark_wave = 0
+	_bulwark_wait = 0.0
+	_bulwark_waves = SpaceRulesScript.bulwark_waves(_freed.size())
+	_combat_group.visible = true
+	var wingmen: int = mini(int(_song_notes.get("friends", 0)), SpaceRulesScript.MAX_WINGMEN)
+	if wingmen > 0:
+		_spawn_ally_wingmen(wingmen, SpaceRulesScript.WINGMAN_DURATION, false)
+	_spawn_bulwark_wave(0)
+	_select_tool_category("weapon")
+	AudioSynth.set_music_intensity(0.55)
+	AudioSynth.play_alpha_warning()
+	_set_status("Bollwerk des Eisenschwarms! Welle 1/%d – besiege alle Schiffe." % _bulwark_waves.size())
+
+
+func _spawn_bulwark_wave(wave_idx: int) -> void:
+	if wave_idx < 0 or wave_idx >= _bulwark_waves.size():
+		return
+	var count: int = _bulwark_waves[wave_idx]
+	var is_last: bool = wave_idx == _bulwark_waves.size() - 1
+	_spawn_enemy_wave(count, true, SpaceRulesScript.BULWARK_LEADER_HP_MULT if is_last else 0.0)
+
+
+func _tick_bulwark_fight(delta: float) -> void:
+	AudioSynth.set_music_intensity(0.55 + 0.15 * float(_bulwark_wave))
+	if _bulwark_wait > 0.0:
+		_bulwark_wait = maxf(0.0, _bulwark_wait - delta)
+		if _bulwark_wait <= 0.0:
+			_spawn_bulwark_wave(_bulwark_wave)
+			var is_last: bool = _bulwark_wave == _bulwark_waves.size() - 1
+			if is_last:
+				_set_status("Anführer des Eisenschwarms greift an! Letzte Welle (%d/%d)!" % [_bulwark_wave + 1, _bulwark_waves.size()])
+			else:
+				_set_status("Nächste Welle greift an (%d/%d)!" % [_bulwark_wave + 1, _bulwark_waves.size()])
+			AudioSynth.play_alpha_warning()
+		return
+	if not _bulwark_fight or not _enemies.is_empty():
+		return
+	_bulwark_wave += 1
+	if _bulwark_wave < _bulwark_waves.size():
+		_ship_shield = minf(_ship_max_shield, _ship_shield + _ship_max_shield * SpaceRulesScript.BULWARK_SHIELD_RESTORE)
+		_bulwark_wait = SpaceRulesScript.BULWARK_BREATHER_SEC
+		_set_status("Welle abgewehrt! Schild erholt sich – nächste Welle in 3 s.")
+		return
+	_win_bulwark()
+
+
+func _win_bulwark() -> void:
+	var idx: int = _current_sys_idx
+	var sys: Dictionary = _systems[idx]
+	_end_bulwark_fight()
+	_freed[str(idx)] = true
+	sys["hostile"] = false
+	sys["owner"] = "Unbesiedelt"
+	sys["relation"] = 50
+	GameState.add_sporebucks(SpaceRulesScript.BULWARK_REWARD_SB)
+	_award_xp(SpaceRulesScript.BULWARK_REWARD_XP)
+	AudioSynth.play_milestone()
+	_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+%d Lumen" % SpaceRulesScript.BULWARK_REWARD_SB, UITheme.ACCENT_AMBER, 20)
+	_set_status("Bollwerk gefallen! %s ist frei." % str(sys["name"]))
+	_rebuild_allied_starlanes()
+	_star_wait = 0.0
+	if _signs != null and _zoom_tier == ZoomTier.SYSTEM:
+		var planets: Array = sys["planets"] as Array
+		if not planets.is_empty() and (planets[0] as Dictionary).get("sys_node") != null:
+			_flag_system()
+	_check_song()
+
+
+func _end_bulwark_fight() -> void:
+	if not _bulwark_fight:
+		return
+	_bulwark_fight = false
+	_bulwark_wave = 0
+	_bulwark_waves.clear()
+	_bulwark_wait = 0.0
+	AudioSynth.set_music_intensity(0.0)
+	_clear_combat_entities()
+
+
+func _tick_market(delta: float) -> void:
+	if not is_finite(delta) or delta <= 0.0:
+		return
+	if _market.is_empty():
+		_market_timer = 0.0
+		return
+	_market_timer += delta
+	if _market_timer < SpaceRulesScript.MARKET_RECOVER_SEC:
+		return
+	var steps: int = int(floorf(_market_timer / SpaceRulesScript.MARKET_RECOVER_SEC))
+	_market_timer -= float(steps) * SpaceRulesScript.MARKET_RECOVER_SEC
+	var keys: Array = _market.keys()
+	for k: Variant in keys:
+		var rem: int = int(_market[k]) - steps
+		if rem <= 0:
+			_market.erase(k)
+		else:
+			_market[k] = rem
+
+
+func _sell_spice_here(units: int, unit_price: float) -> Dictionary:
+	var key: String = str(_current_sys_idx)
+	var sold_before: int = maxi(0, int(_market.get(key, 0)))
+	var res: Dictionary = SpaceRulesScript.sell_value(units, unit_price, sold_before)
+	var new_sold: int = int(res.get("new_sold", sold_before + units))
+	if new_sold > 0:
+		_market[key] = new_sold
+	return res
+
+
+func _tool_cost(info: Dictionary) -> int:
+	if str(info.get("id", "")) == "colony_pack":
+		return SpaceRulesScript.colony_cost(_count_outer_colonies())
+	return maxi(0, int(info.get("cost", 0)))
+
+
+func _refresh_colony_tool_cost() -> void:
+	if _tool_orbs.has("colony_pack"):
+		var btn: Button = _tool_orbs["colony_pack"] as Button
+		var info: Dictionary = SpaceCatalogScript.get_tool("colony_pack")
+		if btn != null and not info.is_empty():
+			var cost: int = _tool_cost(info)
+			var min_r: int = int(info["min_rank"])
+			btn.tooltip_text = "%s (%d LM, ab Rang %d) — %s" % [str(info["name"]), cost, min_r, str(info.get("desc", ""))]
+	if _selected_tool_id == "colony_pack":
+		_set_selected_tool("colony_pack")
+
+
+func _mission_offers() -> Array[Dictionary]:
+	var sys: Dictionary = _systems[_current_sys_idx]
+	var ename: String = str(sys.get("owner", "Unbesiedelt"))
+	if _is_bulwark(_current_sys_idx) or ename == "Unbesiedelt" or ename == "Eisenschwarm":
+		return []
+	if _current_sys_idx == _home_sys_idx:
+		var home_est: Dictionary = _empire_stats.get(GameState.species_name, {}) as Dictionary
+		return SpaceRulesScript.offers("Heimat", int(home_est.get("missions", 0)), _missions_done)
+	if ename == GameState.species_name:
+		return []
+	var est: Dictionary = _empire_stats.get(ename, {}) as Dictionary
+	return SpaceRulesScript.offers(ename, int(est.get("missions", 0)), _missions_done)
 
 
 func _count_allies() -> int:
@@ -3715,6 +4185,10 @@ func _build_diplomacy_state() -> Dictionary:
 		"colony_count": _count_player_colonies(),
 		"ally_count": _count_allies(),
 		"active_mission": _active_mission,
+		"offers": _mission_offers(),
+		"song": _song_progress(),
+		"song_total": _song_total(),
+		"song_open": _song_open(),
 		"captain_xp": _captain_xp,
 		"badges": _badges,
 	}
@@ -3725,32 +4199,68 @@ func _on_diplomacy_action(action_id: String, payload: Dictionary) -> void:
 	var ename: String = str(payload.get("empire", str(sys["owner"])))
 	var est: Dictionary = _empire_stats.get(ename, {"gifts": 0, "missions": 0, "embassy": false, "conflict": 0})
 
+	if _is_bulwark(_current_sys_idx) and ["gift", "trade", "embassy", "ally", "peace"].has(action_id):
+		_set_status("Erst muss das Bollwerk fallen.")
+		return
 	match action_id:
 		"gift":
-			if GameState.sporebucks >= 500:
-				GameState.add_sporebucks(-500)
-				est["gifts"] = maxi(0, int(est.get("gifts", 0))) + 1
+			var given_count: int = maxi(0, int(est.get("gifts", 0)))
+			var g_cost: int = SpaceRulesScript.gift_cost(given_count)
+			var g_rel: int = SpaceRulesScript.gift_relation(given_count)
+			if GameState.sporebucks >= g_cost:
+				GameState.add_sporebucks(-g_cost)
+				est["gifts"] = given_count + 1
 				_empire_stats[ename] = est
-				_apply_relation_delta(sys, 15)
-				_award_xp(30)
+				var prev_rel_g: int = clampi(int(sys.get("relation", 50)), 0, 100)
+				_favour_cap_hit = false
+				var next_rel_g: int = _apply_relation_delta(sys, g_rel)
+				_award_xp(SpaceRulesScript.XP_GIFT)
 				SharedWorldManager.report_encounter(str(sys.get("player_id", "")), "gift")
 				AudioSynth.play_sing(1.1)
-				_set_status("Geschenk an %s gesendet (+15 Beziehung)!" % ename)
+				var allied_g: bool = next_rel_g >= 80 and prev_rel_g < 80
+				if allied_g:
+					_advance_mission("ally_empire", 1)
+					_rebuild_allied_starlanes()
+					_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "Allianz!", UITheme.ACCENT_GREEN, 20)
+					_record_space_empire_ally(ename, _ship_pos + Vector3(0.0, 2.0, 0.0))
+				if not _favour_cap_hit:
+					_set_status("Geschenk an %s gesendet (+%d Beziehung)!" % [ename, g_rel])
+				if allied_g:
+					_check_song()
 			else:
-				_set_status("500 Lumen für Geschenk benötigt.")
+				_set_status("%d Lumen für Geschenk benötigt." % g_cost)
 		"trade":
 			_spice_cargo = maxi(0, _spice_cargo)
 			if _spice_cargo > 0:
 				var sold: int = _spice_cargo
-				var gain: int = maxi(0, sold * 580)
+				var cur_p: Dictionary = _get_current_planet()
+				var spice_key: String = str(cur_p.get("spice", ""))
+				var base_p: float = float(int(SpaceCatalogScript.SPICE_PRICES[spice_key])) * SpaceRulesScript.PRICE_SCALE if SpaceCatalogScript.SPICE_PRICES.has(spice_key) else float(SpaceRulesScript.TRADE_FLAT_PRICE)
+				var sale: Dictionary = _sell_spice_here(sold, base_p)
+				var gain: int = int(sale["gain"])
 				_spice_cargo = 0
-				GameState.add_sporebucks(gain)
-				_apply_relation_delta(sys, 8)
-				_award_xp(sold * 15)
+				if gain > 0:
+					GameState.add_sporebucks(gain)
+				var prev_rel_t: int = clampi(int(sys.get("relation", 50)), 0, 100)
+				_favour_cap_hit = false
+				var next_rel_t: int = _apply_relation_delta(sys, 8)
+				_award_xp(sold * SpaceRulesScript.XP_TRADE_PER_UNIT)
 				_advance_mission("spice_delivery", sold)
+				var allied_t: bool = next_rel_t >= 80 and prev_rel_t < 80
+				if allied_t:
+					_advance_mission("ally_empire", 1)
+					_rebuild_allied_starlanes()
+					_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "Allianz!", UITheme.ACCENT_GREEN, 20)
+					_record_space_empire_ally(ename, _ship_pos + Vector3(0.0, 2.0, 0.0))
 				AudioSynth.play_dna()
 				_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+%d Lumen" % gain, UITheme.ACCENT_AMBER, 19)
-				_set_status("%d Glimmersalz an %s verkauft (+%d LM, +8 Bez.)!" % [sold, ename, gain])
+				var sat_hint: String = " Der Markt hier ist satt, anderswo zahlt man mehr." if bool(sale["saturated"]) else ""
+				if not _favour_cap_hit:
+					_set_status("%d Glimmersalz an %s verkauft (+%d LM, +8 Bez.)!%s" % [sold, ename, gain, sat_hint])
+				elif bool(sale["saturated"]):
+					_set_status("Erst ein Gefallen, dann das Bündnis: Schau bei den Missionen. Der Markt hier ist satt, anderswo zahlt man mehr.")
+				if allied_t:
+					_check_song()
 			else:
 				_set_status("Kein Glimmersalz an Bord zum Handeln.")
 		"embassy":
@@ -3759,25 +4269,35 @@ func _on_diplomacy_action(action_id: String, payload: Dictionary) -> void:
 				est["embassy"] = true
 				_empire_stats[ename] = est
 				var prev_rel_d: int = clampi(int(sys.get("relation", 50)), 0, 100)
+				_favour_cap_hit = false
 				var next_rel_d: int = _apply_relation_delta(sys, 25)
-				if next_rel_d >= 80 and prev_rel_d < 80:
+				var allied_d: bool = next_rel_d >= 80 and prev_rel_d < 80
+				if allied_d:
+					_advance_mission("ally_empire", 1)
 					_rebuild_allied_starlanes()
 					_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "Allianz!", UITheme.ACCENT_GREEN, 20)
 					_record_space_empire_ally(ename, _ship_pos + Vector3(0.0, 2.0, 0.0))
-				_award_xp(75)
+				_award_xp(SpaceRulesScript.XP_EMBASSY)
 				AudioSynth.play_evolve()
-				_set_status("Botschaft bei %s errichtet (+25 Beziehung)!" % ename)
+				if not _favour_cap_hit:
+					_set_status("Botschaft bei %s errichtet (+25 Beziehung)!" % ename)
+				if allied_d:
+					_check_song()
 		"ally":
-			if clampi(int(sys.get("relation", 0)), 0, 100) >= 75:
-				sys["relation"] = 100
-				_rebuild_allied_starlanes()
-				_award_xp(120)
-				_award_badge("Galaxie-Diplomat", _count_allies())
-				_advance_mission("ally_empire", 1)
-				AudioSynth.play_superpower()
-				_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "Allianz!", UITheme.ACCENT_GREEN, 22)
-				_record_space_empire_ally(ename, _ship_pos + Vector3(0.0, 2.0, 0.0))
-				_set_status("BÜNDNIS geschlossen mit %s!" % ename)
+			if clampi(int(sys.get("relation", 0)), 0, 100) >= SpaceRulesScript.ALLY_ACTION_MIN_REL:
+				if _needs_favour_for_ally(sys):
+					_set_status("Erst ein Gefallen, dann das Bündnis: Schau bei den Missionen.")
+				else:
+					sys["relation"] = 100
+					_rebuild_allied_starlanes()
+					_award_xp(SpaceRulesScript.XP_ALLY)
+					_award_badge("Galaxie-Diplomat", _count_allies())
+					_advance_mission("ally_empire", 1)
+					AudioSynth.play_superpower()
+					_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "Allianz!", UITheme.ACCENT_GREEN, 22)
+					_record_space_empire_ally(ename, _ship_pos + Vector3(0.0, 2.0, 0.0))
+					_set_status("BÜNDNIS geschlossen mit %s!" % ename)
+					_check_song()
 		"peace":
 			if GameState.sporebucks >= 1000:
 				GameState.add_sporebucks(-1000)
@@ -3808,8 +4328,18 @@ func _on_diplomacy_action(action_id: String, payload: Dictionary) -> void:
 			if not _active_mission.is_empty():
 				var m_prog: int = maxi(0, int(_active_mission.get("progress", 0)))
 				var m_targ: int = maxi(1, int(_active_mission.get("target", 1)))
+				var giver: String = str(_active_mission.get("giver", "")).strip_edges()
+				var here_owner: String = str(sys.get("owner", ""))
+				var at_giver: bool = giver.is_empty()
+				if not at_giver:
+					if giver == "Heimat" or giver == GameState.species_name:
+						at_giver = (_current_sys_idx == _home_sys_idx)
+					else:
+						at_giver = (here_owner == giver)
 				if m_prog < m_targ:
 					_set_status("Mission '%s' noch nicht erfüllt (%d/%d)." % [str(_active_mission.get("title", "")), m_prog, m_targ])
+				elif not at_giver:
+					_set_status("Hol dir den Dank bei %s ab." % giver)
 				else:
 					var r_sb: int = maxi(0, int(_active_mission.get("reward_sb", 1200)))
 					var r_xp: int = maxi(0, int(_active_mission.get("reward_xp", 140)))
@@ -3817,14 +4347,30 @@ func _on_diplomacy_action(action_id: String, payload: Dictionary) -> void:
 						GameState.add_sporebucks(r_sb)
 					if r_xp > 0:
 						_award_xp(r_xp)
-					if str(sys["owner"]) != GameState.species_name and str(sys["owner"]) != "Unbesiedelt":
-						est["missions"] = maxi(0, int(est.get("missions", 0))) + 1
-						_empire_stats[ename] = est
-						_apply_relation_delta(sys, 18)
+					_missions_done += 1
+					var fav_name: String = giver if not giver.is_empty() else here_owner
+					var allied_m: bool = false
+					if fav_name == "Heimat" or fav_name == GameState.species_name:
+						var hst: Dictionary = _empire_stats.get(GameState.species_name, {"gifts": 0, "missions": 0, "embassy": false, "conflict": 0})
+						hst["missions"] = maxi(0, int(hst.get("missions", 0))) + 1
+						_empire_stats[GameState.species_name] = hst
+					elif not fav_name.is_empty() and fav_name != "Unbesiedelt":
+						var gst: Dictionary = _empire_stats.get(fav_name, {"gifts": 0, "missions": 0, "embassy": false, "conflict": 0})
+						gst["missions"] = maxi(0, int(gst.get("missions", 0))) + 1
+						_empire_stats[fav_name] = gst
+						var prev_rel_m: int = clampi(int(sys.get("relation", 50)), 0, 100)
+						var next_rel_m: int = _apply_relation_delta(sys, 18)
+						if next_rel_m >= 80 and prev_rel_m < 80:
+							allied_m = true
+							_rebuild_allied_starlanes()
+							_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "Allianz!", UITheme.ACCENT_GREEN, 20)
+							_record_space_empire_ally(fav_name, _ship_pos + Vector3(0.0, 2.0, 0.0))
 					_active_mission = {}
 					AudioSynth.play_superpower()
 					_spawn_world_float(_ship_pos + Vector3(0.0, 2.0, 0.0), "+%d Lumen" % r_sb, UITheme.ACCENT_AMBER, 20)
 					_set_status("Mission abgeschlossen! +%d LM & +%d XP!" % [r_sb, r_xp])
+					if allied_m:
+						_check_song()
 
 	if _dip_dialog != null and _dip_dialog.visible:
 		_dip_dialog.refresh_state(_build_diplomacy_state())
@@ -3844,8 +4390,8 @@ func _tick_core_guard(delta: float) -> void:
 		if _core_wave < CORE_WAVES.size():
 			# A breather between waves: the shield is back up for the next one.
 			_ship_shield = _ship_max_shield
-			_spawn_enemy_wave(CORE_WAVES[_core_wave], true)
 			var last: bool = _core_wave == CORE_WAVES.size() - 1
+			_spawn_enemy_wave(CORE_WAVES[_core_wave], true, SpaceRulesScript.CORE_LEADER_HP_MULT if last else 0.0)
 			_set_status("Die letzte Wache des Eisenschwarms greift an!" if last else "Eine weitere Welle verlässt den Kern!")
 			AudioSynth.play_alpha_warning()
 			return
@@ -3855,11 +4401,17 @@ func _tick_core_guard(delta: float) -> void:
 	if Vector2(_ship_pos.x, _ship_pos.z).length() >= CORE_RANGE:
 		return
 	var rank: int = int(SpaceCatalogScript.get_rank_for_xp(_captain_xp).get("rank", 1))
-	if rank < CORE_RANK:
+	var song_ready: bool = _song_open()
+	if rank < CORE_RANK or not song_ready:
 		if _core_hint_cd <= 0.0:
 			_core_hint_cd = 6.0
 			AudioSynth.play_alpha_warning()
-			_set_status("Der Eisenschwarm riegelt den Kern ab. Erst ab Rang %d kommst du durch (jetzt Rang %d)." % [CORE_RANK, rank])
+			if rank < CORE_RANK and not song_ready:
+				_set_status("Der Kern bleibt zu: Du brauchst Rang %d (jetzt %d) und das Lied des Leuchtens (%d/%d Töne, mind. 1 je Strophe)." % [CORE_RANK, rank, _song_total(), SpaceRulesScript.SONG_OPEN_TOTAL])
+			elif rank < CORE_RANK:
+				_set_status("Der Eisenschwarm riegelt den Kern ab. Erst ab Rang %d kommst du durch (jetzt Rang %d)." % [CORE_RANK, rank])
+			else:
+				_set_status("Der Kern antwortet noch nicht: %s" % _missing_song_hint())
 		# Push the ship back to the edge so the barrier can be felt.
 		var out: Vector3 = Vector3(_ship_pos.x, 0.0, _ship_pos.z)
 		out = out.normalized() if out.length_squared() > 0.01 else Vector3.BACK
@@ -3872,6 +4424,9 @@ func _tick_core_guard(delta: float) -> void:
 	_combat_group.visible = true
 	_apply_tier_tools()
 	_select_tool_category("weapon")
+	var wingmen: int = mini(int(_song_notes.get("friends", 0)), SpaceRulesScript.MAX_WINGMEN)
+	if wingmen > 0:
+		_spawn_ally_wingmen(wingmen, SpaceRulesScript.WINGMAN_DURATION, false)
 	_spawn_enemy_wave(CORE_WAVES[0], true)
 	AudioSynth.play_alpha_warning()
 	_set_status("Die Wächter des Kerns! Besiege den Eisenschwarm, um das Erste Leuchten zu entfachen.")
@@ -4854,7 +5409,7 @@ func _select_tool_category(cat: String) -> void:
 			first_id = tid
 		if tid == _selected_tool_id:
 			has_selected = true
-		var cost: int = int(t["cost"])
+		var cost: int = _tool_cost(t)
 		var min_r: int = int(t["min_rank"])
 		var icon_n: String = str(t.get("icon", "star"))
 		var short_lbl: String = _format_tool_orb_label(t)
@@ -4912,7 +5467,7 @@ func _set_selected_tool(tid: String) -> void:
 				var ti_tex: Texture2D = AssetLib.icon(str(info.get("icon", "star")), 15)
 				if ti_tex != null:
 					_tool_info_icon.texture = ti_tex
-			var cost: int = int(info.get("cost", 0))
+			var cost: int = _tool_cost(info)
 			var min_r: int = int(info.get("min_rank", 1))
 			var cost_s: String = ("%d LM" % cost) if cost > 0 else "Gratis"
 			var rank_s: String = (" · Ab Rang %d" % min_r) if min_r > 1 else ""
@@ -4941,14 +5496,24 @@ func _next_goal() -> String:
 		var prog: int = int(_active_mission.get("progress", 0))
 		var targ: int = maxi(1, int(_active_mission.get("target", 1)))
 		if prog >= targ:
+			var giver: String = str(_active_mission.get("giver", "")).strip_edges()
+			if not giver.is_empty():
+				return "Ziel: Hol dir bei %s den Dank für „%s“ ab." % [giver, str(_active_mission.get("title", ""))]
 			return "Ziel: Hole dir in der Diplomatie die Belohnung für „%s“." % str(_active_mission.get("title", ""))
 		return "Ziel: %s (%d/%d)" % [str(_active_mission.get("desc", "")), prog, targ]
 	if _core_reached:
 		return "Das Erste Leuchten brennt. Besiedle und verbünde die Galaxie."
+	if not _song_open():
+		var prog_list: Array[Dictionary] = _song_progress()
+		var pick: Dictionary = prog_list[0]
+		for st: Dictionary in prog_list:
+			if int(st["notes"]) < int(pick["notes"]):
+				pick = st
+		return "Lied des Leuchtens %d/9 · %s: %s" % [mini(_song_total(), SpaceRulesScript.SONG_OPEN_TOTAL), str(pick["name"]), str(pick["text"])]
 	var rank: int = int(SpaceCatalogScript.get_rank_for_xp(_captain_xp).get("rank", 1))
 	if rank < CORE_RANK:
 		return "Ziel: Rang %d für den Galaxiekern (jetzt %d). Missionen bringen Erfahrung." % [CORE_RANK, rank]
-	return "Ziel: Öffne die Galaxie und fliege zum Kern."
+	return "Der Kern ist offen: Öffne die Galaxie und flieg hin."
 
 
 func _on_shared_world_event(event_text: String) -> void:
