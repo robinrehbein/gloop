@@ -136,7 +136,9 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [x] Weltraum: Jede Waffe hat ihr eigenes Geschoss (Bolzen, Lanze, Rakete mit Schweif, dunkle Kugel mit Ringen), Schüsse folgen der Rundung des Planeten, Schiffe zerbrechen in Funken und Trümmer, der Schild leuchtet an der Trefferstelle, gezielt wird auf den nächsten Feind
 - [x] Weltraum: Ein Tipp auf einen Feind markiert ihn, das Schiff schießt mit dem Laser weiter, bis alle besiegt sind, die Waffen öffnen sich von selbst, und Pfeile am Rand zeigen Feinde außerhalb des Bildes
 - [ ] Weltraum: Zielen durch Antippen mit Finger und Controller am Gerät ausprobieren
-- [ ] Weltraum: Terraforming wirkt überall gleich, statt dort, wo das Schiff steht
+- [x] Weltraum: Terraforming geschieht dort, wo das Schiff schwebt. Ein neues Klima läuft als Welle um den Planeten, der Vulkan-Zünder lässt einen rauchenden Kegel aufsteigen (im Meer eine Insel), der Eis-Asteroid schlägt einen Kratersee (im Meer ein Atoll), Gesätes begrünt den Boden ringsum, und Tierherden sind zu sehen. Alles bleibt im Spielstand (`planet_work.gd`)
+- [ ] Weltraum: Herden stehen an ihrem Platz und hüpfen nur; sie könnten umherziehen, und der Leuchtfaden könnte einzelne Tiere holen
+- [ ] Weltraum: Der Heimatplanet anderer zeigt deren Vulkane, Seen und Herden noch nicht
 
 ## Liste: Kreaturen
 

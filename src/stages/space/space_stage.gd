@@ -59,6 +59,8 @@ var _shake: float = 0.0
 var _status_ms: int = 0
 var _galaxy_blank: Array[int] = []
 var _flight: PlanetFlight = PlanetFlight.new()
+var _work: PlanetWork = PlanetWork.new()
+var _planet_taken: Array[Vector3] = [] # Where things stand on the planet below.
 ## Follows the ship on the night side of a planet, by day it is off.
 var _moon: DirectionalLight3D
 var _signs: PlaceSigns = null
@@ -1068,6 +1070,7 @@ func _make_planet_look(p: Dictionary, p_kind: String, sun_way: Vector3 = Vector3
 	mat.set_shader_parameter("dunes", 1.0 - life if p_kind == "desert" else 0.0)
 	mat.set_shader_parameter("frost", {"gaia": 1.0, "desert": life, "lava": 0.0, "ice": 1.0}[p_kind])
 	mat.set_shader_parameter("moving", 1.0 if p_kind == "gaia" or p_kind == "lava" else 0.0)
+	PlanetWork.paint(mat, p)
 	return mat
 
 
@@ -1592,6 +1595,7 @@ func _refresh_planet_visuals() -> void:
 	var is_destroyed: bool = bool(p.get("destroyed", false))
 	var p_kind: String = _get_planet_kind(p)
 	_active_planet_mesh.material_override = _make_planet_look(p, p_kind, _sun_way)
+	_work.dress(_active_planet_mesh.material_override)
 	var is_giant: bool = p_kind == "gas" and not is_destroyed
 	if is_giant:
 		_active_planet_mesh.rotation_degrees = GasGiant.STYLES[_giant_style(p)]["tilt"]
@@ -1631,8 +1635,9 @@ func _refresh_planet_visuals() -> void:
 			group.remove_child(c)
 			c.queue_free()
 	var land_seed: Vector3 = PlanetLand.seed_of(p)
-	var to_land: Basis = Basis.from_euler(PLANET_TILT * (PI / 180.0)).inverse()
+	var to_land: Basis = _to_land()
 	var taken: Array[Vector3] = []
+	_planet_taken = taken
 	if is_destroyed:
 		return
 	if _visits != null and _visits.is_inside_tree():
@@ -1735,6 +1740,8 @@ func _refresh_planet_visuals() -> void:
 			_planet_props_group.add_child(g_holder)
 			_flight.add_vent(g_holder)
 
+	for kind: String in ["lake", "volcano"]:
+		taken.append_array(PlanetWork.directions(p, kind))
 	var col_lvl: int = int(p.get("colony_level", 0))
 	if col_lvl > 0:
 		var col_ring_mesh: TorusMesh = TorusMesh.new()
@@ -1818,9 +1825,16 @@ func _refresh_planet_visuals() -> void:
 	var flora_v: Variant = p.get("flora", {})
 	var flora: Dictionary = flora_v as Dictionary if flora_v is Dictionary else {}
 	var flora_total: int = int(flora.get("small", 0)) + int(flora.get("medium", 0)) + int(flora.get("large", 0))
-	if flora_total > 0 and p_kind != "gas":
+	if p_kind != "gas":
 		var leaf: Color = (WORLD_COLORS[p_kind][3] as Color).lerp(Color(0.24, 0.62, 0.22), 0.7) if WORLD_COLORS.has(p_kind) else Color(0.24, 0.62, 0.22)
-		_planet_props_group.add_child(PlanetLand.forest(land_seed, mini(26, flora_total * 3), 6.48, leaf, taken))
+		var fauna_v: Variant = p.get("fauna", {})
+		var herds: int = 0
+		for kind: String in LifeBoard.ANIMALS:
+			herds += int((fauna_v as Dictionary).get(kind, 0)) if fauna_v is Dictionary else 0
+		var sown: Array[Vector3] = PlanetWork.directions(p, "flora")
+		_work.furnish(_planet_props_group, p, land_seed, leaf, taken, clampi(herds, 0, 9))
+		if flora_total > sown.size():
+			_planet_props_group.add_child(PlanetLand.forest(land_seed, mini(26, (flora_total - sown.size()) * 3), 6.48, leaf, taken + sown))
 
 	if bool(p.get("uber_turret", false)):
 		var orbit_root: Node3D = Node3D.new()
@@ -1897,6 +1911,59 @@ func _refresh_planet_visuals() -> void:
 		sys_node.material_override = _make_planet_look(p, p_kind)
 
 
+## From the world into the space of the planet's own ground.
+func _to_land() -> Basis:
+	return Basis.from_euler(PLANET_TILT * (PI / 180.0)).inverse()
+
+
+## A tool works on the planet below: the change starts under the ship, and what it brings stays there.
+## `kind` is one of PlanetWork.MOST, or empty if only the climate changes.
+func _work_planet(p: Dictionary, glow: Color, kind: String = "", sort: int = 0) -> void:
+	if _zoom_tier != ZoomTier.PLANET or _get_planet_kind(p) == "gas" or bool(p.get("destroyed", false)):
+		_refresh_planet_visuals()
+		return
+	# A little below the ship on the screen, where it does not hide what happens.
+	var at: Vector3 = (_to_land() * (_flight.up + _flight.beside_frame().z * 0.26)).normalized()
+	if kind == "lake" or kind == "volcano":
+		at = PlanetWork.free_spot(at, _planet_taken)
+	elif not kind.is_empty():
+		var busy: Array[Vector3] = _planet_taken.duplicate()
+		busy.append_array(PlanetWork.directions(p, kind))
+		at = PlanetLand.dry_spot(at, PlanetLand.seed_of(p), busy, 0.19, 0.04)
+	if not kind.is_empty():
+		PlanetWork.mark(p, kind, at, sort)
+	var there: Vector3 = _to_land().inverse() * at
+	# Over the sea the seeds go to the nearest coast, and the ship takes them there.
+	if there.angle_to(_flight.up) > 0.55:
+		_flight.go(there)
+	_work.start(p, at, glow, _active_planet_mesh.material_override, kind)
+	_refresh_planet_visuals()
+	if kind == "lake":
+		_drop_comet(there)
+	else:
+		_spawn_vfx_burst(there * 6.7, glow, 3.4 if kind == "volcano" else 2.0, 0.7)
+	if kind == "volcano":
+		_shake = maxf(_shake, 0.5)
+
+
+## An ice asteroid comes in from the side and strikes where the lake will be.
+func _drop_comet(there: Vector3) -> void:
+	var ice: MeshInstance3D = _make_hi_sphere(0.34, PartMeshFactory.make_solid_material(Color(0.70, 0.90, 1.0), 0.2, 0.0, Color(0.25, 0.55, 0.75)), 10, 6)
+	_planet_orbit_group.get_parent().add_child(ice)
+	var side: Vector3 = there.cross(Vector3.BACK if absf(there.z) < 0.9 else Vector3.UP).normalized()
+	var start: Vector3 = there * 13.0 + side * 6.0
+	var fall: Tween = ice.create_tween()
+	fall.tween_method(func(t: float) -> void:
+		ice.position = start.lerp(there * 6.4, t)
+		_fire.sparkle(ice.position, UITheme.ACCENT_CYAN, 0.5, 2)
+	, 0.0, 1.0, PlanetWork.FALL_SECONDS).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+	fall.tween_callback(func() -> void:
+		_spawn_vfx_burst(there * 6.7, UITheme.ACCENT_CYAN, 4.5, 0.7)
+		_shake = maxf(_shake, 0.6)
+		AudioSynth.play_build()
+		ice.queue_free())
+
+
 func _planet_color_for_tscore(t_sc: int) -> Color:
 	match t_sc:
 		3:
@@ -1914,6 +1981,7 @@ func _set_zoom_tier(tier: int) -> void:
 		_end_core_fight()
 	if tier != _zoom_tier:
 		_clear_fire()
+		_work.stop()
 	_zoom_tier = tier
 	_fire.size = 0.62 if tier == ZoomTier.PLANET else 1.0
 	_galaxy_group.visible = (tier == ZoomTier.GALAXY)
@@ -2110,6 +2178,7 @@ func _process(delta: float) -> void:
 					if snode != null and is_instance_valid(snode):
 						var spulse: float = 0.97 + 0.05 * sin(_anim_time * 2.4 + phase)
 						snode.scale = Vector3.ONE * spulse
+		_work.tick(delta)
 		_flight.place_ship(_ship, _anim_time)
 		_flight.place_camera(_cam, LayoutManager.is_portrait)
 		var night: float = smoothstep(0.75, 0.0, _flight.up.dot(_sun_way))
@@ -3027,59 +3096,50 @@ func _use_tool(tool_id: String) -> void:
 		# --- TERRAFORMING ---
 		"heater":
 			_shift_climate(p, info)
-			_refresh_planet_visuals()
-			_spawn_terraform_ring(UITheme.ACCENT_AMBER, 0.92, 1.55, 0.72)
+			_work_planet(p, UITheme.ACCENT_AMBER)
 			AudioSynth.play_build()
 			_set_status("Wärmer: Das Klima trägt Leben der Stufe %d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
 			spent = true
 		"cooler":
 			_shift_climate(p, info)
-			_refresh_planet_visuals()
-			_spawn_terraform_ring(UITheme.ACCENT_CYAN, 0.92, 1.55, 0.72)
+			_work_planet(p, UITheme.ACCENT_CYAN)
 			AudioSynth.play_build()
 			_set_status("Kühler: Das Klima trägt Leben der Stufe %d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
 			spent = true
 		"atmo_gen":
 			_shift_climate(p, info)
-			_refresh_planet_visuals()
-			_spawn_terraform_ring(UITheme.ACCENT_GREEN, 0.92, 1.65, 0.78)
+			_work_planet(p, UITheme.ACCENT_GREEN)
 			AudioSynth.play_build()
 			_set_status("Dichtere Luft: Das Klima trägt Leben der Stufe %d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
 			spent = true
 		"atmo_drain":
 			_shift_climate(p, info)
-			_refresh_planet_visuals()
-			_spawn_terraform_ring(UITheme.ACCENT_PURPLE, 1.45, 0.88, 0.72)
+			_work_planet(p, UITheme.ACCENT_PURPLE)
 			AudioSynth.play_build()
 			_set_status("Dünnere Luft: Das Klima trägt Leben der Stufe %d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
 			spent = true
 		"cloud_vacuum":
 			_shift_climate(p, info)
-			_refresh_planet_visuals()
-			_spawn_terraform_ring(Color(0.76, 0.90, 1.0), 1.5, 0.9, 0.78)
+			_work_planet(p, Color(0.76, 0.90, 1.0))
 			AudioSynth.play_build()
 			_set_status("Wolken abgesaugt: Das Klima trägt Leben der Stufe %d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
 			spent = true
 		"ice_asteroid":
 			_shift_climate(p, info)
-			_refresh_planet_visuals()
-			_spawn_terraform_ring(UITheme.ACCENT_CYAN, 0.88, 1.85, 0.85)
-			_spawn_vfx_burst(Vector3.ZERO, UITheme.ACCENT_CYAN, 5.5, 0.7)
+			_work_planet(p, UITheme.ACCENT_CYAN, "lake")
 			AudioSynth.play_build()
 			_set_status("Eis-Asteroid eingeschlagen: Das Klima trägt Leben der Stufe %d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
 			spent = true
 		"volcano":
 			_shift_climate(p, info)
-			_refresh_planet_visuals()
-			_spawn_terraform_ring(UITheme.ACCENT_RED, 0.88, 1.85, 0.85)
-			_spawn_vfx_burst(Vector3.ZERO, UITheme.ACCENT_RED, 5.5, 0.7)
+			_work_planet(p, UITheme.ACCENT_RED, "volcano")
 			AudioSynth.play_build()
 			_set_status("Vulkan ausgebrochen: Das Klima trägt Leben der Stufe %d." % compute_t_score(float(p["temp"]), float(p["atmo"])))
 			spent = true
 		"eco_seed":
+			var next: Array = LifeBoard.next_slot(p, old_raw_t)
 			if _fill_next_eco_slot(p):
-				_refresh_planet_visuals()
-				_spawn_terraform_ring(UITheme.ACCENT_GREEN, 0.90, 1.65, 0.78)
+				_sow(p, next)
 				_award_xp(25)
 				AudioSynth.play_evolve()
 				spent = true
@@ -3093,9 +3153,8 @@ func _use_tool(tool_id: String) -> void:
 			p["eco_stabilized"] = true
 			if _staff_charges > 0:
 				_staff_charges -= 1
-			_refresh_planet_visuals()
+			_work_planet(p, UITheme.ACCENT_GREEN)
 			_spawn_terraform_ring(UITheme.ACCENT_GREEN, 0.85, 2.15, 1.05)
-			_spawn_vfx_burst(Vector3.ZERO, UITheme.ACCENT_GREEN, 9.0, 0.9)
 			_award_xp(120)
 			_award_badge("Terraformer", 3)
 			_advance_mission("terraform_planet", 1)
@@ -3215,9 +3274,10 @@ func _use_tool(tool_id: String) -> void:
 			var flora_var: Variant = p.get("flora", {})
 			var flora_small: int = int((flora_var as Dictionary).get("small", 0)) if flora_var is Dictionary else 0
 			if _bio_samples > 0 and compute_t_score(float(p["temp"]), float(p["atmo"])) > compute_foodweb_tier(p):
+				var free: Array = LifeBoard.next_slot(p, old_raw_t)
 				if _fill_next_eco_slot(p):
 					_bio_samples -= 1
-					_refresh_planet_visuals()
+					_sow(p, free)
 					AudioSynth.play_evolve()
 					spent = true
 			elif stab_t >= 1 or flora_small > 0:
@@ -3362,6 +3422,11 @@ static func _shift_climate(p: Dictionary, tool: Dictionary) -> void:
 	var push: Vector2 = tool.get("shift", Vector2.ZERO)
 	p["temp"] = clampf(float(p["temp"]) + push.x, -1.0, 1.0)
 	p["atmo"] = clampf(float(p["atmo"]) + push.y, -1.0, 1.0)
+
+
+func _sow(p: Dictionary, slot: Array) -> void:
+	var kinds: Array[String] = LifeBoard.PLANTS if slot[0] == "flora" else LifeBoard.ANIMALS
+	_work_planet(p, UITheme.ACCENT_GREEN, slot[0], maxi(0, kinds.find(slot[1])))
 
 
 func _fill_next_eco_slot(p: Dictionary) -> bool:
