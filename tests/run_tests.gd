@@ -7708,6 +7708,7 @@ func _test_later_rounds() -> void:
 	_test_home_works()
 	_test_life_hold()
 	await _test_ride_visit()
+	_test_race_show()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -10331,3 +10332,45 @@ func _test_ride_visit() -> void:
 	_assert(stage._rivals[0]["relation"] == 30.0, "R277: The friendship survives a reload")
 	stage.free()
 	gs.set_stage_run(gs.Stage.TRIBAL, runs_before)
+
+
+func _test_race_show() -> void:
+	# R278: both lanes of a race, the ride along with the own unit and the way back to orbit.
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.CIV).duplicate(true)
+	var purse: int = gs.sporebucks
+	gs.set_stage_run(gs.Stage.CIV, {})
+	var stage: Node3D = load("res://src/stages/civ/civ_stage.gd").new()
+	root.add_child(stage)
+	stage.set_process(false)
+	stage._process(0.05)
+	var race: RefCounted = stage._race
+	_assert(race.show == null, "R278: Without a race nothing is drawn")
+	race.start()
+	var spot: int = race.find
+	for i: int in range(20):
+		stage._process(0.05)
+	var body: Node3D = (race.unit["node"] as Node3D).get_node("UnitBody")
+	_assert(race.show.lanes.keys() == ["rival"] and body.scale.x > float(body.get_meta("size")) * 1.5, "R278: The rival has a lane and is big enough to be seen")
+	gs.sporebucks = 5000
+	stage._choose_find(spot)
+	stage._process(0.05)
+	stage._select_domain("air")
+	var orbit: float = stage._cam.global_position.length()
+	stage._launch_vehicle("economic")
+	for i: int in range(25):
+		stage._process(0.05)
+	var own: Dictionary = race.own_unit()
+	_assert(race.is_filming() and race.show.lanes.size() == 2 and not stage._orders.visible and stage._cam.global_position.distance_to((own["node"] as Node3D).global_position) < 9.0, "R278: The camera rides along with the own unit")
+	_assert(stage._signs.blockers.size() < 15 and stage._signs.flag("find_%d" % spot).title.begins_with("Du ") and stage._next_goal().contains("gleich zuerst da"), "R278: The clock names both times")
+	stage._on_world_tap(Vector2(10.0, 10.0))
+	for i: int in range(20):
+		stage._process(0.05)
+	_assert(not race.is_filming() and race.is_on() and is_equal_approx(stage._cam.global_position.length(), orbit), "R278: A tap leads back to orbit, the race goes on")
+	for i: int in range(200):
+		stage._process(0.05)
+	_assert(str(stage._finds.places[spot]["owner"]) == "player" and race.show.lanes.is_empty(), "R278: The lanes go with the race")
+	root.remove_child(stage)
+	stage.free()
+	gs.sporebucks = purse
+	gs.set_stage_run(gs.Stage.CIV, run)

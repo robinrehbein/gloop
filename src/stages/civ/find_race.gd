@@ -14,6 +14,7 @@ const PRIZE: int = 400
 var find: int = -1
 var city: int = -1
 var unit: Dictionary = {}
+var show: RaceShow = null
 
 var _stage: Node3D
 var _wait: float = FIRST_WAIT
@@ -44,6 +45,41 @@ func run(delta: float) -> void:
 	if _wait <= 0.0 and not _stage._is_modal_open() and not _stage._council_due():
 		_wait = randf_range(WAIT.x, WAIT.y)
 		start()
+
+
+## Once all units have moved: lanes and camera.
+func watch(delta: float) -> void:
+	if show == null:
+		if not is_on():
+			return
+		show = RaceShow.new(_stage)
+		_stage._globe_root.add_child(show)
+	show.run(unit, own_unit(), delta)
+
+
+func is_filming() -> bool:
+	return is_on() and show != null and show.filming
+
+
+## The player wants to look around freely. True if that ended the ride along.
+func look_away() -> bool:
+	if show == null or not show.filming:
+		return false
+	show.look_away()
+	return true
+
+
+func _own_seconds(own: Dictionary) -> int:
+	return ceili((1.0 - float(own["t"])) / maxf(0.01, _stage._unit_speed(own)))
+
+
+## The first unit of the player on its way to the same find.
+func own_unit() -> Dictionary:
+	if is_on():
+		for v: Dictionary in _stage._vehicles:
+			if str(v["faction"]) == "player" and str(v["target_type"]) == "find" and int(v["target_idx"]) == find:
+				return v
+	return {}
 
 
 ## The nearest pair of rival and find, now and then the second or third nearest.
@@ -78,7 +114,6 @@ func start() -> bool:
 		"pace": 1.0 / TIME, "target_type": "find", "target_idx": find, "beam_fired": true,
 	}
 	_stage._vehicles.append(unit)
-	_stage._vfx.spawn_path_trail(_stage._globe_root, path, domain, UITheme.ACCENT_RED)
 	GameFeel.sound(["play_alpha_warning"])
 	_stage._set_status(goal())
 	return true
@@ -86,6 +121,10 @@ func start() -> bool:
 
 ## What to do about it, until a unit is on its way.
 func goal() -> String:
+	if is_filming():
+		var own: Dictionary = own_unit()
+		var ahead: bool = not own.is_empty() and _own_seconds(own) <= seconds_left()
+		return "%s ist gleich zuerst da! Ein Tipp, und du schaust wieder von oben." % ("Deine Expedition" if ahead else _city_name())
 	if not is_on() or _is_wanted(find):
 		return ""
 	return "Wettlauf! %s will das Fundstück „%s“. Tipp das rote Schild an und sei schneller." % [_city_name(), _find_name()]
@@ -145,6 +184,9 @@ func _find_name() -> String:
 ## The find flag counts down and points there from the other side of the globe as well.
 func mark(flag: PlaceSigns.Flag) -> void:
 	var clock: String = "%s · %d s" % [_city_name(), seconds_left()]
+	var own: Dictionary = own_unit()
+	if not own.is_empty():
+		clock = "Du %d s · %s" % [_own_seconds(own), clock]
 	# Between the orders there is room for one line only, and the plate below already has the name.
 	flag.title = clock if flag.chosen else _find_name()
 	flag.note = "" if flag.chosen else clock

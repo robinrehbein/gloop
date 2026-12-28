@@ -125,6 +125,7 @@ var _dock_wrap: MarginContainer = null
 var _command_panel: PanelContainer = null
 var _power_box: VBoxContainer = null
 var _powers_open: bool = false
+var _orders_took_room: bool = false
 var _orders: CityOrders = null # Stand around the chosen foreign city or vent.
 var _power_toggle: Button = null
 var _power_state_lbls: Dictionary = {}
@@ -1299,6 +1300,7 @@ func _process(delta: float) -> void:
 	var mv: Vector2 = TouchInput.move_vector
 	if mv.is_finite() and mv.length() > 0.05 and not _is_modal_open():
 		_glide_to = Vector2.INF
+		_race.look_away()
 		_orbit_yaw -= mv.x * delta * 1.8
 		_orbit_pitch = clampf(_orbit_pitch + mv.y * delta * 1.4, -1.25, 1.25)
 		_update_camera()
@@ -1380,9 +1382,7 @@ func _process(delta: float) -> void:
 			vn.queue_free()
 			continue
 		var domain: String = str(v.get("domain", "land"))
-		var speed: float = maxf(0.0, _sanitize_finite(DOMAIN_SPEEDS.get(domain, 0.11), 0.11))
-		if str(v.get("faction", "")) == "player" and _has_law("roads"):
-			speed *= 1.25
+		var speed: float = _unit_speed(v)
 		if v.has("pace"): # An expedition in a race waits while the player plans.
 			speed = 0.0 if _is_modal_open() else float(v["pace"])
 		var t: float = clampf(_sanitize_finite(v.get("t", 0.0), 0.0) + delta * speed, 0.0, 1.0)
@@ -1415,6 +1415,7 @@ func _process(delta: float) -> void:
 		else:
 			keep_v.append(v)
 	_vehicles = keep_v
+	_race.watch(delta)
 
 	# Check planet unification celebration
 	if not _unification_announced and not _cities.is_empty() and _count_player_cities() >= _cities.size():
@@ -1425,6 +1426,12 @@ func _process(delta: float) -> void:
 		_set_status("PLANET VEREINT! Alle %d Städte gehören dir – starte dein Raumschiff (%d Lumen)!" % [_cities.size(), CivRules.LAUNCH_COST])
 
 	_update_hud()
+
+
+## Share of its way a unit makes in a second.
+func _unit_speed(v: Dictionary) -> float:
+	var speed: float = maxf(0.0, _sanitize_finite(DOMAIN_SPEEDS.get(str(v.get("domain", "land")), 0.11), 0.11))
+	return speed * (1.25 if str(v.get("faction", "")) == "player" and _has_law("roads") else 1.0)
 
 
 func _pick_border_raider() -> int:
@@ -1932,7 +1939,10 @@ func _update_signs(delta: float) -> void:
 		if mark.points:
 			_race.mark(mark)
 			# On the far side the flag waits at the rim, where the planet has to be turned.
-			if mark.facing < 0.3:
+			if _race.is_filming():
+				mark.spot = _globe_root.to_global(_race.show.clock_spot())
+				mark.facing = 1.0
+			elif mark.facing < 0.3:
 				var rim: Vector3 = (at - eye * (mark.facing - 0.12)).normalized()
 				mark.spot = _globe_root.to_global(rim * CivGlobeNav.surface_radius_at(rim))
 				mark.facing = 0.3
@@ -2103,8 +2113,10 @@ func _launch_vehicle(kind: String) -> void:
 	v_node.position = start_st["pos"] as Vector3
 	_orient_vehicle(v_node, start_st["normal"] as Vector3, start_st["forward"] as Vector3)
 
+	var races: bool = target_type == "find" and _race.find == target_idx
 	var trail_col: Color = UITheme.ACCENT_GREEN if _selected_domain == "land" else (UITheme.ACCENT_BLUE if _selected_domain == "sea" else UITheme.ACCENT_AMBER)
-	_vfx.spawn_path_trail(_globe_root, best_path, _selected_domain, trail_col)
+	if not races: # Otherwise it gets a lane of its own.
+		_vfx.spawn_path_trail(_globe_root, best_path, _selected_domain, trail_col)
 	if kind == "economic" and target_type != "find":
 		_spawn_world_floating_text(target_n * (CivGlobeNav.surface_radius_at(target_n) + 1.5), "Handelsroute!", Color(1.0, 0.88, 0.32), 19, true)
 
@@ -2140,13 +2152,14 @@ func _build_vehicle_mesh(domain: String, kind: String, is_rival: bool, look: Dic
 		dna = MachineMaker.roll(_vehicles.size() * 31 + 7, "vehicle", {"sea": "sailer", "air": "hover"}.get(domain, "tank"))
 		dna["colors"] = {"base": "#e2473b", "coat": "#3a2230", "detail": "#ffc7a8", "pattern": 0}
 		if domain == "sea":
-			dna["parts"] = (dna["parts"] as Array).filter(func(part: Dictionary) -> bool: return not str(part["id"]).contains("wheel") and not str(part["id"]).contains("track"))
+			dna["parts"] = (dna["parts"] as Array).filter(func(part: Dictionary) -> bool: return not str(part["id"]).trim_prefix("veh_") in ["wheels", "treads", "hover"])
 	var body: Node3D = MachineKit.baked(PartMeshFactory.build_creature_actor(dna), str(dna))
 	body.scale = Vector3.ONE * 0.45
 	root.add_child(body)
 
 	var badge_col: Color = UITheme.ACCENT_RED if kind == "military" else (UITheme.ACCENT_AMBER if kind == "economic" else UITheme.ACCENT_GREEN)
 	var badge: MeshInstance3D = PartMeshFactory._sphere(0.10, PartMeshFactory.make_solid_material(badge_col, 0.15, 0.1, badge_col))
+	badge.name = "Badge"
 	badge.position = Vector3(0.0, 0.72, 0.0)
 	root.add_child(badge)
 	if is_rival:
@@ -2336,6 +2349,8 @@ func _is_modal_open() -> bool:
 func _on_world_tap(screen_pos: Vector2) -> void:
 	if _cam == null or not is_instance_valid(_cam) or not screen_pos.is_finite() or _is_modal_open() or _transitioning_to_space or _replay != null:
 		return
+	if _race.look_away():
+		return
 	if _is_town_news_at(screen_pos):
 		_watch_town_news()
 		return
@@ -2487,6 +2502,7 @@ func _on_orbit(dv: Vector2) -> void:
 	if _is_modal_open() or _transitioning_to_space or _replay != null or not dv.is_finite():
 		return
 	_glide_to = Vector2.INF
+	_race.look_away()
 	_orbit_yaw -= dv.x * 0.006
 	_orbit_pitch = clampf(_orbit_pitch + dv.y * 0.006, -1.25, 1.25)
 	_update_camera()
@@ -3049,7 +3065,11 @@ func _update_orders(delta: float) -> void:
 		if absf(angle_difference(_orbit_yaw, _glide_to.x)) + absf(_orbit_pitch - _glide_to.y) < 0.01:
 			_glide_to = Vector2.INF
 	if not _orders.visible:
+		if _orders_took_room: # Their room is free again for fingers and flags.
+			_orders_took_room = false
+			_refresh_hud_exclusion_rects()
 		return
+	_orders_took_room = true
 	var place: Dictionary = _order_target()
 	if place.is_empty():
 		_orders.close()
