@@ -9,6 +9,7 @@ const MeshFuse: Script = preload("res://src/visual/mesh_fuse.gd")
 const IslandBuilder = preload("res://src/stages/creature/island_world_builder.gd")
 const Flight: Script = preload("res://src/stages/creature/creature_flight.gd")
 const RhythmSocial = preload("res://src/stages/creature/rhythm_social_ui.gd")
+const DreamPanel = preload("res://src/stages/creature/nest_dream.gd")
 
 const ISLAND_RADIUS: float = IslandBuilder.ISLAND_RADIUS
 const WORLD_SCALE: float = IslandBuilder.WORLD_SCALE
@@ -89,9 +90,14 @@ var _diet: String = "omnivore"
 var _stats: Dictionary = {}
 var _food_hint_cd: float = 0.0
 var _damage_cd: float = 0.0
+var _since_attack: float = 99.0
 
 # Progression & modes
 var _brain_progress: float = 0.0
+var _instincts: Array[String] = []
+var _lessons: Dictionary = {}
+var _alpha_proof: bool = false
+var _cap_hint_level: int = -1
 var _run_closed: bool = false
 var _social_score: int = 0
 var _combat_score: int = 0
@@ -189,10 +195,13 @@ var _boss_bar: BossBar
 var _mate_btn: Button
 var _editor_btn: Button
 var _evolve_btn: Button
+var _dream_btn: Button
+var _dream: DreamPanel = null
 var _wheel_toggle_btn: Button
 var _jump_btn: Button
 var _wheel_buttons: Array[Button] = []
 var _tribal_unlocked_in_dock: bool = false
+var _dream_in_dock: bool = false
 var _last_is_narrow: bool = false
 var _last_short_land: bool = false
 var _last_hp_pct: int = -1
@@ -202,6 +211,7 @@ var _last_run_sec: int = -1
 var _last_stay_tier: int = -1
 var _last_editor_pulse: bool = false
 var _last_mate_pulse: bool = false
+var _last_dream_near: int = -1
 
 
 static func island_height(x: float, z: float) -> float:
@@ -251,6 +261,9 @@ func _ready() -> void:
 		_tribal_unlocked_in_dock = true
 		if _campfire_node == null:
 			_spawn_tribal_campfire(true)
+		_rebuild_thumb_dock()
+	elif _dream_due():
+		_dream_in_dock = true
 		_rebuild_thumb_dock()
 
 	_check_biome_discovery(true)
@@ -312,6 +325,9 @@ func store_run() -> void:
 			own_mates += 1
 	GameState.set_stage_run(GameState.Stage.CREATURE, {
 		"brain": _brain_progress,
+		"instincts": _instincts.duplicate(),
+		"lessons": _lessons.duplicate(),
+		"proof": _alpha_proof,
 		"social": _social_score,
 		"combat": _combat_score,
 		"migration": _migration_stage,
@@ -338,10 +354,42 @@ func _restore_run() -> void:
 	if run.is_empty():
 		return
 	_brain_progress = clampf(float(run.get("brain", 0.0)), 0.0, 1.0)
+	_instincts.clear()
+	_lessons.clear()
+	_alpha_proof = false
+	_cap_hint_level = -1
+	if run.has("instincts"):
+		var raw_inst: Variant = run.get("instincts", [])
+		if raw_inst is Array:
+			for item: Variant in raw_inst as Array:
+				var iid: String = str(item)
+				if CreatureRules.INSTINCTS.has(iid) and not _instincts.has(iid) and _instincts.size() < CreatureRules.DREAMS:
+					_instincts.append(iid)
+		var raw_lessons: Variant = run.get("lessons", {})
+		if raw_lessons is Dictionary:
+			for lk: Variant in (raw_lessons as Dictionary):
+				var lkey: String = str(lk)
+				var times: Variant = (raw_lessons as Dictionary)[lk]
+				if CreatureRules.LESSONS.has(lkey) and (times is int or times is float):
+					_lessons[lkey] = maxi(0, int(times))
+		var raw_proof: Variant = run.get("proof", false)
+		_alpha_proof = raw_proof is bool and bool(raw_proof)
+	else:
+		# Legacy save from before dreams existed.
+		var owed: int = CreatureRules.dreams_owed(_brain_progress)
+		for di: int in range(mini(owed, CreatureRules.DREAM_PAIRS.size())):
+			var pair: Array = CreatureRules.DREAM_PAIRS[di]
+			if not pair.is_empty():
+				_instincts.append(str(pair[0]))
+		if GameState.has_milestone("creature_complete") or _brain_progress >= 1.0:
+			_alpha_proof = true
+	if GameState.has_milestone("creature_complete"):
+		_alpha_proof = true
 	_social_score = maxi(0, int(run.get("social", 0)))
 	_combat_score = maxi(0, int(run.get("combat", 0)))
 	_alphas_handled = maxi(0, int(run.get("alphas", 0)))
 	_hunger = clampf(float(run.get("hunger", 100.0)), 10.0, 100.0)
+	_refresh_max_hp(false)
 	_player_hp = clampf(float(run.get("hp", 1.0)), 0.2, 1.0) * _player_max_hp
 	_has_new_part_for_editor = bool(run.get("new_part", false))
 
@@ -379,6 +427,7 @@ func _restore_run() -> void:
 				if bool(srd.get("in_pack", false)):
 					r["in_pack"] = true
 					_spawn_packmate(r["dna"] as Dictionary, _nest_pos + Vector3(1.5, 0.0, -2.0), false)
+	_scale_all_rivals()
 
 	var bones_left: Variant = run.get("bones", null)
 	if bones_left is Array:
@@ -563,6 +612,8 @@ func _refresh_max_hp(fill_full: bool = false) -> void:
 	var ur_bonuses: Dictionary = GameState.get_ur_mutation_bonuses()
 	var hp_mult_raw: float = float(bonuses.get("health_mult", 1.0))
 	var hp_mult: float = maxf(0.1, hp_mult_raw) if is_finite(hp_mult_raw) else 1.0
+	if _has_instinct("hide"):
+		hp_mult *= 1.25
 	var hp_bonus_raw: float = float(ur_bonuses.get("hp_bonus", 0.0))
 	var hp_bonus: float = hp_bonus_raw if is_finite(hp_bonus_raw) else 0.0
 	var base_hp_raw: float = float(_stats.get("health", 80))
@@ -593,7 +644,10 @@ func _get_sense_radius() -> float:
 	var ur_bonuses: Dictionary = GameState.get_ur_mutation_bonuses()
 	var sense_mult: float = float(bonuses.get("sense_mult", 1.0)) * float(ur_bonuses.get("sense_mult", 1.0))
 	var base_sense: float = float(_stats.get("sense_radius", 46.0))
-	return clampf(maxf(38.0, base_sense) * sense_mult, 42.0, 96.0)
+	var rad: float = clampf(maxf(38.0, base_sense) * sense_mult, 42.0, 96.0)
+	if _has_instinct("nose"):
+		rad *= 1.4
+	return rad
 
 
 func _get_vision_tier() -> int:
@@ -758,19 +812,22 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 		name_tag.visible = false
 		actor.add_child(name_tag)
 
-	var max_hp: float = 380.0
-	var atk_dmg: float = 14.0
+	var base_hp: float = 380.0
+	var base_dmg: float = 14.0
 	if is_epic:
-		max_hp = 1500.0
-		atk_dmg = 34.0
+		base_hp = 1500.0
+		base_dmg = 34.0
 	elif is_rogue:
-		max_hp = 540.0
-		atk_dmg = 19.0
+		base_hp = 540.0
+		base_dmg = 19.0
 	elif is_alpha:
-		max_hp = 520.0 * (1.0 + float(stay_tier) * 0.35)
-		atk_dmg = 20.0 * (1.0 + float(stay_tier) * 0.22)
-	max_hp *= GameState.get_difficulty_health_mult()
-	atk_dmg *= GameState.get_difficulty_damage_mult()
+		base_hp = 520.0 * (1.0 + float(stay_tier) * 0.35)
+		base_dmg = 20.0 * (1.0 + float(stay_tier) * 0.22)
+	base_hp *= GameState.get_difficulty_health_mult()
+	base_dmg *= GameState.get_difficulty_damage_mult()
+	var lvl: int = _brain_level()
+	var max_hp: float = base_hp * CreatureRules.rival_hp(lvl)
+	var atk_dmg: float = base_dmg * CreatureRules.rival_damage(lvl)
 
 	var entry: Dictionary = {
 		"node": actor,
@@ -794,6 +851,8 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 		"is_alpha": is_alpha,
 		"is_rogue": is_rogue,
 		"stay_tier_spawned": stay_tier,
+		"base_hp": base_hp,
+		"base_dmg": base_dmg,
 		"hp": max_hp,
 		"max_hp": max_hp,
 		"attack_dmg": atk_dmg,
@@ -958,6 +1017,8 @@ func _process(delta: float) -> void:
 	_alpha_warn_cd = maxf(0.0, _alpha_warn_cd - delta)
 	GameState.advance_micro_run(delta, 0, false)
 
+	if _alpha_respawn_timer <= 0.0 and not _has_active_alpha():
+		_alpha_respawn_timer = 14.0
 	if _alpha_respawn_timer > 0.0:
 		_alpha_respawn_timer = maxf(0.0, _alpha_respawn_timer - delta)
 		if _alpha_respawn_timer <= 0.0:
@@ -993,6 +1054,7 @@ func _process(delta: float) -> void:
 	_help.run(delta)
 	_visit.run(delta)
 	if _visit.is_dancing():
+		_close_dream_dialog()
 		# Turns to the host, unless somebody is looking around.
 		_active_social_target = {}
 		if _wheel_mode != "social":
@@ -1007,6 +1069,10 @@ func _process(delta: float) -> void:
 		_rhythm.set_target(_active_social_target if _wheel_mode == "social" else {})
 		_rhythm.update(delta)
 		_apply_sense_rhythm_assist()
+
+	if _dream != null and is_instance_valid(_dream) and _dream.is_open():
+		if not _dream_due() or not _at_home_nest() or _migration_active:
+			_close_dream_dialog()
 
 	_update_camera(delta)
 	if _tap != null:
@@ -1048,6 +1114,7 @@ func _check_biome_discovery(silent: bool) -> void:
 		else:
 			AudioSynth.play_dna()
 			_set_status("Neues Biom entdeckt: %s (%d/%d)" % [b_name, _discovered_biomes.size(), ALL_BIOME_COUNT])
+		_learn("biome")
 
 
 func _update_player(delta: float) -> void:
@@ -1065,6 +1132,8 @@ func _update_player(delta: float) -> void:
 	var ur_bonuses: Dictionary = GameState.get_ur_mutation_bonuses()
 	var spd_mult_raw: float = float(bonuses.get("speed_mult", 1.0)) * float(ur_bonuses.get("speed_mult", 1.0))
 	var spd_mult: float = maxf(0.2, spd_mult_raw) if is_finite(spd_mult_raw) else 1.0
+	if _has_instinct("legs"):
+		spd_mult *= 1.10
 	var stat_spd_raw: float = float(_stats.get("speed", 4))
 	var stat_spd: float = maxf(0.0, stat_spd_raw) if is_finite(stat_spd_raw) else 4.0
 	var base_spd: float = (6.6 + stat_spd * 0.45) * spd_mult
@@ -1317,6 +1386,7 @@ func _start_duel(r: Dictionary) -> void:
 
 
 func _open_duel(rival: Dictionary, near: Vector3, rounds: Array) -> void:
+	_close_dream_dialog()
 	var solids: Array[Vector4] = []
 	for o: Vector4 in _obstacles:
 		if Vector2(o.x - near.x, o.y - near.z).length() < 30.0:
@@ -1397,6 +1467,8 @@ func _on_duel_finished(result: Dictionary, r: Dictionary) -> void:
 	r["ally_progress"] = maxf(float(r["ally_progress"]), 60.0 if won else 30.0)
 	var gain: int = _grant_dna(25 if won else 8)
 	_set_status(("Gewonnen! +%d DNA, und %s respektiert dich. Sing jetzt mit!" if won else "Tapfer gekämpft! +%d DNA, und %s mag dich ein Stück mehr.") % [gain, str(r["name"]).get_slice(" · ", 0)])
+	if won:
+		_learn("duel")
 	if bool(r.get("is_online_player", false)):
 		SharedWorldManager.send_report("/v1/duel/report", {"target_id": str(r.get("player_id", "")), "log": result["log"]})
 
@@ -1465,6 +1537,7 @@ func _on_trace_met(w: Dictionary) -> void:
 	var before: String = str(_visit.host.get("id", ""))
 	if not _visit.plan_from(Vector2(from.x, from.z), str(w["id"])):
 		return
+	_close_dream_dialog()
 	_traces.hand_over(w)
 	_traces.away.erase(before)
 	_visit.lead(w)
@@ -1482,11 +1555,11 @@ func _on_dance_finished(result: Dictionary) -> void:
 	var hearts: int = DanceRules.hearts(result["rounds"])
 	var gain: int = _grant_dna(10 + 10 * hearts)
 	_social_score += 1
-	_add_brain_progress(0.04 + 0.03 * float(hearts))
 	AudioSynth.play_evolve()
 	TouchInput.vibrate(25)
 	_spawn_world_float(_player.position + Vector3(0.0, 2.6, 0.0), "+%d DNA" % gain, Color(1.0, 0.94, 0.45), 20)
 	_set_status("%s %s schickt dir Blumen ans Nest und hilft dir, wenn ein Kampf ernst wird. (+%d DNA)" % [["Ihr habt viel gelacht!", "Schön getanzt!", "Was für ein Tanz!", "Perfekt getanzt!"][hearts], result["by"], gain])
+	_learn("dance", 1.0, CreatureRules.DANCE_HEART * float(hearts))
 	_friends = _friends.filter(func(f: Dictionary) -> bool: return f["id"] != result["id"])
 	_friends.append({"id": result["id"], "by": result["by"], "day": _today(), "look": {} if bool(result["regular"]) else result["look"]})
 	_friends = _friends.slice(-MAX_FRIENDS)
@@ -1596,6 +1669,7 @@ func _watch_dance_news() -> void:
 	if not _visit.can_invite():
 		_set_status("Erst der Besuch, dann der Rückblick.")
 		return
+	_close_dream_dialog()
 	var news: Dictionary = _dance_news.pop_front()
 	AudioSynth.play_click()
 	if int(news["at"]) > 0:
@@ -1780,6 +1854,8 @@ func _update_hunger_and_survival(delta: float) -> void:
 		_player_hp = _player_max_hp
 	var moving: bool = _player_vel.length() > 1.0
 	var drain: float = 0.72 if not moving else (1.28 if _is_gliding else 1.05)
+	if _has_instinct("belly"):
+		drain *= 0.6
 	_hunger = maxf(0.0, _hunger - drain * delta)
 
 	if _hunger < 20.0:
@@ -1841,7 +1917,8 @@ func _update_pack(delta: float) -> void:
 					var m_anim: ProceduralAnimator = m.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
 					if m_anim != null:
 						m_anim.trigger_emote("bite", 0.6)
-					_apply_damage_to_rival(_pack_combat_target, 12.0, true)
+					var pack_dmg: float = 12.0 * (1.6 if _has_instinct("pack") else 1.0)
+					_apply_damage_to_rival(_pack_combat_target, pack_dmg, true)
 			else:
 				target_pos = _player.position
 		elif _migration_active:
@@ -1892,6 +1969,10 @@ func _get_floating_label_guard_state() -> Dictionary:
 			var r: Rect2 = ctrl.get_global_rect()
 			if r.size.x > 1.0 and r.size.y > 1.0:
 				block_rects.append(r.grow(4.0))
+	if _dream != null and is_instance_valid(_dream) and _dream.is_open():
+		var dr: Rect2 = _dream.panel_rect()
+		if dr.size.x > 1.0 and dr.size.y > 1.0:
+			block_rects.append(dr.grow(4.0))
 	return {
 		"vp": vp,
 		"top_y": top_guard_y,
@@ -1939,11 +2020,11 @@ func _update_wide_world(delta: float) -> void:
 			continue
 		_wonders_found[w["id"]] = true
 		var dna: int = _grant_dna(Wonders.DNA, false)
-		_add_brain_progress(0.06)
 		AudioSynth.play_milestone()
 		TouchInput.vibrate(30)
 		_spawn_world_float(here + Vector3(0.0, 2.7, 0.0), str(w["name"]), UITheme.ACCENT_AMBER, 24)
 		_set_status("Wunder entdeckt: %s! (+%d DNA, %d von %d)" % [w["name"], dna, _wonders_found.size(), Wonders.LIST.size()])
+		_learn("wonder")
 	_life.update(delta, Vector2(here.x, here.z), _spawn_wild, _drop_wild)
 
 
@@ -2039,6 +2120,7 @@ func _beside_wonder(i: int) -> Vector3:
 func _open_world_map() -> void:
 	if _map_view != null or _player == null:
 		return
+	_close_dream_dialog()
 	AudioSynth.play_click()
 	_map_view = WorldMapView.new()
 	_map_view.nest = _nest_pos
@@ -2082,6 +2164,11 @@ func _update_rivals(delta: float) -> void:
 	var alpha_near: bool = false
 	var alpha_near_tier: int = 1
 	var sense_rad: float = _get_sense_radius()
+	# Whoever flees to the own nest is safe there, otherwise wounds and healing cancel out for ever.
+	_since_attack += delta
+	var is_safe: bool = _at_home_nest() and _since_attack > 3.0
+	if is_safe:
+		_pack_combat_timer = 0.0
 
 	var guard_state: Dictionary = _get_floating_label_guard_state()
 	var guard_vp: Vector2 = guard_state["vp"] as Vector2
@@ -2170,6 +2257,11 @@ func _update_rivals(delta: float) -> void:
 			if bar != null and name_tag != null:
 				bar.position.y = name_tag.position.y
 		_tick_hunting_instinct(r, d_player, delta)
+		if is_safe and not is_allied and (float(r["aggro_timer"]) > 0.0 or float(r["wind"]) > 0.0):
+			r["aggro_timer"] = 0.0
+			r["wind"] = 0.0
+			r["calm"] = 8.0
+			_set_status("Am Nest bist du sicher. %s gibt auf." % str(r["name"]))
 		r["stun"] = maxf(0.0, float(r.get("stun", 0.0)) - delta)
 		if float(r["stun"]) > 0.0:
 			target = rn.position
@@ -2181,7 +2273,7 @@ func _update_rivals(delta: float) -> void:
 			# Giant Epic patrols wide loop around outer island; lunges if player gets close
 			r["wander_ang"] = float(r["wander_ang"]) + delta * 0.14 / WORLD_SCALE
 			var ang: float = float(r["wander_ang"])
-			if d_player < 9.5 or bait != null:
+			if d_player < 9.5 and not is_safe or bait != null:
 				target = bait.position if bait != null else _player.position
 				move_spd = 2.6
 				_start_strike(r, rn, target)
@@ -2300,7 +2392,8 @@ func _wind_up(r: Dictionary, rn: Node3D, bait: Node3D, delta: float) -> void:
 		_help.take_hit()
 	elif rn.position.distance_to(_player.position) < reach:
 		var dmg: float = float(r.get("attack_dmg", 10.0))
-		_damage_player(dmg, "%s! (-%d LP)" % ["Urgigant" if bool(r["is_epic"]) else str(r["name"]), int(round(dmg))], r)
+		var shown_dmg: float = dmg * (0.8 if _has_instinct("calm") else 1.0)
+		_damage_player(dmg, "%s! (-%d LP)" % ["Urgigant" if bool(r["is_epic"]) else str(r["name"]), int(round(shown_dmg))], r)
 	elif bait == null:
 		# A bite into thin air leaves the enemy open for a moment.
 		r["attack_cd"] = 1.7
@@ -2402,6 +2495,8 @@ func _tick_poison(r: Dictionary, delta: float) -> void:
 func _damage_player(amount: float, msg: String, attacker: Dictionary = {}) -> void:
 	if _damage_cd > 0.0 or not is_finite(amount) or amount <= 0.0:
 		return
+	if _has_instinct("calm"):
+		amount *= 0.8
 	_damage_cd = 0.55
 	_player_hp = maxf(0.0, _player_hp - amount)
 	GameFeel.sound(["play_hurt", "play_bite"])
@@ -2500,30 +2595,178 @@ func _update_collectibles(delta: float) -> void:
 				GameState.unlock_part(pid)
 				_has_new_part_for_editor = true
 			var bone_dna: int = _grant_dna(15, false)
-			_add_brain_progress(0.11)
 			AudioSynth.play_dna()
 			TouchInput.vibrate(20)
 			_spawn_world_float(n.position + Vector3(0.0, 1.9, 0.0), "Knochen gefunden!", Color(0.55, 0.96, 1.0), 20)
 			_spawn_world_float(n.position + Vector3(0.0, 2.55, 0.0), "+%d DNA" % bone_dna, Color(1.0, 0.94, 0.45), 18)
 			_set_status("Fossil entdeckt! Teil: " + str(PartCatalog.get_part(pid).get("name", pid)))
+			_learn("fossil")
 			n.queue_free()
 		else:
 			keep_bones.append(bp)
 	_bone_piles = keep_bones
 
 
+func _brain_level() -> int:
+	return CreatureRules.level(_instincts.size())
+
+
+func _has_instinct(id: String) -> bool:
+	return _instincts.has(id)
+
+
+func _dream_due() -> bool:
+	if GameState.has_milestone("creature_complete"):
+		return false
+	return CreatureRules.dream_due(_brain_progress, _instincts.size())
+
+
+func _dream_options() -> Array[String]:
+	if not _dream_due():
+		return []
+	var held: int = _instincts.size()
+	if held < 0 or held >= CreatureRules.DREAM_PAIRS.size():
+		return []
+	var out: Array[String] = []
+	for opt: Variant in CreatureRules.DREAM_PAIRS[held]:
+		out.append(str(opt))
+	return out
+
+
+func _at_home_nest() -> bool:
+	return _player != null and is_instance_valid(_player) and _player.position.distance_to(_nest_pos) <= NEST_RANGE
+
+
+func _has_active_alpha() -> bool:
+	for r: Dictionary in _rivals:
+		if bool(r.get("is_alpha", false)) and not bool(r.get("extinct", false)) and not bool(r.get("allied", false)):
+			var rn: Node3D = r.get("node", null) as Node3D
+			if rn != null and is_instance_valid(rn):
+				return true
+	return false
+
+
+func _scale_all_rivals() -> void:
+	var lvl: int = _brain_level()
+	var hp_mult: float = CreatureRules.rival_hp(lvl)
+	var dmg_mult: float = CreatureRules.rival_damage(lvl)
+	for r: Dictionary in _rivals:
+		if bool(r.get("extinct", false)) or bool(r.get("allied", false)):
+			continue
+		var old_max: float = maxf(1.0, float(r.get("max_hp", 1.0)))
+		var ratio: float = clampf(float(r.get("hp", old_max)) / old_max, 0.0, 1.0)
+		var base_hp: float = float(r.get("base_hp", old_max))
+		var base_dmg: float = float(r.get("base_dmg", float(r.get("attack_dmg", 14.0))))
+		var new_max: float = base_hp * hp_mult
+		r["max_hp"] = new_max
+		r["hp"] = new_max * ratio
+		r["attack_dmg"] = base_dmg * dmg_mult
+
+
+func _sync_dream_dock() -> void:
+	var want_dream: bool = _dream_due() and not _tribal_unlocked_in_dock
+	if want_dream != _dream_in_dock:
+		_dream_in_dock = want_dream
+		_rebuild_thumb_dock()
+
+
+func _close_dream_dialog() -> void:
+	if _dream != null and is_instance_valid(_dream) and _dream.is_open():
+		_dream.close()
+		call_deferred("_refresh_hud_exclusions")
+
+
+func _on_dream_btn_pressed() -> void:
+	if not _dream_due():
+		return
+	if _migration_active:
+		_set_status("Bring dein Rudel erst zum neuen Nest.")
+		return
+	if not _at_home_nest():
+		_set_status("Geträumt wird am Nest – der blaue Punkt auf dem Radar.")
+		return
+	if _dream == null or not is_instance_valid(_dream):
+		return
+	if _dream.is_open():
+		_close_dream_dialog()
+		return
+	var held: int = _instincts.size()
+	_dream.open(held, CreatureRules.dream_cost(held), GameState.dna_points, _dream_options())
+	AudioSynth.play_click()
+	call_deferred("_refresh_hud_exclusions")
+
+
+func _on_dream_chosen(instinct_id: String) -> void:
+	_hold_dream(instinct_id)
+
+
+func _on_dream_closed() -> void:
+	call_deferred("_refresh_hud_exclusions")
+
+
+func _hold_dream(id: String) -> bool:
+	if _migration_active:
+		_set_status("Bring dein Rudel erst zum neuen Nest.")
+		return false
+	if not _dream_due():
+		_set_status("Noch kein Traum fällig.")
+		return false
+	var options: Array[String] = _dream_options()
+	if not options.has(id):
+		_set_status("Diesen Instinkt kannst du jetzt nicht träumen.")
+		return false
+	if not _at_home_nest():
+		_set_status("Geträumt wird am Nest – der blaue Punkt auf dem Radar.")
+		return false
+	var held: int = _instincts.size()
+	var cost: int = CreatureRules.dream_cost(held)
+	if not GameState.spend_dna(cost):
+		var missing: int = maxi(1, cost - GameState.dna_points)
+		_set_status("Der Traum braucht %d DNA. Dir fehlen noch %d." % [cost, missing])
+		return false
+
+	_close_dream_dialog()
+	_instincts.append(id)
+	_lessons.clear()
+	_cap_hint_level = -1
+	_refresh_max_hp(false)
+	_player_hp = _player_max_hp
+	_scale_all_rivals()
+	if _dream != null and is_instance_valid(_dream):
+		_dream.play_dream(id)
+	_time_of_day = 0.30
+	_day_phase_name = IslandBuilder.update_day_night(_time_of_day, _env, _sun, _moon, _water_mat, _glow_mats)
+
+	var started_mig: bool = false
+	if _instincts.size() == 1 and _migration_stage < 1:
+		_start_migration(1)
+		started_mig = true
+	elif _instincts.size() == 3 and _migration_stage < 2:
+		_start_migration(2)
+		started_mig = true
+	if not started_mig:
+		AudioSynth.play_evolve()
+
+	var info: Dictionary = CreatureRules.INSTINCTS.get(id, {}) as Dictionary
+	_set_status("Du hast geträumt: %s – %s." % [str(info.get("name", id)), str(info.get("text", ""))])
+	_sync_dream_dock()
+	return true
+
+
+func _learn(kind: String, factor: float = 1.0, extra: float = 0.0) -> void:
+	var times: int = int(_lessons.get(kind, 0))
+	var gain: float = CreatureRules.lesson(kind, times, factor) + maxf(0.0, extra)
+	_lessons[kind] = times + 1
+	_add_brain_progress(gain)
+
+
 func _add_brain_progress(amount: float) -> void:
 	if not is_finite(amount) or amount <= 0.0:
 		return
 	var prev: float = _brain_progress
-	_brain_progress = minf(1.0, _brain_progress + amount)
+	var cap: float = 1.0 if GameState.has_milestone("creature_complete") else CreatureRules.brain_cap(_instincts.size(), _alpha_proof)
+	_brain_progress = maxf(_brain_progress, minf(cap, _brain_progress + amount))
 	var upgraded: bool = false
-	if _brain_progress >= 0.35 and _migration_stage == 0:
-		_start_migration(1)
-		upgraded = true
-	elif _brain_progress >= 0.70 and _migration_stage == 1:
-		_start_migration(2)
-		upgraded = true
 	if _brain_progress >= 1.0:
 		if _campfire_node == null:
 			_spawn_tribal_campfire(false)
@@ -2537,8 +2780,18 @@ func _add_brain_progress(amount: float) -> void:
 			_set_status("Lagerfeuer bereit! Bleib frei, jage Alphas oder starte den Stamm.")
 		if not _tribal_unlocked_in_dock:
 			_tribal_unlocked_in_dock = true
+			_dream_in_dock = false
 			_rebuild_thumb_dock()
-	elif not upgraded and prev < 0.50 and _brain_progress >= 0.50:
+	elif not GameState.has_milestone("creature_complete") and _brain_progress >= cap - 0.0005:
+		var lvl: int = _brain_level()
+		if _cap_hint_level != lvl:
+			_cap_hint_level = lvl
+			if _instincts.size() < CreatureRules.DREAMS:
+				_set_status("Dein Kopf ist voll. Träum am Nest, um weiter zu lernen.")
+			elif not _alpha_proof:
+				_set_status("Fast geschafft! Miss dich mit einem Alpha oder gewinne sein Herz.")
+		_sync_dream_dock()
+	elif prev < 0.50 and _brain_progress >= 0.50:
 		upgraded = true
 	if upgraded and _player != null and is_instance_valid(_player):
 		_spawn_world_float(_player.position + Vector3(0.0, 2.85, 0.0), "Gehirn-Upgrade!", Color(0.42, 0.94, 1.0), 22)
@@ -3161,6 +3414,9 @@ func _trigger_wheel_action(idx: int) -> void:
 			var eval: Dictionary = _rhythm.evaluate_input(act, social_pow, _packmates.size())
 			var gain_raw: float = float(eval.get("ally_gain", 0.0))
 			var gain: float = maxf(0.0, gain_raw) if is_finite(gain_raw) else 0.0
+			gain *= CreatureRules.song_gain(_brain_level())
+			if _has_instinct("voice"):
+				gain *= 1.25
 			var dna_bonus_base: int = int(eval.get("dna", 0))
 			var grade: String = str(eval.get("grade", ""))
 			var is_perf: bool = (grade == "PERFEKT!")
@@ -3210,6 +3466,7 @@ func _perform_attack(idx: int, anim: ProceduralAnimator, dash_cd_mult: float) ->
 	if _attack_cds[idx] > 0.0:
 		return
 	_action_cd = 0.24
+	_since_attack = 0.0
 	_attack_cds[idx] = float(atk["cd"]) * (dash_cd_mult if act == "charge" else 1.0)
 
 	var fwd: Vector3 = Vector3(sin(_player.rotation.y), 0.0, cos(_player.rotation.y))
@@ -3231,6 +3488,8 @@ func _perform_attack(idx: int, anim: ProceduralAnimator, dash_cd_mult: float) ->
 	var ur_bonuses: Dictionary = GameState.get_ur_mutation_bonuses()
 	var w_mult_raw: float = float(bonuses.get("weapon_mult", 1.0)) * float(ur_bonuses.get("weapon_mult", 1.0))
 	var w_mult: float = maxf(0.1, w_mult_raw) if is_finite(w_mult_raw) else 1.0
+	if _has_instinct("jaws"):
+		w_mult *= 1.20
 	var stat: float = maxf(0.0, float(int(_stats.get(act, 0))))
 	var dmg: float = maxf(1.0, (float(atk["base"]) + stat * float(atk["per_stat"])) * w_mult)
 
@@ -3332,9 +3591,7 @@ func _on_rival_allied(r: Dictionary) -> void:
 	var is_alpha: bool = bool(r["is_alpha"])
 	var is_special: bool = is_alpha or bool(r["is_rogue"])
 	var dna_base: int = 60 if is_special else 35
-	var brain_gain: float = 0.32 if is_special else 0.25
 	var dna_reward: int = _grant_dna(dna_base, is_alpha)
-	_add_brain_progress(brain_gain)
 	AudioSynth.play_evolve()
 	TouchInput.vibrate(25)
 
@@ -3359,6 +3616,9 @@ func _on_rival_allied(r: Dictionary) -> void:
 		_set_status("Verbündet mit %s! (+%d DNA, Rudel +1)%s" % [str(r["name"]), dna_reward, alpha_suffix])
 	else:
 		_set_status("Verbündet mit %s! (+%d DNA)%s" % [str(r["name"]), dna_reward, alpha_suffix])
+	if is_alpha and _brain_level() == 4:
+		_alpha_proof = true
+	_learn("friend", CreatureRules.SPECIAL_LESSON if is_special else 1.0)
 
 
 func _apply_damage_to_rival(r: Dictionary, dmg: float, from_pack: bool, from_thorns: bool = false) -> void:
@@ -3395,9 +3655,7 @@ func _apply_damage_to_rival(r: Dictionary, dmg: float, from_pack: bool, from_tho
 
 		_combat_score += 1
 		var dna_base: int = 75 if bool(r["is_epic"]) else (55 if is_special else 40)
-		var brain_gain: float = 0.34 if is_special else 0.25
 		var dna_reward: int = _grant_dna(dna_base, is_alpha)
-		_add_brain_progress(brain_gain)
 		AudioSynth.play_evolve()
 		var alpha_suffix: String = ""
 		if rn != null and is_instance_valid(rn):
@@ -3409,9 +3667,14 @@ func _apply_damage_to_rival(r: Dictionary, dmg: float, from_pack: bool, from_tho
 			alpha_suffix = _handle_alpha_mastered(_player.position)
 		var by_txt: String = " (Dornen)" if from_thorns else (" (Rudel)" if from_pack else "")
 		_set_status("%s gejagt%s! (+%d DNA)%s" % [str(r["name"]), by_txt, dna_reward, alpha_suffix])
+		if is_alpha and _brain_level() == 4:
+			_alpha_proof = true
+		var hunt_factor: float = CreatureRules.GIANT_LESSON if bool(r["is_epic"]) else (CreatureRules.SPECIAL_LESSON if (is_alpha or bool(r["is_rogue"])) else 1.0)
+		_learn("hunt", hunt_factor)
 
 
 func _open_creature_editor() -> void:
+	_close_dream_dialog()
 	_has_new_part_for_editor = false
 	GameState.open_editor("creature", GameState.Stage.CREATURE)
 
@@ -3441,6 +3704,7 @@ func _trigger_mating_call() -> void:
 
 
 func _on_evolve_pressed() -> void:
+	_close_dream_dialog()
 	if _brain_progress < 1.0 and not GameState.has_milestone("creature_complete"):
 		_set_status("Dein Gehirn ist noch nicht so weit: %d %% von 100 %%." % int(floorf(_brain_progress * 100.0)))
 		return
@@ -3639,6 +3903,11 @@ func _build_ui() -> void:
 	_canvas.add_child(_thumb_dock_margin)
 	_rebuild_thumb_dock()
 
+	_dream = DreamPanel.new()
+	_dream.chosen.connect(_on_dream_chosen)
+	_dream.closed.connect(_on_dream_closed)
+	_canvas.add_child(_dream)
+
 
 func _rebuild_thumb_dock() -> void:
 	if _thumb_dock_margin == null:
@@ -3662,9 +3931,10 @@ func _rebuild_thumb_dock() -> void:
 	var ry_in: float = 128.0
 	var rx_out: float = 232.0
 	var ry_out: float = 232.0
+	var has_extra_orb: bool = _tribal_unlocked_in_dock or _dream_in_dock
 	var in_degs: Array[float] = [-175.0, -132.0, -90.0]
 	var out_degs: Array[float] = [-176.0, -148.0, -119.0, -90.0]
-	if _tribal_unlocked_in_dock:
+	if has_extra_orb:
 		out_degs = [-178.0, -153.0, -127.0, -107.0, -90.0]
 	if is_narrow:
 		d_in = 44.0
@@ -3674,7 +3944,7 @@ func _rebuild_thumb_dock() -> void:
 		rx_out = 192.0
 		ry_out = 228.0
 		in_degs = [-175.0, -131.0, -90.0]
-		if _tribal_unlocked_in_dock:
+		if has_extra_orb:
 			out_degs = [-178.0, -153.0, -128.0, -107.0, -90.0]
 		else:
 			out_degs = [-176.0, -149.0, -120.0, -90.0]
@@ -3686,7 +3956,7 @@ func _rebuild_thumb_dock() -> void:
 		rx_out = 208.0
 		ry_out = 208.0
 		in_degs = [-175.0, -132.0, -90.0]
-		if _tribal_unlocked_in_dock:
+		if has_extra_orb:
 			out_degs = [-178.0, -153.0, -127.0, -107.0, -90.0]
 		else:
 			out_degs = [-176.0, -148.0, -119.0, -90.0]
@@ -3741,8 +4011,17 @@ func _rebuild_thumb_dock() -> void:
 		UITheme.set_orb_active(_evolve_btn, true, UITheme.ACCENT_AMBER)
 		arc_orbs.append(_evolve_btn)
 		label_variants.append(["Feuer"])
+		_dream_btn = null
+	elif _dream_in_dock:
+		var dream_icon: String = "moon" if AssetLib.icon("moon", 24) != null else "brain"
+		_dream_btn = UITheme.make_action_orb(dream_icon, "Traum", UITheme.ACCENT_PURPLE, d_out)
+		_dream_btn.pressed.connect(_on_dream_btn_pressed)
+		arc_orbs.append(_dream_btn)
+		label_variants.append(["Traum"])
+		_evolve_btn = null
 	else:
 		_evolve_btn = null
+		_dream_btn = null
 
 	_thumb_dock = Control.new()
 	_thumb_dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3800,6 +4079,7 @@ func _rebuild_thumb_dock() -> void:
 	_thumb_dock_margin.add_child(_thumb_dock)
 	_last_editor_pulse = false
 	_last_mate_pulse = false
+	_last_dream_near = -1
 	_refresh_wheel_buttons()
 	call_deferred("_sync_orb_pulses")
 	call_deferred("_refresh_hud_exclusions")
@@ -3823,6 +4103,16 @@ func _sync_orb_pulses() -> void:
 	if _mate_btn != null and is_instance_valid(_mate_btn) and mate_ready != _last_mate_pulse:
 		_last_mate_pulse = mate_ready
 		UITheme.set_orb_pulse(_mate_btn, mate_ready)
+	if _dream_btn != null and is_instance_valid(_dream_btn):
+		var near_nest: bool = _at_home_nest() and not _migration_active
+		var dream_state: int = 1 if near_nest else 0
+		if dream_state != _last_dream_near:
+			_last_dream_near = dream_state
+			if near_nest:
+				_dream_btn.modulate = Color.WHITE
+			UITheme.set_orb_pulse(_dream_btn, near_nest)
+			if not near_nest:
+				_dream_btn.modulate = Color(0.65, 0.70, 0.80, 0.62)
 
 
 func _refresh_hud_exclusions() -> void:
@@ -3849,6 +4139,10 @@ func _refresh_hud_exclusions() -> void:
 		var tr: Rect2 = _top_bar.get_global_rect()
 		if tr.size.x > 1.0 and tr.size.y > 1.0:
 			rects.append(tr.grow(4.0))
+	if _dream != null and is_instance_valid(_dream) and _dream.is_open():
+		var dr: Rect2 = _dream.panel_rect()
+		if dr.size.x > 1.0 and dr.size.y > 1.0:
+			rects.append(dr.grow(4.0))
 	TouchInput.set_hud_exclusion_rects(rects)
 
 
@@ -3919,6 +4213,50 @@ func _refresh_goal() -> void:
 		_status_lbl.text = goal
 
 
+func _best_lesson_hint() -> String:
+	var f_times: int = int(_lessons.get("friend", 0))
+	var h_times: int = int(_lessons.get("hunt", 0))
+	if h_times >= 2 and f_times == 0:
+		return "Singen lehrt gerade mehr als Jagen."
+	if f_times >= 2 and h_times == 0:
+		return "Jagen lehrt gerade mehr als Singen."
+	var f_gain: float = CreatureRules.lesson("friend", f_times)
+	var h_gain: float = CreatureRules.lesson("hunt", h_times)
+	var best_kind: String = "both"
+	var best_gain: float = maxf(f_gain, h_gain)
+	if f_gain > h_gain + 0.001:
+		best_kind = "friend"
+	elif h_gain > f_gain + 0.001:
+		best_kind = "hunt"
+	if _wonders_found.size() < Wonders.LIST.size():
+		var w_gain: float = CreatureRules.lesson("wonder", int(_lessons.get("wonder", 0)))
+		if w_gain > best_gain + 0.001:
+			best_gain = w_gain
+			best_kind = "wonder"
+	var d_gain: float = CreatureRules.lesson("duel", int(_lessons.get("duel", 0)))
+	if d_gain > best_gain + 0.001:
+		best_gain = d_gain
+		best_kind = "duel"
+	if not _bone_piles.is_empty():
+		var b_gain: float = CreatureRules.lesson("fossil", int(_lessons.get("fossil", 0)))
+		if b_gain > best_gain + 0.001:
+			best_gain = b_gain
+			best_kind = "fossil"
+	match best_kind:
+		"friend":
+			return "Singen lehrt gerade mehr als Jagen."
+		"hunt":
+			return "Jagen lehrt gerade mehr als Singen."
+		"wonder":
+			return "Wunder lehren gerade am meisten."
+		"duel":
+			return "Duelle lehren gerade am meisten."
+		"fossil":
+			return "Fossilien lehren gerade am meisten."
+		_:
+			return "Singen oder Jagen lehrt gerade am meisten."
+
+
 func _next_goal() -> String:
 	var brain_pct: int = int(floorf(_brain_progress * 100.0))
 	if _hunger < 25.0:
@@ -3929,11 +4267,16 @@ func _next_goal() -> String:
 		return "Ziel: Führe dein Rudel zum grünen Leuchtfeuer."
 	if _brain_progress >= 1.0 or GameState.has_milestone("creature_complete"):
 		return "Ziel: Entzünde mit „Feuer“ das erste Lagerfeuer."
+	if _dream_due():
+		var cost: int = CreatureRules.dream_cost(_instincts.size())
+		if GameState.dna_points >= cost:
+			return "Ziel: Träum am Nest (%d DNA)." % cost
+		return "Ziel: Für den Traum am Nest fehlen noch %d DNA." % (cost - GameState.dna_points)
+	if _brain_level() == 4 and not _alpha_proof:
+		return "Ziel: Miss dich mit einem Alpha oder freunde dich mit ihm an."
 	if _social_score + _combat_score == 0:
 		return "Ziel: Freunde dich mit einer Art an oder jage sie (orange Punkte)."
-	if not _bone_piles.is_empty():
-		return "Ziel: Gehirn auf 100 %% (jetzt %d %%). Fossilien und Begegnungen helfen." % brain_pct
-	return "Ziel: Gehirn auf 100 %% (jetzt %d %%). Tippe aufs Radar: Wunder %d von %d." % [brain_pct, _wonders_found.size(), Wonders.LIST.size()]
+	return "Ziel: Lerne Neues, Gehirn %d %%. %s" % [brain_pct, _best_lesson_hint()]
 
 
 func _update_hud() -> void:
@@ -3986,7 +4329,10 @@ func _update_hud() -> void:
 	# Unlock optional Lagerfeuer-Orb inside thumb-arc dock when brain hits 100%
 	if _brain_progress >= 1.0 and not _tribal_unlocked_in_dock:
 		_tribal_unlocked_in_dock = true
+		_dream_in_dock = false
 		_rebuild_thumb_dock()
+	else:
+		_sync_dream_dock()
 
 	_sync_orb_pulses()
 
