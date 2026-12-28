@@ -7679,6 +7679,7 @@ func _test_planet_looks() -> void:
 	_test_city_orders()
 	_test_traces()
 	await _test_city_builder()
+	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
 	await _test_star_bond()
@@ -8724,3 +8725,95 @@ func _test_space_aim() -> void:
 	root.remove_child(stage)
 	stage.free()
 	gs.set_stage_run(gs.Stage.SPACE, run)
+
+
+func _test_nest_visit() -> void:
+	# R251: whoever answers a greeting leads to a nest, dances there, and the other side sees it later.
+	var rules: GDScript = load("res://src/stages/creature/dance_rules.gd")
+	var good: Array = [[[0, 1], 1], [[2, 3, 0], 0], [[1, 2, 1, 3], 1]]
+	var bad: Array = [null, [], good.slice(0, 2), [[[0, 4], 1], good[1], good[2]], [[[0, NAN], 1], good[1], good[2]], [[[0], 1], good[1], good[2]], [[[0, 1], "x"], good[1], good[2]]]
+	_assert(rules.clean(JSON.parse_string(JSON.stringify(good))) == good and rules.hearts(good) == 2 and bad.all(func(b: Variant) -> bool: return rules.clean(b).is_empty()), "R251: A dance survives the network, impossible ones are thrown away")
+	var tidy: bool = true
+	for i: int in range(60):
+		var steps: Array = rules.make(i)
+		tidy = tidy and steps.map(func(r: Array) -> int: return r.size()) == [2, 3, 4]
+		for row: Array in steps:
+			for k: int in range(1, row.size()):
+				tidy = tidy and row[k] != row[k - 1]
+	_assert(tidy, "R251: Rounds grow and never repeat a step twice in a row")
+	var pond: Callable = func(p: Vector2) -> bool: return p.distance_to(Vector2(8.0, 0.0)) > 3.0
+	var way: PackedVector2Array = rules.find_way(Vector2.ZERO, Vector2(16.0, 0.0), pond)
+	_assert(way.size() > 20 and Array(way).all(pond) and rules.find_way(Vector2.ZERO, Vector2(8.0, 0.0), pond).is_empty(), "R251: The way leads around obstacles")
+
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.CREATURE).duplicate(true)
+	gs.set_stage_run(gs.Stage.CREATURE, {})
+	var stage: Node = load("res://src/stages/creature/creature_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	var visit: Node3D = stage._visit
+	var hero: Node3D = stage._player
+	stage._traces._call_regulars()
+	var led: bool = false
+	for w: Dictionary in stage._traces.walkers.duplicate():
+		stage._on_trace_met(w)
+		if visit.phase == visit.Phase.LEAD:
+			led = true
+			break
+	_assert(led and stage._traces.away.has(visit.host["id"]) and not stage._traces.walkers.any(func(w: Dictionary) -> bool: return w["id"] == visit.host["id"]), "R251: The invited way ends and the host leads on")
+	if led:
+		hero.position = visit.host["node"].position + Vector3(20.0, 0.0, 0.0)
+		var from: Vector3 = visit.host["node"].position
+		visit.run(0.1)
+		var waits: bool = visit.host["node"].position == from
+		for i: int in range(400):
+			hero.position = visit.host["node"].position + Vector3(2.0, 0.0, 0.0)
+			visit.run(0.05)
+			if visit.phase == visit.Phase.WAIT:
+				break
+		_assert(waits and visit.phase == visit.Phase.WAIT, "R251: The host waits for the guest and arrives at the nest")
+		hero.position = visit.mark_at
+		var dna: int = gs.dna_points
+		var slips: int = 0
+		for i: int in range(1500):
+			visit.run(0.05)
+			if visit.phase == visit.Phase.TURN:
+				var right: int = visit.rounds[visit.round_no][visit.step_no]
+				# The first round has one slip, the second two.
+				var wrong: bool = slips < 1 or (visit.round_no == 1 and slips < 3)
+				slips += int(wrong)
+				visit.step((right + 1) % 4 if wrong else right)
+			if visit.phase == visit.Phase.REST:
+				break
+		_assert(visit.phase == visit.Phase.REST and visit._results.map(func(r: Array) -> int: return r[1]) == [1, 0, 1] and gs.dna_points > dna, "R251: One slip per round is free, the second loses the round")
+		_assert(stage._friends.size() == 1 and stage._garland.get_child_count() == 1 and stage._dance_back.size() == 1, "R251: A friend leaves flowers and will return the visit")
+		stage.store_run()
+		var kept: Dictionary = JSON.parse_string(JSON.stringify(gs.get_stage_run(gs.Stage.CREATURE)))
+		var friend: Dictionary = stage._friends[0].duplicate()
+		stage._friends.clear()
+		stage._dance_back.clear()
+		stage._restore_friends(kept)
+		var same: bool = stage._friends == [friend] and stage._dance_back.size() == 1
+		stage._restore_friends({"friends": "x", "dance_back": [5]})
+		_assert(same and stage._dance_back.size() == 1, "R251: Friends survive saving, odd data does no harm")
+		hero.position = stage._nest_pos + Vector3(0.0, 0.0, 5.0)
+		var home: Vector3 = hero.position
+		stage._update_dance_news(200.0)
+		var told: bool = stage._dance_mark != null and stage._dance_news.size() == 1
+		stage._watch_dance_news()
+		var film: bool = visit.phase == visit.Phase.FILM and not stage._canvas.visible
+		for i: int in range(900):
+			stage._process(0.05)
+			if visit.phase == visit.Phase.IDLE:
+				break
+		_assert(told and film and visit.phase == visit.Phase.IDLE and stage._canvas.visible and hero.position.distance_to(home) < 1.0 and stage._dance_news.is_empty(), "R251: The return visit is watched at the own nest, then the game goes on")
+	root.remove_child(stage)
+	stage.free()
+	gs.set_stage_run(gs.Stage.CREATURE, run)
+	var swm: Node = root.get_node("SharedWorldManager")
+	var settings: Dictionary = (swm.get("_device_settings") as Dictionary).duplicate()
+	(swm.get("_device_settings") as Dictionary)["dance_seen"] = 20
+	var look: Dictionary = CreatureDNA.generate_random_species(5, "creature")
+	var fresh: Array = swm.call("fresh_dances", [{"at": 30.0, "by": "@B", "look": look, "rounds": good}, {"at": 20.0, "by": "@A", "look": look, "rounds": good}, {"at": 40.0, "by": "@C", "look": {}, "rounds": good}, 7])
+	swm.set("_device_settings", settings)
+	_assert(fresh.map(func(d: Dictionary) -> String: return d["by"]) == ["@B"], "R251: Dances from the network are shown once")

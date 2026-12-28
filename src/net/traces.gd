@@ -12,6 +12,8 @@ const IslandBuilder = preload("res://src/stages/creature/island_world_builder.gd
 signal greeted(who: String, at: Vector3, first: bool)
 ## Somebody sings or dances on the way.
 signal called(kind: String, at: Vector3)
+## Somebody has greeted back and would do something together.
+signal met(w: Dictionary)
 
 const SHOWN: int = 3
 const NEAR: float = 60.0
@@ -35,6 +37,8 @@ var size: float = 1.0
 ## Off during races, duels and films: nothing is kept and nobody shows up.
 var active: bool = true
 var walkers: Array[Dictionary] = []
+## Whoever is busy elsewhere or known well enough stays off the ways, by id.
+var away: Dictionary = {}
 
 var _track: Array[int] = []
 var _calls: Array = []
@@ -140,6 +144,34 @@ func _answer(w: Dictionary, kind: String) -> void:
 	if first and not bool(w["regular"]):
 		SharedWorldManager.report_encounter(w["id"], "visited")
 	greeted.emit(w["by"], (w["node"] as Node3D).position, first)
+	met.emit(w)
+
+
+## Takes somebody off the way, to be led by others from now on.
+func hand_over(w: Dictionary) -> void:
+	walkers.erase(w)
+	away[w["id"]] = true
+	(w["prints"] as Node).queue_free()
+	remove_child(w["node"])
+
+
+static func make_tag(by: String) -> Label3D:
+	var tag: Label3D = Label3D.new()
+	tag.text = by
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.no_depth_test = true
+	tag.fixed_size = true
+	tag.pixel_size = 0.0011
+	tag.font = UITheme.get_ui_font(700)
+	tag.font_size = 28
+	tag.outline_size = 9
+	tag.modulate = Color(0.56, 1.0, 0.88)
+	tag.outline_modulate = Color(0.02, 0.07, 0.09, 0.92)
+	return tag
+
+
+static func regular_look(i: int, key: String) -> Dictionary:
+	return CreatureDNA.generate_random_species(910 + i * 7, key, "herbivore")
 
 
 # --- The ways of others ---------------------------------------------------------------------------
@@ -158,7 +190,7 @@ func take(raw: Array) -> void:
 			continue
 		var trace: Dictionary = TraceRules.clean(item.get("track"), item.get("calls"))
 		var id: String = str(item.get("id", "")).left(64)
-		if trace.is_empty() or id.is_empty() or id == SharedWorldManager.player_id:
+		if trace.is_empty() or id.is_empty() or id == SharedWorldManager.player_id or away.has(id):
 			continue
 		if walkers.any(func(w: Dictionary) -> bool: return w["id"] == id):
 			continue
@@ -193,11 +225,11 @@ func _call_regulars() -> void:
 	if close >= REGULARS or walkers.size() >= SHOWN:
 		return
 	var i: int = 0
-	while walkers.any(func(w: Dictionary) -> bool: return w["id"] == "regular_%d" % i):
+	while away.has("regular_%d" % i) or walkers.any(func(w: Dictionary) -> bool: return w["id"] == "regular_%d" % i):
 		i += 1
 	var trace: Dictionary = _stroll_near()
 	if not trace.is_empty():
-		var look: Dictionary = CreatureDNA.generate_random_species(910 + i * 7, stage_key, "herbivore")
+		var look: Dictionary = regular_look(i, stage_key)
 		_add("regular_%d" % i, str(look.get("name", "Gloop")), look, trace, true)
 
 
@@ -218,17 +250,7 @@ func _add(id: String, by: String, look: Dictionary, trace: Dictionary, regular: 
 	var body: Node3D = PartMeshFactory.build_creature_actor(look)
 	MeshFuse.fuse_creature(body)
 	node.add_child(body)
-	var tag: Label3D = Label3D.new()
-	tag.text = by
-	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	tag.no_depth_test = true
-	tag.fixed_size = true
-	tag.pixel_size = 0.0011
-	tag.font = UITheme.get_ui_font(700)
-	tag.font_size = 28
-	tag.outline_size = 9
-	tag.modulate = Color(0.56, 1.0, 0.88)
-	tag.outline_modulate = Color(0.02, 0.07, 0.09, 0.92)
+	var tag: Label3D = make_tag(by)
 	node.add_child(tag)
 	var mm: MultiMesh = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -247,7 +269,7 @@ func _add(id: String, by: String, look: Dictionary, trace: Dictionary, regular: 
 	prints.custom_aabb = AABB(Vector3.ONE * -2500.0, Vector3.ONE * 5000.0)
 	add_child(prints)
 	var w: Dictionary = {
-		"id": id, "by": by, "regular": regular, "track": trace["track"], "calls": trace["calls"], "t": 0.0, "wait": 0.0,
+		"id": id, "by": by, "regular": regular, "look": look, "track": trace["track"], "calls": trace["calls"], "t": 0.0, "wait": 0.0,
 		"node": node, "body": body, "anim": body.get_node("ProceduralAnimator"), "tag": tag, "prints": prints,
 		"ages": [], "next": 0, "last": Vector2.INF, "foot": 1.0, "greet": 0.0, "met": false, "yaw": INF,
 	}

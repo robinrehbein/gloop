@@ -68,6 +68,8 @@ MAX_RAIDS_KEPT: int = 10
 DUEL_MOVES: tuple[str, ...] = ("bite", "strike", "spit", "charge")
 MAX_DUEL_ROUNDS: int = 8
 MAX_DUELS_KEPT: int = 5
+# A dance at the nest of somebody else: steps per round, out of four kinds.
+DANCE_ROUNDS: tuple[int, ...] = (2, 3, 4)
 SWIM_WATERS: int = 5
 # Milliseconds a race may take, and tenths between two places of a track, 250 ms apart.
 SWIM_TIME: tuple[int, int] = (5_000, 90_000)
@@ -387,6 +389,22 @@ def sanitize_duel(raw: Any) -> list[list[Any]] | None:
             return None
         left = life
         rounds.append([row[0], row[1], *life])
+    return rounds
+
+
+def sanitize_dance(raw: Any) -> list[list[Any]] | None:
+    """Check a dance: every round is its steps and whether the guest got them right."""
+    if not isinstance(raw, list) or len(raw) != len(DANCE_ROUNDS):
+        return None
+    rounds: list[list[Any]] = []
+    for row, count in zip(raw, DANCE_ROUNDS):
+        if not isinstance(row, list) or len(row) != 2 or not isinstance(row[0], list) or len(row[0]) != count:
+            return None
+        if any(type(v) not in (int, float) or v not in range(TRACE_CALLS) for v in row[0]):
+            return None
+        if type(row[1]) not in (int, float) or row[1] not in (0, 1):
+            return None
+        rounds.append([[int(v) for v in row[0]], int(row[1])])
     return rounds
 
 
@@ -817,6 +835,17 @@ CREATE TABLE IF NOT EXISTS duels (
 );
 CREATE INDEX IF NOT EXISTS duels_target ON duels (target, id);
 CREATE INDEX IF NOT EXISTS duels_challenger ON duels (challenger, created);
+CREATE TABLE IF NOT EXISTS dances (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target TEXT NOT NULL,
+    guest TEXT NOT NULL,
+    guest_handle TEXT NOT NULL,
+    look TEXT NOT NULL,
+    rounds TEXT NOT NULL,
+    created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dances_target ON dances (target, id);
+CREATE INDEX IF NOT EXISTS dances_guest ON dances (guest, created);
 CREATE TABLE IF NOT EXISTS swims (
     player_id TEXT NOT NULL,
     water INTEGER NOT NULL,
@@ -975,6 +1004,7 @@ class WorldStore:
         self._db.execute("DELETE FROM villages WHERE player_id NOT IN (SELECT player_id FROM players)")
         self._db.execute("DELETE FROM raids WHERE created < ? OR defender NOT IN (SELECT player_id FROM players)", (cutoff,))
         self._db.execute("DELETE FROM duels WHERE created < ? OR target NOT IN (SELECT player_id FROM players)", (cutoff,))
+        self._db.execute("DELETE FROM dances WHERE created < ? OR target NOT IN (SELECT player_id FROM players)", (cutoff,))
         self._db.execute("DELETE FROM swims WHERE player_id NOT IN (SELECT player_id FROM players)")
         self._db.execute("DELETE FROM towns WHERE player_id NOT IN (SELECT player_id FROM players)")
         self._db.execute("DELETE FROM courses WHERE created < ? OR target NOT IN (SELECT player_id FROM players)", (cutoff,))
@@ -1197,6 +1227,7 @@ class WorldStore:
             self._db.execute("UPDATE raids SET attacker = '', attacker_handle = '@Gloop', look = '' WHERE attacker = ?", (player_id,))
             # A duel is nothing without the look of the challenger, so it goes on both sides.
             self._db.execute("DELETE FROM duels WHERE target = ? OR challenger = ?", (player_id, player_id))
+            self._db.execute("DELETE FROM dances WHERE target = ? OR guest = ?", (player_id, player_id))
             self._db.execute("DELETE FROM swims WHERE player_id = ?", (player_id,))
             self._db.execute("DELETE FROM towns WHERE player_id = ?", (player_id,))
             self._db.execute("DELETE FROM courses WHERE target = ? OR winner = ?", (player_id, player_id))
@@ -1297,6 +1328,51 @@ class WorldStore:
         # Milliseconds, so two duels in the same second are still two.
         return {"ok": True, "duels": [
             {"by": row[0], "look": json.loads(row[1]), "log": json.loads(row[2]), "at": int(row[3] * 1000)} for row in rows
+        ]}
+
+    def report_dance(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Write a dance down, so the owner of the nest can watch it."""
+        guest = sanitize_player_id(payload.get("player_id"))
+        target = sanitize_player_id(payload.get("target_id"))
+        rounds = sanitize_dance(payload.get("rounds"))
+        if not guest or not target or guest == target or rounds is None:
+            raise ValueError("Invalid dance")
+        now = time.time()
+        with self._lock:
+            self._authorize_locked(guest, token)
+            profile = self._stored_profile_locked(guest) or {}
+            look = (profile.get("dna_bundle") or {}).get("creature")
+            today = self._db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(target = ?), 0) FROM dances WHERE guest = ? AND created > ?",
+                (target, guest, now - DAY_SEC),
+            ).fetchone()
+            if not look or self._stored_profile_locked(target) is None or today[1] > 0 or today[0] >= MAX_SENT_PER_DAY:
+                return {"ok": True, "counted": False}
+            self._db.execute(
+                "INSERT INTO dances (target, guest, guest_handle, look, rounds, created) VALUES (?, ?, ?, ?, ?, ?)",
+                (target, guest, str(profile.get("handle", "@Gloop")), json.dumps(look, ensure_ascii=False), json.dumps(rounds), now),
+            )
+            # Dances of the last day stay longer, because the daily limits count them.
+            self._db.execute(
+                "DELETE FROM dances WHERE target = ? AND created < ? AND id NOT IN"
+                " (SELECT id FROM dances WHERE target = ? ORDER BY id DESC LIMIT ?)",
+                (target, now - DAY_SEC, target, MAX_DUELS_KEPT),
+            )
+        return {"ok": True, "counted": True}
+
+    def list_dances(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """The latest dances others had at the nest of this player."""
+        player_id = sanitize_player_id(payload.get("player_id"))
+        if not player_id:
+            raise ValueError("Missing or invalid 'player_id'")
+        with self._lock:
+            self._authorize_locked(player_id, token)
+            rows = self._db.execute(
+                "SELECT guest_handle, look, rounds, created FROM dances WHERE target = ? ORDER BY id DESC LIMIT ?",
+                (player_id, MAX_DUELS_KEPT),
+            ).fetchall()
+        return {"ok": True, "dances": [
+            {"by": row[0], "look": json.loads(row[1]), "rounds": json.loads(row[2]), "at": int(row[3] * 1000)} for row in rows
         ]}
 
     def sync_swim(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
@@ -2065,7 +2141,7 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
-        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/trace/sync", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/duel/report", "/v1/duel/list", "/v1/swim/sync", "/v1/swim/news", "/v1/town/sync", "/v1/town/report", "/v1/home/sync", "/v1/home/gift", "/v1/bond"):
+        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/trace/sync", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/duel/report", "/v1/duel/list", "/v1/dance/report", "/v1/dance/list", "/v1/swim/sync", "/v1/swim/news", "/v1/town/sync", "/v1/town/report", "/v1/home/sync", "/v1/home/gift", "/v1/bond"):
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
             return
 
@@ -2098,6 +2174,10 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
                 return store.report_duel(payload, token)
             if route == "/v1/duel/list":
                 return store.list_duels(payload, token)
+            if route == "/v1/dance/report":
+                return store.report_dance(payload, token)
+            if route == "/v1/dance/list":
+                return store.list_dances(payload, token)
             if route == "/v1/swim/sync":
                 return store.sync_swim(payload, token)
             if route == "/v1/town/sync":
