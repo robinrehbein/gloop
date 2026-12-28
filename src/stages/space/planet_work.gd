@@ -195,11 +195,12 @@ func beast_at(pack: MultiMeshInstance3D, index: int) -> Transform3D:
 
 
 ## The animal nearest to `way` that is not on `skip`: {pack, index, at, sort}, or empty.
-func nearest_beast(way: Vector3, skip: Callable = Callable()) -> Dictionary:
+## With `sort` only animals of that sort count.
+func nearest_beast(way: Vector3, skip: Callable = Callable(), sort: int = -1) -> Dictionary:
 	var best: Dictionary = {}
 	var least: float = INF
 	for pack: MultiMeshInstance3D in _packs:
-		if not is_instance_valid(pack) or pack.is_queued_for_deletion():
+		if not is_instance_valid(pack) or pack.is_queued_for_deletion() or (sort >= 0 and int(pack.get_meta("sort", 0)) != sort):
 			continue
 		for i: int in range(pack.multimesh.instance_count):
 			if skip.is_valid() and skip.call(pack, i):
@@ -208,6 +209,23 @@ func nearest_beast(way: Vector3, skip: Callable = Callable()) -> Dictionary:
 			var away: float = at.origin.angle_to(way)
 			if away < least:
 				least = away
+				best = {"pack": pack, "index": i, "at": at, "sort": int(pack.get_meta("sort", 0))}
+	return best
+
+
+## The animal under a finger, in the same form as nearest_beast().
+func touched_beast(cam: Camera3D, screen: Vector2, skip: Callable, room: float) -> Dictionary:
+	var best: Dictionary = {}
+	for pack: MultiMeshInstance3D in _packs:
+		if not is_instance_valid(pack) or pack.is_queued_for_deletion():
+			continue
+		for i: int in range(pack.multimesh.instance_count):
+			var at: Transform3D = beast_at(pack, i)
+			if skip.call(pack, i) or (cam.global_position - at.origin).dot(at.origin) <= 0.0:
+				continue
+			var away: float = cam.unproject_position(at.origin).distance_to(screen)
+			if away < room:
+				room = away
 				best = {"pack": pack, "index": i, "at": at, "sort": int(pack.get_meta("sort", 0))}
 	return best
 
