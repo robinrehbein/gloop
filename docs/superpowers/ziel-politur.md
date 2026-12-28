@@ -84,7 +84,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Eigenes Dorf aufstellen und auf dem Server ablegen, Dörfer anderer angreifen, Angriffe auf das eigene als Wiederholung ansehen (`raid_home.gd`, `/v1/raid/sync`, `/v1/raid/report`)
 - [x] Überfall: Rache-Taste nach einem Angriff auf das eigene Dorf, je Angriff einmal, +5 DNA (braucht die neue Serverversion)
 - [x] Überfall: Dörfer werden berühmt. Sterne und gehaltene Angriffe bringen Ruhm, sieben Ränge stapeln sich als bemalte Köpfe zum Ruhmespfahl neben dem Dorf, und eine Rangliste zeigt den eigenen Platz. Der Server sucht Gegner nach Stufe und Ruhm, offline gibt es eine Bot-Liga, und nach zwei Niederlagen kommt ein leichteres Dorf. Wer überfallen wird, verliert nichts (`raid_fame.gd`, braucht die neue Serverversion)
-- [ ] Überfall: Der Server glaubt dem Gerät die Sterne. Für eine ehrliche Rangliste müsste er den Kampf aus den Befehlen nachrechnen
+- [x] Überfall: Der Server rechnet jeden Kampf aus den Befehlen nach (`server/raid_battle.py`), behauptete Sterne zählen nicht mehr. `tests/data/raid_fights.json` hält 19 Kämpfe fest, die Spiel und Server gleich beenden müssen. Wer eine Kampfregel ändert, ändert sie auf beiden Seiten, erhöht `VERSION` und lässt `tools/raid/make_fights.gd` laufen
+- [ ] Wettschwimmen: Der Server glaubt dem Gerät noch die Bestzeit
 - [x] Überfall: Eingang aus der Stammesphase, ein Boot am eigenen Ufer bringt den Häuptling zu fremden Dörfern und wieder heim (mehr Truppenarten sind zurückgestellt)
 - [x] Stamm: Jedes Dorf trägt ein Schild mit dem Gesicht seines Häuptlings und seiner Stimmung statt der Textleiste oben; was außer Sicht ist, zeigt ein Pfeil am Rand. Erst schauen, zweiter Tipp schickt den Stamm los
 - [x] Zivilisation: Städte sind aus der Ferne lesbar: heller Platz, Stadtmauer mit Türmen, alle Dächer in der Farbe des Besitzers, Rathaus als höchster Bau

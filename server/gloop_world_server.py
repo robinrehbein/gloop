@@ -27,6 +27,8 @@ from typing import Any, Callable
 import uuid
 from urllib.parse import parse_qs, urlparse
 
+import raid_battle
+
 PEER_TTL_SEC: int = 300
 MAX_BODY_BYTES: int = 65536
 MAX_EVENTS: int = 40
@@ -53,7 +55,7 @@ MAX_PENDING_ENCOUNTERS: int = 200
 MAX_SENT_PER_DAY: int = 100
 MAX_INBOX_HANDLES: int = 5
 
-# Raids, same numbers as in src/stages/raid. The server stores them, the game calculates them.
+# Raids, same numbers as in src/stages/raid. The game fights them, raid_battle.py fights them again.
 RAID_GRID: int = 36
 RAID_MARGIN: int = 4
 RAID_TICKS: int = 1200
@@ -1032,6 +1034,7 @@ class WorldStore:
     ) -> None:
         self.access_code = access_code
         self._lock = threading.Lock()
+        self._raid_lock = threading.Lock()
         self._player_limiter = RateLimiter(*player_rate)
         self._register_limiter = RateLimiter(*register_rate)
         self._event_limiter = RateLimiter(*EVENT_RATE)
@@ -1984,29 +1987,59 @@ class WorldStore:
         return bundle.get("tribal") or bundle.get("creature") or {}
 
     def report_raid(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
-        """Write a raid down for the defender. They watch the orders again, so a false result would show."""
+        """Write a raid down for the defender. What it brought comes from the orders, never from the attacker."""
         attacker = sanitize_player_id(payload.get("player_id"))
         defender = sanitize_player_id(payload.get("target_id"))
         orders = sanitize_orders(payload.get("orders"))
         if not attacker or not defender or attacker == defender or orders is None:
             raise ValueError("Invalid raid")
+        # The fight takes a moment, and nobody else shall wait for it. One after the other, so the same report
+        # sent many times at once is only fought once.
+        with self._raid_lock:
+            with self._lock:
+                self._authorize_locked(attacker, token)
+                plan = self._raid_plan_locked(attacker, defender, payload.get("rev"), time.time())[0]
+            if plan is None:
+                return {"ok": True, "counted": False, "fame": 0}
+            village = json.loads(plan)
+            known = village.get("v", 1) == raid_battle.VERSION
+            if known:
+                battle = raid_battle.RaidBattle(village).play(orders)
+                if not battle.troops:
+                    raise ValueError("Nobody landed")
+                stars, percent = battle.stars(), battle.percent()
+            else:
+                # Fought by rules this server does not know: the defender may see it, but it makes nobody famous.
+                stars, percent = _safe_int(payload.get("stars"), 0, 0, 3), _safe_int(payload.get("percent"), 0, 0, 100)
+            return self._store_raid(attacker, defender, payload.get("rev"), orders, stars, percent, known)
+
+    def _raid_plan_locked(self, attacker: str, defender: str, rev: Any, now: float) -> tuple[str | None, bool]:
+        """The village if this raid counts, and whether it is the first one today."""
+        row = self._db.execute("SELECT village, rev FROM villages WHERE player_id = ?", (defender,)).fetchone()
+        today = self._db.execute(
+            "SELECT COUNT(*), COALESCE(SUM(defender = ?), 0) FROM raids WHERE attacker = ? AND created > ?",
+            (defender, attacker, now - DAY_SEC),
+        ).fetchone()
+        # One raid a day on the same village, unless they struck back since the last one.
+        last = self._db.execute(
+            "SELECT COALESCE(MAX(CASE WHEN attacker = ? THEN id END), 0), COALESCE(MAX(CASE WHEN attacker = ? THEN id END), 0)"
+            " FROM raids WHERE defender IN (?, ?) AND attacker IN (?, ?)",
+            (attacker, defender, attacker, defender, attacker, defender),
+        ).fetchone()
+        repeated = today[1] > 0 and last[0] > last[1]
+        # A village that was rebuilt in the meantime would show another fight.
+        if row is None or row[1] != rev or repeated or today[0] >= MAX_SENT_PER_DAY:
+            return None, False
+        return row[0], today[1] == 0
+
+    def _store_raid(
+        self, attacker: str, defender: str, rev: Any, orders: list[list[Any]], stars: int, percent: int, famous: bool
+    ) -> dict[str, Any]:
         now = time.time()
         with self._lock:
-            self._authorize_locked(attacker, token)
-            row = self._db.execute("SELECT village, rev FROM villages WHERE player_id = ?", (defender,)).fetchone()
-            today = self._db.execute(
-                "SELECT COUNT(*), COALESCE(SUM(defender = ?), 0) FROM raids WHERE attacker = ? AND created > ?",
-                (defender, attacker, now - DAY_SEC),
-            ).fetchone()
-            # One raid a day on the same village, unless they struck back since the last one.
-            last = self._db.execute(
-                "SELECT COALESCE(MAX(CASE WHEN attacker = ? THEN id END), 0), COALESCE(MAX(CASE WHEN attacker = ? THEN id END), 0)"
-                " FROM raids WHERE defender IN (?, ?) AND attacker IN (?, ?)",
-                (attacker, defender, attacker, defender, attacker, defender),
-            ).fetchone()
-            repeated = today[1] > 0 and last[0] > last[1]
-            # A village that was rebuilt in the meantime would show another fight.
-            if row is None or row[1] != payload.get("rev") or repeated or today[0] >= MAX_SENT_PER_DAY:
+            # The village may have changed during the fight.
+            plan, first = self._raid_plan_locked(attacker, defender, rev, now)
+            if plan is None:
                 return {"ok": True, "counted": False, "fame": 0}
             profile = self._stored_profile_locked(attacker) or {}
             look = self._raid_look(profile)
@@ -2015,13 +2048,12 @@ class WorldStore:
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     defender, attacker, str(profile.get("handle", "@Gloop")), json.dumps(look, ensure_ascii=False) if look else "",
-                    row[0], json.dumps(orders), _safe_int(payload.get("stars"), 0, 0, 3), _safe_int(payload.get("percent"), 0, 0, 100), now,
+                    plan, json.dumps(orders), stars, percent, now,
                 ),
             )
             # Striking back and forth all day is fine, but only the first raid a day on a village makes famous.
             more = 0
-            if today[1] == 0:
-                stars = _safe_int(payload.get("stars"), 0, 0, 3)
+            if first and famous:
                 more = raid_fame_gain(stars, self._fame_locked(attacker), self._fame_locked(defender))
                 self._add_fame_locked(attacker, more)
                 self._add_fame_locked(defender, (3 - stars) * FAME_HELD)

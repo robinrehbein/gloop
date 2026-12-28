@@ -9494,6 +9494,7 @@ func _test_later_rounds() -> void:
 	_test_rival_chief()
 	_test_stage_breath()
 	_test_footsteps()
+	_test_raid_fights_shared()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -12528,3 +12529,18 @@ func _test_footsteps() -> void:
 	_assert(still == 0 and heard.size() >= 7 and heard.size() <= 10 and turns, "R287: Standing is silent, walking gives one step after the other (%d in 4 s)" % heard.size())
 	root.remove_child(actor)
 	actor.free()
+
+
+func _test_raid_fights_shared() -> void:
+	# R288: the server fights raids again. These fights must end the same way here and in server/raid_battle.py.
+	var fights: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://tests/data/raid_fights.json"))
+	var wrong: Array[int] = []
+	var maker: Script = load("res://tools/raid/make_fights.gd")
+	for i: int in range((fights as Array).size()):
+		var fight: Dictionary = fights[i]
+		var again: Variant = JSON.parse_string(JSON.stringify(maker.play(fight["village"], fight["orders"])))
+		if again != fight:
+			wrong.append(i)
+	_assert((fights as Array).size() >= 16 and wrong.is_empty(), "R288: Shared raids end as written down, else change server/raid_battle.py too and run tools/raid/make_fights.gd (%s)" % str(wrong))
+	var rules: String = FileAccess.get_file_as_string("res://server/raid_battle.py")
+	_assert(rules.contains("\nVERSION: int = %d\n" % RaidBattle.VERSION), "R288: Game and server fight by the same version of the rules")
