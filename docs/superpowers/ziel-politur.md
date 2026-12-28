@@ -108,7 +108,10 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Zeitlupe nach schweren Treffern blieb nach einem Ruckler für immer an (alle Phasen, `game_feel.gd`)
 - [x] Stamm: Ein Tipp aufs Grummhorn fragt „Jagen“ oder „Singen“. Beim Singen brummt es drei Melodien aus drei Tönen vor, die man nachspielt; es gräbt danach genauso viel Nahrung aus, wie die Jagd bringt, und zieht als Freund mit Blumenkranz ins Dorf. Dort kann man auf ihm reiten, mit dem Stick oder per Tipp (`tribe_song.gd`, `horn_friend.gd`)
 - [x] Stamm: Früchte direkt vor der Kamera standen riesig im Bild, jetzt blenden sie mit dem Laub aus
-- [ ] Stamm: Der Ritt ist Selbstzweck. Nachbardörfer könnten staunen oder Kinder mitreiten; anhören, ob die drei Töne am Handy gut zu unterscheiden sind
+- [x] Stamm: Der Ritt hat einen Zweck. In jedem Nachbardorf laufen alle zusammen und staunen, ein Kind klettert auf. Nach drei Herzen Galopp bringt man es heim, und ein misstrauisches Dorf ist freundlich und überfällt nicht mehr; Nahrung und Bündnis gibt es dafür nicht (`ride_visit.gd`)
+- [x] Stamm: Das Grummhorn blieb auf getippten Wegen am Bach stecken (19 von 120 Zufallswegen). Jetzt watet es hindurch, das Meer bleibt tabu
+- [ ] Stamm: Anhören, ob die drei Töne des Grummhorns am Handy gut zu unterscheiden sind
+- [ ] Stamm: Steht das Tier dicht am Dorffeuer, verdecken Hütte und Tier einen Teil der staunenden Nachbarn
 - [ ] Stamm: Ob 1,35 Sekunden zum Zurückspringen am Handy passen, muss jemand mit dem Finger ausprobieren
 - [ ] Stamm: Rivalen sammeln noch ohne sichtbare Arbeit
 - [ ] Stamm: Hochkant liegt der Steg des Gasts links außerhalb des Bildes, nur das Herz am Rand weist hin

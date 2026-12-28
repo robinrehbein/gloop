@@ -7707,6 +7707,7 @@ func _test_later_rounds() -> void:
 	await _test_beast_song()
 	_test_home_works()
 	_test_life_hold()
+	await _test_ride_visit()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -10123,8 +10124,9 @@ func _test_beast_song() -> void:
 	for k: int in range(8):
 		for i: int in range(60):
 			friend.tick(1.0 / 30.0, Vector3(sin(TAU * k / 8.0), 0.0, cos(TAU * k / 8.0)))
-			dry = dry and not ground.is_water(friend.beast.position.x, friend.beast.position.z)
-	_assert(dry, "R274: The stick never leads it into the water")
+			# It may wade through the brook, but the sea has no other bank.
+			dry = dry and (not friend.is_wading() or range(48).any(func(way: int) -> bool: return friend._leads_ashore(friend.beast.position, Vector3.BACK.rotated(Vector3.UP, TAU * way / 48.0))))
+	_assert(dry and Vector2(friend.beast.position.x, friend.beast.position.z).length() < 39.0, "R274: The stick never leads it into the sea")
 	friend.tap()
 	_assert(not friend.is_ridden() and str(rider["role"]) == "idle", "R274: The next tap gets off")
 	friend.tap()
@@ -10272,3 +10274,60 @@ func _test_life_hold() -> void:
 	_assert(stage._bio_hold == "dd22001" and stage._bio_samples == 7, "R276: The hold survives a reload")
 	stage.free()
 	gs.set_stage_run(gs.Stage.SPACE, kept)
+
+
+func _test_ride_visit() -> void:
+	# R277: riding into a village, a child climbs up, gallops along and makes friends.
+	var gs: Node = root.get_node("GameState")
+	var runs_before: Dictionary = gs.get_stage_run(gs.Stage.TRIBAL).duplicate(true)
+	gs.set_stage_run(gs.Stage.TRIBAL, {"friend": true})
+	var stage: Node = load("res://src/stages/tribal/tribal_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	stage.set_process(false)
+	stage._raid_cooldown = 9999.0
+	var visit: Node3D = stage._ride_visit
+	var friend: Node3D = stage._hunt.friend
+	var run_until: Callable = func(done: Callable, most: int) -> bool:
+		for i: int in range(most):
+			if done.call():
+				return true
+			stage._process(1.0 / 30.0)
+		return done.call()
+	var reached: Array[int] = []
+	friend.tap()
+	var tour: bool = true
+	for ri: int in range(5):
+		var home: Vector3 = stage._rivals[ri]["pos"]
+		friend.ride_to(visit._door(stage._rivals[ri]))
+		if run_until.call(func() -> bool: return visit.step == visit.Step.ABOARD, 700) and visit.village == ri:
+			reached.append(ri)
+		else:
+			print("not reached ", ri, " ", friend.beast.position, " ", home, " ", visit.step)
+		if ri == 0:
+			break
+	_assert(reached == ([0] as Array[int]), "R277: A child of the village climbs up")
+	var r: Dictionary = stage._rivals[0]
+	var before: float = r["relation"]
+	run_until.call(func() -> bool: return false, 90)
+	_assert(visit.joy < 0.5 and not (r["workers"] as Array).any(func(w: Dictionary) -> bool: return w.has("marvels")), "R277: Standing still fills no heart, the others go back to work")
+	var gallop: Callable = func() -> bool:
+		if friend._way.is_empty():
+			friend.ride_to(Vector3(8.0, 0.0, -8.0) if friend.beast.position.x > 12.0 else visit._door(r) + Vector3(-1.0, 0.0, 1.0))
+		return visit.joy >= visit.HEARTS
+	_assert(run_until.call(gallop, 1500) and is_equal_approx(r["relation"], before), "R277: Galloping fills the hearts")
+	friend.ride_to(visit._door(r))
+	_assert(run_until.call(func() -> bool: return visit.step == visit.Step.THANKS, 900) and r["relation"] == 30.0 and visit.child != null, "R277: Brought home, the village is friendly")
+	var purse: int = gs.food_points
+	friend.tap()
+	run_until.call(func() -> bool: return false, 10)
+	run_until.call(func() -> bool: return visit._homing.is_empty(), 900)
+	_assert(visit.step == visit.Step.ALONE and visit.child == null and visit._homing.is_empty() and (r["chief"] as Node3D).position.distance_to(r["chief_home"][0]) < 0.1 and gs.food_points == purse, "R277: Afterwards everybody is back in place")
+	stage.store_run()
+	stage.free()
+	stage = load("res://src/stages/tribal/tribal_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	_assert(stage._rivals[0]["relation"] == 30.0, "R277: The friendship survives a reload")
+	stage.free()
+	gs.set_stage_run(gs.Stage.TRIBAL, runs_before)
