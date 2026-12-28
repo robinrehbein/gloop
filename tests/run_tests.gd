@@ -9493,6 +9493,7 @@ func _test_later_rounds() -> void:
 	_test_flight_sound()
 	_test_rival_chief()
 	_test_stage_breath()
+	_test_footsteps()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -12491,3 +12492,39 @@ func _test_stage_breath() -> void:
 	_assert(rising, "R286: The bar only ever grows while building")
 	root.remove_child(stage)
 	stage.free()
+
+
+func _test_footsteps() -> void:
+	# R287: feet are heard in time with the legs, and every ground has a sound of its own.
+	var audio: Node = root.get_node("AudioSynth")
+	var stage_script: Script = load("res://src/stages/creature/creature_stage.gd")
+	var found: Dictionary = {}
+	var land: Script = load("res://src/stages/creature/continent.gd")
+	for ix: int in range(-60, 61):
+		for iz: int in range(-60, 61):
+			found[stage_script.ground_sound(land.CENTER.x + float(ix) * land.SIZE / 121.0, land.CENTER.y + float(iz) * land.SIZE / 121.0)] = true
+	_assert(["grass", "sand", "stone", "snow", "wade", "swim"].all(func(k: String) -> bool: return found.has(k)), "R287: All six grounds are found on the land (%s)" % str(found.keys()))
+	for key: String in found.keys() + ["giant"]:
+		var takes: int = 0
+		while ResourceLoader.exists("res://assets/audio/sfx/step_%s_%d.wav" % [key, takes + 1]):
+			takes += 1
+		_assert(takes > 1 and takes == int(audio._SFX["step_" + key][0]), "R287: Steps on %s have all their takes" % key)
+		audio.play_step(key, NAN, true)
+	var actor: Node3D = PartMeshFactory.build_creature_actor(CreatureDNA.generate_random_species(910, "creature"))
+	root.add_child(actor)
+	var anim: ProceduralAnimator = actor.get_node("ProceduralAnimator")
+	anim.set_process(false)
+	var heard: Array[bool] = []
+	anim.stepped.connect(func(other: bool) -> void: heard.append(other))
+	for i: int in range(120):
+		anim._process(1.0 / 60.0)
+	var still: int = heard.size()
+	anim.move_speed = 3.0
+	for i: int in range(240):
+		anim._process(1.0 / 60.0)
+	var turns: bool = true
+	for i: int in range(1, heard.size()):
+		turns = turns and heard[i] != heard[i - 1]
+	_assert(still == 0 and heard.size() >= 7 and heard.size() <= 10 and turns, "R287: Standing is silent, walking gives one step after the other (%d in 4 s)" % heard.size())
+	root.remove_child(actor)
+	actor.free()

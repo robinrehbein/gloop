@@ -1,6 +1,9 @@
 class_name ProceduralAnimator
 extends Node
 
+## A foot has just come down, seen in the picture. `other` changes from step to step.
+signal stepped(other: bool)
+
 var move_speed: float = 0.0
 var is_swimming: bool = false
 
@@ -558,7 +561,13 @@ func _process(delta: float) -> void:
 		return
 
 	var cycle_speed: float = lerpf(2.2, clampf(_smooth_speed * 2.4, 2.0, 14.0), _walk_blend)
-	_gait_phase = _wrap_phase(_gait_phase + dt * cycle_speed)
+	# Feet come down where the lift wave of one of the two pairs ends.
+	var tread: int = floori((_gait_phase - PI * 0.5) / PI)
+	_gait_phase += dt * cycle_speed
+	var tread_now: int = floori((_gait_phase - PI * 0.5) / PI)
+	_gait_phase = _wrap_phase(_gait_phase)
+	if tread_now != tread and _walk_blend > 0.45 and _fly_blend < 0.5:
+		stepped.emit(tread_now % 2 != 0)
 
 	# Asymmetric organic breathing phase (rounder inhale, gentler linger on exhale)
 	var breath_freq: float = lerpf(2.0, 4.1, _walk_blend) * (1.0 + 0.25 * clampf(emote_w * 2.0, 0.0, 1.0))

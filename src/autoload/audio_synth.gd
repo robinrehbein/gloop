@@ -49,6 +49,13 @@ const _SFX: Dictionary = {
 	"hop": [3, 0.05, 0],
 	"land": [3, 0.05, 0],
 	"warp": [2, 0.0, 2],
+	"step_grass": [4, 0.07, -1],
+	"step_sand": [4, 0.07, -1],
+	"step_stone": [4, 0.07, -1],
+	"step_snow": [4, 0.07, -1],
+	"step_wade": [4, 0.07, -1],
+	"step_swim": [3, 0.06, -1],
+	"step_giant": [3, 0.05, 0],
 }
 
 ## Belohnungsklänge, die oft im selben Moment ausgelöst werden: nur der größte klingt.
@@ -622,6 +629,13 @@ func play_hop() -> void:
 func play_land(weight: float) -> void:
 	var hard: float = clampf(_safe_finite(weight), 0.0, 1.0)
 	_play("land", 1.12 - 0.2 * hard, lerpf(-7.0, 1.0, hard))
+
+
+## One foot comes down. `ground` is grass, sand, stone, snow, wade, swim or giant; `force` 0 to 1 is a creep
+## or a run. The other foot sounds a little different, or it would tick like a clock.
+func play_step(ground: String, force: float, other: bool = false) -> void:
+	var hard: float = clampf(_safe_finite(force), 0.0, 1.0)
+	_play("step_" + ground, (0.94 if other else 1.0) * lerpf(1.06, 0.97, hard), (lerpf(-9.0, 5.0, hard) if ground == "giant" else lerpf(-11.0, -3.0, hard)) - (1.5 if other else 0.0))
 
 
 func play_warp() -> void:
