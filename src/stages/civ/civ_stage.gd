@@ -54,6 +54,8 @@ var _selection_ring_base_scale: float = 1.0
 
 var _selected_city_idx: int = 0
 var _selected_geyser_idx: int = -1
+var _finds: CivFinds = CivFinds.new()
+var _selected_find_idx: int = -1
 var _selected_domain: String = "land"
 var _glide_to: Vector2 = Vector2.INF # Turn and tilt the camera is on its way to.
 var _launch_plan: Dictionary = {}
@@ -223,6 +225,9 @@ func _ready() -> void:
 		avoid_normals.append(c_av["normal"] as Vector3)
 	for g_av: Dictionary in _geysers:
 		avoid_normals.append(g_av["normal"] as Vector3)
+	_finds.build(_globe_root)
+	for one: Dictionary in _finds.places:
+		avoid_normals.append(one["normal"] as Vector3)
 	CivGlobeNav.decorate_continents(_globe_root, avoid_normals)
 	_light_towns()
 	_spawn_ambient_airships()
@@ -269,6 +274,7 @@ func store_run() -> void:
 		"cooldowns": [_cd_orbital, _cd_buyout, _cd_wave],
 		"councils": _laws.duplicate(),
 		"refund": refund,
+		"finds": _finds.store(),
 	})
 
 
@@ -323,6 +329,7 @@ func _restore_run() -> void:
 				if str((gv as Dictionary).get("owner", "")) == "player":
 					g["owner"] = "player"
 					_paint_geyser(g)
+	_finds.restore(run.get("finds"))
 	var scores: Variant = run.get("scores", [])
 	if scores is Array and (scores as Array).size() == 3:
 		_military_score = maxi(0, int((scores as Array)[0]))
@@ -1233,6 +1240,7 @@ func _process(delta: float) -> void:
 	_vfx.update(delta)
 	_update_ambient_airships(delta)
 	_update_geyser_steam(delta)
+	_finds.twinkle(_ambient_time, _cam.global_basis.y, _selected_find_idx)
 	if _clouds_mesh != null and is_instance_valid(_clouds_mesh):
 		_clouds_mesh.rotate_y(delta * 0.018)
 	if _selection_ring != null and is_instance_valid(_selection_ring):
@@ -1483,6 +1491,8 @@ func _get_vehicle_target_pos(v: Dictionary) -> Vector3:
 		if g_node != null and is_instance_valid(g_node):
 			return g_node.position + (_geysers[idx]["normal"] as Vector3) * 0.65
 		return Vector3.ZERO
+	if tt == "find" and idx >= 0 and idx < _finds.places.size():
+		return (_finds.places[idx]["node"] as Node3D).position + (_finds.places[idx]["normal"] as Vector3) * 0.3
 	if idx >= 0 and idx < _cities.size():
 		var c_node: Node3D = _cities[idx].get("node") as Node3D
 		if c_node != null and is_instance_valid(c_node):
@@ -1521,6 +1531,9 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 	if tt == "geyser":
 		_resolve_geyser_battle(idx, kind)
 		return
+	if tt == "find":
+		_dig_out(idx, kind, maxi(0, int(v.get("paid", 0))))
+		return
 
 	if idx < 0 or idx >= _cities.size():
 		return
@@ -1546,7 +1559,7 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 
 	if kind == "military":
 		var blades_mult: float = 1.20 if _has_law("blades") else 1.0
-		var dmg: float = CivRules.UNIT_DAMAGE * w_mult * war_bonus * open_mult * blades_mult
+		var dmg: float = CivRules.UNIT_DAMAGE * w_mult * war_bonus * open_mult * blades_mult * _finds.spend("military")
 		var c_max_hp: float = maxf(1.0, _sanitize_finite(c.get("max_hp", 140.0), 140.0))
 		var new_hp: float = maxf(0.0, _sanitize_finite(c.get("hp", c_max_hp), c_max_hp) - dmg)
 		c["hp"] = new_hp
@@ -1580,7 +1593,7 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 			_set_status("Handelskonvoi in %s (+%d LM, Handel %d%%)%s" % [str(c.get("name", "Stadt")), CivRules.CONVOY_PAY, int(round(new_trade)), open_note])
 	elif kind == "religious":
 		var markets_mult: float = 1.20 if _has_law("markets") else 1.0
-		var conv: float = CivRules.faith_gain(won) * s_mult * open_mult * markets_mult
+		var conv: float = CivRules.faith_gain(won) * s_mult * open_mult * markets_mult * _finds.spend("religious")
 		var new_conv: float = clampf(_sanitize_finite(c.get("convert", 0.0), 0.0) + conv, 0.0, 100.0)
 		c["convert"] = new_conv
 		if is_instance_valid(_globe_root):
@@ -1594,6 +1607,36 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 
 	if _diplo_overlay != null and is_instance_valid(_diplo_overlay) and _diplo_overlay.visible:
 		_refresh_diplomacy_list()
+
+
+func _dig_out(i: int, order: String, paid: int) -> void:
+	if i < 0 or i >= _finds.places.size():
+		return
+	var one: Dictionary = _finds.places[i]
+	if one["owner"] != "":
+		GameState.add_sporebucks(paid)
+		_set_status("Hier wurde schon gegraben. Die Einheit kehrt um, %d Lumen zurück." % paid)
+		return
+	var kind: String = one["kind"]
+	var won: int = _won_cities()
+	var lumen: int = _finds.take(i, order, won)
+	if _selected_find_idx == i:
+		_selected_find_idx = -1
+		_orders.close()
+		_update_selection_ring()
+	var n: Vector3 = one["normal"]
+	var tone: Color = UITheme.ACCENT_RED if order == "military" else (UITheme.ACCENT_AMBER if order == "economic" else UITheme.ACCENT_GREEN)
+	_vfx.spawn_capture_burst(_globe_root, n, tone)
+	_vfx.spawn_spark_burst(_globe_root, n, CivFinds.REST, 12)
+	var gain: String = "+%d Lumen" % lumen
+	if order != "economic":
+		var next: int = int(_finds.boost[order])
+		gain = "Die nächsten %d %s wirken 60 %% stärker" % [next, "Angriffe" if order == "military" else "Predigten"]
+	GameState.add_sporebucks(lumen)
+	_spawn_world_floating_text(n * (CivGlobeNav.surface_radius_at(n) + 1.2), gain if lumen > 0 else ("Neue Waffen!" if order == "military" else "Ehrfurcht!"), tone.lightened(0.3), 21, true)
+	AudioSynth.play_milestone()
+	TouchInput.vibrate(18)
+	_set_status("%s %s. Fund %d von %d." % [CivFinds.KINDS[kind]["told"], gain, _finds.dug(), _finds.places.size()])
 
 
 func _resolve_geyser_battle(gi: int, kind: String) -> void:
@@ -1790,7 +1833,7 @@ func _update_signs(delta: float) -> void:
 		one.note = "" if own else str(c["owner_handle"]).strip_edges()
 		one.tone = UITheme.ACCENT_CYAN if own else CivDiplomacy.status_color(str(c["diplomacy_status"]))
 		one.icon = AssetLib.icon("city" if own else str(TownRules.ICONS.get(str(c["style"]), "city")), 24)
-		one.chosen = _selected_geyser_idx < 0 and ci == _selected_city_idx
+		one.chosen = _selected_geyser_idx < 0 and _selected_find_idx < 0 and ci == _selected_city_idx
 		one.spot = _globe_root.to_global(n * CivGlobeNav.surface_radius_at(n))
 		one.facing = n.dot(eye)
 		one.part = 0.0
@@ -1804,6 +1847,19 @@ func _update_signs(delta: float) -> void:
 				if won > one.part:
 					one.part = won
 					one.part_tone = {"military": UITheme.ACCENT_RED, "economic": UITheme.ACCENT_AMBER, "religious": UITheme.ACCENT_GREEN}[path]
+	for i: int in range(_finds.places.size()):
+		var find: Dictionary = _finds.places[i]
+		if find["owner"] != "":
+			continue
+		var mark: PlaceSigns.Flag = _signs.flag("find_%d" % i)
+		var at: Vector3 = find["normal"]
+		mark.title = str(find["name"]) if find["seen"] else "?"
+		mark.icon = AssetLib.icon(str(CivFinds.KINDS[find["kind"]]["icon"]) if find["seen"] else "star", 24)
+		mark.tone = CivFinds.REST
+		mark.chosen = _selected_find_idx == i
+		mark.spot = _globe_root.to_global(at * CivGlobeNav.surface_radius_at(at))
+		mark.facing = at.dot(eye)
+		mark.reach = 0.75
 	# Card and orders change their size while they are open, so they are measured fresh.
 	_signs.passing = _orders.rects()
 	if _info_pill != null and is_instance_valid(_info_pill) and _info_pill.visible:
@@ -1887,7 +1943,10 @@ func _capture_city(ci: int, path_used: String) -> void:
 func _get_launch_plan() -> Dictionary:
 	var target_type: String = "city"
 	var target_idx: int = _selected_city_idx
-	if _selected_geyser_idx >= 0 and _selected_geyser_idx < _geysers.size() and str(_geysers[_selected_geyser_idx].get("owner", "")) != "player":
+	if _selected_find_idx >= 0:
+		target_type = "find"
+		target_idx = _selected_find_idx
+	elif _selected_geyser_idx >= 0 and _selected_geyser_idx < _geysers.size() and str(_geysers[_selected_geyser_idx].get("owner", "")) != "player":
 		target_type = "geyser"
 		target_idx = _selected_geyser_idx
 	elif target_idx < 0 or target_idx >= _cities.size() or str(_cities[target_idx].get("owner", "")) == "player":
@@ -1899,7 +1958,7 @@ func _get_launch_plan() -> Dictionary:
 	_launch_plan = {"key": key, "type": target_type, "idx": target_idx, "name": "", "origin": "", "path": [] as Array[Vector3]}
 	if target_idx < 0:
 		return _launch_plan
-	var target: Dictionary = _geysers[target_idx] if target_type == "geyser" else _cities[target_idx]
+	var target: Dictionary = _place_of(target_type, target_idx)
 	_launch_plan["name"] = str(target.get("name", "Ziel"))
 	var best_path: Array[Vector3] = []
 	for c: Dictionary in _cities:
@@ -1911,6 +1970,10 @@ func _get_launch_plan() -> Dictionary:
 			_launch_plan["origin"] = str(c.get("name", "Stadt"))
 	_launch_plan["path"] = best_path
 	return _launch_plan
+
+
+func _place_of(type: String, idx: int) -> Dictionary:
+	return _finds.places[idx] if type == "find" else (_geysers[idx] if type == "geyser" else _cities[idx])
 
 
 func _launch_vehicle(kind: String) -> void:
@@ -1942,7 +2005,7 @@ func _launch_vehicle(kind: String) -> void:
 		else:
 			_set_status("Keine %s-Route nach %s gefunden! Versuche Luft." % [_domain_label(_selected_domain), target_name])
 		return
-	var target_n: Vector3 = (_geysers[target_idx] if target_type == "geyser" else _cities[target_idx])["normal"] as Vector3
+	var target_n: Vector3 = _place_of(target_type, target_idx)["normal"] as Vector3
 
 	GameState.add_sporebucks(-cost)
 	var v_node: Node3D = _build_vehicle_mesh(_selected_domain, kind, false)
@@ -1953,7 +2016,7 @@ func _launch_vehicle(kind: String) -> void:
 
 	var trail_col: Color = UITheme.ACCENT_GREEN if _selected_domain == "land" else (UITheme.ACCENT_BLUE if _selected_domain == "sea" else UITheme.ACCENT_AMBER)
 	_vfx.spawn_path_trail(_globe_root, best_path, _selected_domain, trail_col)
-	if kind == "economic":
+	if kind == "economic" and target_type != "find":
 		_spawn_world_floating_text(target_n * (CivGlobeNav.surface_radius_at(target_n) + 1.5), "Handelsroute!", Color(1.0, 0.88, 0.32), 19, true)
 
 	_vehicles.append({
@@ -1969,6 +2032,9 @@ func _launch_vehicle(kind: String) -> void:
 		"paid": cost,
 	})
 	AudioSynth.play_build()
+	if target_type == "find":
+		_set_status("Die Expedition von %s ist unterwegs: %s." % [origin_name, target_name])
+		return
 	_set_status("%s-%s von %s unterwegs nach %s!" % [_domain_label(_selected_domain), CivDiplomacy.style_label(kind), origin_name, target_name])
 
 
@@ -2184,7 +2250,11 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 		return
 	var flag: int = _signs.hit(screen_pos)
 	if flag >= 0:
-		_choose_city(flag)
+		var key: String = _signs.flags[flag].key
+		if key.begins_with("find_"):
+			_choose_find(int(key.trim_prefix("find_")))
+		else:
+			_choose_city(int(key))
 		return
 	var origin: Vector3 = _cam.project_ray_origin(screen_pos)
 	var dir: Vector3 = _cam.project_ray_normal(screen_pos)
@@ -2217,10 +2287,20 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 			best_geyser_d = gd
 			best_geyser = gi
 
+	for one: Dictionary in _finds.places:
+		if one["owner"] != "" or not _faces_camera(one["normal"], 0.2):
+			continue
+		var there: Vector3 = (one["node"] as Node3D).global_position
+		var off: float = there.distance_to(origin + dir * maxf(0.0, (there - origin).dot(dir)))
+		if off < minf(1.1, minf(best_city_d, best_geyser_d)):
+			_choose_find(int(one["index"]))
+			return
+
 	if best_city >= 0 and (best_geyser < 0 or best_city_d <= best_geyser_d):
 		_choose_city(best_city)
 	elif best_geyser >= 0:
 		_selected_geyser_idx = best_geyser
+		_selected_find_idx = -1
 		_update_selection_ring()
 		AudioSynth.play_click()
 		var g: Dictionary = _geysers[best_geyser]
@@ -2231,9 +2311,21 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 		_orders.close()
 
 
+func _choose_find(i: int) -> void:
+	var one: Dictionary = _finds.places[i]
+	one["seen"] = true
+	_selected_find_idx = i
+	_selected_geyser_idx = -1
+	_update_selection_ring()
+	AudioSynth.play_click()
+	_open_orders()
+	_set_status("%s Schick eine Expedition: Der Befehl entscheidet, was der Fund bringt." % CivFinds.KINDS[one["kind"]]["hint"])
+
+
 func _choose_city(ci: int) -> void:
 	_selected_city_idx = ci
 	_selected_geyser_idx = -1
+	_selected_find_idx = -1
 	_update_selection_ring()
 	AudioSynth.play_click()
 	if str(_cities[ci].get("owner", "")) == "player":
@@ -2246,8 +2338,8 @@ func _choose_city(ci: int) -> void:
 func _update_selection_ring() -> void:
 	if _selection_ring == null or not is_instance_valid(_selection_ring):
 		return
-	if _selected_geyser_idx >= 0 and _selected_geyser_idx < _geysers.size():
-		var gn: Vector3 = _geysers[_selected_geyser_idx]["normal"] as Vector3
+	if _selected_find_idx >= 0 or (_selected_geyser_idx >= 0 and _selected_geyser_idx < _geysers.size()):
+		var gn: Vector3 = (_finds.places[_selected_find_idx] if _selected_find_idx >= 0 else _geysers[_selected_geyser_idx])["normal"] as Vector3
 		_selection_ring_base_scale = 0.72
 		_selection_ring.position = gn * (CivGlobeNav.surface_radius_at(gn) + 0.14)
 		_orient_to_normal(_selection_ring, gn)
@@ -2593,6 +2685,9 @@ func _set_meter(i: int, icon_name: String, caption: String, value: String, ratio
 func _update_target_card() -> void:
 	if _city_info_lbl == null or not is_instance_valid(_city_info_lbl) or _info_meters.is_empty():
 		return
+	if _selected_find_idx >= 0:
+		_show_find_card(_finds.places[_selected_find_idx])
+		return
 	var is_geyser: bool = _selected_geyser_idx >= 0 and _selected_geyser_idx < _geysers.size()
 	if not is_geyser and (_selected_city_idx < 0 or _selected_city_idx >= _cities.size()):
 		return
@@ -2645,6 +2740,20 @@ func _update_target_card() -> void:
 	else:
 		_set_meter(1, "gold", "Handel", "%d %%" % int(round(trade)), trade / 100.0, UITheme.ACCENT_AMBER)
 		_set_meter(2, "charm", "Bekehrung", "%d %%" % int(round(conv)), conv / 100.0, UITheme.ACCENT_GREEN)
+
+
+func _show_find_card(one: Dictionary) -> void:
+	var key: String = "find_%d_%d" % [one["index"], _won_cities()]
+	if key == _last_card_key:
+		return
+	_last_card_key = key
+	_city_info_lbl.text = str(one["name"])
+	_info_badge_lbl.text = "Fundstück"
+	(_info_badge.get_theme_stylebox("panel") as StyleBoxFlat).bg_color = UITheme.ACCENT_AMBER
+	var won: int = _won_cities()
+	_set_meter(0, "combat", "Waffen", CivFinds.gain_text(one["kind"], "military", won), -1.0, UITheme.ACCENT_RED)
+	_set_meter(1, "gold", "Verkauf", CivFinds.gain_text(one["kind"], "economic", won), -1.0, UITheme.ACCENT_AMBER)
+	_set_meter(2, "charm", "Andacht", CivFinds.gain_text(one["kind"], "religious", won), -1.0, UITheme.ACCENT_GREEN)
 
 
 func _update_info_pill_layout() -> void:
@@ -2784,6 +2893,8 @@ func _ways_to_target() -> Array[String]:
 	var ways: Array[String] = []
 	for entry: Array in DOMAINS:
 		_selected_domain = str(entry[0])
+		if _selected_find_idx >= 0 and _selected_domain == "land":
+			continue # Finds lie on islands.
 		if (_get_launch_plan()["path"] as Array).size() >= 2:
 			ways.append(_selected_domain)
 	_selected_domain = kept
@@ -2799,7 +2910,9 @@ func _send_order(kind: String) -> void:
 ## The place that takes orders now, empty for the own ones.
 func _order_target() -> Dictionary:
 	var place: Dictionary = {}
-	if _selected_geyser_idx >= 0 and _selected_geyser_idx < _geysers.size():
+	if _selected_find_idx >= 0:
+		place = _finds.places[_selected_find_idx]
+	elif _selected_geyser_idx >= 0 and _selected_geyser_idx < _geysers.size():
 		place = _geysers[_selected_geyser_idx]
 	elif _selected_city_idx >= 0 and _selected_city_idx < _cities.size():
 		place = _cities[_selected_city_idx]
@@ -2941,6 +3054,7 @@ func _open_city_planner(city_idx: int) -> void:
 		_council_overlay.visible = false
 	_selected_city_idx = city_idx
 	_selected_geyser_idx = -1
+	_selected_find_idx = -1
 	_orders.close()
 	_set_powers_open(false)
 	TouchInput.set_gameplay_capture(false)
@@ -3772,6 +3886,8 @@ func _next_goal() -> String:
 		return "Ziel: Sammle %d Lumen für die nächste Einheit." % min_unit
 	if _count_player_geysers() <= 1:
 		return "Ziel: Tipp einen Glimmersalz-Schlot an und erobere ihn für mehr Einkommen."
+	if owned > 1 and _finds.dug() == 0:
+		return "Ziel: Auf den Inseln glitzert etwas. Dreh den Planeten und tipp ein Fragezeichen an."
 	var ci: int = _selected_city_idx
 	if ci < 0 or ci >= _cities.size() or str(_cities[ci].get("owner", "")) == "player":
 		ci = _find_next_rival_city()
@@ -3848,6 +3964,9 @@ func _update_hud() -> void:
 		for gi: Dictionary in _geysers:
 			var gn: Vector3 = gi["normal"] as Vector3
 			cblips.append({"pos": Vector2(gn.x, gn.z) * 20.0, "color": UITheme.ACCENT_AMBER, "radius": 2.6})
+		for one: Dictionary in _finds.places:
+			if one["owner"] == "":
+				cblips.append({"pos": Vector2(one["normal"].x, one["normal"].z) * 20.0, "color": Color.WHITE, "radius": 2.2})
 		_radar.set_radar_data(Vector2.ZERO, _orbit_yaw, cblips, 24.0)
 
 	_update_power_rows()

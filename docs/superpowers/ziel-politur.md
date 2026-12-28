@@ -95,7 +95,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Zivilisation aus der Nähe: Berge mit Graten, Gesteinsschichten und Schnee nach Höhe, dichte Haine aus Laubbäumen und Tannen mit Schatten am Boden, Schlote auf Sinterhügeln mit heißen Quellen
 - [x] Zivilisation: Inselketten und Atolle füllen die leeren Meere, an allen Küsten sieht man Flachwasser, Riffe und Brandung (`ISLES` in `civ_globe_nav.gd`, `spherical_water.gdshader`); Landwege bleiben gleich, Schiffe fahren um die Inseln herum
 - [ ] Zivilisation: Der eigene Stadtkern wirkt von oben glatt und leer
-- [ ] Zivilisation: Auf den neuen Inseln gibt es noch nichts zu entdecken (Wracks, Schätze, Treibgut anderer Spieler)
+- [x] Zivilisation: Auf acht Inseln liegen Fundstücke (Wrack, Tempel, Riesenknochen, Himmelsmaschine). Ein Fragezeichen verrät sie, eine Expedition per Schiff oder Luft gräbt sie aus, und der Befehl entscheidet, ob Lumen, stärkere Angriffe oder stärkere Predigten herauskommen (`civ_finds.gd`)
+- [ ] Zivilisation: Treibgut anderer Spieler an den Stränden (asynchron, offline von Bots), Rivalen könnten um Fundstücke wetteifern
 - [x] Stamm: Nach einem Überfall auf das eigene Dorf wartet ein Bote des Angreifers am Boot, zwei Tipps führen direkt zum Film und von dort zur Rache. Ohne Netz schlägt höchstens einmal am Tag ein selbst überfallenes Bot-Dorf zurück, und jeder abgewehrte Stern bringt einmal 4 DNA
 - [x] Stamm: Freundliche Besuche sieht man im eigenen Dorf: Der Gast legt mit dem Boot an, singt und tanzt am Feuer, wird mit einem Tipp begrüßt, stellt seinen Korb ab, und das Boot fährt zum Gegenbesuch; offline kommt der Häuptling eines Bot-Dorfs nach einem Fest (`village_guest.gd`, `village_guests.gd`, Route `/v1/raid/visit`)
 - [ ] Stamm: Hochkant liegt der Steg des Gasts links außerhalb des Bildes, nur das Herz am Rand weist hin
