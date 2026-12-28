@@ -2261,6 +2261,9 @@ func _tick_signs(delta: float) -> void:
 	_signs.blockers.append(Rect2(_signs.get_viewport_rect().size.x - gear, 0.0, gear, gear))
 	var ship_at: Vector2 = _cam.unproject_position(_ship_pos)
 	_signs.crowd = [Rect2(ship_at, Vector2.ZERO).grow(ship_at.distance_to(_cam.unproject_position(_ship_pos + _cam.global_basis.x * 1.3)))]
+	if _combat_group.visible:
+		for spot: Array in _aim.spots():
+			_signs.crowd.append(Rect2(spot[1], Vector2.ZERO).grow(24.0))
 	_signs.arrange(_cam, Vector3.ZERO, delta)
 
 
@@ -2297,6 +2300,7 @@ func _flag_system() -> void:
 		one.spot = (p["sys_node"] as Node3D).global_position
 		one.reach = float((p["sys_node"] as Node3D).get_meta("reach"))
 		one.lean = Vector2.DOWN
+		one.points = true
 	if is_instance_valid(_space_station):
 		var trade: PlaceSigns.Flag = _signs.flag("station")
 		trade.title = "Handel"
@@ -2304,6 +2308,7 @@ func _flag_system() -> void:
 		trade.tone = UITheme.ACCENT_AMBER
 		trade.spot = _space_station.global_position
 		trade.reach = 1.0
+		trade.points = true
 
 
 ## More than the nearest stars at once would only be noise. Homes of others always have a flag.
@@ -2314,7 +2319,7 @@ func _flag_stars(delta: float) -> void:
 		var near: Array = []
 		_flagged_stars = []
 		for i: int in range(_systems.size()):
-			if _visits.homes.has(i):
+			if _visits.homes.has(i) or i == _home_sys_idx:
 				_flagged_stars.append(i)
 			else:
 				near.append([(_systems[i]["pos"] as Vector3).distance_squared_to(_ship_pos), i])
@@ -2328,6 +2333,7 @@ func _flag_stars(delta: float) -> void:
 		one.icon = AssetLib.icon("star", 24)
 		one.tone = UITheme.ACCENT_RED if bool(sys["hostile"]) else (UITheme.ACCENT_CYAN if i == _home_sys_idx else UITheme.TEXT_MUTED)
 		one.note = "Heimat" if i == _home_sys_idx else ""
+		one.points = i == _home_sys_idx
 		one.note_tone = Color(0.72, 0.84, 0.88)
 		if _visits.homes.has(i):
 			one.title = str(_visits.homes[i]["name"])

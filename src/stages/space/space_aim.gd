@@ -10,6 +10,7 @@ const REACH: float = 26.0
 const REACH_PLANET: float = 9.5
 const RED: Color = Color(1.0, 0.36, 0.28)
 const EDGE: float = 34.0
+const APART: float = 42.0
 
 ## The entry of the locked ship in the list of enemies, empty without one.
 var target: Dictionary = {}
@@ -60,6 +61,27 @@ func spot_of(enemy: Dictionary) -> Array:
 	return [edge, true]
 
 
+## All living ships as [enemy, place on the screen, is an arrow]. Arrows stand side by side, not on each other.
+func spots() -> Array:
+	var out: Array = []
+	var arrows: Array[Vector2] = []
+	var view: Vector2 = get_viewport_rect().size
+	for e: Dictionary in _stage._enemies:
+		if float(e["hp"]) <= 0.0:
+			continue
+		var spot: Array = spot_of(e)
+		var at: Vector2 = spot[0]
+		if spot[1]:
+			var along: Vector2 = Vector2.DOWN if minf(at.x, view.x - at.x) < EDGE + 2.0 else Vector2.RIGHT
+			for k: int in range(1, 14):
+				if not arrows.any(func(other: Vector2) -> bool: return other.distance_to(at) < APART):
+					break
+				at = (spot[0] as Vector2) + along * APART * float((k + 1) / 2) * (-1.0 if k % 2 == 1 else 1.0)
+			arrows.append(at)
+		out.append([e, at, spot[1]])
+	return out
+
+
 ## At a planet a ship may be behind the globe.
 func _is_hidden(at: Vector3) -> bool:
 	if _stage._zoom_tier != _stage.ZoomTier.PLANET:
@@ -73,13 +95,11 @@ func tap(screen: Vector2) -> bool:
 		return false
 	var best: Dictionary = {}
 	var near: float = TOUCH
-	for e: Dictionary in _stage._enemies:
-		if float(e["hp"]) <= 0.0:
-			continue
-		var spot: Array = spot_of(e)
-		var far: float = (spot[0] as Vector2).distance_to(screen)
+	for spot: Array in spots():
+		var e: Dictionary = spot[0]
+		var far: float = (spot[1] as Vector2).distance_to(screen)
 		var at: Vector3 = (e["node"] as Node3D).position
-		if spot[1] and not _stage._cam.is_position_behind(at) and not _is_hidden(at):
+		if spot[2] and not _stage._cam.is_position_behind(at) and not _is_hidden(at):
 			far = minf(far, _stage._cam.unproject_position(at).distance_to(screen))
 		if far < near:
 			near = far
@@ -151,13 +171,11 @@ func _draw() -> void:
 		return
 	var time: float = _stage._anim_time
 	var first: Dictionary = {} if _known else _stage._nearest_foe(_stage._ship_pos)
-	for e: Dictionary in _stage._enemies:
-		if float(e["hp"]) <= 0.0:
-			continue
-		var spot: Array = spot_of(e)
-		var at: Vector2 = spot[0]
+	for spot: Array in spots():
+		var e: Dictionary = spot[0]
+		var at: Vector2 = spot[1]
 		var mine: bool = is_same(e, target)
-		if spot[1]:
+		if spot[2]:
 			_arrow(at, mine)
 		elif mine:
 			_brackets(at, clampf(float(e["hp"]) / maxf(1.0, float(e["max_hp"])), 0.0, 1.0), time)
