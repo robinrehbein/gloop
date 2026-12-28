@@ -2,6 +2,8 @@ extends Node3D
 
 const GameFeel: Script = preload("res://src/visual/game_feel.gd")
 const MeshFuse: Script = preload("res://src/visual/mesh_fuse.gd")
+## Seconds after arriving until news from the own village come in.
+const NEWS_WAIT: float = 2.5
 const TribalTerrain: Script = preload("res://src/stages/tribal/tribal_terrain.gd")
 const TribalNav: Script = preload("res://src/stages/tribal/tribal_nav.gd")
 const TribalProps: Script = preload("res://src/stages/tribal/tribal_props.gd")
@@ -204,6 +206,7 @@ func _ready() -> void:
 	add_to_group("stage_run")
 	LayoutManager.layout_changed.connect(_on_layout_changed)
 	_on_layout_changed(LayoutManager.get_layout_info())
+	_look_after_village()
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
 	if swm != null and swm.has_signal("world_event_received"):
 		var ev_cb: Callable = Callable(self, "_on_world_event_received")
@@ -2053,6 +2056,43 @@ func _update_signs(delta: float) -> void:
 	_signs.arrange(_cam, _cam_focus, _cam_yaw, delta)
 
 
+## Was the village raided while the player was away? Then somebody waits at the boat.
+func _look_after_village() -> void:
+	await get_tree().create_timer(NEWS_WAIT).timeout
+	if not is_inside_tree():
+		return
+	var book: Dictionary = RaidVillages.open_book()
+	if bool(book["shared"]) and SharedWorldManager.online_enabled:
+		var answer: Dictionary = await SharedWorldManager.ask_server("/v1/raid/sync", {"village": RaidHome.plan(RaidHome.village(book))})
+		if not is_inside_tree():
+			return
+		if answer.get("ok") == true:
+			VillageWatch.take(book, RaidHome.defences(answer.get("raids")))
+			RaidVillages.save_book(book)
+	else:
+		var raid: Dictionary = VillageWatch.bot_strikes(book, int(Time.get_unix_time_from_system()))
+		if not raid.is_empty():
+			await VillageWatch.settle(book, raid, get_tree())
+			if not is_inside_tree() or _travel_boat.sailing >= 0.0:
+				return
+			RaidVillages.save_book(book)
+	_show_village_news(VillageWatch.news(book))
+
+
+func _show_village_news(news: Array) -> void:
+	if news.is_empty() or _travel_boat.sailing >= 0.0 or not _travel_boat.news_by.is_empty():
+		return
+	var raid: Dictionary = news[0]
+	var look: Dictionary = raid["look"] if raid.get("look") is Dictionary else CreatureDNA.generate_random_species(int(raid.get("at", 1)), "creature", "random")
+	_travel_boat.bring_news(str(raid["by"]), look, TribalTerrain.get_surface_height(TravelBoat.POST.x, TravelBoat.POST.z))
+	var boat: VillageSigns.Sign = _signs.signs[_rivals.size()]
+	boat.title = "Überfall!"
+	boat.icon = AssetLib.icon("combat", 32)
+	boat.mood = UITheme.ACCENT_RED
+	_set_status("%s hat dein Dorf überfallen! Am Boot wartet ein Bote." % raid["by"])
+	AudioSynth.play_vocal("angry")
+
+
 func _board_travel_boat() -> void:
 	if not _raiders.is_empty():
 		_set_status("Erst die Plünderer vertreiben, dann legt das Boot ab.")
@@ -2061,7 +2101,7 @@ func _board_travel_boat() -> void:
 	if _travel_boat.tap():
 		_set_status("Leinen los!")
 	else:
-		_set_status("Zu fremden Dörfern fahren? Tipp das Boot noch einmal an.")
+		_set_status("Zu fremden Dörfern fahren? Tipp das Boot noch einmal an." if _travel_boat.news_by.is_empty() else "Sehen, wie %s dein Dorf überfallen hat? Tipp noch einmal." % _travel_boat.news_by)
 
 
 func _update_travel_boat(delta: float) -> void:

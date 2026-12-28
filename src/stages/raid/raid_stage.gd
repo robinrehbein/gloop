@@ -39,7 +39,6 @@ var _targets: Array = []
 var _target: Dictionary = {}
 var _online_note: String = ""
 var _asking: bool = false
-var _news: int = 0
 var _revenge: Dictionary = {} # Player id -> village of somebody who raided this one
 
 var _drawing: bool = false # The finger draws or removes fences.
@@ -55,6 +54,7 @@ var _go_btn: Button = null
 var _other_btn: Button = null
 var _menu_btn: Button = null
 var _source_btn: Button = null
+var _held_dna: int = 0 # For the raid that is being watched, paid when it is watched first.
 var _by_boat: bool = false # Came from the tribal phase and goes back there.
 var _retry_btn: Button = null
 var _revenge_btn: Button = null
@@ -95,7 +95,7 @@ var _past: VBoxContainer = null
 var _party: HBoxContainer = null
 var _orbs: Dictionary = {}
 var _hint: Label = null
-var _top: HBoxContainer = null
+var _top: HFlowContainer = null
 var _time_chip: Dictionary = {}
 var _share_chip: Dictionary = {}
 var _stars_chip: Dictionary = {}
@@ -122,6 +122,10 @@ func _ready() -> void:
 			_ask_villages()
 	LayoutManager.layout_changed.connect(_on_layout_changed)
 	_on_layout_changed({})
+	var news: Array = VillageWatch.news(_book)
+	if _by_boat and not news.is_empty():
+		# The messenger at the boat brought the player here to see this.
+		_watch(news[0])
 
 
 func _exit_tree() -> void:
@@ -394,13 +398,10 @@ func _take_villages(answer: Dictionary) -> void:
 		theirs["revenge"] = true
 		_revenge[theirs["id"]] = theirs
 	_online_note = "Gerade ist kein anderes Dorf frei. Schau später wieder vorbei." if _targets.is_empty() else ""
-	var known: int = 0
-	for record: Dictionary in _book["defences"] as Array:
-		known = maxi(known, int(record.get("id", 0)))
-	var attacks: Array = RaidHome.defences(answer.get("raids")).slice(0, RaidVillages.KEEP)
-	_news = attacks.filter(func(r: Dictionary) -> bool: return int(r["id"]) > known).size()
-	_book["defences"] = attacks
+	VillageWatch.take(_book, RaidHome.defences(answer.get("raids")))
 	RaidVillages.save_book(_book)
+	if mode == "over":
+		_revenge_btn.visible = _can_avenge(_record)
 
 
 static func _read_targets(raw: Variant) -> Array[Dictionary]:
@@ -415,13 +416,20 @@ static func _read_targets(raw: Variant) -> Array[Dictionary]:
 
 
 func _can_avenge(record: Dictionary) -> bool:
+	if record.get("back") is Dictionary:
+		return VillageWatch.is_open(_book, record)
 	return record.get("defence") == true and _revenge.has(str(record.get("from", ""))) and bool(_book["shared"]) and SharedWorldManager.online_enabled
 
 
 ## Shows the village of the attacker, ready to be raided back.
 func _avenge(record: Dictionary) -> void:
+	_note_watched(record)
+	if record.get("back") is Dictionary:
+		_source = "bot"
+		_set_up(record["back"] as Dictionary)
+		_go("choose")
+		return
 	var theirs: Dictionary = _revenge[str(record["from"])]
-	_news = 0
 	_targets = _targets.filter(func(t: Dictionary) -> bool: return t["id"] != theirs["id"])
 	_targets.push_front(theirs)
 	_show_target()
@@ -695,7 +703,19 @@ func _show_plate() -> void:
 	(_houses[_held]["node"] as Node3D).position = middle + Vector3.UP * 0.35
 
 
+## Seeing it once settles a raid on the own village; what it held pays off then.
+func _note_watched(record: Dictionary) -> void:
+	var dna: int = VillageWatch.watched(_book, record)
+	RaidVillages.save_book(_book)
+	if dna > 0 and SharedWorldManager.is_game_live():
+		_held_dna = dna
+		GameState.add_dna(dna)
+		SaveManager.save_game(GameState.active_save_slot)
+
+
 func _watch(record: Dictionary) -> void:
+	_held_dna = 0
+	_note_watched(record)
 	_record = record
 	_set_up(record["village"] as Dictionary)
 	_go("replay")
@@ -718,6 +738,7 @@ func _go(new_mode: String) -> void:
 	_hint.visible = _top.visible or mode == "home" or mode == "visit"
 	_border.visible = mode == "fight"
 	_speed_btn.visible = mode == "replay"
+	_speed_btn.text = "Tempo 1×"
 	_leave_btn.text = "Rückzug" if mode == "fight" else "Beenden"
 	# While fighting, the ground in front of the village stays clear of the buttons.
 	_focus = VIEW if mode == "choose" or mode == "over" or LayoutManager.is_portrait else VIEW + Vector3(0.0, 0.0, 2.0)
@@ -778,7 +799,8 @@ func _finish() -> void:
 			if battle.stars() > 0:
 				(f["anim"] as ProceduralAnimator).trigger_emote("dance", 4.0)
 	else:
-		_shown_dna = 0
+		_shown_dna = _held_dna
+		_held_dna = 0
 	_go("over")
 	# What was calculated here counts, not what somebody else claims.
 	_fill_over(battle.stars(), battle.percent())
@@ -1207,10 +1229,12 @@ func _build_ui() -> void:
 	_past.add_theme_constant_override("separation", 6)
 	rows.add_child(_past)
 
-	_top = HBoxContainer.new()
+	# On a narrow screen the last button moves to a second row, away from the settings.
+	_top = HFlowContainer.new()
 	_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_top.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	_top.add_theme_constant_override("separation", 6)
+	_top.add_theme_constant_override("h_separation", 6)
+	_top.add_theme_constant_override("v_separation", 6)
 	_margin.add_child(_top)
 	_time_chip = GloopHUD.make_compact_stat_chip("timeline", "2:00", UITheme.ACCENT_AMBER)
 	_share_chip = GloopHUD.make_compact_stat_chip("campfire", "0 %", UITheme.ACCENT_RED)
@@ -1395,25 +1419,24 @@ func _fill_choose() -> void:
 				parts.append("%d %s" % [n, entry[1] if n == 1 else entry[2]])
 		var chief: String = str(village["name"]) if avenge else "von " + str(_target["handle"]) if _source == "online" else "Häuptling " + str(village["chief"])
 		_facts.text = "Stufe %d · %s\n%s\nBeute: bis zu %d DNA. Niemand verliert dabei etwas." % [int(village["level"]), chief, ", ".join(parts), RaidVillages.reward(3, 100) + (RaidVillages.REVENGE_DNA if avenge else 0)]
-	if _news > 0:
-		_facts.text += "\n" + ("Dein Dorf wurde angegriffen!" if _news == 1 else "%d neue Angriffe auf dein Dorf!" % _news)
+	var news: Array = VillageWatch.news(_book)
+	if not news.is_empty():
+		_facts.text += "\n" + ("Dein Dorf wurde angegriffen!" if news.size() == 1 else "%d neue Angriffe auf dein Dorf!" % news.size())
 	for old: Node in _past.get_children():
 		old.queue_free()
 	# New attacks on the own village come first, then whatever happened last.
 	var fights: Array = (_book["raids"] as Array) + (_book["defences"] as Array)
 	fights.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.get("at", 0)) > int(b.get("at", 0)))
-	if _news > 0:
-		fights = _book["defences"]
+	if not news.is_empty():
+		fights = news
 	var room: int = 1 if get_viewport().get_visible_rect().size.y < 480.0 else 3
 	for record: Dictionary in fights.slice(0, room):
 		var who: String = "Angriff von " + str(record.get("by", "")) if record.get("defence") == true else str((record["village"] as Dictionary).get("name", "Dorf"))
 		var btn: Button = UITheme.make_secondary_button("%s · %d★" % [who, int(record.get("stars", 0))], Vector2(0.0, 42.0), "play")
 		btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		btn.pressed.connect(func() -> void:
-			_news = 0
-			_watch(record)
-		)
+		btn.pressed.connect(_watch.bind(record))
 		var here: bool = _source == "online" and not _target.is_empty() and _target["id"] == str(record.get("from", ""))
+		here = here or _source == "bot" and record.get("back") is Dictionary and VillageWatch.is_same(record["back"], village)
 		if here or not _can_avenge(record):
 			_past.add_child(btn)
 			continue
@@ -1435,6 +1458,8 @@ func _fill_over(stars: int, percent: int) -> void:
 	_revenge_btn.visible = _can_avenge(_record)
 	if _record.get("defence") == true:
 		_over_title.text = ["Dein Dorf hat gehalten!", "Knapp verteidigt", "Das tat weh", "Überrannt!"][clampi(stars, 0, 3)]
+		if stars > 0:
+			_over_text.text += " Stell dein Dorf um, dann hält es mehr aus."
 	if _shown_dna > 0:
 		_over_text.text += " +%d DNA" % _shown_dna
 	for i: int in range(3):

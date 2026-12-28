@@ -7684,6 +7684,7 @@ func _test_planet_looks() -> void:
 	await _test_strikes()
 	await _test_city_signs()
 	_test_space_signs()
+	_test_village_watch()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -9052,3 +9053,75 @@ func _test_space_signs() -> void:
 	root.remove_child(stage)
 	stage.free()
 	gs.set_stage_run(gs.Stage.SPACE, run)
+
+
+func _test_village_watch() -> void:
+	var watch: GDScript = load("res://src/stages/raid/village_watch.gd")
+	var villages: GDScript = load("res://src/stages/raid/raid_villages.gd")
+	var home: GDScript = load("res://src/stages/raid/raid_home.gd")
+	var battle: GDScript = load("res://src/stages/raid/raid_battle.gd")
+	var gs: Node = root.get_node("GameState")
+	var manager: Node = root.get_node("SharedWorldManager")
+	var path_before: String = villages.book_path
+	var stage_before: int = int(gs.previous_stage)
+	var online_before: bool = manager.online_enabled
+	manager.online_enabled = false
+	villages.book_path = "user://test_watch.json"
+	var day: int = 86400
+	var foe: Dictionary = villages.make(2, 3)
+	villages.save_book({"level": 3, "pick": 0, "raids": [], "defences": [], "shared": false})
+	var book: Dictionary = villages.open_book()
+	_assert(watch.bot_strikes(book, day * 100).is_empty(), "R257: Whoever never raided anybody is left in peace")
+	book["raids"] = [{"v": battle.VERSION, "village": foe, "orders": [[0, "warrior", 100, 100]], "at": day * 100}]
+	var raid: Dictionary = watch.bot_strikes(book, day * 101)
+	watch.settle(book, raid, null)
+	villages.save_book(book)
+	book = villages.open_book()
+	var news: Array = watch.news(book)
+	_assert(news.size() == 1 and str(news[0]["by"]) == str(foe["name"]) and watch.bot_strikes(book, day * 101 + 50).is_empty() and watch.bot_strikes(book, day * 103).is_empty(), "R257: A raided bot village strikes back once, and the book keeps it")
+	var again: RefCounted = battle.replay(news[0])
+	_assert(again.stars() == int(news[0]["stars"]) and again.percent() == int(news[0]["percent"]), "R257: The film ends the way the book says")
+	var lands: bool = true
+	for level: int in [1, 5, 10]:
+		var plan: Dictionary = villages.make(1000, level)
+		var fresh: RefCounted = battle.new(plan)
+		var orders: Array = watch.bot_orders(plan, 77)
+		for order: Array in orders:
+			lands = lands and fresh.can_deploy(Vector2i(order[2], order[3]))
+		lands = lands and not orders.is_empty() and orders.size() <= 18
+	_assert(lands, "R257: Bots obey the rules of the raid on every level")
+
+	var sent: Dictionary = {"id": 7, "by": "@Mira", "village": home.plan(home.village(book)), "orders": [[0, "warrior", 1800, 3450]], "stars": 1, "percent": 40, "at": day * 102}
+	watch.take(book, home.defences([sent]))
+	watch.take(book, home.defences([sent]))
+	_assert(watch.news(book).size() == 2, "R257: Raids from the server join the news and stay there until watched")
+	var dna: int = watch.watched(book, home.defences([sent])[0])
+	var twice: int = watch.watched(book, home.defences([sent])[0])
+	watch.take(book, home.defences([sent]))
+	_assert(dna == 8 and twice == 0 and watch.news(book).size() == 1, "R257: What the village held pays off once, then the raid is no news any more")
+	villages.save_book(book)
+
+	var boat: Node3D = (load("res://src/stages/tribal/travel_boat.gd") as GDScript).new()
+	root.add_child(boat)
+	boat.setup(Color.CORAL)
+	boat.bring_news("@Mira", news[0]["look"], 0.5)
+	boat.advance(0.1)
+	_assert(boat.news_by == "@Mira" and boat._messenger.global_position.distance_to(Vector3(boat.POST.x, 0.5, boat.POST.z)) < 0.01, "R257: After a raid a messenger waits on the bank")
+	boat.free()
+
+	gs.previous_stage = gs.Stage.TRIBAL
+	var stage: Node = (load("res://src/stages/raid/raid_stage.gd") as GDScript).new()
+	root.add_child(stage)
+	_assert(stage.mode == "replay" and stage._record.get("back") is Dictionary and watch.news(villages.open_book()).is_empty(), "R257: The boat leads straight to the film")
+	stage._leave_fight()
+	var can: bool = stage._revenge_btn.visible
+	stage._avenge(stage._record)
+	_assert(can and stage.mode == "choose" and stage._source == "bot" and stage.village["name"] == foe["name"], "R257: The way back leads to the village of the attacker")
+	stage._book["raids"].push_front({"village": stage.village, "at": day * 104})
+	_assert(not stage._can_avenge(stage._record), "R257: Once struck back, the matter with a bot is settled")
+	root.remove_child(stage)
+	stage.free()
+	gs.previous_stage = stage_before
+	manager.online_enabled = online_before
+	DirAccess.remove_absolute("user://test_watch.json")
+	villages.book_path = path_before

@@ -94,7 +94,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [ ] Zivilisation: Stadt drehen und bauen mit Finger und Controller am Gerät ausprobieren
 - [x] Zivilisation aus der Nähe: Berge mit Graten, Gesteinsschichten und Schnee nach Höhe, dichte Haine aus Laubbäumen und Tannen mit Schatten am Boden, Schlote auf Sinterhügeln mit heißen Quellen
 - [ ] Zivilisation: Der eigene Stadtkern wirkt von oben glatt und leer, die Rückseite des Planeten ist fast nur Meer
-- [ ] Stamm: Am Boot ist noch nicht zu sehen, wenn das eigene Dorf angegriffen oder besucht wurde
+- [x] Stamm: Nach einem Überfall auf das eigene Dorf wartet ein Bote des Angreifers am Boot, zwei Tipps führen direkt zum Film und von dort zur Rache. Ohne Netz schlägt höchstens einmal am Tag ein selbst überfallenes Bot-Dorf zurück, und jeder abgewehrte Stern bringt einmal 4 DNA
+- [ ] Stamm: Freundliche Besuche im eigenen Dorf (Lieder, Geschenke) sieht man am Boot noch nicht, sie stehen nur in der Post
 - [ ] Bündnisse und Ranglisten auch außerhalb des Weltraums, falls sie zu einer Phase passen
 - [x] Live-Anzeige anderer Spieler (Position in Echtzeit) durch asynchrone Spuren ersetzt, die Route `/v1/live` gibt es nicht mehr
 
