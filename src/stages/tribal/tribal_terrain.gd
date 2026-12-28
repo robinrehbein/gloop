@@ -391,7 +391,6 @@ static func _apply_terrain_prop_rim(node: Node, rim_val: float, rim_tint_val: fl
 static func build_fishing_dock(parent: Node3D, dock_origin: Vector3) -> Dictionary:
 	var dock: Node3D = Node3D.new()
 	dock.name = "FishingDock"
-	var wood_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.52, 0.35, 0.19), 0.8)
 	var dark_wood: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.36, 0.23, 0.12), 0.85)
 	var lantern_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(1.0, 0.82, 0.35), 0.2, 0.0, Color(1.0, 0.72, 0.2))
 
@@ -401,24 +400,14 @@ static func build_fishing_dock(parent: Node3D, dock_origin: Vector3) -> Dictiona
 	dock.position = Vector3(safe_origin.x, 0.35, safe_origin.z)
 	dock.rotation.y = yaw
 
-	# Planks deck
-	var deck: MeshInstance3D = PartMeshFactory._box(Vector3(2.4, 0.22, 6.2), wood_mat)
-	deck.position = Vector3(0.0, 0.22, 2.2)
-	dock.add_child(deck)
-
-	# Support pilings
-	for pz: float in [0.0, 2.2, 4.6]:
-		for px: float in [-1.05, 1.05]:
-			var post: MeshInstance3D = PartMeshFactory._cylinder(0.15, 1.5, dark_wood)
-			post.position = Vector3(px, -0.25, pz)
-			dock.add_child(post)
+	dock.add_child(TribeWork.build_deck())
 
 	# Lantern post at tip
 	var lpost: MeshInstance3D = PartMeshFactory._cylinder(0.08, 1.6, dark_wood)
-	lpost.position = Vector3(0.95, 1.0, 4.7)
+	lpost.position = Vector3(1.72, 1.1, 7.2)
 	dock.add_child(lpost)
 	var lantern: MeshInstance3D = PartMeshFactory._sphere(0.24, lantern_mat)
-	lantern.position = Vector3(0.95, 1.82, 4.7)
+	lantern.position = Vector3(1.72, 1.95, 7.2)
 	dock.add_child(lantern)
 
 	# Fish splash ring in water beside dock (soft translucent ripple)
@@ -429,7 +418,7 @@ static func build_fishing_dock(parent: Node3D, dock_origin: Vector3) -> Dictiona
 	tm.rings = 24
 	tm.ring_segments = 8
 	splash_ring.mesh = tm
-	splash_ring.position = Vector3(0.0, -0.26, 6.2)
+	splash_ring.position = Vector3(0.0, -0.26, 9.6)
 	var sp_mat: StandardMaterial3D = StandardMaterial3D.new()
 	sp_mat.albedo_color = Color(0.58, 0.94, 1.0, 0.52)
 	sp_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -447,10 +436,10 @@ static func build_fishing_dock(parent: Node3D, dock_origin: Vector3) -> Dictiona
 		_apply_terrain_prop_rim(boat_glb, 0.24, 0.34)
 		boat.add_child(boat_glb)
 	else:
-		var hull: MeshInstance3D = PartMeshFactory._box(Vector3(1.0, 0.42, 3.0), wood_mat)
+		var hull: MeshInstance3D = PartMeshFactory._box(Vector3(1.0, 0.42, 3.0), dark_wood)
 		hull.position.y = 0.21
 		boat.add_child(hull)
-	boat.position = Vector3(-2.35, -0.34, 3.5)
+	boat.position = Vector3(-3.5, -0.34, 1.6)
 	boat.rotation.y = 0.22
 	dock.add_child(boat)
 
@@ -458,7 +447,7 @@ static func build_fishing_dock(parent: Node3D, dock_origin: Vector3) -> Dictiona
 		parent.add_child(dock)
 	var gather_pt: Vector3 = safe_origin + dir_out * 1.4
 	gather_pt.y = get_surface_height(gather_pt.x, gather_pt.z)
-	var splash_world: Vector3 = dock.position + Vector3(sin(yaw) * 6.2, -0.24, cos(yaw) * 6.2)
+	var splash_world: Vector3 = dock.position + Vector3(sin(yaw) * 9.6, -0.24, cos(yaw) * 9.6)
 	return {
 		"node": dock,
 		"pos": gather_pt,

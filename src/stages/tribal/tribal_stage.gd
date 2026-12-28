@@ -52,6 +52,7 @@ var _travel_boat: TravelBoat = null
 var _guest: VillageGuest = null
 var _guest_wait: float = -1.0 # Until the next guest lands.
 var _jumping_fish: Array[Dictionary] = []
+var _work: TribeWork = null
 var _dock_splash_rings: Array[Dictionary] = []
 var _ephemeral_fx: Array[Dictionary] = []
 var _player_tribe_color: Color = Color(0.22, 0.74, 0.98)
@@ -203,6 +204,8 @@ func _ready() -> void:
 	_spawn_tribe()
 	_spawn_wild_fauna()
 	_spawn_rivals_and_food()
+	_work = TribeWork.new()
+	_work.setup(self, _food_nodes)
 	_build_ui()
 	_restore_run()
 	add_to_group("stage_run")
@@ -698,6 +701,16 @@ func _spawn_wild_fauna() -> void:
 		})
 
 
+## The nearest place around `wish` where a tree and those who pick its fruit stand on dry land.
+func _dry_grove(wish: Vector3) -> Vector3:
+	for step: int in range(0, 6):
+		for k: int in range(1 if step == 0 else 12):
+			var at: Vector3 = wish + Vector3(sin(float(k) * TAU / 12.0), 0.0, cos(float(k) * TAU / 12.0)) * 1.5 * float(step)
+			if [Vector3.ZERO, Vector3(0.0, 0.0, 3.4), Vector3(2.8, 0.0, 1.0), Vector3(-2.8, 0.0, 1.0)].all(func(off: Vector3) -> bool: return not TribalTerrain.is_water(at.x + off.x, at.z + off.z)):
+				return at
+	return wish
+
+
 func _spawn_rivals_and_food() -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 3008
@@ -711,7 +724,8 @@ func _spawn_rivals_and_food() -> void:
 		Vector3(22.0, 0.0, 12.0),
 		Vector3(-22.0, 0.0, -13.0),
 	]
-	for gc: Vector3 in grove_centers:
+	for wish: Vector3 in grove_centers:
+		var gc: Vector3 = _dry_grove(wish)
 		var tree: Node3D = TribalTerrain.build_fruit_tree(self, gc, true, rng)
 		_nav.add_obstacle(tree.position, 1.05)
 		_food_nodes.append({
@@ -726,6 +740,8 @@ func _spawn_rivals_and_food() -> void:
 			var off: Vector3 = Vector3(rng.randf_range(-3.2, 3.2), 0.0, rng.randf_range(-3.2, 3.2))
 			if off.length() < 1.8:
 				off = _safe_norm(off, Vector3.RIGHT) * 2.1
+			# Behind the one with the fruit, so that one sees the tribe at work.
+			off.z = -absf(off.z) - 1.6
 			var t_pos: Vector3 = gc + off
 			var dec_tree: Node3D = TribalTerrain.build_fruit_tree(self, t_pos, j == 0, rng)
 			_nav.add_obstacle(dec_tree.position, 0.95)
@@ -988,6 +1004,7 @@ func _process(delta: float) -> void:
 	_shake = GameFeel.shake(_cam, _shake, safe_delta)
 
 	_update_food_nodes(safe_delta)
+	_work.tick(safe_delta)
 	_update_members(safe_delta)
 	_update_travel_boat(safe_delta)
 	_update_guest(safe_delta)
@@ -1051,14 +1068,14 @@ func _update_members(delta: float) -> void:
 		var arrived: bool = final_diff.is_finite() and final_diff.length() <= TribeLife.reach(m, delta)
 		if not arrived and diff.is_finite() and dist_to_goal > 0.35:
 			var steer_in: Vector3 = _safe_norm(diff, Vector3.ZERO)
-			var steer_dir: Vector3 = _nav.steer_around_obstacles(node.position, steer_in, 0.6) if steer_in.length_squared() > 0.000001 else Vector3.ZERO
+			var steer_dir: Vector3 = _work.steer(_nav, node.position, steer_in) if steer_in.length_squared() > 0.000001 else Vector3.ZERO
 			steer_dir = _safe_norm(Vector3(steer_dir.x, 0.0, steer_dir.z), Vector3.ZERO)
 			var base_speed: float = 6.0 if (role == "defend" or role == "raid") else 5.2
 			var speed: float = base_speed * _ur_speed_mult * (1.12 if _has_talent("swift") else 1.0)
 			if steer_dir.length_squared() > 0.000001:
 				node.position.x += steer_dir.x * delta * speed
 				node.position.z += steer_dir.z * delta * speed
-				node.position.y = TribalTerrain.get_surface_height(node.position.x, node.position.z)
+				node.position.y = _work.floor_at(node.position)
 				node.rotation.y = lerp_angle(node.rotation.y, atan2(steer_dir.x, steer_dir.z), delta * 8.0)
 				if anim != null:
 					anim.move_speed = speed
@@ -1095,8 +1112,11 @@ func _update_members(delta: float) -> void:
 						else:
 							# Wait at the empty source until any grove or dock regrows.
 							m["timer"] = 0.0
-					elif float(m["timer"]) >= 1.5:
+					elif float(m["timer"]) < TribeWork.WORK_TIME:
+						m["timer"] = float(m["timer"]) + _work.work(m, fi, float(m["timer"]), delta)
+					else:
 						m["timer"] = 0.0
+						_work.rest(m)
 						_food_nodes[fi]["loads"] = int(_food_nodes[fi]["loads"]) - 1
 						var gkind: String = str(_food_nodes[fi].get("kind", str(m["gather_kind"])))
 						m["gather_kind"] = gkind
@@ -1105,7 +1125,7 @@ func _update_members(delta: float) -> void:
 						_set_carry_bundle(m, gkind)
 						var dest_home: Vector3 = Vector3(FOOD_PILE_POS.x, TribalTerrain.get_surface_height(FOOD_PILE_POS.x, FOOD_PILE_POS.z), FOOD_PILE_POS.z)
 						m["target"] = dest_home
-						m["path"] = _nav.find_path(node.position, dest_home)
+						m["path"] = _work.route(_nav, node.position, dest_home)
 						m["path_idx"] = 0
 			elif role == "tame":
 				var wi: int = int(m["target_idx"])
@@ -1199,7 +1219,10 @@ func _refresh_member_tool(m: Dictionary) -> void:
 		return
 	var role: String = str(m["role"])
 	var desired: String = ""
-	if role == "gift":
+	if role == "gather":
+		# Hands free for fruit, a spear for fish.
+		desired = "spear" if str(m["gather_kind"]) == "fish" else ""
+	elif role == "gift":
 		desired = "gift"
 	elif (role == "raid" or role == "defend") and not _owned_weapons.is_empty():
 		desired = _owned_weapons[_owned_weapons.size() - 1]
@@ -2003,14 +2026,26 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 			return
 
 	# 4. Check food nodes (berry trees & fishing docks)
-	for fi: int in range(_food_nodes.size()):
-		var fp: Vector3 = _food_nodes[fi]["pos"] as Vector3
-		if fp.distance_to(hit) < 3.8:
-			_send_selected("gather", fp, fi)
-			return
+	var fi: int = _work.hit(_cam, screen_pos, hit)
+	if fi >= 0:
+		if _is_working_at(fi):
+			_work.help(fi)
+		else:
+			_send_selected("gather", _food_nodes[fi]["pos"] as Vector3, fi)
+			_set_status("Der Stamm geht fischen. Tippe weiter ins Wasser und treib ihm die Fische zu!" if str(_food_nodes[fi]["kind"]) == "fish" else "Der Stamm pflückt Früchte. Tippe weiter auf den Baum und rüttle mit!")
+		return
 
 	# 5. Otherwise move selected members cleanly around obstacles
 	_send_selected("idle", hit, -1)
+
+
+## Do all who are chosen already fetch food there? Then a tap helps instead of starting over.
+func _is_working_at(fi: int) -> bool:
+	for idx: int in _selected_indices:
+		if idx >= 0 and idx < _members.size() and str(_members[idx]["role"]) != "rest":
+			if str(_members[idx]["role"]) != "gather" or int(_members[idx]["gather_node_idx"]) != fi:
+				return false
+	return not _selected_indices.is_empty()
 
 
 func _tap_sign(idx: int) -> void:
@@ -2273,8 +2308,11 @@ func _send_selected(role: String, target: Vector3, target_idx: int) -> void:
 			var off: Vector3 = Vector3(cos(float(idx) * 1.45) * 1.5, 0.0, sin(float(idx) * 1.45) * 1.5)
 			var dest: Vector3 = target + off
 			dest.y = TribalTerrain.get_surface_height(dest.x, dest.z)
+			if role == "gather" and gather_idx >= 0:
+				dest = _work.spot(gather_idx, idx)
+			_work.rest(m)
 			m["target"] = dest
-			m["path"] = _nav.find_path(node.position, dest)
+			m["path"] = _work.route(_nav, node.position, dest)
 			m["path_idx"] = 0
 			m["role"] = role
 			m["stroll_time"] = 0.0
@@ -2536,16 +2574,13 @@ func _assign_gatherer_to_food(m: Dictionary, fi: int) -> void:
 	var node: Node3D = m["node"] as Node3D
 	if not is_instance_valid(node):
 		return
-	var fp: Vector3 = _food_nodes[fi]["pos"] as Vector3
-	var m_idx: int = maxi(0, _members.find(m))
-	var off: Vector3 = Vector3(cos(float(m_idx) * 1.45) * 1.5, 0.0, sin(float(m_idx) * 1.45) * 1.5)
-	var dest: Vector3 = fp + off
-	dest.y = TribalTerrain.get_surface_height(dest.x, dest.z)
+	var dest: Vector3 = _work.spot(fi, maxi(0, _members.find(m)))
 	m["gather_node_idx"] = fi
 	m["gather_kind"] = str(_food_nodes[fi].get("kind", "berry"))
+	_refresh_member_tool(m)
 	m["gather_source"] = dest
 	m["target"] = dest
-	m["path"] = _nav.find_path(node.position, dest)
+	m["path"] = _work.route(_nav, node.position, dest)
 	m["path_idx"] = 0
 	m["timer"] = 0.0
 
@@ -4435,7 +4470,7 @@ func _complete_gather_delivery(m: Dictionary, drop_pos: Vector3) -> void:
 	if not src.is_finite():
 		return
 	m["target"] = src
-	m["path"] = _nav.find_path(node.position, src)
+	m["path"] = _work.route(_nav, node.position, src)
 	m["path_idx"] = 0
 
 

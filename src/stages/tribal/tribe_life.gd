@@ -60,6 +60,13 @@ static func idle(m: Dictionary, index: int, members: Array[Dictionary], fire: Ve
 
 ## How close counts as arrived. Strolling goes right up to the place, but not for ever.
 static func reach(m: Dictionary, delta: float) -> float:
+	if str(m["role"]) == "gather" and not bool(m["carrying"]):
+		# Workers have a place of their own; whoever cannot get there stops close by after a while.
+		var node: Node3D = m["node"] as Node3D
+		var goal: Vector3 = m["target"] as Vector3
+		var near: bool = Vector2(goal.x - node.position.x, goal.z - node.position.z).length() < 2.6
+		m["near_time"] = float(m.get("near_time", 0.0)) + delta if near else 0.0
+		return 0.42 + maxf(0.0, float(m["near_time"]) - 1.0)
 	var left: float = float(m.get("stroll_time", 0.0))
 	if left <= 0.0 or str(m["role"]) != "idle":
 		m["stroll_time"] = 0.0
