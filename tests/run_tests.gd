@@ -7679,6 +7679,7 @@ func _test_planet_looks() -> void:
 	_test_city_orders()
 	_test_traces()
 	await _test_city_builder()
+	await _test_space_fire()
 	await _test_star_bond()
 	await _test_planet_flight()
 	_test_raids()
@@ -8609,4 +8610,66 @@ func _test_star_bond() -> void:
 	shared.identity_path = path
 	shared._identity_loaded = loaded
 	shared._device_settings = kept
+	gs.set_stage_run(gs.Stage.SPACE, run)
+
+
+func _test_space_fire() -> void:
+	var fire_script: GDScript = load("res://src/stages/space/space_fire.gd")
+	var kinds: Array = [fire_script.kind_of(false, 0.0, 28.0), fire_script.kind_of(false, 0.0, 34.0), fire_script.kind_of(true, 0.0, 22.0), fire_script.kind_of(true, 12.0, 18.0)]
+	_assert(kinds == ["bolt", "lance", "rocket", "void"], "R249: Every weapon has its own shot")
+	var at: Vector3 = Vector3(0.0, 7.95, 0.0)
+	var vel: Vector3 = Vector3(18.0, -9.0, 0.0)
+	var even: bool = true
+	for i: int in range(60):
+		var moved: Array = fire_script.step(at, vel, 1.0 / 60.0, true)
+		at = moved[0]
+		vel = moved[1]
+		even = even and absf(at.length() - 7.95) < 0.01 and absf(vel.dot(at.normalized())) < 0.01
+	_assert(even and at.angle_to(Vector3.UP) > 2.0, "R249: Around a planet shots follow the ground at one height")
+	_assert(fire_script.step(Vector3.ONE, Vector3.RIGHT, 1.0, false)[0] == Vector3(2.0, 1.0, 1.0), "R249: In the open they fly straight")
+
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.SPACE).duplicate(true)
+	gs.set_stage_run(gs.Stage.SPACE, {})
+	var stage: Node3D = load("res://src/stages/space/space_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	stage._set_zoom_tier(stage.ZoomTier.PLANET)
+	stage._spawn_enemy_wave(2, false)
+	var far: Node3D = stage._enemies[0]["node"]
+	var close: Node3D = stage._enemies[1]["node"]
+	var side: Basis = stage._ship_frame()
+	far.position = (stage._ship_pos + side.x * 7.0).normalized() * stage._ship_pos.length()
+	close.position = (stage._ship_pos - side.x * 4.0).normalized() * stage._ship_pos.length()
+	for e: Dictionary in stage._enemies:
+		e["stasis"] = 30.0
+	stage._enemies[1]["hp"] = 5.0
+	_assert(stage._nearest_enemy(stage._ship_pos) == close, "R249: The nearest one is the target")
+	stage._fire_player_weapon(26.0, 28.0, Color.CYAN, false, 0.0)
+	_assert(stage._projectiles.size() == 1 and stage._fire.is_busy(), "R249: A shot leaves with a flash")
+	for i: int in range(60):
+		stage._tick_combat(1.0 / 60.0)
+		if stage._enemies.size() == 1:
+			break
+	_assert(stage._enemies.size() == 1 and stage._enemies[0]["node"] == far and not stage._fire._wreck.is_empty(), "R249: It hits, and the ship breaks into pieces")
+	for i: int in range(150):
+		stage._fire.tick(1.0 / 60.0)
+	_assert(not stage._fire.is_busy(), "R249: Nothing of it stays behind")
+	for i: int in range(40):
+		stage._fire.blast(Vector3.ZERO, Color.RED)
+	stage._fire.tick(0.01)
+	_assert(stage._fire._bits.size() <= 220 and stage._fire._wreck.size() <= 56, "R249: Even a great battle stays within its limits")
+	stage._ship_shield = 50.0
+	stage._spawn_projectile(stage._ship_pos + side.x * 0.5, -side.x, false, 9.0, 18.0, Color.RED)
+	stage._tick_combat(0.01)
+	_assert(stage._ship_shield < 50.0 and stage._fire._shield.visible, "R249: The shield lights up when hit")
+	# The last hit throws the ship home, and with the view all shots go.
+	stage._ship_shield = 0.0
+	stage._ship_hp = 1.0
+	for i: int in range(3):
+		stage._spawn_projectile(stage._ship_pos + side.x * 0.5, -side.x, false, 9.0, 18.0, Color.RED)
+	stage._tick_combat(0.01)
+	_assert(stage._zoom_tier == stage.ZoomTier.SYSTEM and stage._projectiles.is_empty(), "R249: Another view starts without old shots")
+	root.remove_child(stage)
+	stage.free()
 	gs.set_stage_run(gs.Stage.SPACE, run)

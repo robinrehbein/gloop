@@ -22,6 +22,7 @@ var _cam: Camera3D
 var _ship: Node3D
 var _visits: HomeVisits = null
 var _bond: StarBond = null
+var _fire: SpaceFire = null
 var _ship_drive_halo: MeshInstance3D = null
 var _ship_pos: Vector3 = Vector3(0.0, 2.2, 8.0)
 var _ship_hp: float = 180.0
@@ -887,6 +888,8 @@ func _build_3d_universe() -> void:
 
 	_vfx_group = Node3D.new()
 	add_child(_vfx_group)
+	_fire = SpaceFire.new()
+	add_child(_fire)
 
 	# 5. Player Spaceship (+ escort drone)
 	_ship = PartMeshFactory.build_creature_actor(GameState.spaceship_dna)
@@ -1908,7 +1911,10 @@ func _planet_color_for_tscore(t_sc: int) -> Color:
 func _set_zoom_tier(tier: int) -> void:
 	if tier != ZoomTier.GALAXY:
 		_end_core_fight()
+	if tier != _zoom_tier:
+		_clear_fire()
 	_zoom_tier = tier
+	_fire.size = 0.62 if tier == ZoomTier.PLANET else 1.0
 	_galaxy_group.visible = (tier == ZoomTier.GALAXY)
 	_system_group.visible = (tier == ZoomTier.SYSTEM)
 	_planet_group.visible = (tier == ZoomTier.PLANET)
@@ -2446,6 +2452,17 @@ func _clear_combat_entities() -> void:
 		if an != null:
 			an.queue_free()
 	_allies.clear()
+	_clear_fire()
+
+
+## Shots and effects belong to one view; in another one they would hang in the wrong place.
+func _clear_fire() -> void:
+	_fire.clear()
+	for v: Dictionary in _vfx:
+		var vn: Node3D = v.get("node") as Node3D
+		if is_instance_valid(vn):
+			vn.queue_free()
+	_vfx.clear()
 	for pr: Dictionary in _projectiles:
 		var pn: Node3D = pr.get("node") as Node3D
 		if pn != null:
@@ -2454,11 +2471,15 @@ func _clear_combat_entities() -> void:
 
 
 func _spawn_projectile(from_pos: Vector3, dir: Vector3, from_player: bool, dmg: float, speed: float, col: Color, homing: bool = false, aoe: float = 0.0) -> void:
-	var bolt: MeshInstance3D = PartMeshFactory._sphere(0.32 if aoe > 0.0 else 0.20, PartMeshFactory.make_solid_material(col, 0.1, 0.0, col))
+	var kind: String = SpaceFire.kind_of(homing, aoe, speed)
+	var bolt: Node3D = _fire.make_shot(kind, col)
 	bolt.position = from_pos
 	_combat_group.add_child(bolt)
+	_fire.fly(bolt, kind, dir, _ship_frame().y, col, 0.0)
+	_fire.muzzle(from_pos, dir.normalized(), col)
 	_projectiles.append({
 		"node": bolt,
+		"kind": kind,
 		"vel": dir.normalized() * speed,
 		"speed": speed,
 		"from_player": from_player,
@@ -2472,17 +2493,13 @@ func _spawn_projectile(from_pos: Vector3, dir: Vector3, from_player: bool, dmg: 
 
 func _spawn_vfx_burst(pos: Vector3, col: Color, max_scale: float = 3.2, dur: float = 0.55) -> void:
 	if _zoom_tier == ZoomTier.PLANET:
+		if pos.is_zero_approx():
+			# Something for the whole planet: a shell that rises from the ground.
+			_fire.ring(pos, col, PlanetFlight.GROUND * 1.02, PlanetFlight.GROUND * 1.32, maxf(0.8, dur))
+			return
 		max_scale *= 0.45
-	var sphere: MeshInstance3D = PartMeshFactory._sphere(0.45, PartMeshFactory.make_solid_material(col, 0.1, 0.0, col))
-	sphere.position = pos
-	_vfx_group.add_child(sphere)
-	_vfx.append({
-		"node": sphere,
-		"t": 0.0,
-		"dur": dur,
-		"max_scale": max_scale,
-		"kind": "burst",
-	})
+	_fire.ring(pos, col, 0.2, 0.5 * max_scale, dur)
+	_fire.sparkle(pos, col, 0.35 * max_scale, clampi(int(max_scale * 3.0), 6, 26))
 
 
 func _spawn_terraform_ring(col: Color, start_scale: float = 0.9, end_scale: float = 2.0, dur: float = 0.85) -> void:
@@ -2524,7 +2541,6 @@ func _spawn_terraform_ring(col: Color, start_scale: float = 0.9, end_scale: floa
 		"way": ring.basis.y,
 		"start_y": from_y,
 		"end_y": -1.8 if _zoom_tier == ZoomTier.PLANET else -0.4,
-		"kind": "ring",
 	})
 
 
@@ -2582,6 +2598,7 @@ func _spawn_world_float(world_pos: Vector3, text: String, col: Color = Color(1.0
 
 
 func _tick_vfx(delta: float) -> void:
+	_fire.tick(delta)
 	var keep: Array[Dictionary] = []
 	for v: Dictionary in _vfx:
 		var t: float = float(v["t"]) + delta
@@ -2593,17 +2610,13 @@ func _tick_vfx(delta: float) -> void:
 			continue
 		v["t"] = t
 		var prog: float = t / dur
-		if str(v.get("kind", "burst")) == "ring":
-			var sc_r: float = lerpf(float(v.get("start_scale", 0.9)), float(v["max_scale"]), prog)
-			vn.scale = Vector3(sc_r, 1.0, sc_r)
-			vn.position = (v["center"] as Vector3) + (v["way"] as Vector3) * lerpf(float(v["start_y"]), float(v["end_y"]), prog)
-			var rmat: StandardMaterial3D = v.get("mat") as StandardMaterial3D
-			if rmat != null:
-				var bc: Color = v["base_col"] as Color
-				rmat.albedo_color = Color(bc.r, bc.g, bc.b, 0.85 * (1.0 - prog))
-		else:
-			var sc: float = lerpf(0.5, float(v["max_scale"]), prog)
-			vn.scale = Vector3.ONE * sc
+		var sc_r: float = lerpf(float(v.get("start_scale", 0.9)), float(v["max_scale"]), prog)
+		vn.scale = Vector3(sc_r, 1.0, sc_r)
+		vn.position = (v["center"] as Vector3) + (v["way"] as Vector3) * lerpf(float(v["start_y"]), float(v["end_y"]), prog)
+		var rmat: StandardMaterial3D = v.get("mat") as StandardMaterial3D
+		if rmat != null:
+			var bc: Color = v["base_col"] as Color
+			rmat.albedo_color = Color(bc.r, bc.g, bc.b, 0.85 * (1.0 - prog))
 		keep.append(v)
 	_vfx = keep
 
@@ -2616,8 +2629,7 @@ func _tick_combat(delta: float) -> void:
 		var auto_cd: float = float(_tool_cooldowns.get("_auto_fire", 0.0))
 		if auto_cd <= 0.0:
 			_tool_cooldowns["_auto_fire"] = 0.65
-			var target: Dictionary = _enemies[0]
-			var tn: Node3D = target.get("node") as Node3D
+			var tn: Node3D = _nearest_enemy(_ship_pos)
 			if tn != null:
 				_spawn_projectile(_ship_pos, tn.position - _ship_pos, true, 22.0, 26.0, UITheme.ACCENT_CYAN, false, 0.0)
 
@@ -2638,7 +2650,7 @@ func _tick_combat(delta: float) -> void:
 		var fcd: float = float(a["fire_cd"]) - delta
 		if fcd <= 0.0 and not _enemies.is_empty():
 			fcd = 0.8
-			var en: Node3D = _enemies[0].get("node") as Node3D
+			var en: Node3D = _nearest_enemy(an.position)
 			if en != null:
 				_spawn_projectile(an.position, en.position - an.position, true, 26.0, 26.0, UITheme.ACCENT_AMBER)
 		a["fire_cd"] = fcd
@@ -2651,9 +2663,9 @@ func _tick_combat(delta: float) -> void:
 		var en: Node3D = e.get("node") as Node3D
 		if en == null or float(e["hp"]) <= 0.0:
 			if en != null:
-				_spawn_vfx_burst(en.position, UITheme.ACCENT_AMBER, 3.5, 0.5)
+				_fire.blast(en.position, Color(0.78, 0.12, 0.14) if bool(e["is_swarm"]) else Color(0.95, 0.55, 0.20))
 				en.queue_free()
-			_on_enemy_destroyed(bool(e.get("is_swarm", false)))
+			_on_enemy_destroyed(bool(e.get("is_swarm", false)), en.position if en != null else _ship_pos)
 			continue
 		GameFeel.update_hp_bar(en, float(e["hp"]) / maxf(1.0, float(e["max_hp"])), 1.3, 1.8)
 		var stasis: float = maxf(0.0, float(e.get("stasis", 0.0)) - delta)
@@ -2677,7 +2689,7 @@ func _tick_combat(delta: float) -> void:
 				var dmg: float = (14.0 if bool(e["is_swarm"]) else 9.0) * GameState.get_difficulty_damage_mult()
 				if bool(cur_p.get("bio_protected", false)):
 					dmg *= 0.5
-				_spawn_projectile(en.position, to_ship, false, dmg, 18.0, UITheme.ACCENT_RED)
+				_spawn_projectile(en.position, to_ship, false, dmg, 18.0, Color(1.0, 0.20, 0.13))
 			e["fire_cd"] = fcd
 		keep_enemies.append(e)
 	_enemies = keep_enemies
@@ -2694,12 +2706,15 @@ func _tick_combat(delta: float) -> void:
 		pr["life"] = life
 
 		if bool(pr["homing"]) and bool(pr["from_player"]) and not _enemies.is_empty():
-			var tn: Node3D = _enemies[0].get("node") as Node3D
+			var tn: Node3D = _nearest_enemy(pn.position)
 			if tn != null:
 				var desired: Vector3 = (tn.position - pn.position).normalized() * float(pr["speed"])
 				pr["vel"] = (pr["vel"] as Vector3).lerp(desired, delta * 5.0)
 
-		pn.position += (pr["vel"] as Vector3) * delta
+		var moved: Array = SpaceFire.step(pn.position, pr["vel"], delta, _zoom_tier == ZoomTier.PLANET)
+		pn.position = moved[0]
+		pr["vel"] = moved[1]
+		_fire.fly(pn, pr["kind"], moved[1], pn.position.normalized() if _zoom_tier == ZoomTier.PLANET else Vector3.UP, pr["color"], _anim_time)
 		var hit: bool = false
 
 		if bool(pr["from_player"]):
@@ -2708,27 +2723,31 @@ func _tick_combat(delta: float) -> void:
 				if en != null and pn.position.distance_to(en.position) < 1.8:
 					var aoe: float = float(pr["aoe"])
 					if aoe > 0.0:
-						_spawn_vfx_burst(pn.position, pr["color"] as Color, 6.5, 0.7)
+						_spawn_vfx_burst(pn.position, pr["color"] as Color, 8.0, 0.7)
+						_fire.hit(pn.position, (pr["vel"] as Vector3).normalized(), pr["color"])
 						for e2: Dictionary in _enemies:
 							var en2: Node3D = e2.get("node") as Node3D
 							if en2 != null and pn.position.distance_to(en2.position) <= aoe:
 								e2["hp"] = float(e2["hp"]) - float(pr["dmg"])
 					else:
 						e["hp"] = float(e["hp"]) - float(pr["dmg"])
-						_spawn_vfx_burst(pn.position, pr["color"] as Color, 1.8, 0.3)
+						_fire.hit(pn.position, (pr["vel"] as Vector3).normalized(), pr["color"])
 					hit = true
 					break
 		else:
 			if pn.position.distance_to(_ship_pos) < 1.5:
+				if _ship_shield > 0.0:
+					_fire.shield(_ship, pn.position, UITheme.ACCENT_CYAN)
+				_fire.hit(pn.position, (pr["vel"] as Vector3).normalized(), UITheme.ACCENT_RED)
 				_damage_player(float(pr["dmg"]))
-				_spawn_vfx_burst(_ship_pos, UITheme.ACCENT_RED, 2.0, 0.3)
 				hit = true
 
 		if hit:
 			pn.queue_free()
 		else:
 			keep_proj.append(pr)
-	_projectiles = keep_proj
+	# The last hit may have changed the view, and with it all shots are gone.
+	_projectiles = keep_proj.filter(func(p: Dictionary) -> bool: return not (p["node"] as Node).is_queued_for_deletion())
 
 
 func _damage_player(dmg: float) -> void:
@@ -2756,7 +2775,7 @@ func _damage_player(dmg: float) -> void:
 		_set_status("Schiff schwer beschädigt! Notfall-Warp zurück ins Heimatsystem.")
 
 
-func _on_enemy_destroyed(is_swarm: bool) -> void:
+func _on_enemy_destroyed(is_swarm: bool, at: Vector3) -> void:
 	_enemies_defeated += 1
 	var reward_sb: int = 450 if is_swarm else 280
 	var reward_xp: int = 55 if is_swarm else 35
@@ -2767,7 +2786,7 @@ func _on_enemy_destroyed(is_swarm: bool) -> void:
 	AudioSynth.play_dna()
 	_shake = maxf(_shake, 0.2)
 	GameFeel.hit_stop(self, 0.07)
-	_spawn_world_float(_ship_pos + Vector3(0.0, 1.8, 0.0), "+%d Lumen" % reward_sb, UITheme.ACCENT_AMBER, 18)
+	_spawn_world_float(at + _ship_frame().y * 1.2, "+%d Lumen" % reward_sb, UITheme.ACCENT_AMBER, 18)
 	_set_status("Feind zerstört! +%d LM & +%d XP" % [reward_sb, reward_xp])
 
 
@@ -3304,10 +3323,19 @@ func _ship_frame() -> Basis:
 	return _flight.beside_frame() if _zoom_tier == ZoomTier.PLANET else Basis.IDENTITY
 
 
+func _nearest_enemy(from: Vector3) -> Node3D:
+	var best: Node3D = null
+	for e: Dictionary in _enemies:
+		var en: Node3D = e.get("node") as Node3D
+		if en != null and float(e["hp"]) > 0.0 and (best == null or from.distance_squared_to(en.position) < from.distance_squared_to(best.position)):
+			best = en
+	return best
+
+
 func _fire_player_weapon(dmg: float, speed: float, col: Color, homing: bool, aoe: float) -> void:
 	var dir: Vector3 = _ship.basis.z.normalized()
 	if not _enemies.is_empty():
-		var best_e: Node3D = _enemies[0].get("node") as Node3D
+		var best_e: Node3D = _nearest_enemy(_ship_pos)
 		if best_e != null:
 			dir = (best_e.position - _ship_pos).normalized()
 	_spawn_projectile(_ship_pos + dir * 1.2, dir, true, dmg, speed, col, homing, aoe)
