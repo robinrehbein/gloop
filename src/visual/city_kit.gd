@@ -23,6 +23,9 @@ const LEAN: Vector2 = Vector2(0.0, 0.42)
 const GROUND_TOP: float = 0.13
 ## Where the wall stands, as a share of the way to the rim.
 const WALL_AT: float = 0.90
+const COURT_RANKS: int = 7
+## Golden roofs set the old town apart from the quarters around it, also from high above.
+const COURT_ROOF: Color = Color(1.0, 0.68, 0.20)
 ## Mouth of the tallest chimney, where steam starts.
 const VENT_MOUTH: Vector3 = Vector3(0.0, 0.64, 0.08)
 
@@ -143,6 +146,13 @@ static func make_homes(accent: Color) -> MeshInstance3D:
 	return mi
 
 
+## Old town around the hall of an own city. It grows with the realm: `rank` is the number of own cities.
+static func make_court(rank: int, accent: Color = COURT_ROOF) -> MeshInstance3D:
+	var mi: MeshInstance3D = _instance("court_%d" % clampi(rank, 1, COURT_RANKS), make_tower_material(accent))
+	mi.name = "CityCourt"
+	return mi
+
+
 ## One building for a planner slot. Unknown kinds become an empty foundation stone.
 static func make_building(kind: String, accent: Color) -> MeshInstance3D:
 	return _instance("slot_" + kind, make_tower_material(accent))
@@ -179,6 +189,8 @@ static func _instance(key: String, mat: Material) -> MeshInstance3D:
 				var b: Builder = Builder.new()
 				b.revolve(PROFILE_POD, Vector3(0.0, -1.0, 0.0), 1.0, 2.4, Vector2.ZERO, Color.WHITE, 0.0, true, Vector2.ONE, 10)
 				built = b.commit()
+			_ when key.begins_with("court_"):
+				built = _build_court_mesh(int(key.trim_prefix("court_")))
 			_:
 				built = _build_slot_mesh(key.trim_prefix("slot_"))
 		_mesh_cache[key] = built
@@ -211,6 +223,25 @@ static func _build_homes_mesh() -> ArrayMesh:
 			r = 1.12
 		var h: float = 0.30 + 0.06 * float((i * 5) % 4)
 		b.revolve(PROFILE_TOWER, Vector3(cos(ang) * r, GROUND_TOP - 0.05, sin(ang) * r), 0.095 + 0.012 * float(i % 3), h, LEAN * 0.6, tints[(i * 3) % 4], 0.55, false, Vector2(5.0, 4.0), 10)
+	return b.commit()
+
+
+## Towers in the gaps between the planner slots, close to the hall, with gardens at their feet.
+static func _build_court_mesh(rank: int) -> ArrayMesh:
+	var b: Builder = Builder.new()
+	var tints: Array[Color] = [PEARL, PETROL, INK]
+	for k: int in range(8):
+		var ang: float = (float([1, 5, 3, 7, 0, 4, 2, 6][k]) + 0.5) * TAU / 8.0
+		var out: Vector2 = Vector2.from_angle(ang)
+		if k < 4 + rank:
+			var high: float = 0.44 + 0.045 * float(rank) + 0.10 * float(k % 3)
+			b.revolve(PROFILE_TOWER, Vector3(out.x * 0.64, GROUND_TOP - 0.05, out.y * 0.64), 0.100 + 0.003 * float(rank), high, LEAN * 0.5, tints[k % 3], 0.70, false, Vector2(6.0, 8.0), 12)
+			if rank >= 3:
+				var next: Vector2 = Vector2.from_angle(ang + 0.21) * 0.63
+				b.revolve(PROFILE_TOWER, Vector3(next.x, GROUND_TOP - 0.05, next.y), 0.060, high * 0.62, LEAN * 0.5, tints[(k + 1) % 3], 0.70, false, Vector2(5.0, 5.0), 10)
+		else:
+			b.revolve(PROFILE_BASIN, Vector3(out.x * 0.64, GROUND_TOP - 0.05, out.y * 0.64), 0.075, 0.08, Vector2.ZERO, MOSS, 0.0, false, Vector2.ONE, 10)
+			b.revolve(PROFILE_POD, Vector3(out.x * 0.64, GROUND_TOP, out.y * 0.64), 0.055, 0.14, Vector2.ZERO, LAMP_LEAF.darkened(0.25), 0.0, true, Vector2.ONE, 8)
 	return b.commit()
 
 

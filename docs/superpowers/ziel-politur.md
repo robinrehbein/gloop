@@ -94,7 +94,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [ ] Zivilisation: Stadt drehen und bauen mit Finger und Controller am Gerät ausprobieren
 - [x] Zivilisation aus der Nähe: Berge mit Graten, Gesteinsschichten und Schnee nach Höhe, dichte Haine aus Laubbäumen und Tannen mit Schatten am Boden, Schlote auf Sinterhügeln mit heißen Quellen
 - [x] Zivilisation: Inselketten und Atolle füllen die leeren Meere, an allen Küsten sieht man Flachwasser, Riffe und Brandung (`ISLES` in `civ_globe_nav.gd`, `spherical_water.gdshader`); Landwege bleiben gleich, Schiffe fahren um die Inseln herum
-- [ ] Zivilisation: Der eigene Stadtkern wirkt von oben glatt und leer
+- [x] Zivilisation: Der eigene Stadtkern hat Silhouette. Selbst gebaute Gebäude bekommen Reihen beleuchteter Fenster, Kuppeln Rippen und Gauben, und rund ums Rathaus wächst mit jeder eroberten Stadt eine Altstadt (`CityKit.make_court`)
+- [x] Licht: `RIM` und `BACKLIGHT` zusammen verloren mit Schatten das Sonnenlicht, Rathäuser wurden dadurch schwarz; `clay_skin.gdshader` kommt ohne `RIM` aus
 - [x] Zivilisation: Auf acht Inseln liegen Fundstücke (Wrack, Tempel, Riesenknochen, Himmelsmaschine). Ein Fragezeichen verrät sie, eine Expedition per Schiff oder Luft gräbt sie aus, und der Befehl entscheidet, ob Lumen, stärkere Angriffe oder stärkere Predigten herauskommen (`civ_finds.gd`)
 - [x] Zivilisation: Reisekisten treiben von Strand zu Strand. Wer eine findet, drückt einen von sechs Bildstempeln hinein und schickt sie weiter; an der eigenen sieht man später, wer sie gefunden hat. Nach acht Stempeln ist sie voll. Offline stempeln ferne Küsten nach der Uhr (`crate_beach.gd`, `crate_rules.gd`, Route `/v1/crate`)
 - [ ] Zivilisation: Rivalen könnten um Fundstücke wetteifern

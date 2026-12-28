@@ -121,6 +121,8 @@ static func build_creature_actor(dna_raw: Dictionary) -> Node3D:
 		# The dotted light line along the flanks belongs to living skin and to ships.
 		if mode != "spaceship":
 			skin_mat.set_shader_parameter("glow_marks", 0.0)
+		if mode == "building":
+			skin_mat.set_shader_parameter("shade_lift", 0.26)
 
 	# 1. Procedural spine mesh (with closed front/back pole caps to avoid nose/tail pinhole dots)
 	var spine_nodes_v: Variant = dna.get("spine_nodes", [])
