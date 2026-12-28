@@ -7689,6 +7689,7 @@ func _test_planet_looks() -> void:
 	_test_city_seas()
 	await _test_way_signs()
 	await _test_island_finds()
+	await _test_travel_crate()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -9395,6 +9396,85 @@ func _test_island_finds() -> void:
 	for junk: Variant in [null, 3, [], {"dug": "x", "boost": 7}, {"dug": [1, "a", null], "boost": {"military": "many", "religious": -5}}]:
 		other.restore(junk)
 	_assert(other.dug() == 0 and other.boost == {"military": 0, "religious": 0}, "R263: Saves without finds or with odd values start fresh")
+	root.remove_child(again)
+	again.free()
+	gs.sporebucks = purse
+	gs.set_stage_run(gs.Stage.CIV, run)
+
+
+func _test_travel_crate() -> void:
+	print("\n--- R264: Travelling crate ---")
+	var Rules: GDScript = load("res://src/stages/civ/crate_rules.gd")
+	var Nav: GDScript = load("res://src/stages/civ/civ_globe_nav.gd")
+	var Beach: GDScript = load("res://src/stages/civ/crate_beach.gd")
+	var odd: Array = [null, 4, [], {}, {"stamps": 3}, {"stamps": [1, {"icon": "sword"}]}]
+	_assert(odd.all(func(raw: Variant) -> bool: return Rules.clean(raw).is_empty()), "R264: Odd crates are dropped")
+	var many: Array = []
+	for i: int in range(30):
+		many.append({"by": "x".repeat(90), "icon": "star"})
+	var cut: Dictionary = Rules.clean({"id": NAN, "born": "x", "stamps": many})
+	_assert(cut["id"] == 0 and cut["born"] == 0 and cut["stamps"].size() == 8 and str(cut["stamps"][0]["by"]).length() == 24, "R264: A crate from outside is cut to size")
+	var own: Dictionary = {"id": 0, "born": 1000000, "stamps": [{"by": "Du", "icon": "leaf"}]}
+	Rules.travel(own, 1000000 + 60)
+	_assert(own["stamps"].size() == 1, "R264: At first nobody has found it")
+	Rules.travel(own, 1000000 + 4 * 3600)
+	_assert(own["stamps"].size() == 3 and Rules.reward(own, 1) == 200 and Rules.reward(own, 3) == 0, "R264: Far coasts stamp it over the hours, paid once")
+	Rules.travel(own, 1000000 + 999999)
+	var names: Dictionary = {}
+	for one: Dictionary in own["stamps"]:
+		names[one["by"]] = true
+	_assert(own["stamps"].size() == 8 and names.size() == 8 and Rules.reward(own, 3) == 1100, "R264: Eight different coasts fill it")
+	_assert(Nav.is_ocean(Beach.SHORE) and Nav.is_ocean(Beach.FAR) and Nav.is_ocean(Beach.SHORE.normalized().slerp(Beach.FAR.normalized(), 0.15)), "R264: The crate lies in the water")
+
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.CIV)
+	var purse: int = gs.sporebucks
+	gs.set_stage_run(gs.Stage.CIV, {})
+	var stage: Node3D = load("res://src/stages/civ/civ_stage.gd").new()
+	root.add_child(stage)
+	stage.set_process(false)
+	var beach: Node = stage._crates
+	_assert(beach.state.is_empty() and not beach.is_there(), "R264: The beach starts empty")
+	beach.look()
+	stage._update_signs(0.1)
+	_assert(beach.state == "found" and stage._signs.flag("crate").title == "Reisekiste", "R264: A crate of a far coast arrives and has a flag")
+	gs.sporebucks = 100
+	beach.open()
+	_assert(beach.is_open() and stage._is_modal_open() and not stage._hud_canvas.visible, "R264: Its card opens")
+	beach.stamp("heart")
+	beach.stamp("heart")
+	_assert(gs.sporebucks == 220 and beach.state.is_empty(), "R264: One stamp, one small gift")
+	beach.close()
+	_assert(not stage._is_modal_open() and stage._hud_canvas.visible, "R264: Closing brings the signs back")
+	beach.look()
+	_assert(beach.state == "send", "R264: After that an own crate can be sent")
+	beach.open()
+	beach.close()
+	_assert(beach.state == "send" and gs.sporebucks == 220, "R264: Later is an answer too")
+	beach.open()
+	beach.stamp("planet")
+	beach.close()
+	beach.look()
+	_assert(beach.state.is_empty() and beach.store()["mine"]["stamps"] == [{"by": "Du", "icon": "planet"}], "R264: It is on its way")
+	stage.store_run()
+	root.remove_child(stage)
+	stage.free()
+	var again: Node3D = load("res://src/stages/civ/civ_stage.gd").new()
+	root.add_child(again)
+	again.set_process(false)
+	beach = again._crates
+	beach._book["mine"]["born"] -= 5 * 3600
+	beach._book["met"] = Beach.now()
+	beach.look()
+	_assert(beach.state == "news" and beach.sign_text()[1] == "2 neue Stempel", "R264: The crate is saved and brings news")
+	beach.open()
+	beach.close()
+	_assert(gs.sporebucks == 420 and beach.store()["told"] == 3, "R264: News are paid")
+	beach.look()
+	_assert(beach.state.is_empty(), "R264: And told only once")
+	for junk: Variant in [null, 3, [], {"mine": 4, "met": "x"}, {"mine": {"stamps": []}, "told": NAN}]:
+		beach.restore(junk)
+	_assert(not beach.store().has("mine"), "R264: Saves without a crate stay readable")
 	root.remove_child(again)
 	again.free()
 	gs.sporebucks = purse

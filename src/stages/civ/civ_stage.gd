@@ -56,6 +56,7 @@ var _selected_city_idx: int = 0
 var _selected_geyser_idx: int = -1
 var _finds: CivFinds = CivFinds.new()
 var _selected_find_idx: int = -1
+var _crates: CrateBeach = null
 var _selected_domain: String = "land"
 var _glide_to: Vector2 = Vector2.INF # Turn and tilt the camera is on its way to.
 var _launch_plan: Dictionary = {}
@@ -226,6 +227,8 @@ func _ready() -> void:
 	for g_av: Dictionary in _geysers:
 		avoid_normals.append(g_av["normal"] as Vector3)
 	_finds.build(_globe_root)
+	_crates = CrateBeach.new(self, _globe_root)
+	add_child(_crates)
 	for one: Dictionary in _finds.places:
 		avoid_normals.append(one["normal"] as Vector3)
 	CivGlobeNav.decorate_continents(_globe_root, avoid_normals)
@@ -275,6 +278,7 @@ func store_run() -> void:
 		"councils": _laws.duplicate(),
 		"refund": refund,
 		"finds": _finds.store(),
+		"crate": _crates.store(),
 	})
 
 
@@ -330,6 +334,7 @@ func _restore_run() -> void:
 					g["owner"] = "player"
 					_paint_geyser(g)
 	_finds.restore(run.get("finds"))
+	_crates.restore(run.get("crate"))
 	var scores: Variant = run.get("scores", [])
 	if scores is Array and (scores as Array).size() == 3:
 		_military_score = maxi(0, int((scores as Array)[0]))
@@ -1254,6 +1259,7 @@ func _process(delta: float) -> void:
 	if _replay != null:
 		_replay.run(delta)
 		return
+	_crates.run(delta)
 	_update_signs(delta)
 
 	# Rotate globe with virtual joystick / move vector
@@ -1860,6 +1866,18 @@ func _update_signs(delta: float) -> void:
 		mark.spot = _globe_root.to_global(at * CivGlobeNav.surface_radius_at(at))
 		mark.facing = at.dot(eye)
 		mark.reach = 0.75
+	if _crates.is_there():
+		var words: Array[String] = _crates.sign_text()
+		var raft: PlaceSigns.Flag = _signs.flag("crate")
+		var by: Vector3 = _crates.place()
+		raft.title = words[0]
+		raft.note = words[1]
+		raft.icon = AssetLib.icon("diplomacy", 24)
+		raft.tone = UITheme.ACCENT_AMBER
+		raft.spot = _globe_root.to_global(by)
+		raft.facing = by.normalized().dot(eye)
+		raft.reach = 0.6
+		raft.lean = Vector2.DOWN
 	# Card and orders change their size while they are open, so they are measured fresh.
 	_signs.passing = _orders.rects()
 	if _info_pill != null and is_instance_valid(_info_pill) and _info_pill.visible:
@@ -2235,6 +2253,8 @@ func _trigger_superweapon(path: String) -> void:
 func _is_modal_open() -> bool:
 	if _builder != null and _builder.visible:
 		return true
+	if _crates != null and _crates.is_open():
+		return true
 	if _diplo_overlay != null and is_instance_valid(_diplo_overlay) and _diplo_overlay.visible:
 		return true
 	if _council_overlay != null and is_instance_valid(_council_overlay) and _council_overlay.visible:
@@ -2251,7 +2271,9 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 	var flag: int = _signs.hit(screen_pos)
 	if flag >= 0:
 		var key: String = _signs.flags[flag].key
-		if key.begins_with("find_"):
+		if key == "crate":
+			_crates.open()
+		elif key.begins_with("find_"):
 			_choose_find(int(key.trim_prefix("find_")))
 		else:
 			_choose_city(int(key))
@@ -2259,6 +2281,9 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 	var origin: Vector3 = _cam.project_ray_origin(screen_pos)
 	var dir: Vector3 = _cam.project_ray_normal(screen_pos)
 
+	if _crates.is_touched(origin, dir):
+		_crates.open()
+		return
 	var best_city: int = -1
 	var best_city_d: float = 2.6
 	for i: int in range(_cities.size()):
@@ -2320,6 +2345,19 @@ func _choose_find(i: int) -> void:
 	AudioSynth.play_click()
 	_open_orders()
 	_set_status("%s Schick eine Expedition: Der Befehl entscheidet, was der Fund bringt." % CivFinds.KINDS[one["kind"]]["hint"])
+
+
+## While the card of the crate is open the planet turns to the beach and everything else steps aside.
+func _on_crate_card(shown: bool) -> void:
+	_hud_canvas.visible = not shown
+	TouchInput.set_gameplay_capture(not shown)
+	if shown:
+		_orders.close()
+		var n: Vector3 = _crates.place().normalized()
+		_glide_to = Vector2(atan2(n.x, n.z), asin(n.y) - (0.22 if LayoutManager.is_portrait else 0.20))
+	else:
+		_sync_touch_input_layout()
+	_crates.zoom(_cam, shown)
 
 
 func _choose_city(ci: int) -> void:

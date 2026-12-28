@@ -83,6 +83,10 @@ TOWN_PATHS: tuple[str, ...] = ("military", "economic", "religious")
 TOWN_ROUTES: tuple[str, ...] = ("land", "sea", "air", "power", "talk")
 MAX_TOWN_STEPS: int = 24
 MAX_TOWN_GUESTS: int = 4
+CRATE_ICONS = ("heart", "star", "leaf", "sing", "fossil", "planet")
+MAX_CRATE_STAMPS = 8
+MAX_CRATES_PER_DAY = 5
+CRATE_AWAY_SEC = 7 * 86400.0
 MAX_COURSES_KEPT: int = 5
 # A home planet: climate and the levels of plants, animals and colonies.
 HOME_GIFTS: tuple[str, ...] = ("tree", "stone", "animal")
@@ -929,6 +933,20 @@ CREATE TABLE IF NOT EXISTS gifts (
 );
 CREATE INDEX IF NOT EXISTS gifts_target ON gifts (target, id);
 CREATE INDEX IF NOT EXISTS gifts_giver ON gifts (giver, created);
+CREATE TABLE IF NOT EXISTS crates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner TEXT NOT NULL UNIQUE,
+    born REAL NOT NULL,
+    moved REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS crate_stamps (
+    crate_id INTEGER NOT NULL,
+    player_id TEXT NOT NULL,
+    icon TEXT NOT NULL,
+    created REAL NOT NULL,
+    PRIMARY KEY (crate_id, player_id)
+);
+CREATE INDEX IF NOT EXISTS crate_stamps_player ON crate_stamps (player_id, created);
 """
 
 
@@ -1035,6 +1053,11 @@ class WorldStore:
             (now - BOND_ASK_AGE_SEC,),
         )
         self._db.execute("DELETE FROM bond_light WHERE week < ?", (self._week(now) - 1,))
+        self._db.execute("DELETE FROM crates WHERE born < ? OR owner NOT IN (SELECT player_id FROM players)", (cutoff,))
+        self._db.execute(
+            "DELETE FROM crate_stamps WHERE crate_id NOT IN (SELECT id FROM crates)"
+            " OR player_id NOT IN (SELECT player_id FROM players)"
+        )
         # Gifts stand for good, as long as the planet does.
         self._db.execute("DELETE FROM gifts WHERE target NOT IN (SELECT player_id FROM players)")
 
@@ -1250,6 +1273,11 @@ class WorldStore:
             self._db.execute("DELETE FROM homes WHERE player_id = ?", (player_id,))
             self._db.execute("DELETE FROM traces WHERE player_id = ?", (player_id,))
             self._db.execute("DELETE FROM gifts WHERE target = ? OR giver = ?", (player_id, player_id))
+            self._db.execute(
+                "DELETE FROM crate_stamps WHERE player_id = ? OR crate_id IN (SELECT id FROM crates WHERE owner = ?)",
+                (player_id, player_id),
+            )
+            self._db.execute("DELETE FROM crates WHERE owner = ?", (player_id,))
             self._leave_bond_locked(player_id)
             self._db.execute("DELETE FROM bond_asks WHERE asker = ? OR target = ?", (player_id, player_id))
             self._db.execute("DELETE FROM players WHERE player_id = ?", (player_id,))
@@ -1510,6 +1538,89 @@ class WorldStore:
                 (target, now - DAY_SEC, target, MAX_COURSES_KEPT),
             )
         return {"ok": True, "counted": True}
+
+    def crate(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Send the own travelling crate, stamp one of another player, or just look where they are.
+
+        A crate drifts from player to player until it is full. Only pictures can be left in it, no words.
+        """
+        player_id = sanitize_player_id(payload.get("player_id"))
+        deed = payload.get("deed", "look")
+        icon = payload.get("icon", "")
+        crate_id = payload.get("crate", 0)
+        if not player_id or deed not in ("look", "send", "stamp") or (deed != "look" and icon not in CRATE_ICONS):
+            raise ValueError("Invalid crate")
+        if isinstance(crate_id, bool) or not isinstance(crate_id, int) or not 0 <= crate_id < 2**53:
+            raise ValueError("Invalid crate")
+        now = time.time()
+        counted = False
+        with self._lock:
+            self._authorize_locked(player_id, token)
+            if deed == "send":
+                counted = self._send_crate_locked(player_id, icon, now)
+            elif deed == "stamp":
+                counted = self._stamp_crate_locked(player_id, crate_id, icon, now)
+            own = self._db.execute("SELECT id FROM crates WHERE owner = ?", (player_id,)).fetchone()
+            found = None
+            if self._stamps_today_locked(player_id, now) < MAX_CRATES_PER_DAY:
+                # The crate that has been waiting longest comes first.
+                found = self._db.execute(
+                    "SELECT c.id FROM crates c JOIN players p ON p.player_id = c.owner WHERE c.owner != ? AND p.profile != ''"
+                    " AND NOT EXISTS (SELECT 1 FROM crate_stamps s WHERE s.crate_id = c.id AND s.player_id = ?)"
+                    " AND (SELECT COUNT(*) FROM crate_stamps s WHERE s.crate_id = c.id) < ? ORDER BY c.moved LIMIT 1",
+                    (player_id, player_id, MAX_CRATE_STAMPS),
+                ).fetchone()
+            return {
+                "ok": True, "counted": counted,
+                "mine": self._crate_locked(own[0]) if own else None,
+                "found": self._crate_locked(found[0]) if found else None,
+            }
+
+    def _stamps_today_locked(self, player_id: str, now: float) -> int:
+        return int(self._db.execute(
+            "SELECT COUNT(*) FROM crate_stamps s JOIN crates c ON c.id = s.crate_id"
+            " WHERE s.player_id = ? AND c.owner != ? AND s.created > ?",
+            (player_id, player_id, now - DAY_SEC),
+        ).fetchone()[0])
+
+    def _send_crate_locked(self, player_id: str, icon: str, now: float) -> bool:
+        """One crate per player is afloat. The next one leaves when it is full or has been away for long."""
+        old = self._db.execute(
+            "SELECT id, born, (SELECT COUNT(*) FROM crate_stamps WHERE crate_id = crates.id) FROM crates WHERE owner = ?",
+            (player_id,),
+        ).fetchone()
+        if old is not None:
+            if old[2] < MAX_CRATE_STAMPS and now - old[1] < CRATE_AWAY_SEC:
+                return False
+            self._db.execute("DELETE FROM crate_stamps WHERE crate_id = ?", (old[0],))
+            self._db.execute("DELETE FROM crates WHERE id = ?", (old[0],))
+        fresh = self._db.execute("INSERT INTO crates (owner, born, moved) VALUES (?, ?, ?)", (player_id, now, now)).lastrowid
+        self._db.execute("INSERT INTO crate_stamps VALUES (?, ?, ?, ?)", (fresh, player_id, icon, now))
+        return True
+
+    def _stamp_crate_locked(self, player_id: str, crate_id: int, icon: str, now: float) -> bool:
+        crate = self._db.execute("SELECT owner FROM crates WHERE id = ?", (crate_id,)).fetchone()
+        if crate is None or crate[0] == player_id or self._stamps_today_locked(player_id, now) >= MAX_CRATES_PER_DAY:
+            return False
+        total = self._db.execute("SELECT COUNT(*) FROM crate_stamps WHERE crate_id = ?", (crate_id,)).fetchone()[0]
+        if total >= MAX_CRATE_STAMPS:
+            return False
+        done = self._db.execute(
+            "INSERT OR IGNORE INTO crate_stamps VALUES (?, ?, ?, ?)", (crate_id, player_id, icon, now)
+        ).rowcount
+        self._db.execute("UPDATE crates SET moved = ? WHERE id = ?", (now, crate_id))
+        return done > 0
+
+    def _crate_locked(self, crate_id: int) -> dict[str, Any]:
+        """The stamps of a crate, the one of its owner first."""
+        born = self._db.execute("SELECT born FROM crates WHERE id = ?", (crate_id,)).fetchone()[0]
+        rows = self._db.execute(
+            "SELECT p.profile, s.icon FROM crate_stamps s JOIN players p ON p.player_id = s.player_id"
+            " JOIN crates c ON c.id = s.crate_id WHERE s.crate_id = ? ORDER BY s.player_id != c.owner, s.created",
+            (crate_id,),
+        ).fetchall()
+        stamps = [{"by": str((json.loads(row[0]) if row[0] else {}).get("handle", "@Gloop")), "icon": row[1]} for row in rows]
+        return {"id": crate_id, "born": int(born), "stamps": stamps}
 
     def sync_home(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
         """Store the own home planet, return those of others with their gifts, and the gifts on the own one."""
@@ -2201,7 +2312,7 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
-        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/trace/sync", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/raid/visit", "/v1/duel/report", "/v1/duel/list", "/v1/dance/report", "/v1/dance/list", "/v1/swim/sync", "/v1/swim/news", "/v1/town/sync", "/v1/town/report", "/v1/home/sync", "/v1/home/gift", "/v1/bond"):
+        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/trace/sync", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/raid/visit", "/v1/duel/report", "/v1/duel/list", "/v1/dance/report", "/v1/dance/list", "/v1/swim/sync", "/v1/swim/news", "/v1/town/sync", "/v1/town/report", "/v1/home/sync", "/v1/home/gift", "/v1/bond", "/v1/crate"):
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
             return
 
@@ -2250,6 +2361,8 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
                 return store.sync_home(payload, token)
             if route == "/v1/home/gift":
                 return store.report_gift(payload, token)
+            if route == "/v1/crate":
+                return store.crate(payload, token)
             if route == "/v1/bond":
                 return store.bond(payload, token)
             if route == "/v1/swim/news":
