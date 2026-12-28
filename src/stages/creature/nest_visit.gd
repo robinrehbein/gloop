@@ -11,7 +11,7 @@ const MeshFuse = preload("res://src/visual/mesh_fuse.gd")
 ## Somebody makes a move; strong for the big moments.
 signal danced(kind: String, at: Vector3, strong: bool)
 signal said(text: String)
-## The dance is over: {id, by, regular, rounds}.
+## The dance is over: {id, by, regular, look, rounds}.
 signal finished(result: Dictionary)
 signal film_over(by: String, hearts: int)
 
@@ -262,7 +262,7 @@ func run(delta: float) -> void:
 				_family_move("dance")
 			if _clock > 3.4:
 				phase = Phase.REST
-				finished.emit({"id": host["id"], "by": host["by"], "regular": host["regular"], "rounds": _results.duplicate(true)})
+				finished.emit({"id": host["id"], "by": host["by"], "regular": host["regular"], "look": host.get("look", {}), "rounds": _results.duplicate(true)})
 		Phase.REST:
 			(host["tag"] as Node3D).visible = gap < 30.0
 	if board != null:

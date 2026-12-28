@@ -50,7 +50,7 @@ const MAX_ACCESS_CODE_LENGTH: int = 64
 const MAX_RETRY_AFTER_SEC: float = 3600.0
 const MAX_DUEL_NEWS: int = 5
 const MAX_INBOX_COUNT: int = 9999
-const ENCOUNTER_KINDS: Array[String] = ["befriended", "defeated", "visited", "gift"]
+const ENCOUNTER_KINDS: Array[String] = ["befriended", "defeated", "visited", "gift", "helped"]
 
 const _FALLBACK_STAGE_NAMES: Dictionary = {
 	0: "Hauptmenü",
@@ -585,7 +585,7 @@ func apply_inbox_credit() -> int:
 
 ## "Deine Kreatur wurde 3-mal befreundet und einmal besucht"
 func inbox_text(summary: Dictionary) -> String:
-	var words: Dictionary = {"befriended": "befreundet", "gift": "beschenkt", "visited": "besucht", "defeated": "besiegt"}
+	var words: Dictionary = {"befriended": "befreundet", "gift": "beschenkt", "visited": "besucht", "defeated": "besiegt", "helped": "zu Hilfe gerufen"}
 	var counts: Dictionary = summary.get("counts", {})
 	var parts: PackedStringArray = PackedStringArray()
 	for kind: String in words:

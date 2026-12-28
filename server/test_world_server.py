@@ -741,8 +741,9 @@ class TestAsyncMultiplayer(unittest.TestCase):
         self.assertEqual(self.sync("mia", TOKEN_A)["inbox"], first)
         # What arrives before the confirmation is not swallowed by it.
         self.meet("tom", TOKEN_B, "mia", "visited")
+        self.assertTrue(self.meet("tom", TOKEN_B, "mia", "helped")[1]["counted"])
         second = self.sync("mia", TOKEN_A, inbox_acks={first["world"]: first["up_to"]})["inbox"]
-        self.assertEqual(second["counts"], {"visited": 1})
+        self.assertEqual(second["counts"], {"visited": 1, "helped": 1})
         self.assertNotIn("inbox", self.sync("mia", TOKEN_A, inbox_acks={second["world"]: float(second["up_to"])}))
         self.restart()
         self.assertNotIn("inbox", self.sync("mia", TOKEN_A))

@@ -7680,6 +7680,7 @@ func _test_planet_looks() -> void:
 	_test_traces()
 	await _test_city_builder()
 	_test_toy_land()
+	await _test_friend_help()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -8842,3 +8843,57 @@ func _test_toy_land() -> void:
 	var from: int = Time.get_ticks_msec()
 	PlanetLand.ground_map(nature["ground"])
 	print("ground map ms ", Time.get_ticks_msec() - from)
+
+
+func _test_friend_help() -> void:
+	print("--- R253: a friend comes to help in a hard fight ---")
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.CREATURE).duplicate(true)
+	gs.set_stage_run(gs.Stage.CREATURE, {})
+	var stage: Node = load("res://src/stages/creature/creature_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	var help: Node3D = stage._help
+	var look: Dictionary = CreatureDNA.generate_random_species(12, "creature")
+	stage._restore_friends({"friends": [["regular_1", "Alt", 3], ["p_mia", "@Mia", 5, look], ["x", "y", 1, 2, 3]]})
+	_assert(stage._friends.size() == 2 and (stage._friends[0]["look"] as Dictionary).is_empty() and str(help.look_of(stage._friends[1])["name"]) == str(look["name"]), "R253: Friends keep their look, older saves without one still load")
+	var foe: Dictionary = stage._rivals.filter(func(r: Dictionary) -> bool: return r["is_alpha"])[0]
+	var weak: Dictionary = stage._rivals.filter(func(r: Dictionary) -> bool: return not r["is_alpha"] and not r["is_epic"] and not r["is_rogue"])[0]
+	var hero: Node3D = stage._player
+	hero.position = weak["node"].position + Vector3(2.0, 0.0, 0.0)
+	weak["aggro_timer"] = 5.0
+	var easy: bool = stage._worst_fight().is_empty()
+	stage._player_hp = stage._player_max_hp * 0.3
+	_assert(easy and is_same(stage._worst_fight(), weak), "R253: Small fights are fought alone, unless life runs low")
+	weak["aggro_timer"] = 0.0
+	hero.position = foe["node"].position + Vector3(2.5, 0.0, 0.0)
+	foe["aggro_timer"] = 99.0
+	for i: int in range(40):
+		help.watch(stage._worst_fight(), stage._friends, "", 0.05)
+	var patient: bool = help.phase == help.Phase.IDLE
+	for i: int in range(20):
+		help.watch(stage._worst_fight(), stage._friends, "", 0.05)
+	_assert(patient and help.phase == help.Phase.COME and help.friend["by"] == "@Mia" and help.where().distance_to(hero.position) > 10.0, "R253: After a while the latest friend comes running from afar")
+	var before: float = foe["hp"]
+	var drawn: int = 0
+	var alone: int = 0
+	for i: int in range(400):
+		help.run(0.05)
+		if help.phase == help.Phase.FIGHT:
+			drawn += int(help.decoy(foe) != null)
+			alone += int(help.decoy(foe) == null)
+			if drawn + alone > 240:
+				break
+	_assert(float(foe["hp"]) < before - 100.0 and float(foe["stun"]) > 0.0 and drawn > alone and alone > 60 and help.decoy(weak) == null, "R253: The friend stuns the enemy and draws about half of its attacks (%d of %d)" % [drawn, drawn + alone])
+	stage._player_hp = 10.0
+	stage._apply_damage_to_rival(foe, 9999.0, false)
+	for i: int in range(500):
+		help.run(0.05)
+		if help.phase == help.Phase.IDLE:
+			break
+	_assert(stage._player_hp > 20.0 and help.phase == help.Phase.IDLE and help.get_child_count() <= 2, "R253: After the win the friend shares food and goes home")
+	_assert(help.pick(stage._friends, "")["by"] == "Alt" and help.pick(stage._friends, "regular_1").is_empty(), "R253: Whoever helped needs a rest")
+	root.remove_child(stage)
+	stage.free()
+	gs.set_stage_run(gs.Stage.CREATURE, run)
+	_assert(root.get_node("SharedWorldManager").call("inbox_text", {"counts": {"helped": 2}}) == "Deine Kreatur wurde 2-mal zu Hilfe gerufen", "R253: The other side reads about it")
