@@ -23,6 +23,7 @@ var _ship: Node3D
 var _visits: HomeVisits = null
 var _bond: StarBond = null
 var _fire: SpaceFire = null
+var _aim: SpaceAim = null
 var _ship_drive_halo: MeshInstance3D = null
 var _ship_pos: Vector3 = Vector3(0.0, 2.2, 8.0)
 var _ship_hp: float = 180.0
@@ -2447,6 +2448,8 @@ func _clear_combat_entities() -> void:
 		if en != null:
 			en.queue_free()
 	_enemies.clear()
+	if _aim != null:
+		_aim.release()
 	for a: Dictionary in _allies:
 		var an: Node3D = a.get("node") as Node3D
 		if an != null:
@@ -2622,6 +2625,7 @@ func _tick_vfx(delta: float) -> void:
 
 
 func _tick_combat(delta: float) -> void:
+	_aim.tick(delta)
 	# Auto-turret & Planetary Uber-Turret firing
 	var cur_p: Dictionary = _get_current_planet()
 	var has_auto: bool = (_auto_turret_timer > 0.0) or (bool(cur_p.get("uber_turret", false)) and _zoom_tier == ZoomTier.PLANET)
@@ -2706,7 +2710,7 @@ func _tick_combat(delta: float) -> void:
 		pr["life"] = life
 
 		if bool(pr["homing"]) and bool(pr["from_player"]) and not _enemies.is_empty():
-			var tn: Node3D = _nearest_enemy(pn.position)
+			var tn: Node3D = _wanted_enemy(pn.position)
 			if tn != null:
 				var desired: Vector3 = (tn.position - pn.position).normalized() * float(pr["speed"])
 				pr["vel"] = (pr["vel"] as Vector3).lerp(desired, delta * 5.0)
@@ -2796,7 +2800,7 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 	if _finale_overlay != null and _finale_overlay.visible:
 		return
 
-	if _visits.tap(screen_pos) or _bond.tap(screen_pos):
+	if _visits.tap(screen_pos) or _bond.tap(screen_pos) or _aim.tap(screen_pos):
 		return
 
 	var origin: Vector3 = _cam.project_ray_origin(screen_pos)
@@ -2928,10 +2932,7 @@ func _use_tool(tool_id: String) -> void:
 	var sys: Dictionary = _systems[_current_sys_idx]
 	var p: Dictionary = _get_current_planet()
 	var bon: Dictionary = GameState.get_consequence_passive_bonuses()
-	var bon_w_mult: float = float(bon.get("weapon_mult", 1.0))
-	if not is_finite(bon_w_mult) or bon_w_mult <= 0.0:
-		bon_w_mult = 1.0
-	var w_mult: float = bon_w_mult * (1.0 + float(maxi(0, _weapon_level - 1)) * 0.25)
+	var w_mult: float = _weapon_mult()
 
 	var spent: bool = false
 	var old_raw_t: int = compute_t_score(float(p["temp"]), float(p["atmo"]))
@@ -3022,8 +3023,7 @@ func _use_tool(tool_id: String) -> void:
 
 		# --- WAFFEN / WEAPONS ---
 		"pulse_laser":
-			_fire_player_weapon(26.0 * w_mult, 28.0, UITheme.ACCENT_CYAN, false, 0.0)
-			AudioSynth.play_laser()
+			_fire_pulse()
 			spent = true
 		"mega_laser":
 			_fire_player_weapon(78.0 * w_mult, 34.0, UITheme.ACCENT_AMBER, false, 0.0)
@@ -3323,19 +3323,42 @@ func _ship_frame() -> Basis:
 	return _flight.beside_frame() if _zoom_tier == ZoomTier.PLANET else Basis.IDENTITY
 
 
-func _nearest_enemy(from: Vector3) -> Node3D:
-	var best: Node3D = null
+func _nearest_foe(from: Vector3) -> Dictionary:
+	var best: Dictionary = {}
 	for e: Dictionary in _enemies:
 		var en: Node3D = e.get("node") as Node3D
-		if en != null and float(e["hp"]) > 0.0 and (best == null or from.distance_squared_to(en.position) < from.distance_squared_to(best.position)):
-			best = en
+		if en != null and float(e["hp"]) > 0.0 and (best.is_empty() or from.distance_squared_to(en.position) < from.distance_squared_to((best["node"] as Node3D).position)):
+			best = e
 	return best
+
+
+func _nearest_enemy(from: Vector3) -> Node3D:
+	return _nearest_foe(from).get("node") as Node3D
+
+
+## The ship the player has picked, otherwise the nearest one.
+func _wanted_enemy(from: Vector3) -> Node3D:
+	return _aim.target["node"] if _aim.is_locked() and float(_aim.target["hp"]) > 0.0 else _nearest_enemy(from)
+
+
+func _weapon_mult() -> float:
+	var bonus: float = float(GameState.get_consequence_passive_bonuses().get("weapon_mult", 1.0))
+	if not is_finite(bonus) or bonus <= 0.0:
+		bonus = 1.0
+	return bonus * (1.0 + float(maxi(0, _weapon_level - 1)) * 0.25)
+
+
+func _fire_pulse() -> void:
+	_fire_player_weapon(26.0 * _weapon_mult(), 28.0, UITheme.ACCENT_CYAN, false, 0.0)
+	AudioSynth.play_laser()
 
 
 func _fire_player_weapon(dmg: float, speed: float, col: Color, homing: bool, aoe: float) -> void:
 	var dir: Vector3 = _ship.basis.z.normalized()
 	if not _enemies.is_empty():
-		var best_e: Node3D = _nearest_enemy(_ship_pos)
+		if not _aim.is_locked():
+			_aim.lock(_nearest_foe(_ship_pos), true)
+		var best_e: Node3D = _wanted_enemy(_ship_pos)
 		if best_e != null:
 			dir = (best_e.position - _ship_pos).normalized()
 	_spawn_projectile(_ship_pos + dir * 1.2, dir, true, dmg, speed, col, homing, aoe)
@@ -4172,6 +4195,9 @@ func _build_ui() -> void:
 	canvas.layer = 12
 	add_child(canvas)
 	_hud_canvas = canvas
+	_aim = SpaceAim.new(self)
+	canvas.add_child(_aim)
+	canvas.move_child(_aim, 0)
 
 	_root_margin = MarginContainer.new()
 	_root_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
