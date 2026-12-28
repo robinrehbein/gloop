@@ -47,6 +47,8 @@ var _orbit_pitch: float = 0.24
 var _orbit_dist: float = 20.5
 ## The own hall is the landmark of the city and stands above all other roofs.
 const HALL_SCALE: float = 0.52
+## False until the towns stand for the first time; only later growth is animated.
+var _towns_ready: bool = false
 var _globe_root: Node3D
 var _clouds_mesh: MeshInstance3D = null
 var _selection_ring: MeshInstance3D
@@ -1146,7 +1148,33 @@ func _fortify_rival_cities() -> void:
 			CivCityPlanner.rebuild_city_slot_meshes(c)
 
 
+## Every conquered city lets the old towns of all own cities grow by a step.
+func _grow_towns() -> void:
+	var rank: int = clampi(_cities.filter(func(c: Dictionary) -> bool: return str(c.get("owner", "")) == "player").size(), 1, CityKit.COURT_RANKS)
+	for c: Dictionary in _cities:
+		var node: Node3D = c.get("node") as Node3D
+		if node == null or not is_instance_valid(node):
+			continue
+		var want: int = rank if str(c.get("owner", "")) == "player" else 0
+		var had: int = int(c.get("court_rank", 0))
+		if want == had:
+			continue
+		c["court_rank"] = want
+		var old: Node3D = c.get("court") as Node3D
+		if old != null and is_instance_valid(old):
+			old.queue_free()
+		c["court"] = null
+		if want > 0:
+			var court: MeshInstance3D = CityKit.make_court(want)
+			node.add_child(court)
+			c["court"] = court
+			if _towns_ready:
+				CivCityPlanner._play_pop_bounce(court)
+	_towns_ready = true
+
+
 func _recompute_all_city_stats() -> void:
+	_grow_towns()
 	var trait_b: Dictionary = GameState.get_consequence_passive_bonuses()
 	var ur_b: Dictionary = GameState.get_ur_mutation_bonuses()
 	var ur_dna_mult: float = _sanitize_finite(ur_b.get("dna_mult", 1.0), 1.0)

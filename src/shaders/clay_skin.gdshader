@@ -13,6 +13,7 @@ uniform float roughness_val : hint_range(0.0, 1.0) = 0.54;
 uniform float pattern_scale : hint_range(1.0, 16.0) = 5.0;
 uniform vec4 part_tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform float glow_marks : hint_range(0.0, 2.0) = 0.9;
+uniform float shade_lift : hint_range(0.0, 1.0) = 0.0; // Plaster stays readable on the shady side.
 uniform float part_tint_amount : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_local_pos;
@@ -161,7 +162,6 @@ void fragment() {
 	METALLIC = metallic_val;
 	ROUGHNESS = clamp(roughness_val + 0.08 + (0.5 - b0) * 0.11 - pattern_mask * 0.035, 0.48, 0.90);
 	SPECULAR = 0.24;
-	RIM = clamp(rim_strength * 0.55, 0.0, 0.38);
-	RIM_TINT = 0.72;
-	EMISSION = rim_emit + sss_lift + mark_rgb * mark * 0.62;
+	// No RIM: together with BACKLIGHT and shadows it lost the sunlight (Godot 4.8, mobile renderer).
+	EMISSION = rim_emit + sss_lift + mark_rgb * mark * 0.62 + col * shade_lift;
 }

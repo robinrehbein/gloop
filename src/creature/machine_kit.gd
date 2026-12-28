@@ -226,6 +226,90 @@ static func found(body: MeshInstance3D, trim: Material) -> void:
 	var plinth: MeshInstance3D = turned([Vector2(0.0, -0.06), Vector2(r + 0.14, -0.06), Vector2(r + 0.15, 0.03), Vector2(r + 0.12, 0.06), Vector2(r + 0.06, 0.07), Vector2(r + 0.05, 0.14), Vector2(r + 0.02, 0.16), Vector2(0.0, 0.16)], trim, 32)
 	plinth.name = "BuildingPlinth"
 	body.add_child(plinth)
+	_glaze(body, trim)
+
+
+const FLOOR_HIGH: float = 0.40
+const WINDOW_GAP: float = 0.42
+
+
+## Rows of arched windows around a building's body, framed in the trim colour, two of three lit.
+## Without them a tower is a bare cone, and black on its shady side.
+static func _glaze(body: MeshInstance3D, trim: Material) -> void:
+	var shape: TriangleMesh = body.mesh.generate_triangle_mesh()
+	if shape == null:
+		return
+	var box: AABB = body.mesh.get_aabb()
+	var far: float = box.size.length() + 1.0
+	var frames: Array[Transform3D] = []
+	var lit: Array[Transform3D] = []
+	var dark: Array[Transform3D] = []
+	var y: float = 0.36
+	var row: int = 0
+	while y < box.end.y - 0.22 and row < 12:
+		var core: Vector3 = Vector3(box.get_center().x, y, box.get_center().z)
+		var probe: Dictionary = shape.intersect_ray(core + Vector3(far, 0.0, 0.0), Vector3.LEFT)
+		var wide: float = ((probe["position"] as Vector3) - core).length() if not probe.is_empty() else 0.0
+		var count: int = clampi(roundi(TAU * wide / WINDOW_GAP), 0, 18)
+		for i: int in range(count):
+			# Rows are staggered; none sits right in the front, where doors go.
+			var a: float = (float(i) + (0.5 if row % 2 == 0 else 0.0)) / float(count) * TAU
+			var way: Vector3 = Vector3(sin(a), 0.0, cos(a))
+			var hit: Dictionary = shape.intersect_ray(core + way * far, -way)
+			if hit.is_empty():
+				continue
+			var out: Vector3 = hit["normal"]
+			if out.dot(way) < 0.0:
+				out = -out
+			if absf(out.y) > 0.62:
+				continue
+			var side: Vector3 = Vector3.UP.cross(out).normalized()
+			var at: Transform3D = Transform3D(Basis(side, out.cross(side), out), (hit["position"] as Vector3))
+			frames.append(at)
+			if (i * 7 + row * 5) % 3 == 0:
+				dark.append(at)
+			else:
+				lit.append(at)
+		y += FLOOR_HIGH
+		row += 1
+	var amber: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(1.0, 0.74, 0.32), 0.35, 0.0, Color(1.0, 0.62, 0.22))
+	amber.emission_energy_multiplier = 0.9
+	_hang(body, "WindowFrames", frames, 0.088, 0.250, 0.016, trim)
+	_hang(body, "WindowsLit", lit, 0.062, 0.200, 0.024, amber)
+	_hang(body, "WindowsDark", dark, 0.062, 0.200, 0.024, PartMeshFactory.make_solid_material(Color(0.10, 0.20, 0.27), 0.18, 0.1))
+
+
+## One mesh of flat arched panes, each `lift` in front of its place.
+static func _hang(body: MeshInstance3D, title: String, places: Array[Transform3D], half: float, high: float, lift: float, mat: Material) -> void:
+	if places.is_empty():
+		return
+	var rim: Array[Vector2] = [Vector2(-half, -high * 0.5), Vector2(half, -high * 0.5)]
+	for k: int in range(7):
+		var a: float = float(k) / 6.0 * PI
+		rim.append(Vector2(cos(a) * half, high * 0.5 - half + sin(a) * half))
+	var points: PackedVector3Array = PackedVector3Array()
+	var normals: PackedVector3Array = PackedVector3Array()
+	var order: PackedInt32Array = PackedInt32Array()
+	for at: Transform3D in places:
+		var first: int = points.size()
+		for p: Vector2 in rim:
+			points.append(at * Vector3(p.x, p.y, lift))
+			normals.append(at.basis.z)
+		for k: int in range(1, rim.size() - 1):
+			order.append_array(PackedInt32Array([first, first + k + 1, first + k]))
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = order
+	var mesh: ArrayMesh = ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	mi.name = title
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	body.add_child(mi)
 
 
 ## Baked machines by design, so a fleet of the same car shares one mesh.
@@ -553,9 +637,26 @@ func _bld_dome() -> void:
 	_put(ring(0.60, 0.645, _m.cyan), Vector3(0.0, -0.035, 0.0), Vector3.ZERO, "BldDomeRing", Vector3(1.0, 0.6, 1.0))
 	_put(turned([Vector2(0.0, 0.56), Vector2(0.11, 0.57), Vector2(0.12, 0.61), Vector2(0.06, 0.65), Vector2(0.035, 0.72), Vector2(0.018, 0.86), Vector2(0.0, 0.88)], _m.metal, 14), Vector3.ZERO, Vector3.ZERO, "BldDomeFinial")
 	_ball(Vector3(0.0, 0.90, 0.0), Vector3.ONE * 0.065, "cyan", "BldDomeBeacon")
+	_dome_trim()
 	for i: int in range(8):
 		var a: float = float(i) / 8.0 * TAU
 		_put(block(Vector3(0.17, 0.085, 0.05), 0.02, _m.glass), Vector3(sin(a) * 0.585, -0.18, cos(a) * 0.585), Vector3(0.0, rad_to_deg(a), 0.0), "BldDomeWin_%d" % i)
+
+
+## Ribs and lit dormers, so that a dome also has something to look at from above.
+func _dome_trim() -> void:
+	var shell: Array[Vector2] = [Vector2(0.60, 0.0), Vector2(0.575, 0.18), Vector2(0.50, 0.33), Vector2(0.37, 0.46), Vector2(0.20, 0.55), Vector2(0.07, 0.60)]
+	for i: int in range(6):
+		var a: float = float(i) / 6.0 * TAU
+		var rib: Array[Vector3] = []
+		for p: Vector2 in shell:
+			rib.append(Vector3(sin(a) * p.x, p.y, cos(a) * p.x) * 1.015)
+		_put(Sculpt.tube(rib, [0.040, 0.040, 0.038, 0.034, 0.028, 0.022], _m.amber, 6, 12))
+		var b: float = a + TAU / 12.0
+		var out: Vector3 = Vector3(sin(b), 0.0, cos(b))
+		var turn: Vector3 = Vector3(0.0, rad_to_deg(b), 0.0)
+		_put(plate(_gate(0.105, 0.25), 0.26, 0.014, _m.skin), out * 0.50 + Vector3.UP * 0.12, turn)
+		_put(plate(_gate(0.066, 0.18), 0.02, 0.004, _m.amber), out * 0.635 + Vector3.UP * 0.140, turn)
 
 
 func _bld_spire() -> void:

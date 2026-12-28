@@ -7692,6 +7692,7 @@ func _test_planet_looks() -> void:
 	await _test_travel_crate()
 	await _test_planet_work()
 	await _test_shader_book()
+	await _test_own_town()
 	await _test_tribe_work()
 	await _test_nest_visit()
 	await _test_space_aim()
@@ -9671,3 +9672,60 @@ func _test_tribe_work() -> void:
 	stage.free()
 	gs.food_points = purse
 	gs.set_stage_run(gs.Stage.TRIBAL, run)
+
+
+## R268: Own buildings have windows, and the old town grows with every conquered city.
+func _test_own_town() -> void:
+	print("\n--- R268: Own town ---")
+	var Factory: GDScript = load("res://src/creature/part_mesh_factory.gd")
+	var Maker: GDScript = load("res://src/creature/machine_maker.gd")
+	var Kit: GDScript = load("res://src/visual/city_kit.gd")
+	var gs: Node = root.get_node("GameState")
+	var bare: Array = []
+	var buried: int = 0
+	for type: String in Maker.TYPES["building"]:
+		var house: Node3D = Factory.build_creature_actor(Maker.roll(11, "building", type))
+		var panes: MeshInstance3D = house.find_child("WindowsLit", true, false) as MeshInstance3D
+		if panes == null:
+			bare.append(type)
+		else:
+			buried += 1 if panes.mesh.get_aabb().position.y < 0.15 else 0
+		house.free()
+	_assert(bare.is_empty() and buried == 0, "R268: Every kind of building has lit windows above its plinth %s" % [bare])
+	var car: Node3D = Factory.build_creature_actor(Maker.roll(11, "vehicle"))
+	_assert(car.find_child("WindowsLit", true, false) == null, "R268: Vehicles do not get house windows")
+	car.free()
+	var odd: Node3D = Factory.build_creature_actor({"mode": "building", "spine_nodes": [], "parts": []})
+	_assert(odd != null, "R268: A building without a body does no harm")
+	odd.free()
+	var code: String = (load("res://src/shaders/clay_skin.gdshader") as Shader).code
+	_assert(not (code.contains("	RIM =") and code.contains("BACKLIGHT =")), "R268: Skin does not mix RIM and BACKLIGHT, which loses the sunlight")
+	var tall: float = 0.0
+	var grows: bool = true
+	for rank: int in range(1, Kit.COURT_RANKS + 1):
+		var court: MeshInstance3D = Kit.make_court(rank, Color.WHITE)
+		var high: float = court.mesh.get_aabb().size.y
+		grows = grows and high > tall
+		tall = high
+		court.free()
+	_assert(grows, "R268: Every step makes the old town taller")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.CIVILIZATION) if "CIVILIZATION" in gs.Stage else {}
+	var stage: Node = load("res://src/stages/civ/civ_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	stage.set_process(false)
+	var own: Array = stage._cities.filter(func(c: Dictionary) -> bool: return str(c["owner"]) == "player")
+	var first: Dictionary = own[0]
+	var before: int = first["court_rank"]
+	_assert(before == own.size() and stage._cities.all(func(c: Dictionary) -> bool: return (c.get("court") != null) == (str(c["owner"]) == "player")), "R268: Only own cities have an old town (%d)" % before)
+	var prey: Dictionary = stage._cities.filter(func(c: Dictionary) -> bool: return str(c["owner"]) != "player")[0]
+	prey["owner"] = "player"
+	stage._recompute_all_city_stats()
+	_assert(int(first["court_rank"]) == before + 1 and int(prey["court_rank"]) == before + 1, "R268: A conquest lets all own cities grow")
+	prey["owner"] = "rival"
+	stage._recompute_all_city_stats()
+	_assert(int(first["court_rank"]) == before and prey["court"] == null, "R268: A lost city loses its old town")
+	root.remove_child(stage)
+	stage.free()
+	if "CIVILIZATION" in gs.Stage:
+		gs.set_stage_run(gs.Stage.CIVILIZATION, run)
