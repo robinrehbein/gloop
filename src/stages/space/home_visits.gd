@@ -15,6 +15,9 @@ const LOOK_AFTER: float = 1.4
 const TONES: Dictionary = {"volcano": UITheme.ACCENT_RED, "lake": UITheme.ACCENT_CYAN}
 ## Where a gift lies in the film, seen from the middle of the planet.
 const STAGE_SPOT: Vector3 = Vector3(0.0, 0.94, 0.34)
+const TAG_MARGIN: float = 8.0
+const TAG_FEATHER: float = 28.0
+const TAG_FADE_SPEED: float = 6.0
 
 var homes: Dictionary = {} # System -> home planet of another player there.
 var given: Dictionary = {} # System -> own gift there.
@@ -32,6 +35,7 @@ var _spots: Array[Vector3] = [] # Everything that stands on this planet.
 var _marks: Node3D = null
 var _news_mark: Node3D = null
 var _guest_ship: Node3D = null
+var _guest_tag: Label3D = null
 var _things: Array[Dictionary] = []
 var _beam: MeshInstance3D = null
 var _beam_left: float = 0.0
@@ -60,11 +64,11 @@ func _init(stage: Node) -> void:
 func begin() -> void:
 	_marks = Node3D.new()
 	_stage._galaxy_group.add_child(_marks)
-	_beam = _make_beam()
+	_beam = make_beam()
 	add_child(_beam)
 	_build_ui()
 	_mark_galaxy()
-	if not _gifts_here().is_empty() or homes.has(_stage._current_sys_idx):
+	if _stage.built and (not _gifts_here().is_empty() or homes.has(_stage._current_sys_idx)):
 		_stage._refresh_planet_visuals()
 
 
@@ -265,6 +269,7 @@ func ship_here() -> Dictionary:
 func dress_planet(taken: Array[Vector3]) -> void:
 	_things.clear()
 	_guest_ship = null
+	_guest_tag = null
 	_spots = taken
 	# The place of the next film stays free as well.
 	if _is_own_home() and not news.is_empty():
@@ -276,9 +281,9 @@ func dress_planet(taken: Array[Vector3]) -> void:
 	if _stage._current_planet_idx == 0 and not home.is_empty() and not (home["ship"] as Dictionary).is_empty():
 		_guest_ship = _stage._fit_machine(home["ship"], 1.7)
 		_stage._planet_orbit_group.add_child(_guest_ship)
-		var tag: Label3D = make_tag(home["by"], 0.011)
-		tag.position.y = 1.5
-		_guest_ship.add_child(tag)
+		_guest_tag = make_tag(home["by"], 0.011)
+		_guest_tag.position.y = 1.5
+		_guest_ship.add_child(_guest_tag)
 
 
 ## The place of a gift, on dry land whatever was sent.
@@ -402,6 +407,10 @@ func give(kind: String, wish: Vector3) -> void:
 
 
 func _grow(body: Node3D) -> void:
+	grow_body(body)
+
+
+static func grow_body(body: Node3D) -> void:
 	body.scale = Vector3.ONE * 0.02
 	var tw: Tween = body.create_tween()
 	tw.tween_property(body, "scale", Vector3.ONE, 0.9).set_delay(0.25).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
@@ -420,8 +429,6 @@ func tick(delta: float) -> void:
 		var node: Node3D = thing["node"]
 		if not is_instance_valid(node):
 			continue
-		# On the far side the name would shine through the rim.
-		(thing["tag"] as Label3D).visible = thing["named"] and node.global_position.normalized().dot(_stage._cam.global_position.normalized()) > 0.35
 		if thing["animal"]:
 			var beat: float = fposmod(time * 0.5 + float(thing["phase"]), 1.0)
 			(thing["body"] as Node3D).position.y = 0.35 * maxf(0.0, sin(beat * TAU * 2.0)) if beat < 0.5 else 0.0
@@ -456,6 +463,82 @@ func tick(delta: float) -> void:
 		_place_row()
 	if watching:
 		_run_film(delta)
+	_tick_tags(delta)
+
+
+func _tag_blockers() -> Array[Rect2]:
+	var rects: Array[Rect2] = []
+	if _card != null and is_instance_valid(_card) and _card.visible and _card.size.x > 1.0 and _card.size.y > 1.0:
+		rects.append(_card.get_global_rect())
+	if _stage._hud_canvas != null and is_instance_valid(_stage._hud_canvas) and _stage._hud_canvas.visible:
+		for r: Rect2 in _stage._hud_rects():
+			rects.append(r)
+		if _row != null and is_instance_valid(_row) and _row.visible and _row.size.x > 1.0 and _row.size.y > 1.0:
+			var rr: Rect2 = _row.get_global_rect()
+			# Include the bottom orb's label that hangs below the row bounds.
+			rects.append(Rect2(rr.position, Vector2(rr.size.x, rr.size.y + 20.0)))
+		if _stage._bond != null and is_instance_valid(_stage._bond):
+			var br: Control = _stage._bond.offer_row()
+			if br != null and br.visible and br.size.x > 1.0 and br.size.y > 1.0:
+				var brect: Rect2 = br.get_global_rect()
+				rects.append(Rect2(brect.position, Vector2(brect.size.x, brect.size.y + 20.0)))
+		rects.append(Rect2(LayoutManager.viewport_size.x - 76.0, 0.0, 76.0, 76.0))
+	return rects
+
+
+static func _rect_gap(a: Rect2, b: Rect2) -> float:
+	var dx: float = maxf(0.0, maxf(b.position.x - a.end.x, a.position.x - b.end.x))
+	var dy: float = maxf(0.0, maxf(b.position.y - a.end.y, a.position.y - b.end.y))
+	return Vector2(dx, dy).length()
+
+
+func _tag_screen_rect(tag: Label3D, cam: Camera3D) -> Rect2:
+	var pos: Vector3 = tag.global_position
+	var mid: Vector2 = cam.unproject_position(pos)
+	var font: Font = tag.font if tag.font != null else UITheme.get_ui_font(700)
+	var world_sz: Vector2 = font.get_string_size(tag.text, HORIZONTAL_ALIGNMENT_CENTER, -1, tag.font_size) * tag.pixel_size
+	var half_w: float = clampf(mid.distance_to(cam.unproject_position(pos + cam.global_basis.x * (world_sz.x * 0.5))), 10.0, 140.0)
+	var half_h: float = clampf(mid.distance_to(cam.unproject_position(pos + cam.global_basis.y * (world_sz.y * 0.5))), 8.0, 48.0)
+	return Rect2(mid - Vector2(half_w, half_h), Vector2(half_w * 2.0, half_h * 2.0))
+
+
+func _fade_tag(tag: Label3D, shown: bool, blockers: Array[Rect2], delta: float) -> void:
+	if tag == null or not is_instance_valid(tag):
+		return
+	var cam: Camera3D = _stage._cam
+	var want: float = 0.0
+	if shown and cam != null and is_instance_valid(cam) and not cam.is_position_behind(tag.global_position):
+		want = 1.0
+		if not blockers.is_empty():
+			var box: Rect2 = _tag_screen_rect(tag, cam)
+			var gap: float = INF
+			for rect: Rect2 in blockers:
+				gap = minf(gap, _rect_gap(box, rect))
+			want = smoothstep(TAG_MARGIN, TAG_MARGIN + TAG_FEATHER, gap)
+	var cur: float = float(tag.get_meta("tag_fade", want))
+	cur = move_toward(cur, want, delta * TAG_FADE_SPEED) if delta > 0.0 else want
+	tag.set_meta("tag_fade", cur)
+	tag.modulate.a = cur
+	tag.outline_modulate.a = 0.9 * cur
+	tag.visible = cur > 0.01
+
+
+func _tick_tags(delta: float) -> void:
+	var cam: Camera3D = _stage._cam
+	if cam == null or not is_instance_valid(cam):
+		return
+	var blockers: Array[Rect2] = _tag_blockers()
+	var on_planet: bool = _stage._zoom_tier == _stage.ZoomTier.PLANET
+	for thing: Dictionary in _things:
+		var node: Node3D = thing["node"]
+		if not is_instance_valid(node):
+			continue
+		# On the far side the name would shine through the rim.
+		var shown: bool = on_planet and bool(thing["named"]) and node.global_position.normalized().dot(cam.global_position.normalized()) > 0.35
+		_fade_tag(thing["tag"] as Label3D, shown, blockers, delta)
+	if is_instance_valid(_guest_tag):
+		var guest_shown: bool = on_planet and not watching and is_instance_valid(_guest_ship) and _guest_ship.visible
+		_fade_tag(_guest_tag, guest_shown, blockers, delta)
 
 
 ## Whether the ship is over the home planet of somebody else and nothing distracts from it.
@@ -590,6 +673,10 @@ func watch_again() -> void:
 
 ## The camera of the film: closer than in the game and in the middle.
 func place_camera(cam: Camera3D) -> void:
+	place_camera_view(cam)
+
+
+static func place_camera_view(cam: Camera3D) -> void:
 	var back: float = 1.35 if LayoutManager.is_portrait else 1.12
 	cam.fov = 58.0
 	cam.look_at_from_position(Vector3(0.0, 6.4, 2.0) + Vector3(0.0, 2.3, 8.4) * back, Vector3(0.0, 6.3 if LayoutManager.is_portrait else 7.0, 2.0))
@@ -654,7 +741,7 @@ func close() -> void:
 # ------------------------------------------------------------------------------
 # LIGHT AND CARDS
 # ------------------------------------------------------------------------------
-func _make_beam() -> MeshInstance3D:
+static func make_beam() -> MeshInstance3D:
 	var tube: CylinderMesh = CylinderMesh.new()
 	tube.top_radius = 0.22
 	tube.bottom_radius = 0.85

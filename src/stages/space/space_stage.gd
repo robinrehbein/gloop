@@ -156,6 +156,9 @@ var _core_outer_ring_mat: StandardMaterial3D = null
 var _core_tilted_ring: MeshInstance3D = null
 var _core_accretion_disc: MeshInstance3D = null
 var _planet_beacons: Array[Dictionary] = []
+var _planet_buildings: Array[Dictionary] = []
+const BUILDING_FADE_MIN: float = 0.25
+const BUILDING_FADE_SPEED: float = 3.5
 ## Way to the sun in the planet view, and whether a gas giant is shown there.
 var _sun_way: Vector3 = Vector3.UP
 var _giant_shown: bool = false
@@ -281,26 +284,52 @@ static func compute_stabilized_t_score(planet: Dictionary) -> int:
 	return mini(raw_t, compute_foodweb_tier(planet))
 
 
+## Everything is in place; before that nothing may run, see StageBreath.
+var built: bool = false
+
+
+func _breath() -> bool:
+	await StageBreath.pause()
+	return is_inside_tree()
+
+
 func _ready() -> void:
 	GameState.current_stage = GameState.Stage.SPACE
-	TouchInput.set_gameplay_capture(true)
-	TouchInput.pinch_zoom.connect(_on_pinch)
-	TouchInput.world_tap.connect(_on_world_tap)
 	_apply_consequence_bonuses()
 	_generate_galaxy()
 	for sys: Dictionary in _systems:
 		_galaxy_blank.append(_plain_system(sys).hash())
+	if not await _breath():
+		return
 	_visits = HomeVisits.new(self)
 	_bond = StarBond.new(self)
 	_restore_run()
-	add_to_group("stage_run")
-	_build_3d_universe()
-	_build_ui()
+	if not await _breath():
+		return
+	await _build_3d_universe()
+	if not is_inside_tree():
+		return
+	await _build_ui()
+	if not is_inside_tree():
+		return
 	add_child(_visits)
 	_visits.begin()
+	if not await _breath():
+		return
 	add_child(_bond)
 	_bond.begin()
+	if not await _breath():
+		return
+	await _build_initial_planet_visuals()
+	if not is_inside_tree():
+		return
 	_set_zoom_tier(ZoomTier.GALAXY if _is_bulwark(_current_sys_idx) else ZoomTier.SYSTEM)
+	if not await _breath():
+		return
+	add_to_group("stage_run")
+	TouchInput.set_gameplay_capture(true)
+	TouchInput.pinch_zoom.connect(_on_pinch)
+	TouchInput.world_tap.connect(_on_world_tap)
 	LayoutManager.layout_changed.connect(_on_layout_changed)
 	_on_layout_changed(LayoutManager.get_layout_info())
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
@@ -308,6 +337,7 @@ func _ready() -> void:
 		var ev_cb: Callable = Callable(self, "_on_shared_world_event")
 		if not swm.is_connected("world_event_received", ev_cb):
 			swm.connect("world_event_received", ev_cb)
+	built = true
 
 
 const WORLD_TITLES: Dictionary = {"gaia": "Grüne Welt", "gas": "Gasriese", "ice": "Eiswelt", "lava": "Lavawelt", "desert": "Wüstenwelt"}
@@ -336,7 +366,7 @@ static func _plain_system(sys: Dictionary) -> Dictionary:
 
 ## Only systems that differ from the freshly drawn galaxy are stored.
 func store_run() -> void:
-	if _systems.is_empty():
+	if not built or _systems.is_empty():
 		return
 	var run: Dictionary = {}
 	for key: String in RUN_KEYS:
@@ -537,6 +567,7 @@ func _exit_tree() -> void:
 	_core_accretion_disc = null
 	_sky_dome = null
 	_planet_beacons.clear()
+	_planet_buildings.clear()
 	_galaxy_twinkle_stars.clear()
 	_warp_trail.clear()
 	_vfx.clear()
@@ -544,6 +575,10 @@ func _exit_tree() -> void:
 	_uber_turret_orbit = null
 	_home_star_inner_ring = null
 	_home_star_outer_ring = null
+	if _visits != null and is_instance_valid(_visits) and _visits.get_parent() == null:
+		_visits.free()
+	if _bond != null and is_instance_valid(_bond) and _bond.get_parent() == null:
+		_bond.free()
 	TouchInput.set_hud_exclusion_rects([])
 	TouchInput.set_joystick_bottom_clearance(0.0)
 	TouchInput.set_gameplay_capture(false)
@@ -771,6 +806,8 @@ func _build_3d_universe() -> void:
 	bg_quad.material_override = LookKit.make_galaxy_material(pm.size)
 	bg_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_galaxy_group.add_child(bg_quad)
+	if not await _breath():
+		return
 
 	# Iron Swarm Crimson-Ember Fortress Core (Galactic Core stronghold)
 	var core_root: Node3D = Node3D.new()
@@ -820,6 +857,8 @@ func _build_3d_universe() -> void:
 	if _core_outer_ring_mat != null:
 		_core_outer_ring_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	core_root.add_child(core_outer_ring)
+	if not await _breath():
+		return
 
 	# Twinkling Ambient Galaxy Starfield
 	_galaxy_twinkle_stars.clear()
@@ -845,6 +884,8 @@ func _build_3d_universe() -> void:
 			"phase": g_rng.randf_range(0.0, TAU),
 			"speed": g_rng.randf_range(1.4, 3.8),
 		})
+		if ti % 16 == 15 and not await _breath():
+			return
 
 	# Allied Starlane Beams Container
 	_starlanes_group = Node3D.new()
@@ -894,6 +935,8 @@ func _build_3d_universe() -> void:
 			var tring: MeshInstance3D = _make_halo_ring(2.55, terr_tube, terr_col, 64)
 			tring.position = star.position
 			_galaxy_group.add_child(tring)
+		if si % 16 == 15 and not await _breath():
+			return
 
 	# 1-draw-call radial soft corona halos for all 64 star systems
 	var halo_mm: MultiMesh = MultiMesh.new()
@@ -940,8 +983,12 @@ func _build_3d_universe() -> void:
 	star_halos_mmi.multimesh = halo_mm
 	star_halos_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_galaxy_group.add_child(star_halos_mmi)
+	if not await _breath():
+		return
 
 	_rebuild_allied_starlanes()
+	if not await _breath():
+		return
 
 	# Delicate translucent pearl-aqua hairline Jump Range Ring around player's current star
 	var init_jump_r: float = 18.0 + float(_drive_level) * 14.0
@@ -961,6 +1008,8 @@ func _build_3d_universe() -> void:
 		node_b.position = wh["pos_b"] as Vector3
 		_galaxy_group.add_child(node_b)
 		wh["node_b"] = node_b
+		if not await _breath():
+			return
 
 	# Iron Swarm Patrols guarding the Galactic Core
 	for pi: int in range(6):
@@ -973,6 +1022,8 @@ func _build_3d_universe() -> void:
 			"angle": float(pi) * (TAU / 6.0),
 			"speed": 0.42 if pi % 2 == 0 else -0.35,
 		})
+		if not await _breath():
+			return
 
 	# 2. Solar System Layer
 	_system_group = Node3D.new()
@@ -991,6 +1042,8 @@ func _build_3d_universe() -> void:
 	clouds.set_shader_parameter("scatter", Color(0.40, 0.48, 0.56))
 	_active_clouds_mesh = _make_hi_sphere(6.72, clouds, 96, 48)
 	_active_planet_mesh.add_child(_active_clouds_mesh)
+	if not await _breath():
+		return
 
 	_planet_props_group = Node3D.new()
 	_active_planet_mesh.add_child(_planet_props_group)
@@ -1003,6 +1056,8 @@ func _build_3d_universe() -> void:
 	am.set_shader_parameter("body_share", 6.5 / 7.35)
 	_active_atmo_mesh.material_override = am
 	_planet_group.add_child(_active_atmo_mesh)
+	if not await _breath():
+		return
 
 	# 4. Combat & VFX Layers (active in System & Planet views)
 	_combat_group = Node3D.new()
@@ -1020,10 +1075,14 @@ func _build_3d_universe() -> void:
 	# 5. Player Spaceship (+ escort drone)
 	_ship = PartMeshFactory.build_creature_actor(GameState.spaceship_dna)
 	_ship.scale = Vector3.ONE * 0.75
+	if not await _breath():
+		return
 	# A small drone in the player's own colours keeps it company.
 	var drone: Node3D = _make_fleet_ship("trader", 1, 0.62, GameState.spaceship_dna.get("colors", {}))
 	drone.position = Vector3(1.25, 0.42, -0.42)
 	_ship.add_child(drone)
+	if not await _breath():
+		return
 	var drive_halo: MeshInstance3D = MeshInstance3D.new()
 	drive_halo.name = "ShipDriveHalo"
 	var dh_torus: TorusMesh = TorusMesh.new()
@@ -1060,9 +1119,10 @@ func _build_3d_universe() -> void:
 	drive_core.material_override = dc_mat
 	_ship.add_child(drive_core)
 	add_child(_ship)
+	if not await _breath():
+		return
 
-	_rebuild_system_view()
-	_refresh_planet_visuals()
+	await _build_initial_system_view()
 
 
 func _make_torus(outer_r: float, pipe_r: float, col: Color, emit: Color) -> MeshInstance3D:
@@ -1509,7 +1569,7 @@ func _rebuild_allied_starlanes() -> void:
 				_starlanes_group.add_child(_make_starlane_beam(pa, _systems[closest_b]["pos"] as Vector3, _starlane_mat))
 
 
-func _rebuild_system_view() -> void:
+func _clear_and_build_system_star(sys: Dictionary) -> void:
 	for c: Node in _system_group.get_children():
 		c.queue_free()
 	_asteroids.clear()
@@ -1519,7 +1579,6 @@ func _rebuild_system_view() -> void:
 	_station_planet_idx = 0
 	_clear_combat_entities()
 
-	var sys: Dictionary = _systems[_current_sys_idx]
 	var s_col: Color = sys["star_color"] as Color
 	var is_home_sys: bool = (_current_sys_idx == _home_sys_idx)
 	var is_swarm_sys: bool = (str(sys.get("owner", "")) == "Eisenschwarm")
@@ -1593,63 +1652,59 @@ func _rebuild_system_view() -> void:
 	star_light.omni_range = 44.0
 	_system_group.add_child(star_light)
 
-	var srng: RandomNumberGenerator = RandomNumberGenerator.new()
-	srng.seed = 7700 + _current_sys_idx
-	var planets: Array = sys["planets"]
-	var max_orbit_r: float = 10.0
-	var station_found: bool = false
-	for pi: int in range(planets.size()):
-		var p: Dictionary = planets[pi]
-		var orb_r: float = float(p["orbit_r"])
-		# A golden angle apart, so the planets never bunch up behind the sun or behind each other.
-		p["orbit_ang"] = 0.05 - float(_current_sys_idx % 5) * 0.12 + float(pi) * 2.39996
-		max_orbit_r = maxf(max_orbit_r, orb_r)
-		# Refined translucent pearl-aqua hairline orbital ring
-		var orbit_ring: MeshInstance3D = _make_orbit_ring(orb_r)
-		_system_group.add_child(orbit_ring)
-		orbit_ring.rotation.y = -float(p["orbit_ang"])
-		p["sys_ring"] = orbit_ring
-		var t_sc: int = compute_stabilized_t_score(p)
-		var is_dest: bool = bool(p.get("destroyed", false))
-		var p_kind: String = _get_planet_kind(p)
-		var p_rad: float = 1.6 * float(GasGiant.STYLES[_giant_style(p)]["size"]) if p_kind == "gas" else (2.1 if p_kind == "gaia" else 1.85)
-		var pmat: Material = _make_planet_look(p, p_kind)
-		var pm: MeshInstance3D = _make_hi_sphere(p_rad, pmat, 48, 24)
-		var ang: float = float(p["orbit_ang"])
-		pm.position = Vector3(cos(ang) * orb_r, 0.0, sin(ang) * orb_r)
-		_system_group.add_child(pm)
-		p["sys_node"] = pm
-		pm.set_meta("reach", p_rad * (1.5 if p_kind == "gas" else 1.2))
 
-		if not is_dest and (p_kind == "gaia" or t_sc >= 2):
-			var c_shell: MeshInstance3D = PartMeshFactory._sphere(p_rad * 1.045, AssetLib.make_clouds_material())
-			c_shell.name = "CloudShell"
-			pm.add_child(c_shell)
-		if not is_dest and p_kind != "gas" and (p_kind == "gaia" or t_sc >= 1):
-			var air_mat: ShaderMaterial = ShaderMaterial.new()
-			air_mat.shader = load("res://src/shaders/planet_atmosphere.gdshader")
-			air_mat.set_shader_parameter("body_share", 1.0 / 1.16)
-			var air: MeshInstance3D = _make_hi_sphere(p_rad * 1.16, air_mat, 40, 20)
-			air.name = "Air"
-			pm.add_child(air)
-		if not is_dest and p_kind == "gas":
-			# The whole giant leans; its clouds turn in the shader, so ring and shadow stay put.
-			var style: int = _giant_style(p)
-			pm.rotation_degrees = GasGiant.STYLES[style]["tilt"]
-			var gas_ring: MeshInstance3D = GasGiant.ring(style, p_rad, PlanetLand.seed_of(p))
-			if gas_ring != null:
-				pm.add_child(gas_ring)
+func _build_system_planet(p: Dictionary, pi: int, station_found: bool) -> bool:
+	var orb_r: float = float(p["orbit_r"])
+	# A golden angle apart, so the planets never bunch up behind the sun or behind each other.
+	p["orbit_ang"] = 0.05 - float(_current_sys_idx % 5) * 0.12 + float(pi) * 2.39996
+	# Refined translucent pearl-aqua hairline orbital ring
+	var orbit_ring: MeshInstance3D = _make_orbit_ring(orb_r)
+	_system_group.add_child(orbit_ring)
+	orbit_ring.rotation.y = -float(p["orbit_ang"])
+	p["sys_ring"] = orbit_ring
+	var t_sc: int = compute_stabilized_t_score(p)
+	var is_dest: bool = bool(p.get("destroyed", false))
+	var p_kind: String = _get_planet_kind(p)
+	var p_rad: float = 1.6 * float(GasGiant.STYLES[_giant_style(p)]["size"]) if p_kind == "gas" else (2.1 if p_kind == "gaia" else 1.85)
+	var pmat: Material = _make_planet_look(p, p_kind)
+	var pm: MeshInstance3D = _make_hi_sphere(p_rad, pmat, 48, 24)
+	var ang: float = float(p["orbit_ang"])
+	pm.position = Vector3(cos(ang) * orb_r, 0.0, sin(ang) * orb_r)
+	_system_group.add_child(pm)
+	p["sys_node"] = pm
+	pm.set_meta("reach", p_rad * (1.5 if p_kind == "gas" else 1.2))
 
-		if bool(p.get("colonized", false)):
-			var ring: MeshInstance3D = _make_halo_ring(p_rad + 0.42, 0.048, Color(0.32, 0.94, 0.78, 0.62), 64)
-			pm.add_child(ring)
-			if not station_found:
-				_station_planet_idx = pi
-				station_found = true
-		if pi == _station_planet_idx:
-			_station_reach = p_rad + 2.0
+	if not is_dest and (p_kind == "gaia" or t_sc >= 2):
+		var c_shell: MeshInstance3D = PartMeshFactory._sphere(p_rad * 1.045, AssetLib.make_clouds_material())
+		c_shell.name = "CloudShell"
+		pm.add_child(c_shell)
+	if not is_dest and p_kind != "gas" and (p_kind == "gaia" or t_sc >= 1):
+		var air_mat: ShaderMaterial = ShaderMaterial.new()
+		air_mat.shader = load("res://src/shaders/planet_atmosphere.gdshader")
+		air_mat.set_shader_parameter("body_share", 1.0 / 1.16)
+		var air: MeshInstance3D = _make_hi_sphere(p_rad * 1.16, air_mat, 40, 20)
+		air.name = "Air"
+		pm.add_child(air)
+	if not is_dest and p_kind == "gas":
+		# The whole giant leans; its clouds turn in the shader, so ring and shadow stay put.
+		var style: int = _giant_style(p)
+		pm.rotation_degrees = GasGiant.STYLES[style]["tilt"]
+		var gas_ring: MeshInstance3D = GasGiant.ring(style, p_rad, PlanetLand.seed_of(p))
+		if gas_ring != null:
+			pm.add_child(gas_ring)
 
-	# Choose allied home planet for space station if player hasn't colonized here
+	if bool(p.get("colonized", false)):
+		var ring: MeshInstance3D = _make_halo_ring(p_rad + 0.42, 0.048, Color(0.32, 0.94, 0.78, 0.62), 64)
+		pm.add_child(ring)
+		if not station_found:
+			_station_planet_idx = pi
+			station_found = true
+	if pi == _station_planet_idx:
+		_station_reach = p_rad + 2.0
+	return station_found
+
+
+func _build_system_station(sys: Dictionary, planets: Array, station_found: bool) -> bool:
 	var sys_owner: String = str(sys.get("owner", "Unbesiedelt"))
 	var has_station: bool = station_found or (sys_owner != "Unbesiedelt" and not bool(sys.get("hostile", false)) and planets.size() > 0)
 	if has_station:
@@ -1659,54 +1714,111 @@ func _rebuild_system_view() -> void:
 			_space_station = st_glb
 			_system_group.add_child(_space_station)
 			_station_orbit_ang = 0.4
+	return has_station
 
-	# Outer Asteroid Belt of tumbling cratered rocks with ore veins & crystal clusters
-	var belt_r_min: float = max_orbit_r + 3.2
-	var belt_count: int = 18
-	for ai: int in range(belt_count):
-		var a_ang: float = float(ai) * (TAU / float(belt_count)) + srng.randf_range(-0.18, 0.18)
-		var a_rad: float = belt_r_min + srng.randf_range(0.0, 4.4)
-		var a_sc: float = srng.randf_range(0.24, 0.58)
-		var rock: Node3D = AssetLib.spawn_model("asteroid_rock", a_sc, Color(1.0, 1.0, 1.0))
-		if rock != null:
-			_apply_space_prop_rim(rock, 0.26, 0.42, 0.85)
-			rock.position = Vector3(cos(a_ang) * a_rad, srng.randf_range(-1.1, 1.1), sin(a_ang) * a_rad)
-			rock.rotation = Vector3(srng.randf_range(0.0, TAU), srng.randf_range(0.0, TAU), srng.randf_range(0.0, TAU))
-			_system_group.add_child(rock)
-			_asteroids.append({
-				"node": rock,
-				"angle": a_ang,
-				"radius": a_rad,
-				"y": rock.position.y,
-				"orbit_speed": srng.randf_range(0.025, 0.065),
-				"tumble": Vector3(srng.randf_range(-0.5, 0.5), srng.randf_range(-0.7, 0.7), srng.randf_range(-0.4, 0.4)),
-			})
 
-	# 3 Ambient Trade Shuttles (nose towards +Z) arcing between planets/station
-	if planets.size() >= 2:
-		var shuttle_count: int = 3 if has_station else 2
-		for shi: int in range(shuttle_count):
-			var sh_glb: Node3D = _make_fleet_ship("trader", shi, 1.7)
-			if sh_glb != null:
-				_system_group.add_child(sh_glb)
-				sh_glb.add_child(_make_exhaust())
-				var from_i: int = shi % planets.size()
-				var to_i: int = (shi + 1) % planets.size()
-				_shuttles.append({
-					"node": sh_glb,
-					"from_idx": from_i,
-					"to_idx": to_i,
-					"t": srng.randf_range(0.0, 1.0),
-					"speed": srng.randf_range(0.11, 0.18),
-					"arc_h": srng.randf_range(1.6, 3.0),
-				})
+func _build_system_asteroid(ai: int, belt_count: int, belt_r_min: float, srng: RandomNumberGenerator) -> void:
+	var a_ang: float = float(ai) * (TAU / float(belt_count)) + srng.randf_range(-0.18, 0.18)
+	var a_rad: float = belt_r_min + srng.randf_range(0.0, 4.4)
+	var a_sc: float = srng.randf_range(0.24, 0.58)
+	var rock: Node3D = AssetLib.spawn_model("asteroid_rock", a_sc, Color(1.0, 1.0, 1.0))
+	if rock != null:
+		_apply_space_prop_rim(rock, 0.26, 0.42, 0.85)
+		rock.position = Vector3(cos(a_ang) * a_rad, srng.randf_range(-1.1, 1.1), sin(a_ang) * a_rad)
+		rock.rotation = Vector3(srng.randf_range(0.0, TAU), srng.randf_range(0.0, TAU), srng.randf_range(0.0, TAU))
+		_system_group.add_child(rock)
+		_asteroids.append({
+			"node": rock,
+			"angle": a_ang,
+			"radius": a_rad,
+			"y": rock.position.y,
+			"orbit_speed": srng.randf_range(0.025, 0.065),
+			"tumble": Vector3(srng.randf_range(-0.5, 0.5), srng.randf_range(-0.7, 0.7), srng.randf_range(-0.4, 0.4)),
+		})
 
+
+func _build_system_shuttle(shi: int, planets: Array, srng: RandomNumberGenerator) -> void:
+	var sh_glb: Node3D = _make_fleet_ship("trader", shi, 1.7)
+	if sh_glb != null:
+		_system_group.add_child(sh_glb)
+		sh_glb.add_child(_make_exhaust())
+		var from_i: int = shi % planets.size()
+		var to_i: int = (shi + 1) % planets.size()
+		_shuttles.append({
+			"node": sh_glb,
+			"from_idx": from_i,
+			"to_idx": to_i,
+			"t": srng.randf_range(0.0, 1.0),
+			"speed": srng.randf_range(0.11, 0.18),
+			"arc_h": srng.randf_range(1.6, 3.0),
+		})
+
+
+func _finish_system_view(sys: Dictionary) -> void:
 	# Spawn interceptors when entering non-bulwark hostile systems; standing bulwarks start their own fight.
 	if not _is_bulwark(_current_sys_idx) and (bool(sys.get("hostile", false)) or int(sys.get("relation", 50)) < 15):
 		_spawn_enemy_wave(2, false)
 
 
-func _refresh_planet_visuals() -> void:
+func _rebuild_system_view() -> void:
+	var sys: Dictionary = _systems[_current_sys_idx]
+	_clear_and_build_system_star(sys)
+	var srng: RandomNumberGenerator = RandomNumberGenerator.new()
+	srng.seed = 7700 + _current_sys_idx
+	var planets: Array = sys["planets"]
+	var max_orbit_r: float = 10.0
+	var station_found: bool = false
+	for pi: int in range(planets.size()):
+		var p: Dictionary = planets[pi]
+		max_orbit_r = maxf(max_orbit_r, float(p["orbit_r"]))
+		station_found = _build_system_planet(p, pi, station_found)
+	var has_station: bool = _build_system_station(sys, planets, station_found)
+	var belt_r_min: float = max_orbit_r + 3.2
+	var belt_count: int = 18
+	for ai: int in range(belt_count):
+		_build_system_asteroid(ai, belt_count, belt_r_min, srng)
+	if planets.size() >= 2:
+		var shuttle_count: int = 3 if has_station else 2
+		for shi: int in range(shuttle_count):
+			_build_system_shuttle(shi, planets, srng)
+	_finish_system_view(sys)
+
+
+func _build_initial_system_view() -> void:
+	var sys: Dictionary = _systems[_current_sys_idx]
+	_clear_and_build_system_star(sys)
+	if not await _breath():
+		return
+	var srng: RandomNumberGenerator = RandomNumberGenerator.new()
+	srng.seed = 7700 + _current_sys_idx
+	var planets: Array = sys["planets"]
+	var max_orbit_r: float = 10.0
+	var station_found: bool = false
+	for pi: int in range(planets.size()):
+		var p: Dictionary = planets[pi]
+		max_orbit_r = maxf(max_orbit_r, float(p["orbit_r"]))
+		station_found = _build_system_planet(p, pi, station_found)
+		if not await _breath():
+			return
+	var has_station: bool = _build_system_station(sys, planets, station_found)
+	if not await _breath():
+		return
+	var belt_r_min: float = max_orbit_r + 3.2
+	var belt_count: int = 18
+	for ai: int in range(belt_count):
+		_build_system_asteroid(ai, belt_count, belt_r_min, srng)
+		if not await _breath():
+			return
+	if planets.size() >= 2:
+		var shuttle_count: int = 3 if has_station else 2
+		for shi: int in range(shuttle_count):
+			_build_system_shuttle(shi, planets, srng)
+			if not await _breath():
+				return
+	_finish_system_view(sys)
+
+
+func _prepare_planet_visuals() -> Dictionary:
 	var planets: Array = _systems[_current_sys_idx]["planets"]
 	if _current_planet_idx >= planets.size():
 		_current_planet_idx = 0
@@ -1749,6 +1861,7 @@ func _refresh_planet_visuals() -> void:
 
 	# Rebuild surface vegetation, colonies, gas ring & orbital turret props
 	_planet_beacons.clear()
+	_planet_buildings.clear()
 	_flight.forget_vents()
 	_uber_turret_orbit = null
 	for group: Node3D in [_planet_props_group, _planet_orbit_group]:
@@ -1760,7 +1873,7 @@ func _refresh_planet_visuals() -> void:
 	var taken: Array[Vector3] = []
 	_planet_taken = taken
 	if is_destroyed:
-		return
+		return {"p": p, "p_kind": p_kind, "destroyed": true}
 	if _visits != null and _visits.is_inside_tree():
 		_visits.dress_planet(taken)
 
@@ -1770,7 +1883,10 @@ func _refresh_planet_visuals() -> void:
 		if gas_ring != null:
 			gas_ring.rotation_degrees = GasGiant.STYLES[style]["tilt"]
 			_planet_orbit_group.add_child(gas_ring)
+	return {"p": p, "p_kind": p_kind, "destroyed": false, "land_seed": land_seed, "to_land": to_land, "taken": taken}
 
+
+func _build_planet_geysers(p: Dictionary, p_kind: String, land_seed: Vector3, to_land: Basis, taken: Array[Vector3]) -> void:
 	if p_kind != "gas":
 		var sp_col: Color = _spice_tint(str(p.get("spice", "Pink-Glimmersalz")))
 		var vent_mesh: CylinderMesh = CylinderMesh.new()
@@ -1863,69 +1979,81 @@ func _refresh_planet_visuals() -> void:
 
 	for kind: String in ["lake", "volcano"]:
 		taken.append_array(PlanetWork.directions(p, kind))
-	var col_lvl: int = int(p.get("colony_level", 0))
-	if col_lvl > 0:
-		var col_ring_mesh: TorusMesh = TorusMesh.new()
-		col_ring_mesh.inner_radius = 0.56
-		col_ring_mesh.outer_radius = 0.68
-		col_ring_mesh.rings = 28
-		col_ring_mesh.ring_segments = 10
-		var col_ring_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.32, 0.90, 0.96), 0.34, 0.25, Color(0.24, 0.86, 0.96))
-		col_ring_mat.rim_enabled = true
-		col_ring_mat.rim = 0.38
-		col_ring_mat.emission_energy_multiplier = 0.28
-		var col_shield_mesh: SphereMesh = SphereMesh.new()
-		col_shield_mesh.radius = 0.72
-		col_shield_mesh.height = 1.12
-		col_shield_mesh.radial_segments = 24
-		col_shield_mesh.rings = 12
-		var col_shield_mat: StandardMaterial3D = StandardMaterial3D.new()
-		col_shield_mat.albedo_color = Color(0.26, 0.92, 1.0, 0.16)
-		col_shield_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		col_shield_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		col_shield_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		col_shield_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		col_shield_mat.cull_mode = BaseMaterial3D.CULL_BACK
-		for ci: int in range(col_lvl):
-			var c_ang: float = float(ci) * (TAU / maxf(1.0, float(col_lvl)))
-			var c_dir: Vector3 = Vector3(cos(c_ang) * 0.85, 0.52, sin(c_ang) * 0.85).normalized()
-			c_dir = PlanetLand.dry_spot(to_land * c_dir, land_seed, taken, 0.42, 0.14)
-			taken.append(c_dir)
-			var holder: Node3D = Node3D.new()
-			holder.name = "ColonyHub_%d" % ci
-			holder.position = c_dir * 6.45
-			_orient_to_normal(holder, c_dir)
-			holder.scale = Vector3.ONE * 1.8
-			var base_ring: MeshInstance3D = MeshInstance3D.new()
-			base_ring.name = "ColonyBaseRing"
-			base_ring.mesh = col_ring_mesh
-			base_ring.material_override = col_ring_mat
-			base_ring.position.y = 0.06
-			base_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			holder.add_child(base_ring)
-			var shield_aura: MeshInstance3D = MeshInstance3D.new()
-			shield_aura.name = "ColonyShieldAura"
-			shield_aura.mesh = col_shield_mesh
-			shield_aura.material_override = col_shield_mat
-			shield_aura.position.y = 0.22
-			shield_aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			holder.add_child(shield_aura)
-			var plan: Dictionary = MachineMaker.roll(ci + 2, "building", ["garden", "observatory", "hall", "wind"][ci % 4])
-			if _visits != null:
-				plan["colors"] = _visits.ship_here().get("colors", plan["colors"])
-				if ci == 0 and not _visits.hall_here().is_empty():
-					plan = _visits.hall_here()
-			holder.add_child(_fit_machine(plan, 1.35))
-			# Animated glowing colony beacon
-			var beacon_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(UITheme.ACCENT_CYAN, 0.1, 0.0, UITheme.ACCENT_CYAN)
-			beacon_mat.emission_energy_multiplier = 0.95
-			var beacon: MeshInstance3D = PartMeshFactory._sphere(0.18, beacon_mat)
-			beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			beacon.position = Vector3(0.0, 0.88, 0.0)
-			holder.add_child(beacon)
-			_planet_beacons.append({"node": beacon, "shield": shield_aura, "phase": float(ci) * 1.4})
-			_planet_props_group.add_child(holder)
 
+
+func _make_colony_shared() -> Dictionary:
+	var col_ring_mesh: TorusMesh = TorusMesh.new()
+	col_ring_mesh.inner_radius = 0.56
+	col_ring_mesh.outer_radius = 0.68
+	col_ring_mesh.rings = 28
+	col_ring_mesh.ring_segments = 10
+	var col_ring_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(Color(0.32, 0.90, 0.96), 0.34, 0.25, Color(0.24, 0.86, 0.96))
+	col_ring_mat.rim_enabled = true
+	col_ring_mat.rim = 0.38
+	col_ring_mat.emission_energy_multiplier = 0.28
+	var col_shield_mesh: SphereMesh = SphereMesh.new()
+	col_shield_mesh.radius = 0.72
+	col_shield_mesh.height = 1.12
+	col_shield_mesh.radial_segments = 24
+	col_shield_mesh.rings = 12
+	var col_shield_mat: StandardMaterial3D = StandardMaterial3D.new()
+	col_shield_mat.albedo_color = Color(0.26, 0.92, 1.0, 0.16)
+	col_shield_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	col_shield_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	col_shield_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	col_shield_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	col_shield_mat.cull_mode = BaseMaterial3D.CULL_BACK
+	return {
+		"ring_mesh": col_ring_mesh,
+		"ring_mat": col_ring_mat,
+		"shield_mesh": col_shield_mesh,
+		"shield_mat": col_shield_mat,
+	}
+
+
+func _build_planet_colony_hub(ci: int, col_lvl: int, land_seed: Vector3, to_land: Basis, taken: Array[Vector3], shared: Dictionary) -> void:
+	var c_ang: float = float(ci) * (TAU / maxf(1.0, float(col_lvl)))
+	var c_dir: Vector3 = Vector3(cos(c_ang) * 0.85, 0.52, sin(c_ang) * 0.85).normalized()
+	c_dir = PlanetLand.dry_spot(to_land * c_dir, land_seed, taken, 0.42, 0.14)
+	taken.append(c_dir)
+	var holder: Node3D = Node3D.new()
+	holder.name = "ColonyHub_%d" % ci
+	holder.position = c_dir * 6.45
+	_orient_to_normal(holder, c_dir)
+	holder.scale = Vector3.ONE * 1.8
+	var base_ring: MeshInstance3D = MeshInstance3D.new()
+	base_ring.name = "ColonyBaseRing"
+	base_ring.mesh = shared["ring_mesh"] as Mesh
+	base_ring.material_override = shared["ring_mat"] as Material
+	base_ring.position.y = 0.06
+	base_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holder.add_child(base_ring)
+	var shield_aura: MeshInstance3D = MeshInstance3D.new()
+	shield_aura.name = "ColonyShieldAura"
+	shield_aura.mesh = shared["shield_mesh"] as Mesh
+	shield_aura.material_override = shared["shield_mat"] as Material
+	shield_aura.position.y = 0.22
+	shield_aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holder.add_child(shield_aura)
+	var plan: Dictionary = MachineMaker.roll(ci + 2, "building", ["garden", "observatory", "hall", "wind"][ci % 4])
+	if _visits != null:
+		plan["colors"] = _visits.ship_here().get("colors", plan["colors"])
+		if ci == 0 and not _visits.hall_here().is_empty():
+			plan = _visits.hall_here()
+	holder.add_child(_fit_machine(plan, 1.35))
+	# Animated glowing colony beacon
+	var beacon_mat: StandardMaterial3D = PartMeshFactory.make_solid_material(UITheme.ACCENT_CYAN, 0.1, 0.0, UITheme.ACCENT_CYAN)
+	beacon_mat.emission_energy_multiplier = 0.95
+	var beacon: MeshInstance3D = PartMeshFactory._sphere(0.18, beacon_mat)
+	beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beacon.position = Vector3(0.0, 0.88, 0.0)
+	holder.add_child(beacon)
+	_planet_beacons.append({"node": beacon, "shield": shield_aura, "phase": float(ci) * 1.4})
+	_planet_buildings.append({"node": holder, "alpha": 1.0, "slots": []})
+	_planet_props_group.add_child(holder)
+
+
+func _build_planet_monolith(p: Dictionary, land_seed: Vector3, to_land: Basis, taken: Array[Vector3]) -> void:
 	if bool(p.get("monolith_placed", false)):
 		var m_dir: Vector3 = PlanetLand.dry_spot(to_land * Vector3(0.0, 0.92, 0.38), land_seed, taken, 0.35)
 		taken.append(m_dir)
@@ -1941,22 +2069,11 @@ func _refresh_planet_visuals() -> void:
 		mono_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mono_ring.position.y = 0.08
 		m_holder.add_child(mono_ring)
+		_planet_buildings.append({"node": m_holder, "alpha": 1.0, "slots": []})
 		_planet_props_group.add_child(m_holder)
 
-	var flora_v: Variant = p.get("flora", {})
-	var flora: Dictionary = flora_v as Dictionary if flora_v is Dictionary else {}
-	var flora_total: int = int(flora.get("small", 0)) + int(flora.get("medium", 0)) + int(flora.get("large", 0))
-	if p_kind != "gas":
-		var leaf: Color = (WORLD_COLORS[p_kind][3] as Color).lerp(Color(0.24, 0.62, 0.22), 0.7) if WORLD_COLORS.has(p_kind) else Color(0.24, 0.62, 0.22)
-		var fauna_v: Variant = p.get("fauna", {})
-		var herds: int = 0
-		for kind: String in LifeBoard.ANIMALS:
-			herds += int((fauna_v as Dictionary).get(kind, 0)) if fauna_v is Dictionary else 0
-		var sown: Array[Vector3] = PlanetWork.directions(p, "flora")
-		_work.furnish(_planet_props_group, p, land_seed, leaf, taken, clampi(herds, 0, 9))
-		if flora_total > sown.size():
-			_planet_props_group.add_child(PlanetLand.forest(land_seed, mini(26, (flora_total - sown.size()) * 3), 6.48, leaf, taken + sown))
 
+func _build_planet_turret_and_sync(p: Dictionary, p_kind: String) -> void:
 	if bool(p.get("uber_turret", false)):
 		var orbit_root: Node3D = Node3D.new()
 		orbit_root.name = "UberTurretOrbit"
@@ -2030,6 +2147,82 @@ func _refresh_planet_visuals() -> void:
 	var sys_node: MeshInstance3D = p.get("sys_node") as MeshInstance3D
 	if sys_node != null:
 		sys_node.material_override = _make_planet_look(p, p_kind)
+
+
+func _refresh_planet_visuals() -> void:
+	var prep: Dictionary = _prepare_planet_visuals()
+	if bool(prep["destroyed"]):
+		return
+	var p: Dictionary = prep["p"] as Dictionary
+	var p_kind: String = str(prep["p_kind"])
+	var land_seed: Vector3 = prep["land_seed"] as Vector3
+	var to_land: Basis = prep["to_land"] as Basis
+	var taken: Array[Vector3] = prep["taken"] as Array[Vector3]
+	_build_planet_geysers(p, p_kind, land_seed, to_land, taken)
+	var col_lvl: int = int(p.get("colony_level", 0))
+	if col_lvl > 0:
+		var shared: Dictionary = _make_colony_shared()
+		for ci: int in range(col_lvl):
+			_build_planet_colony_hub(ci, col_lvl, land_seed, to_land, taken, shared)
+	_build_planet_monolith(p, land_seed, to_land, taken)
+	var flora_v: Variant = p.get("flora", {})
+	var flora: Dictionary = flora_v as Dictionary if flora_v is Dictionary else {}
+	var flora_total: int = int(flora.get("small", 0)) + int(flora.get("medium", 0)) + int(flora.get("large", 0))
+	if p_kind != "gas":
+		var leaf: Color = (WORLD_COLORS[p_kind][3] as Color).lerp(Color(0.24, 0.62, 0.22), 0.7) if WORLD_COLORS.has(p_kind) else Color(0.24, 0.62, 0.22)
+		var fauna_v: Variant = p.get("fauna", {})
+		var herds: int = 0
+		for kind: String in LifeBoard.ANIMALS:
+			herds += int((fauna_v as Dictionary).get(kind, 0)) if fauna_v is Dictionary else 0
+		var sown: Array[Vector3] = PlanetWork.directions(p, "flora")
+		_work.furnish(_planet_props_group, p, land_seed, leaf, taken, clampi(herds, 0, 9))
+		if flora_total > sown.size():
+			_planet_props_group.add_child(PlanetLand.forest(land_seed, mini(26, (flora_total - sown.size()) * 3), 6.48, leaf, taken + sown))
+	_build_planet_turret_and_sync(p, p_kind)
+
+
+func _build_initial_planet_visuals() -> void:
+	var prep: Dictionary = _prepare_planet_visuals()
+	if bool(prep["destroyed"]):
+		return
+	if not await _breath():
+		return
+	var p: Dictionary = prep["p"] as Dictionary
+	var p_kind: String = str(prep["p_kind"])
+	var land_seed: Vector3 = prep["land_seed"] as Vector3
+	var to_land: Basis = prep["to_land"] as Basis
+	var taken: Array[Vector3] = prep["taken"] as Array[Vector3]
+	_build_planet_geysers(p, p_kind, land_seed, to_land, taken)
+	if not await _breath():
+		return
+	var col_lvl: int = int(p.get("colony_level", 0))
+	if col_lvl > 0:
+		var shared: Dictionary = _make_colony_shared()
+		for ci: int in range(col_lvl):
+			_build_planet_colony_hub(ci, col_lvl, land_seed, to_land, taken, shared)
+			if not await _breath():
+				return
+	_build_planet_monolith(p, land_seed, to_land, taken)
+	if not await _breath():
+		return
+	var flora_v: Variant = p.get("flora", {})
+	var flora: Dictionary = flora_v as Dictionary if flora_v is Dictionary else {}
+	var flora_total: int = int(flora.get("small", 0)) + int(flora.get("medium", 0)) + int(flora.get("large", 0))
+	if p_kind != "gas":
+		var leaf: Color = (WORLD_COLORS[p_kind][3] as Color).lerp(Color(0.24, 0.62, 0.22), 0.7) if WORLD_COLORS.has(p_kind) else Color(0.24, 0.62, 0.22)
+		var fauna_v: Variant = p.get("fauna", {})
+		var herds: int = 0
+		for kind: String in LifeBoard.ANIMALS:
+			herds += int((fauna_v as Dictionary).get(kind, 0)) if fauna_v is Dictionary else 0
+		var sown: Array[Vector3] = PlanetWork.directions(p, "flora")
+		_work.furnish(_planet_props_group, p, land_seed, leaf, taken, clampi(herds, 0, 9))
+		if not await _breath():
+			return
+		if flora_total > sown.size():
+			_planet_props_group.add_child(PlanetLand.forest(land_seed, mini(26, (flora_total - sown.size()) * 3), 6.48, leaf, taken + sown))
+			if not await _breath():
+				return
+	_build_planet_turret_and_sync(p, p_kind)
 
 
 ## From the world into the space of the planet's own ground.
@@ -2114,6 +2307,8 @@ func _set_zoom_tier(tier: int) -> void:
 		_clear_fire()
 		_work.stop()
 		_beam.clear()
+		if _zoom_tier == ZoomTier.PLANET:
+			_reset_building_fades()
 	_zoom_tier = tier
 	_fire.size = 0.62 if tier == ZoomTier.PLANET else 1.0
 	_galaxy_group.visible = (tier == ZoomTier.GALAXY)
@@ -2209,11 +2404,17 @@ func _apply_dock_shape() -> void:
 
 
 func _process(delta: float) -> void:
+	if not built:
+		return
 	_anim_time += delta
 	if _visits.watching:
 		_shake = GameFeel.shake(_cam, 0.0, delta)
 		_visits.place_camera(_cam)
 		_visits.tick(delta)
+		return
+	if _bond.fest_active():
+		_shake = GameFeel.shake(_cam, 0.0, delta)
+		_bond.fest_tick(delta, _cam)
 		return
 	_superpower_cd = maxf(0.0, _superpower_cd - delta)
 	_auto_turret_timer = maxf(0.0, _auto_turret_timer - delta)
@@ -2354,6 +2555,7 @@ func _process(delta: float) -> void:
 
 	if _zoom_tier == ZoomTier.PLANET:
 		_tick_beam(delta)
+		_tick_building_fades(delta)
 
 	_visits.tick(delta)
 	_bond.tick(delta)
@@ -3849,6 +4051,145 @@ func _tick_beam(delta: float) -> void:
 	elif not _flight.is_flying_to():
 		# Whoever takes the stick decides where to go.
 		_beam.wants_beast = false
+
+
+func _reset_building_fades() -> void:
+	for entry: Dictionary in _planet_buildings:
+		_apply_building_fade(entry, 1.0)
+
+
+func _tick_building_fades(delta: float) -> void:
+	if _planet_buildings.is_empty() or _cam == null or not is_instance_valid(_cam):
+		return
+	var targets: Array[Vector3] = _beam.focus_points(_work, _ship_pos, _flight.up)
+	var eye: Vector3 = _cam.global_position
+	for entry: Dictionary in _planet_buildings:
+		var hub: Node3D = entry["node"] as Node3D
+		if not is_instance_valid(hub):
+			continue
+		var cover: float = _building_cover(hub, eye, targets)
+		var want: float = lerpf(1.0, BUILDING_FADE_MIN, cover)
+		var cur: float = float(entry["alpha"])
+		var next_a: float = move_toward(cur, want, delta * BUILDING_FADE_SPEED) if delta > 0.0 else want
+		if absf(next_a - cur) > 0.0005 or (want >= 0.999 and not (entry["slots"] as Array).is_empty() and next_a >= 0.999):
+			_apply_building_fade(entry, next_a)
+
+
+func _building_cover(hub: Node3D, eye: Vector3, targets: Array[Vector3]) -> float:
+	if targets.is_empty():
+		return 0.0
+	var base: Vector3 = hub.global_position
+	var up: Vector3 = hub.global_basis.y.normalized()
+	var best: float = 0.0
+	for target: Vector3 in targets:
+		var line: Vector3 = target - eye
+		var line_len: float = line.length()
+		if line_len < 0.2:
+			continue
+		var dir: Vector3 = line / line_len
+		for h: float in [0.45, 1.15, 1.90]:
+			var pt: Vector3 = base + up * h
+			var rel: Vector3 = pt - eye
+			var proj: float = rel.dot(dir)
+			if proj <= 0.1 or proj >= line_len + 0.65:
+				continue
+			var perp: float = (rel - dir * proj).length()
+			var along_w: float = smoothstep(0.1, 0.8, proj) * (1.0 - smoothstep(line_len - 0.15, line_len + 0.65, proj))
+			var side_w: float = 1.0 - smoothstep(1.35, 2.25, perp)
+			best = maxf(best, along_w * side_w)
+	return best
+
+
+func _apply_building_fade(entry: Dictionary, alpha: float) -> void:
+	var hub: Node3D = entry["node"] as Node3D
+	if not is_instance_valid(hub):
+		return
+	var slots: Array = entry["slots"] as Array
+	if alpha >= 0.999:
+		if not slots.is_empty():
+			for sl: Dictionary in slots:
+				var mi: MeshInstance3D = sl["mi"] as MeshInstance3D
+				if not is_instance_valid(mi):
+					continue
+				var idx: int = int(sl["slot"])
+				if idx < 0:
+					mi.material_override = sl["orig"] as Material
+				else:
+					mi.set_surface_override_material(idx, sl["orig"] as Material)
+			slots.clear()
+		entry["alpha"] = 1.0
+		return
+	if slots.is_empty():
+		slots = _prepare_building_slots(hub)
+		entry["slots"] = slots
+	for sl: Dictionary in slots:
+		var dup: StandardMaterial3D = sl["dup"] as StandardMaterial3D
+		dup.albedo_color.a = float(sl["base_a"]) * alpha
+		if dup.emission_enabled:
+			dup.emission_energy_multiplier = float(sl["base_emit"]) * alpha
+	entry["alpha"] = alpha
+
+
+func _prepare_building_slots(hub: Node3D) -> Array[Dictionary]:
+	var slots: Array[Dictionary] = []
+	var stack: Array[Node] = [hub]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi: MeshInstance3D = cur as MeshInstance3D
+			if mi.material_override != null:
+				var dup: StandardMaterial3D = _fade_copy_of(mi.material_override)
+				if dup != null:
+					slots.append({
+						"mi": mi,
+						"slot": -1,
+						"orig": mi.material_override,
+						"dup": dup,
+						"base_a": dup.albedo_color.a,
+						"base_emit": dup.emission_energy_multiplier,
+					})
+					mi.material_override = dup
+			elif mi.mesh != null:
+				for s: int in range(mi.mesh.get_surface_count()):
+					var orig_ov: Material = mi.get_surface_override_material(s)
+					var src: Material = orig_ov if orig_ov != null else mi.mesh.surface_get_material(s)
+					var dup: StandardMaterial3D = _fade_copy_of(src)
+					if dup != null:
+						slots.append({
+							"mi": mi,
+							"slot": s,
+							"orig": orig_ov,
+							"dup": dup,
+							"base_a": dup.albedo_color.a,
+							"base_emit": dup.emission_energy_multiplier,
+						})
+						mi.set_surface_override_material(s, dup)
+		for ch: Node in cur.get_children():
+			stack.append(ch)
+	return slots
+
+
+static func _fade_copy_of(src: Material) -> StandardMaterial3D:
+	if src is StandardMaterial3D:
+		var dup: StandardMaterial3D = (src as StandardMaterial3D).duplicate() as StandardMaterial3D
+		if dup.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+			dup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		return dup
+	if src is ShaderMaterial:
+		var sm: ShaderMaterial = src as ShaderMaterial
+		var base_v: Variant = sm.get_shader_parameter("base_color")
+		var col: Color = base_v as Color if base_v is Color else Color(0.62, 0.72, 0.76)
+		var tint_amt: float = clampf(float(sm.get_shader_parameter("part_tint_amount")), 0.0, 1.0)
+		if tint_amt > 0.01:
+			var tint_v: Variant = sm.get_shader_parameter("part_tint")
+			if tint_v is Color:
+				col = col.lerp(tint_v as Color, tint_amt)
+		var rough_v: Variant = sm.get_shader_parameter("roughness_val")
+		var metal_v: Variant = sm.get_shader_parameter("metallic_val")
+		var dup: StandardMaterial3D = PartMeshFactory.make_solid_material(col, float(rough_v) if rough_v != null else 0.72, float(metal_v) if metal_v != null else 0.04)
+		dup.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		return dup
+	return null
 
 
 ## Brings Glimmersalz aboard, as much as there is room for.
@@ -5606,8 +5947,12 @@ func _build_ui() -> void:
 	_tool_scroll_box = HBoxContainer.new()
 	_tool_scroll_box.add_theme_constant_override("separation", 16)
 	scroll_pad.add_child(_tool_scroll_box)
+	if not await _breath():
+		return
 
 	_apply_responsive_hud_layout()
+	if not await _breath():
+		return
 
 	# Diplomacy, Missions & Rank Modal Dialog
 	_dip_dialog = SpaceDiplomacyScript.new()

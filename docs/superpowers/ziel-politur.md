@@ -107,7 +107,7 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Klang: Fahrten hört man. Beim Mitfahren in der Zivilisation tuckert der Motor, rauscht die Bugwelle oder brummt der Propeller, auf dem Grummhorn hört man Hufe und Wind, in den Nachbardörfern Steinschlag und Graben (`AudioSynth.travel()`, alles aus `tools/audio/make_audio.py`)
 - [x] Klang: Was fliegt, hört man. Kreatur: Absprung, Flügelschlag, Gleitwind und Landung (vorher klang ein Hüpfer wie ein Knopf). Weltraum: Antrieb zwischen den Sternen, gedrosselter Flug über Planeten, eigener Sternensprung
 - [x] Klang: Schritte der Kreatur sind zu hören, im Takt der Beine: Gras, Sand, Fels, Schnee, Waten und Schwimmzüge klingen verschieden, Schleichen leiser als Rennen. Wasserringe entstehen jetzt mit jedem Schritt. Der Urgigant ist schon von Weitem zu hören (`play_step`, `ProceduralAnimator.stepped`)
-- [ ] Klang: Im Stamm laufen alle noch lautlos, und das eigene Rudel ist in der Kreaturphase ebenfalls stumm
+- [x] Klang: Auch im Stamm und im eigenen Rudel hört man Schritte. Höchstens acht je Sekunde, die nächsten zuerst; sie verdrängen nie ein wichtigeres Geräusch. Offen: Auf dem Steg klingt es noch wie im Wasser
 - [x] Stamm: Nach einem Überfall auf das eigene Dorf wartet ein Bote des Angreifers am Boot, zwei Tipps führen direkt zum Film und von dort zur Rache. Ohne Netz schlägt höchstens einmal am Tag ein selbst überfallenes Bot-Dorf zurück, und jeder abgewehrte Stern bringt einmal 4 DNA
 - [x] Stamm: Freundliche Besuche sieht man im eigenen Dorf: Der Gast legt mit dem Boot an, singt und tanzt am Feuer, wird mit einem Tipp begrüßt, stellt seinen Korb ab, und das Boot fährt zum Gegenbesuch; offline kommt der Häuptling eines Bot-Dorfs nach einem Fest (`village_guest.gd`, `village_guests.gd`, Route `/v1/raid/visit`)
 - [x] Stamm: Sammeln sieht man. Früchte hängen so viele am Baum, wie es Ladungen gibt, werden heruntergeschüttelt und aufgelesen; gefischt wird mit dem Speer auf dem Steg, Fischschatten ziehen darum herum. Wer weiter tippt, hilft mit (`tribe_work.gd`), Erträge bleiben gleich
@@ -123,7 +123,7 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Stamm: Jedes Nachbardorf hat ein sichtbares Handwerk. Es pflückt Obst, fischt mit dem Speer, zieht Rüben aus dem Beet oder bricht Steine, trägt alles heim und stapelt es; ist der Stapel voll, wird gefeiert. Vorher standen die Sammler in vier von fünf Dörfern dauerhaft vor einem Baumstamm fest (`rival_work.gd`, nur Optik)
 - [x] Stamm: Die Häuptlinge der Nachbardörfer leben. Mit Federstab rühren sie im Kessel, prüfen den Vorrat und schauen bei der Arbeit zu. Deinem Stamm gehen sie entgegen, je nach Stimmung freundlich oder drohend, zu Musik tanzen sie immer wilder, und im Überfall kommen die Gegenschläge sichtbar von ihnen (`rival_chief.gd`, nur Optik)
 - [x] Stamm: Ein Nachbardorf stand mit Feuer, Banner und Hütte im Bach, Dörfer suchen sich jetzt trockenen Boden
-- [ ] Stamm: Hochkant liegt der Steg des Gasts links außerhalb des Bildes, nur das Herz am Rand weist hin
+- [x] Stamm: Hochkant gleitet der Blick sanft zum Steg, wenn ein Gast anlegt; wer selbst steuert, wird nicht gestört
 - [ ] Bündnisse und Ranglisten auch außerhalb des Weltraums, falls sie zu einer Phase passen
 - [x] Live-Anzeige anderer Spieler (Position in Echtzeit) durch asynchrone Spuren ersetzt, die Route `/v1/live` gibt es nicht mehr
 
@@ -157,11 +157,11 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [x] Stufenstart: Kreatur, Stamm und Zivilisation bauen sich hinter dem Ladebild in kleinen Portionen auf, Bild und Balken laufen weiter. Längster Stillstand beim Aufbau ohne Grafik gemessen: Kreatur 950 → 84 ms, Stamm 1090 → 78, Zivilisation 590 → 116 (`stage_breath.gd`; neue lange Schritte mit `await StageBreath.pause()` trennen)
 - [ ] Stufenstart: Der erste gezeichnete Frame einer Phase dauert im Software-Renderer bei kaltem Shader-Cache noch 6 bis 10 Sekunden; auf einem echten Handy messen, bevor daran gearbeitet wird
 - [x] Stufenstart: Auch Zelle und Überfall bauen sich in kleinen Portionen auf, längster Stillstand ohne Grafik gemessen 102 → 25 ms und 99 → 39 ms
-- [ ] Stufenstart: Der Weltraum baut noch am Stück
+- [x] Stufenstart: Auch der Weltraum baut sich in Portionen auf, längster Stillstand ohne Grafik gemessen 440 → 31 ms
 - [ ] Die APK wächst durch die übersetzten Shader von 108 auf 134 MB; x86_64 weglassen würde sie wieder kleiner machen
 - [x] Weltraum: Heimatplaneten anderer liegen in der eigenen Galaxie, man lässt ein Geschenk da, und der andere sieht im Film, wie es gebracht wird. Die Live-Positionen sind hier weg
 - [x] Weltraum: Bund mit bis zu fünf Reichen. Wer beschenkt hat, fragt an, der andere antwortet später; zusammen speist man ein Leuchtfeuer mit Glimmersalz, die hellsten der Woche stehen als Lichtsäulen nebeneinander. Offline machen Völker der Galaxie mit
-- [ ] Weltraum: Ein Bund könnte mehr gemeinsam tun (ein Riff, ein Riesenkristall oder ein Festplanet, an dem alle nacheinander bauen)
+- [x] Weltraum: Jeder Bund hat einen Festplaneten. Jede neue Stufe des Leuchtfeuers gibt einen Bauplatz, jeder setzt am Tag höchstens eins von sechs Dingen (Hain, Brunnen, Laterne, Statue, Bühne, Bogen), und was die anderen gebaut haben, steigt beim nächsten Besuch vor den Augen auf. Offline bauen die Völker der Galaxie mit (`fest_rules.gd`, `fest_planet.gd`)
 - [x] Weltraum: Das Schiff fliegt mit Stick oder Tipp rund um den Planeten, holt über Schloten Glimmersalz hoch, die Nachtseite liegt im Mondlicht
 - [x] Weltraum: Schnee und Eis haben blaue Schatten, Falten und Risse statt weißer Flecken, Gebirge und Wüsten haben feines Relief und Dünen; der Planeten-Shader rechnet dabei etwas weniger als vorher
 - [x] Weltraum: Statt der Zahlenzeile zeigt eine gezeichnete Tafel das Klima als Zielscheibe (ein Pfeil zeigt, wohin das gewählte Werkzeug schiebt), Pflanzen und Tiere je Stufe und in Worten, was fehlt. Gesät wird Stufe für Stufe
@@ -171,9 +171,9 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [x] Weltraum: Terraforming geschieht dort, wo das Schiff schwebt. Ein neues Klima läuft als Welle um den Planeten, der Vulkan-Zünder lässt einen rauchenden Kegel aufsteigen (im Meer eine Insel), der Eis-Asteroid schlägt einen Kratersee (im Meer ein Atoll), Gesätes begrünt den Boden ringsum, und Tierherden sind zu sehen. Alles bleibt im Spielstand (`planet_work.gd`)
 - [x] Weltraum: Herden ziehen in weiten Runden umher, bleiben stehen und grasen. Der Leuchtfaden fliegt zur nächsten Herde, hebt zwei Tiere taumelnd an Bord (die übrigen erschrecken, nach einer Weile wächst Nachwuchs nach) und setzt sie auf jungen Welten eins nach dem anderen ab; die Kamera senkt sich dabei. Mengen und Preise sind gleich geblieben (`life_beam.gd`)
 - [x] Weltraum: Ein Tipp auf eine Herde holt genau diese Tierart, und der Laderaum zeigt jedes Tier, jeden Setzling und jeden Tropfen. Ein Ring zeigt, wer hier als Nächstes abgesetzt würde; passt die Art genau, gibt es ein paar XP (`life_hold.gd`)
-- [ ] Weltraum: Die großen Gebäude auf dem Heimatplaneten verdecken aus der Nähe Herde und Leuchtfaden
+- [x] Weltraum: Große Gebäude auf dem Heimatplaneten werden durchscheinend, solange sie Herde oder Leuchtfaden verdecken
 - [x] Weltraum: Der Heimatplanet anderer hat jetzt dieselben Küsten, Vulkane, Seen, Haine und Herden wie bei ihnen selbst. Was seit dem letzten Besuch neu ist, steigt vor den Augen des Besuchers auf; offline bauen die Völker der Galaxie höchstens ein Ding am Tag
-- [ ] Weltraum: Der Name am Schiff eines anderen liegt manchmal hinter den Geschenk-Knöpfen oder dem Hinweistext
+- [x] Weltraum: Der Name am Schiff eines anderen blendet hinter Knöpfen und Hinweistext aus
 - [x] Tests: Der Lauf geht in zwei Hälften nebeneinander und braucht so noch rund 50 Sekunden (siehe README)
 
 ## Liste: Kreaturen

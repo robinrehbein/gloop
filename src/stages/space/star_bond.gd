@@ -13,6 +13,7 @@ const FRESH: float = 60.0
 var state: Dictionary = {}
 ## The bond with peoples of the galaxy, for playing without a connection.
 var home: Dictionary = BondRules.fresh_home()
+var fest_home: Dictionary = FestRules.fresh()
 var _online: bool = false
 var _stage: Node = null
 var _wait: float = 1.6
@@ -32,9 +33,11 @@ var _bars: Bars = null
 var _people: Label = null
 var _yes: Button = null
 var _no: Button = null
+var _fest_btn: Button = null
 var _leave: Button = null
 var _asker: Dictionary = {}
 var _sure: bool = false
+var _fest: FestPlanet = null
 
 
 func _init(stage: Node) -> void:
@@ -44,15 +47,21 @@ func _init(stage: Node) -> void:
 func begin() -> void:
 	_marks = Node3D.new()
 	_stage._galaxy_group.add_child(_marks)
+	_fest = FestPlanet.new(_stage, self)
+	add_child(_fest)
+	_fest.begin()
 	_build_ui()
 
 
 func store() -> Dictionary:
-	return home.duplicate(true)
+	var out: Dictionary = home.duplicate(true)
+	out["fest"] = fest_home.duplicate(true)
+	return out
 
 
 func restore(raw: Variant) -> void:
 	home = BondRules.clean_home(raw, _stage._systems.size())
+	fest_home = FestRules.clean(raw.get("fest") if raw is Dictionary else null)
 
 
 ## Who lives here, as the bond knows them: another player, or a people of the galaxy.
@@ -73,7 +82,32 @@ func refresh() -> void:
 
 
 func is_open() -> bool:
+	return is_card_open() or fest_active()
+
+
+func is_card_open() -> bool:
 	return _card != null and _card.visible
+
+
+func close_card() -> void:
+	_card.visible = false
+	_shade.visible = false
+	_stage._hud_canvas.visible = true
+
+
+func fest_active() -> bool:
+	return _fest != null and _fest.active
+
+
+func fest_tick(delta: float, cam: Camera3D) -> void:
+	if _fest != null:
+		_fest.tick(delta, cam)
+
+
+func do_fest(kind: String, spot: Array, tint: String, look: Dictionary) -> bool:
+	if _online:
+		return await _do("fest", {"kind": kind, "spot": spot, "tint": tint})
+	return await _do("fest", {"kind": kind, "spot": spot, "tint": tint, "look": look, "author": SharedWorldManager.player_id, "by": "Du"})
 
 
 func _do(deed: String, more: Dictionary = {}) -> bool:
@@ -81,9 +115,9 @@ func _do(deed: String, more: Dictionary = {}) -> bool:
 		return false
 	if not _online:
 		var now: int = int(Time.get_unix_time_from_system())
-		var done: bool = BondRules.home_deed(home, deed, more, now)
+		var done: bool = BondRules.home_deed(home, deed, more, now, fest_home)
 		_wait = FRESH
-		take(BondRules.home_state(home, _stage._systems.map(func(s: Dictionary) -> String: return str(s["name"])), SharedWorldManager.player_id, now))
+		take(BondRules.home_state(home, _stage._systems.map(func(s: Dictionary) -> String: return str(s["name"])), SharedWorldManager.player_id, now, _world_seed(), fest_home))
 		return done
 	_acting = deed != "look"
 	# A look may be under way already.
@@ -121,8 +155,16 @@ func take(fresh: Dictionary) -> void:
 	if not bond.is_empty():
 		_thank(BondRules.level(bond["light"]))
 	_mark_galaxy()
-	if is_open():
+	if _fest != null:
+		_fest.refresh()
+	if is_card_open():
 		_fill()
+
+
+func _world_seed() -> int:
+	if _stage._systems.is_empty() or _stage._home_sys_idx < 0 or _stage._home_sys_idx >= _stage._systems.size():
+		return 0
+	return str(_stage._systems[_stage._home_sys_idx].get("name", "")).hash()
 
 
 ## Every step of the beacon thanks each member once a week.
@@ -144,6 +186,8 @@ func _mark_galaxy() -> void:
 	for old: Node in _marks.get_children():
 		old.queue_free()
 	_light = null
+	if _fest != null:
+		_fest.clear_marker()
 	var bond: Dictionary = state["bond"]
 	if bond.is_empty():
 		return
@@ -152,6 +196,8 @@ func _mark_galaxy() -> void:
 	_light.name = "Beacon"
 	_light.position = at + BESIDE
 	_marks.add_child(_light)
+	if _fest != null:
+		_fest.mark_galaxy(_stage._galaxy_group, _light.position)
 	_tall = 5.0 + 13.0 * BondRules.share(bond["light"])
 	_light.add_child(_column(1.5, _tall, Color(1.0, 0.72, 0.30, 0.42)))
 	_light.add_child(_column(0.55, _tall * 0.94, Color(1.0, 0.95, 0.76, 0.95)))
@@ -206,10 +252,14 @@ static func _column(wide: float, tall: float, color: Color) -> MeshInstance3D:
 
 ## True if the tap was meant for this.
 func tap(screen: Vector2) -> bool:
-	if is_open():
+	if fest_active():
+		return true
+	if is_card_open():
 		return true
 	if _bubble != null and _bubble.visible and _stage._cam.unproject_position(_bubble.global_position).distance_to(screen) < 46.0:
 		_open(state["asks"][0])
+		return true
+	if _fest != null and _fest.tap_galaxy(screen):
 		return true
 	if _light == null or _stage._zoom_tier != _stage.ZoomTier.GALAXY:
 		return false
@@ -230,10 +280,14 @@ func tick(delta: float) -> void:
 		_online = SharedWorldManager.online_enabled
 		state = {}
 		_wait = 0.0
-		if is_open():
+		if fest_active():
+			_fest.close()
+		if is_card_open():
 			close()
 		for old: Node in _marks.get_children():
 			old.queue_free()
+		if _fest != null:
+			_fest.clear_marker()
 		_light = null
 	if _wait <= 0.0 and not _busy:
 		_wait = FRESH
@@ -251,7 +305,7 @@ func tick(delta: float) -> void:
 		var view: Vector2 = LayoutManager.viewport_size
 		var beside: float = 6.0 if LayoutManager.is_portrait else _stage._get_space_radar_size().x + 14.0
 		_row.position = Vector2(view.x - _row.size.x - beside - float(LayoutManager.safe_area_insets.get("right", 0.0)), view.y * (0.40 if LayoutManager.is_portrait else 0.5) - _row.size.y * 0.5)
-	if is_open():
+	if is_card_open():
 		_place_card()
 
 
@@ -317,9 +371,7 @@ func _open(asker: Dictionary) -> void:
 
 func close() -> void:
 	AudioSynth.play_click()
-	_card.visible = false
-	_shade.visible = false
-	_stage._hud_canvas.visible = true
+	close_card()
 	TouchInput.set_gameplay_capture(true)
 	_stage._sync_hud_geometry()
 
@@ -343,6 +395,7 @@ func _fill() -> void:
 		return
 	_bars.visible = not question
 	_people.visible = not question
+	_fest_btn.visible = not question
 	_leave.visible = not question
 	_leave.text = "Wirklich verlassen?" if _sure else "Bund verlassen"
 	if question:
@@ -439,9 +492,10 @@ func _build_ui() -> void:
 	_text = _stage._visits._make_label(15)
 	_people = _stage._visits._make_label(14)
 	_people.add_theme_color_override("font_color", GOLD)
-	var line: HBoxContainer = HBoxContainer.new()
+	var line: BoxContainer = BoxContainer.new()
+	line.name = "BondLine"
 	line.alignment = BoxContainer.ALIGNMENT_CENTER
-	line.add_theme_constant_override("separation", 10)
+	line.add_theme_constant_override("separation", 8)
 	_leave = Button.new()
 	_leave.flat = true
 	_leave.custom_minimum_size = Vector2(150.0, 40.0)
@@ -449,12 +503,18 @@ func _build_ui() -> void:
 	_leave.add_theme_font_size_override("font_size", 13)
 	_leave.add_theme_color_override("font_color", Color(0.70, 0.80, 0.84))
 	_leave.pressed.connect(_on_leave)
-	for part: Control in [_title, _bars, _text, _people, line, _leave]:
+	_fest_btn = UITheme.make_secondary_button("Festplanet besuchen", Vector2(220.0, 44.0), "planet")
+	_fest_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_fest_btn.pressed.connect(func() -> void:
+		if _fest != null:
+			_fest.open()
+	)
+	for part: Control in [_title, _bars, _text, _people, _fest_btn, line, _leave]:
 		rows.add_child(part)
-	_no = UITheme.make_secondary_button("Schließen", Vector2(130.0, 48.0))
+	_no = UITheme.make_secondary_button("Schließen", Vector2(104.0, 44.0))
 	_no.pressed.connect(_on_no)
 	line.add_child(_no)
-	_yes = UITheme.make_primary_button("Geben", Vector2(200.0, 48.0))
+	_yes = UITheme.make_primary_button("Geben", Vector2(168.0, 44.0))
 	_yes.pressed.connect(_on_yes)
 	line.add_child(_yes)
 
@@ -465,8 +525,16 @@ func offer_row() -> Control:
 
 func _place_card() -> void:
 	var view: Vector2 = LayoutManager.viewport_size
-	_bars.custom_minimum_size.y = clampf(view.y * 0.42, 220.0, 330.0)
+	var short_h: bool = view.y <= 460.0
+	var narrow: bool = view.x < 400.0
+	_bars.custom_minimum_size.y = clampf(view.y * (0.20 if short_h else 0.36), 72.0 if short_h else 160.0, 310.0)
 	_card.custom_minimum_size.x = minf(640.0, view.x - 24.0)
+	var rows: VBoxContainer = _card.get_child(0) as VBoxContainer
+	if rows != null:
+		rows.add_theme_constant_override("separation", 4 if short_h else 8)
+		var line: BoxContainer = rows.get_node_or_null("BondLine") as BoxContainer
+		if line != null:
+			line.vertical = narrow
 	_card.reset_size()
 	_card.position = (view - _card.size) * 0.5
 

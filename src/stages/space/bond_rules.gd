@@ -18,6 +18,7 @@ static func clean(raw: Variant) -> Dictionary:
 		"week": HomeRules._whole(raw.get("week"), 0, 1000000),
 		"left": HomeRules._whole(raw.get("left"), 0, 7 * 86400),
 		"bond": {},
+		"fest": FestRules.clean(raw.get("fest")),
 		"asks": _people(raw.get("asks")),
 		"asked": [],
 		"best": [],
@@ -89,7 +90,7 @@ static func clean_home(raw: Variant, systems: int) -> Dictionary:
 	return out
 
 
-static func home_deed(home: Dictionary, deed: String, more: Dictionary, now: int) -> bool:
+static func home_deed(home: Dictionary, deed: String, more: Dictionary, now: int, fest: Dictionary = {}) -> bool:
 	var week: int = _week(now)
 	if home["week"] != week:
 		home["week"] = week
@@ -109,14 +110,32 @@ static func home_deed(home: Dictionary, deed: String, more: Dictionary, now: int
 				return false
 			home["given"] += int(more["amount"])
 			return true
+		"fest":
+			if members.is_empty() or fest.is_empty():
+				return false
+			var raw_spot: Variant = more.get("spot")
+			if not (raw_spot is Array) or (raw_spot as Array).size() != 3:
+				return false
+			var dir: Vector3 = Vector3(float(raw_spot[0]), float(raw_spot[1]), float(raw_spot[2]))
+			return FestRules.place_item(
+				fest,
+				str(more.get("author", "")),
+				str(more.get("by", "Du")),
+				str(more.get("kind", "")),
+				dir,
+				more.get("look", {}) if more.get("look") is Dictionary else {},
+				str(more.get("tint", "5ce0c8")),
+				now
+			)
 		"leave":
 			members.clear()
 			home["given"] = 0
+			# Leaving leaves festival planet items in place.
 			return true
 	return false
 
 
-static func home_state(home: Dictionary, names: Array, own_id: String, now: int) -> Dictionary:
+static func home_state(home: Dictionary, names: Array, own_id: String, now: int, world_seed: int = 0, fest_in: Dictionary = {}) -> Dictionary:
 	var week: int = _week(now)
 	var gone: int = (now + 3 * 86400) % (7 * 86400)
 	# They start the week with a little, so Monday is no dark day.
@@ -125,6 +144,7 @@ static func home_state(home: Dictionary, names: Array, own_id: String, now: int)
 	for i: int in range(4):
 		best.append({"name": "Bund der " + ["Sternhüter", "Nebelsegler", "Mondweber", "Glutfinder"][i], "light": int(part * float(60 + absi(hash([week, i])) % 170)), "own": false})
 	var bond: Dictionary = {}
+	var fest: Dictionary = fest_in if not fest_in.is_empty() else FestRules.fresh()
 	if not (home["members"] as Array).is_empty():
 		var members: Array = [{"id": own_id, "by": "Du", "species": "", "light": home["given"]}]
 		var light: int = home["given"]
@@ -134,8 +154,9 @@ static func home_state(home: Dictionary, names: Array, own_id: String, now: int)
 			members.append({"id": "volk%d" % idx, "by": names[idx], "species": names[idx], "light": some})
 		bond = {"name": "Bund der Nachbarn", "light": light, "place": 1 + best.filter(func(b: Dictionary) -> bool: return b["light"] > light).size(), "members": members}
 		best.append({"name": bond["name"], "light": light, "own": true})
+		FestRules.sync_offline(fest, home["members"], names, week, light, now, world_seed, own_id, true)
 	best.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["light"] > b["light"])
-	return {"done": true, "week": week, "left": 7 * 86400 - gone, "bond": bond, "asks": [], "asked": [], "best": best}
+	return {"done": true, "week": week, "left": 7 * 86400 - gone, "bond": bond, "fest": fest.duplicate(true), "asks": [], "asked": [], "best": best}
 
 
 static func _week(now: int) -> int:

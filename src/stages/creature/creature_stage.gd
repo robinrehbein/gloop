@@ -47,6 +47,9 @@ const LAND_HEARD: float = -3.0
 ## How deep a swimming creature lies in the water.
 const SWIM_DRAFT: float = 0.62
 const GIANT_HEARD: float = 42.0
+const PACK_STEP_RANGE: float = 28.0
+const PACK_STEP_NEAR_DB: float = -6.0
+const PACK_STEP_FAR_DB: float = -20.0
 const TRACE_DNA: int = 3
 const POLLEN_SHARE: float = 0.35
 var _world: WildWorld = null
@@ -167,6 +170,7 @@ var _rival_spawn_counter: int = 0
 var _packmates: Array[Dictionary] = []
 var _pack_combat_target: Dictionary = {}
 var _pack_combat_timer: float = 0.0
+var _step_budget: RefCounted = null
 var _rivals: Array[Dictionary] = []
 var _bone_piles: Array[Dictionary] = []
 var _radar: GloopHUD.RadarMinimap = null
@@ -243,6 +247,7 @@ func _ready() -> void:
 
 	_rival_rng.seed = 2026 + maxi(0, GameState.creature_stay_tier) * 17
 	_rhythm = RhythmSocial.new()
+	_step_budget = AudioSynth.make_step_budget()
 	await _build_island_world()
 	await _spawn_player_and_pack()
 	await _spawn_ecosystem()
@@ -615,12 +620,15 @@ func _spawn_packmate(dna: Dictionary, pos: Vector3, own: bool = true) -> void:
 	var my: float = maxf(IslandBuilder.WATER_LEVEL, island_height(safe_pos.x, safe_pos.z))
 	mate.position = Vector3(safe_pos.x, my, safe_pos.z)
 	add_child(mate)
-	_packmates.append({
+	var pd: Dictionary = {
 		"node": mate,
 		"attack_cd": 0.0,
 		"vy": 0.0,
 		"own": own,
-	})
+		"step_cb": Callable(),
+	}
+	_packmates.append(pd)
+	_sync_pack_step(pd)
 
 
 func _refresh_max_hp(fill_full: bool = false) -> void:
@@ -1096,6 +1104,8 @@ func _process(delta: float) -> void:
 			_close_dream_dialog()
 
 	_update_camera(delta)
+	if _step_budget != null:
+		_step_budget.call("flush", delta)
 	if _tap != null:
 		_tap.show_state(_cam, _player.position, delta)
 	_update_hud()
@@ -1332,7 +1342,70 @@ func _on_step(other: bool) -> void:
 		_spawn_splash_ring(Vector3(_player.position.x, IslandBuilder.WATER_LEVEL + 0.04, _player.position.z))
 	# A stroke takes as long as two steps.
 	if ground != "swim" or other:
-		AudioSynth.play_step(ground, (pace - 1.5) / 8.5, other)
+		var force: float = (pace - 1.5) / 8.5
+		if _step_budget != null:
+			_step_budget.call("offer", 0.0, ground, force, other, 0.0, true)
+		else:
+			AudioSynth.play_step(ground, force, other)
+
+
+## Volume offset in dB for a packmate at `dist` metres from the camera, or -INF beyond hearing range.
+static func pack_step_db(dist: float) -> float:
+	if not is_finite(dist) or dist < 0.0 or dist >= PACK_STEP_RANGE:
+		return -INF
+	return lerpf(PACK_STEP_NEAR_DB, PACK_STEP_FAR_DB, dist / PACK_STEP_RANGE)
+
+
+func _cam_point() -> Vector3:
+	if _cam == null or not is_instance_valid(_cam):
+		return Vector3.INF
+	return _cam.global_position if _cam.is_inside_tree() else _cam.position
+
+
+func _sync_pack_step(pd: Dictionary) -> void:
+	var mate_var: Variant = pd.get("node", null)
+	if not is_instance_valid(mate_var):
+		return
+	var mate: Node3D = mate_var as Node3D
+	var anim: ProceduralAnimator = mate.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+	if anim == null:
+		return
+	var cam_at: Vector3 = _cam_point()
+	var mate_at: Vector3 = mate.global_position if mate.is_inside_tree() else mate.position
+	var near: bool = cam_at.is_finite() and cam_at.distance_squared_to(mate_at) < PACK_STEP_RANGE * PACK_STEP_RANGE
+	var cb: Callable = pd.get("step_cb", Callable()) as Callable
+	if near:
+		if not cb.is_valid():
+			cb = _on_pack_step.bind(mate)
+			pd["step_cb"] = cb
+		if not anim.stepped.is_connected(cb):
+			anim.stepped.connect(cb)
+	elif cb.is_valid() and anim.stepped.is_connected(cb):
+		anim.stepped.disconnect(cb)
+
+
+func _on_pack_step(other: bool, mate: Node3D) -> void:
+	if not is_instance_valid(mate):
+		return
+	var anim: ProceduralAnimator = mate.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+	if anim == null or anim.move_speed < 0.85:
+		return
+	var cam_at: Vector3 = _cam_point()
+	if not cam_at.is_finite():
+		return
+	var mate_at: Vector3 = mate.global_position if mate.is_inside_tree() else mate.position
+	var dist: float = cam_at.distance_to(mate_at)
+	var gain_db: float = pack_step_db(dist)
+	if not is_finite(gain_db):
+		return
+	var ground: String = ground_sound(mate.position.x, mate.position.z)
+	if ground == "swim" and not other:
+		return
+	var force: float = (anim.move_speed - 1.5) / 8.5
+	if _step_budget != null:
+		_step_budget.call("offer", dist, ground, force, other, gain_db, false)
+	else:
+		AudioSynth.play_step(ground, force, other, gain_db)
 
 
 ## Behind the camera nobody moves the legs, but the giant still has to be heard.
@@ -2020,6 +2093,9 @@ func _update_pack(delta: float) -> void:
 				anim.move_speed = 4.2
 		elif anim != null:
 			anim.move_speed = 0.0
+		if anim != null:
+			anim.is_swimming = island_height(m.position.x, m.position.z) < IslandBuilder.WATER_LEVEL + 0.05
+		_sync_pack_step(pd)
 
 		_apply_terrain_ik(m, delta, true, 0.0, false)
 

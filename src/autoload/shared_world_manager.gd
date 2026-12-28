@@ -371,6 +371,19 @@ func mark_bond_thanked(week: int, level: int) -> void:
 	_store_device_setting("bond_thanked", week * 10 + clampi(level, 0, 9))
 
 
+## Last festival planet item seen on this device, per bond by name.
+func fest_seen(bond_name: String) -> int:
+	var all: Variant = _device_settings.get("fest_seen")
+	return _clamp_number(all.get(bond_name), 9007199254740991) if all is Dictionary else 0
+
+
+func mark_fest_seen(id: int, bond_name: String) -> void:
+	var raw: Variant = _device_settings.get("fest_seen")
+	var all: Dictionary = (raw as Dictionary).duplicate() if raw is Dictionary else {}
+	all[bond_name] = maxi(id, fest_seen(bond_name))
+	_store_device_setting("fest_seen", all)
+
+
 func auth_headers() -> PackedStringArray:
 	var headers: PackedStringArray = PackedStringArray(["Content-Type: application/json"])
 	var token: String = _current_token()

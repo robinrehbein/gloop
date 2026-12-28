@@ -19,6 +19,12 @@ const SIZE: float = 1.15
 ## In view on a narrow screen too. The tribe keeps it free, see TribeLife.kept_free.
 const PLACE: Vector3 = Vector3(1.7, 0.0, 5.4)
 
+
+## Camera focus that keeps both boat berth and landing bank inside a portrait frame.
+static func landing_focus() -> Vector3:
+	var spot: Vector3 = BERTH.lerp(BANK, 0.45)
+	return Vector3(spot.x, 0.72, spot.z)
+
 enum Step { LANDING, COMING, STAYING, GOING, LEAVING, GONE }
 
 var guest: Dictionary = {}

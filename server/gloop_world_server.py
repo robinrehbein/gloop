@@ -106,9 +106,12 @@ MAX_HOMES: int = 5
 MAX_HOME_GIFTS_KEPT: int = 8
 MAX_GARDEN_SHOWN: int = 4
 # A bond of players feeds one beacon together. It burns down every Monday (UTC).
-BOND_DEEDS: tuple[str, ...] = ("look", "ask", "yes", "no", "feed", "leave")
+BOND_DEEDS: tuple[str, ...] = ("look", "ask", "yes", "no", "feed", "leave", "fest")
 BOND_SIZE: int = 5
 MAX_LIGHT_A_WEEK: int = 60
+BOND_STEPS: tuple[int, ...] = (40, 100, 200)
+FEST_KINDS: tuple[str, ...] = ("grove", "fountain", "lantern", "statue", "stage", "arch")
+FEST_MAX_ITEMS: int = 40
 MAX_BOND_ASKS: int = 6
 MAX_BONDS_SHOWN: int = 5
 BOND_ASK_AGE_SEC: float = 30.0 * 86400.0
@@ -514,6 +517,17 @@ def sanitize_gift(raw: dict[str, Any]) -> tuple[str, list[int], str] | None:
     """Kind, place on the planet (a direction in hundredths) and colour of a gift."""
     kind, spot, tint = raw.get("kind"), raw.get("spot"), raw.get("tint")
     if kind not in HOME_GIFTS or not isinstance(tint, str) or not re.fullmatch(r"[0-9a-f]{6}", tint):
+        return None
+    if not isinstance(spot, list) or len(spot) != 3 or any(type(v) not in (int, float) or not -100 <= v <= 100 for v in spot):
+        return None
+    clean = [int(v) for v in spot]
+    return (kind, clean, tint) if 90 <= math.hypot(*clean) <= 110 else None
+
+
+def sanitize_fest_item(raw: dict[str, Any]) -> tuple[str, list[int], str] | None:
+    """Kind, place on the festival planet (direction in hundredths) and colour."""
+    kind, spot, tint = raw.get("kind"), raw.get("spot"), raw.get("tint")
+    if kind not in FEST_KINDS or not isinstance(tint, str) or not re.fullmatch(r"[0-9a-f]{6}", tint):
         return None
     if not isinstance(spot, list) or len(spot) != 3 or any(type(v) not in (int, float) or not -100 <= v <= 100 for v in spot):
         return None
@@ -950,6 +964,30 @@ CREATE TABLE IF NOT EXISTS bond_light (
     amount INTEGER NOT NULL,
     PRIMARY KEY (week, bond_id, player_id)
 );
+CREATE TABLE IF NOT EXISTS bond_fest (
+    bond_id INTEGER PRIMARY KEY,
+    sites INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS bond_fest_steps (
+    bond_id INTEGER NOT NULL,
+    week INTEGER NOT NULL,
+    step INTEGER NOT NULL,
+    PRIMARY KEY (bond_id, week, step)
+);
+CREATE TABLE IF NOT EXISTS fest_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bond_id INTEGER NOT NULL,
+    author TEXT NOT NULL,
+    author_handle TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    spot TEXT NOT NULL,
+    tint TEXT NOT NULL,
+    look TEXT NOT NULL,
+    day INTEGER NOT NULL,
+    created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS fest_items_bond ON fest_items (bond_id, id);
+CREATE INDEX IF NOT EXISTS fest_items_author_day ON fest_items (author, day);
 CREATE TABLE IF NOT EXISTS gifts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     target TEXT NOT NULL,
@@ -1086,6 +1124,7 @@ class WorldStore:
             (now - BOND_ASK_AGE_SEC,),
         )
         self._db.execute("DELETE FROM bond_light WHERE week < ?", (self._week(now) - 1,))
+        self._db.execute("DELETE FROM bond_fest_steps WHERE week < ?", (self._week(now) - 2,))
         self._db.execute("DELETE FROM crates WHERE born < ? OR owner NOT IN (SELECT player_id FROM players)", (cutoff,))
         self._db.execute(
             "DELETE FROM crate_stamps WHERE crate_id NOT IN (SELECT id FROM crates)"
@@ -1312,6 +1351,7 @@ class WorldStore:
                 (player_id, player_id),
             )
             self._db.execute("DELETE FROM crates WHERE owner = ?", (player_id,))
+            self._db.execute("DELETE FROM fest_items WHERE author = ?", (player_id,))
             self._leave_bond_locked(player_id)
             self._db.execute("DELETE FROM bond_asks WHERE asker = ? OR target = ?", (player_id, player_id))
             self._db.execute("DELETE FROM players WHERE player_id = ?", (player_id,))
@@ -1747,15 +1787,101 @@ class WorldStore:
         return int(self._db.execute("SELECT COUNT(*) FROM bond_members WHERE bond_id = ?", (bond,)).fetchone()[0])
 
     def _leave_bond_locked(self, player_id: str) -> None:
-        """What somebody gave goes with them. A bond of one is none, so it ends."""
+        """What somebody gave goes with them; festival items stay. A bond of one ends."""
         bond = self._bond_of_locked(player_id)
         if not bond:
             return
         self._db.execute("DELETE FROM bond_members WHERE player_id = ?", (player_id,))
         self._db.execute("DELETE FROM bond_light WHERE player_id = ?", (player_id,))
         if self._bond_size_locked(bond) < 2:
-            for table, key in (("bond_members", "bond_id"), ("bond_light", "bond_id"), ("bonds", "id")):
+            for table, key in (
+                ("bond_members", "bond_id"),
+                ("bond_light", "bond_id"),
+                ("bond_fest", "bond_id"),
+                ("bond_fest_steps", "bond_id"),
+                ("fest_items", "bond_id"),
+                ("bonds", "id"),
+            ):
                 self._db.execute(f"DELETE FROM {table} WHERE {key} = ?", (bond,))
+
+    def _award_fest_steps_locked(self, bond: int, week: int, total_light: int) -> None:
+        gained = 0
+        for step_idx, needed in enumerate(BOND_STEPS, start=1):
+            if total_light >= needed:
+                cur = self._db.execute(
+                    "INSERT OR IGNORE INTO bond_fest_steps (bond_id, week, step) VALUES (?, ?, ?)",
+                    (bond, week, step_idx),
+                )
+                if cur.rowcount > 0:
+                    gained += 1
+        if gained > 0:
+            self._db.execute(
+                "INSERT INTO bond_fest (bond_id, sites) VALUES (?, ?)"
+                " ON CONFLICT (bond_id) DO UPDATE SET sites = sites + excluded.sites",
+                (bond, gained),
+            )
+
+    def _place_fest_item_locked(self, bond: int, player_id: str, fest: tuple[str, list[int], str], now: float) -> bool:
+        if not bond:
+            return False
+        day = int(now) // DAY_SEC
+        already = self._db.execute(
+            "SELECT 1 FROM fest_items WHERE author = ? AND day = ? LIMIT 1",
+            (player_id, day),
+        ).fetchone()
+        if already is not None:
+            return False
+        spent = self._db.execute(
+            "UPDATE bond_fest SET sites = sites - 1 WHERE bond_id = ? AND sites > 0",
+            (bond,),
+        ).rowcount
+        if spent < 1:
+            return False
+        kind, spot, tint = fest
+        profile = self._stored_profile_locked(player_id) or {}
+        bundle = profile.get("dna_bundle") or {}
+        look = (bundle.get("creature") or {}) if kind == "statue" else {}
+        self._db.execute(
+            "INSERT INTO fest_items (bond_id, author, author_handle, kind, spot, tint, look, day, created)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (bond, player_id, str(profile.get("handle", "@Gloop")), kind, json.dumps(spot), tint,
+             json.dumps(look, ensure_ascii=False), day, now),
+        )
+        self._db.execute(
+            "DELETE FROM fest_items WHERE bond_id = ? AND id NOT IN"
+            " (SELECT id FROM fest_items WHERE bond_id = ? ORDER BY id DESC LIMIT ?)",
+            (bond, bond, FEST_MAX_ITEMS),
+        )
+        return True
+
+    def _fest_state_locked(self, bond: int, player_id: str, now: float) -> dict[str, Any]:
+        day = int(now) // DAY_SEC
+        site_row = self._db.execute("SELECT sites FROM bond_fest WHERE bond_id = ?", (bond,)).fetchone()
+        sites = int(site_row[0]) if site_row else 0
+        placed_today = self._db.execute(
+            "SELECT 1 FROM fest_items WHERE author = ? AND day = ? LIMIT 1",
+            (player_id, day),
+        ).fetchone() is not None
+        rows = self._db.execute(
+            "SELECT id, author, author_handle, kind, spot, tint, look, day, created"
+            " FROM fest_items WHERE bond_id = ? ORDER BY id ASC LIMIT ?",
+            (bond, FEST_MAX_ITEMS),
+        ).fetchall()
+        items = [
+            {
+                "id": int(r[0]),
+                "author": r[1],
+                "by": r[2],
+                "kind": r[3],
+                "spot": json.loads(r[4]),
+                "tint": r[5],
+                "look": json.loads(r[6]),
+                "day": int(r[7]),
+                "at": int(r[8] * 1000),
+            }
+            for r in rows
+        ]
+        return {"sites": sites, "today": day, "placed_today": placed_today, "items": items}
 
     def _new_bond_locked(self) -> int:
         taken = {row[0] for row in self._db.execute("SELECT name FROM bonds")}
@@ -1779,6 +1905,11 @@ class WorldStore:
                 " ON CONFLICT (week, bond_id, player_id) DO UPDATE SET amount = amount + excluded.amount",
                 (week, own, player_id, amount),
             )
+            total_row = self._db.execute(
+                "SELECT COALESCE(SUM(amount), 0) FROM bond_light WHERE week = ? AND bond_id = ?",
+                (week, own),
+            ).fetchone()
+            self._award_fest_steps_locked(own, week, int(total_row[0]) if total_row else 0)
             return True
         theirs = self._bond_of_locked(other)
         fits = not (own and theirs) and self._bond_size_locked(own or theirs) < BOND_SIZE
@@ -1816,10 +1947,19 @@ class WorldStore:
             if isinstance(amount, bool) or not isinstance(amount, (int, float)) or amount != int(amount) or not 1 <= amount <= MAX_LIGHT_A_WEEK:
                 raise ValueError("Invalid 'amount'")
             amount = int(amount)
+        fest: tuple[str, list[int], str] | None = None
+        if deed == "fest":
+            fest = sanitize_fest_item(payload)
+            if fest is None:
+                raise ValueError("Invalid fest item")
         now = time.time()
         with self._lock:
             self._authorize_locked(player_id, token)
-            done = deed == "look" or self._bond_deed_locked(deed, player_id, other, amount, now)
+            if deed == "fest":
+                assert fest is not None
+                done = self._place_fest_item_locked(self._bond_of_locked(player_id), player_id, fest, now)
+            else:
+                done = deed == "look" or self._bond_deed_locked(deed, player_id, other, amount, now)
             return {"ok": True, "done": done, **self._bond_state_locked(player_id, now)}
 
     def _bond_state_locked(self, player_id: str, now: float) -> dict[str, Any]:
@@ -1857,6 +1997,7 @@ class WorldStore:
             "week": week,
             "left": WEEK_SEC - int(now + 3 * DAY_SEC) % WEEK_SEC,
             "bond": bond,
+            "fest": self._fest_state_locked(own, player_id, now) if own else None,
             "asks": [who(row[0]) for row in asks],
             "asked": [row[0] for row in asked],
             "best": [{"name": row[1], "light": int(row[2]), "own": row[0] == own} for row in totals[:MAX_BONDS_SHOWN]],

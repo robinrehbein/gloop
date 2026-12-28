@@ -63,6 +63,8 @@ const _REWARDS: Array[String] = ["milestone", "idle_claim", "dna", "evolve", "su
 const _REWARD_WINDOW: float = 0.15
 const _REPEAT_GAP: float = 0.04
 const _HURT_GAP: float = 0.3
+const STEP_MAX_PER_SEC: int = 8
+const _STEP_WINDOW: float = 1.0
 
 const _PENTATONIC: Array[int] = [0, 2, 4, 7, 9]
 const _EAT_COMBO_WINDOW: float = 1.4
@@ -150,6 +152,95 @@ var _eat_combo: int = 0
 var _last_reward: String = ""
 var _last_reward_time: float = -10.0
 var _last_reward_player: int = -1
+var _step_times: Array[float] = []
+
+
+## Per-phase step cadence: keeps crowds under STEP_MAX_PER_SEC and plays the nearest first.
+class StepBudget:
+	extends RefCounted
+
+	const MAX_PER_SEC: int = 8
+	const MIN_GAP: float = 1.0 / float(MAX_PER_SEC)
+	const URGENT_GAP: float = 0.05
+	const STALE_SEC: float = 0.09
+
+	var _sink: Callable = Callable()
+	var _clock: float = 0.0
+	var _cooldown: float = 0.0
+	var _urgent_cd: float = 0.0
+	var _recent: Array[float] = []
+	var _pending: Array[Dictionary] = []
+	var played_count: int = 0
+	var last_played: Dictionary = {}
+
+	func _init(sink: Callable = Callable()) -> void:
+		_sink = sink
+
+	func offer(dist: float, ground: String, force: float, other: bool, gain_db: float = 0.0, urgent: bool = false) -> void:
+		if not is_finite(dist) or dist < 0.0 or not is_finite(gain_db):
+			return
+		var safe_force: float = clampf(force if is_finite(force) else 0.0, 0.0, 1.0)
+		_pending.append({
+			"dist": dist,
+			"ground": ground,
+			"force": safe_force,
+			"other": other,
+			"gain_db": clampf(gain_db, -40.0, 6.0),
+			"at": _clock,
+			"urgent": urgent,
+		})
+
+	func flush(delta: float, sink: Callable = Callable()) -> Dictionary:
+		var dt: float = maxf(0.0, delta if is_finite(delta) else 0.0)
+		_clock += dt
+		_cooldown = maxf(0.0, _cooldown - dt)
+		_urgent_cd = maxf(0.0, _urgent_cd - dt)
+		while not _recent.is_empty() and _clock - _recent[0] >= 1.0:
+			_recent.remove_at(0)
+		for i: int in range(_pending.size() - 1, -1, -1):
+			if _clock - float(_pending[i]["at"]) > STALE_SEC:
+				_pending.remove_at(i)
+		if _pending.is_empty() or _recent.size() >= MAX_PER_SEC:
+			return {}
+		var best_idx: int = -1
+		for i: int in range(_pending.size()):
+			var cand: Dictionary = _pending[i]
+			if best_idx < 0:
+				best_idx = i
+				continue
+			var cur: Dictionary = _pending[best_idx]
+			if bool(cand["urgent"]) != bool(cur["urgent"]):
+				if bool(cand["urgent"]):
+					best_idx = i
+			elif float(cand["dist"]) < float(cur["dist"]):
+				best_idx = i
+		var best: Dictionary = _pending[best_idx]
+		var ready: bool = (_urgent_cd <= 0.0) if bool(best["urgent"]) else (_cooldown <= 0.0)
+		if not ready:
+			return {}
+		_pending.remove_at(best_idx)
+		_recent.append(_clock)
+		_cooldown = MIN_GAP
+		_urgent_cd = URGENT_GAP
+		played_count += 1
+		var ground: String = str(best["ground"])
+		var force_val: float = float(best["force"])
+		var other_val: bool = bool(best["other"])
+		var gain_val: float = float(best["gain_db"])
+		var base_db: float = lerpf(-9.0, 5.0, force_val) if ground == "giant" else lerpf(-11.0, -3.0, force_val)
+		best["volume_db"] = base_db - (1.5 if other_val else 0.0) + gain_val
+		best["played_at"] = _clock
+		last_played = best
+		var target_sink: Callable = sink if sink.is_valid() else _sink
+		if target_sink.is_valid():
+			target_sink.call(ground, force_val, other_val, gain_val)
+		return best
+
+	func clear() -> void:
+		_pending.clear()
+		_recent.clear()
+		_cooldown = 0.0
+		_urgent_cd = 0.0
 
 ## Anzahl gerade klingender Effekte, höchstens _MAX_PLAYERS.
 var _active_count: int:
@@ -420,6 +511,12 @@ func _play(key: String, pitch: float = 1.0, volume_db: float = 0.0) -> int:
 	var now: float = _now()
 	if key != "tone" and now - float(_last_played.get(key, -10.0)) < _REPEAT_GAP:
 		return -1
+	var spec: Array = _SFX[key]
+	var spread: float = float(spec[1])
+	var prio: int = int(spec[2])
+	var idx: int = _pick_player(prio)
+	if idx < 0:
+		return -1
 	_last_played[key] = now
 
 	var variant: int = _rng.randi_range(0, list.size() - 1)
@@ -427,11 +524,8 @@ func _play(key: String, pitch: float = 1.0, volume_db: float = 0.0) -> int:
 		variant = (variant + 1 + _rng.randi_range(0, list.size() - 2)) % list.size()
 	_last_variant[key] = variant
 
-	var spec: Array = _SFX[key]
-	var spread: float = float(spec[1])
-	var idx: int = _pick_player()
 	var p: AudioStreamPlayer = _players[idx]
-	_player_priority[idx] = int(spec[2])
+	_player_priority[idx] = prio
 	_player_started[idx] = now
 	p.stream = list[variant]
 	p.pitch_scale = clampf(_safe_pitch(pitch) * (1.0 + _rng.randf_range(-spread, spread)), 0.25, 4.0)
@@ -440,14 +534,17 @@ func _play(key: String, pitch: float = 1.0, volume_db: float = 0.0) -> int:
 	return idx
 
 
-## Freier Spieler, sonst der älteste mit dem geringsten Vorrang.
-func _pick_player() -> int:
-	var best: int = 0
+## Freier Spieler, sonst der älteste mit dem geringsten Vorrang (stiehlt nie wichtigere Klänge).
+func _pick_player(priority: int = 0) -> int:
+	var best: int = -1
 	for i: int in range(_players.size()):
 		if not _players[i].playing:
 			return i
+		if _player_priority[i] > priority:
+			continue
 		if (
-			_player_priority[i] < _player_priority[best]
+			best < 0
+			or _player_priority[i] < _player_priority[best]
 			or (_player_priority[i] == _player_priority[best] and _player_started[i] < _player_started[best])
 		):
 			best = i
@@ -631,11 +728,37 @@ func play_land(weight: float) -> void:
 	_play("land", 1.12 - 0.2 * hard, lerpf(-7.0, 1.0, hard))
 
 
-## One foot comes down. `ground` is grass, sand, stone, snow, wade, swim or giant; `force` 0 to 1 is a creep
-## or a run. The other foot sounds a little different, or it would tick like a clock.
-func play_step(ground: String, force: float, other: bool = false) -> void:
+## Creates a per-phase step budget wired to play_step.
+func make_step_budget() -> RefCounted:
+	return StepBudget.new(play_step)
+
+
+static func step_volume_db(ground: String, force: float, other: bool = false, gain_db: float = 0.0) -> float:
 	var hard: float = clampf(_safe_finite(force), 0.0, 1.0)
-	_play("step_" + ground, (0.94 if other else 1.0) * lerpf(1.06, 0.97, hard), (lerpf(-9.0, 5.0, hard) if ground == "giant" else lerpf(-11.0, -3.0, hard)) - (1.5 if other else 0.0))
+	var base_db: float = lerpf(-9.0, 5.0, hard) if ground == "giant" else lerpf(-11.0, -3.0, hard)
+	return base_db - (1.5 if other else 0.0) + clampf(_safe_finite(gain_db), -40.0, 6.0)
+
+
+func _allow_step(now: float = -1.0) -> bool:
+	var t: float = _now() if now < 0.0 else _safe_finite(now)
+	while not _step_times.is_empty() and (t < _step_times[0] or t - _step_times[0] >= _STEP_WINDOW):
+		_step_times.remove_at(0)
+	if _step_times.size() >= STEP_MAX_PER_SEC:
+		return false
+	_step_times.append(t)
+	return true
+
+
+## One foot comes down. `ground` is grass, sand, stone, snow, wade, swim or giant; `force` 0 to 1 is a creep
+## or a run. `gain_db` lowers distant or quiet steps. The other foot sounds a little different, or it would tick like a clock.
+func play_step(ground: String, force: float, other: bool = false, gain_db: float = 0.0) -> void:
+	var key: String = "step_" + ground
+	if not _SFX.has(key):
+		return
+	if not _allow_step():
+		return
+	var hard: float = clampf(_safe_finite(force), 0.0, 1.0)
+	_play(key, (0.94 if other else 1.0) * lerpf(1.06, 0.97, hard), step_volume_db(ground, hard, other, gain_db))
 
 
 func play_warp() -> void:
@@ -685,6 +808,7 @@ func _can_play() -> bool:
 
 func _stop_sfx() -> void:
 	_queue.clear()
+	_step_times.clear()
 	for p: AudioStreamPlayer in _players:
 		p.stop()
 

@@ -456,6 +456,124 @@ class TestGloopWorldServer(unittest.TestCase):
                     {"deed": "feed", "amount": 61}, {"deed": "feed", "amount": 1.5}, {"deed": "feed", "amount": -3}):
             self.assertEqual(self._post_json("/v1/bond", {"player_id": "ben", **bad})[0], 400, bad)
 
+    def test_bond_festival_planet_rules(self) -> None:
+        planet = {"temp": 0, "atmo": 0, "flora": [1, 1, 1], "fauna": [1, 1, 1], "colonies": 1}
+        spot = [0, 60, 80]
+
+        def bond(player: str, deed: str, other: str = "", **extra: Any) -> dict[str, Any]:
+            status, answer = self._post_json("/v1/bond", {"player_id": player, "deed": deed, "target_id": other, **extra})
+            self.assertEqual(status, 200, answer)
+            return answer
+
+        def set_item(player: str, kind: str = "grove", **extra: Any) -> tuple[int, dict[str, Any]]:
+            body = {"player_id": player, "deed": "fest", "kind": kind, "spot": spot, "tint": "5ce0c8", **extra}
+            return self._post_json("/v1/bond", body)
+
+        for player in ("anna", "ben", "cleo", "outsider"):
+            self._post_json("/v1/presence/sync", {
+                "player_id": player, "handle": "@" + player, "species_name": "S" + player, "stage": "space",
+                "dna_bundle": {"creature": {"mode": "creature", "name": "C" + player}},
+            })
+            self._post_json("/v1/home/sync", {"player_id": player, "planet": planet})
+
+        # Non-member cannot place anything and gets no fest state.
+        self.assertIsNone(bond("outsider", "look")["fest"])
+        self.assertFalse(set_item("outsider")[1]["done"])
+
+        bond("anna", "ask", "ben")
+        bond("ben", "yes", "anna")
+        bond("cleo", "ask", "anna")
+        bond("anna", "yes", "cleo")
+
+        # No building site before beacon reaches step 1 (40).
+        self.assertEqual(bond("anna", "look")["fest"]["sites"], 0)
+        bond("anna", "feed", amount=39)
+        self.assertEqual(bond("anna", "look")["fest"]["sites"], 0)
+        self.assertFalse(set_item("anna")[1]["done"])
+
+        # Reaching step 1 (40) grants exactly 1 site.
+        bond("anna", "feed", amount=1)
+        self.assertEqual(bond("anna", "look")["fest"]["sites"], 1)
+
+        # Reaching step 2 (100) grants a second site.
+        bond("ben", "feed", amount=60)
+        self.assertEqual(bond("anna", "look")["fest"]["sites"], 2)
+
+        # Invalid payloads return 400.
+        for bad in (
+            {"kind": "bomb"},
+            {"kind": ["grove"]},
+            {"spot": [0, 0, 0]},
+            {"spot": [0, 60]},
+            {"spot": [0, 60, 101]},
+            {"spot": [0, True, 100]},
+            {"tint": "red"},
+            {"tint": "5ce0c8\n"},
+            {"tint": None},
+        ):
+            self.assertEqual(set_item("anna", **bad)[0], 400, bad)
+
+        # Client cannot forge creature look for statue.
+        st, placed = set_item("anna", kind="statue", look={"name": "FAKE"})
+        self.assertEqual(st, 200)
+        self.assertTrue(placed["done"])
+        self.assertEqual(placed["fest"]["sites"], 1)
+        self.assertTrue(placed["fest"]["placed_today"])
+        self.assertEqual(placed["fest"]["items"][0]["by"], "@anna")
+        self.assertEqual(placed["fest"]["items"][0]["look"]["name"], "Canna")
+
+        # Same member cannot place a second thing on the same UTC day.
+        self.assertFalse(set_item("anna", kind="arch")[1]["done"])
+
+        # Another member CAN place on the same UTC day while a site is free.
+        self.assertTrue(set_item("ben", kind="lantern")[1]["done"])
+        self.assertEqual(bond("cleo", "look")["fest"]["sites"], 0)
+
+        # Every member sees the exact same items.
+        self.assertEqual(
+            [(i["by"], i["kind"]) for i in bond("cleo", "look")["fest"]["items"]],
+            [("@anna", "statue"), ("@ben", "lantern")],
+        )
+
+        # Leaving the bond leaves the placed items there.
+        self.assertTrue(bond("anna", "leave")["done"])
+        after_leave = bond("ben", "look")["fest"]
+        self.assertEqual([(i["by"], i["kind"]) for i in after_leave["items"]], [("@anna", "statue"), ("@ben", "lantern")])
+
+        # Refilling past step 1 & 2 in the same week does NOT award duplicate sites.
+        bond("cleo", "feed", amount=60)
+        self.assertEqual(bond("ben", "look")["fest"]["sites"], 0)
+
+        # Re-check step 3 (200) cannot be reached by 2 members alone, so verify UTC day & 40-item FIFO cap directly.
+        bond_id = self.server.store._bond_of_locked("ben")
+        base_now = 1_800_000_000.0
+        with self.server.store._lock:
+            self.server.store._db.execute(
+                "INSERT INTO bond_fest (bond_id, sites) VALUES (?, 42) ON CONFLICT (bond_id) DO UPDATE SET sites = 42",
+                (bond_id,),
+            )
+            for idx in range(41):
+                ok = self.server.store._place_fest_item_locked(
+                    bond_id, "ben", ("grove" if idx == 0 else "arch", spot, "5ce0c8"), base_now + idx * gws.DAY_SEC
+                )
+                self.assertTrue(ok, f"day {idx}")
+            items = self.server.store._fest_state_locked(bond_id, "ben", base_now + 41 * gws.DAY_SEC)["items"]
+        self.assertEqual(len(items), gws.FEST_MAX_ITEMS)
+        # First item was anna's statue; after 41 more items (total 43), anna's statue and ben's first lantern & day-0 grove were evicted.
+        self.assertTrue(all(i["kind"] == "arch" for i in items))
+
+        # Forget removes the forgotten player's festival items completely.
+        with self.server.store._lock:
+            self.server.store._db.execute(
+                "INSERT INTO fest_items (bond_id, author, author_handle, kind, spot, tint, look, day, created)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (bond_id, "cleo", "@cleo", "stage", json.dumps(spot), "ffca58", "{}", 1, base_now),
+            )
+        self._post_json("/v1/forget", {"player_id": "cleo"})
+        with self.server.store._lock:
+            rows = repr(self.server.store._db.execute("SELECT * FROM fest_items").fetchall())
+        self.assertNotIn("cleo", rows)
+
     def test_swimmers_race_against_stored_tracks(self) -> None:
         def swim(player: str, ms: int | None = None, water: Any = 1, **extra: Any) -> tuple[int, dict[str, Any]]:
             run = {} if ms is None else {"time": ms, "track": make_valid_swim_track(water if isinstance(water, int) and 0 <= water < swim_course.WATERS else 1, ms)}

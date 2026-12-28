@@ -75,8 +75,24 @@ func clear() -> void:
 	_power = 0.0
 	_watch = 0.0
 	_cone.visible = false
+	if _cone.has_meta("foot"):
+		_cone.remove_meta("foot")
 	wants_beast = false
 	wanted_sort = -1
+
+
+## World points that should stay visible while the beam shines or approaches a herd.
+func focus_points(work: PlanetWork, ship: Vector3, up: Vector3) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	if is_busy() or _power > 0.05 or _watch > 0.0:
+		var foot: Vector3 = _cone.get_meta("foot", up * PlanetFlight.GROUND) as Vector3
+		out.append(foot)
+		out.append(foot.lerp(ship - up * 0.12, 0.45))
+	if wants_beast and work != null:
+		var beast: Dictionary = work.nearest_beast(up, is_taken, wanted_sort)
+		if not beast.is_empty():
+			out.append((beast["at"] as Transform3D).origin)
+	return out
 
 
 ## An animal of a herd comes up. `beast` is what PlanetWork.nearest_beast() found.

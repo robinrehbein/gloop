@@ -4,6 +4,9 @@ extends RefCounted
 ## Only for the eye; it never touches food, orders or fights.
 
 const CAMP_RADIUS: float = 7.0
+const STEP_HEAR_RANGE: float = 24.0
+const STEP_NEAR_DB: float = -4.0
+const STEP_FAR_DB: float = -20.0
 ## Angle from the viewer's side of the fire and distance to it. The hut and the food pile stay free.
 const PLACES: Array[Vector2] = [
 	Vector2(-1.42, 3.15), Vector2(-0.52, 3.15), Vector2(0.52, 3.15), Vector2(1.42, 3.15),
@@ -86,3 +89,108 @@ static func _free_place(members: Array[Dictionary], fire: Vector3) -> Vector3:
 		if not taken:
 			return spot
 	return Vector3.INF
+
+
+## What a foot meets in the valley: grass, sand or wading in water.
+static func ground_sound(x: float, z: float) -> String:
+	var terrain: Script = load("res://src/stages/tribal/tribal_terrain.gd")
+	if bool(terrain.call("is_water", x, z)):
+		return "wade"
+	if float(terrain.call("get_height", x, z)) < float(terrain.get("SAND_TOP")):
+		return "sand"
+	return "grass"
+
+
+## Volume offset in dB for a valley step at `dist` metres from the listener, or -INF beyond hearing range.
+static func step_db(dist: float) -> float:
+	if not is_finite(dist) or dist < 0.0 or dist >= STEP_HEAR_RANGE:
+		return -INF
+	return lerpf(STEP_NEAR_DB, STEP_FAR_DB, dist / STEP_HEAR_RANGE)
+
+
+## Connects only figures near enough to be heard and feeds their footsteps into one per-phase budget.
+class StepEar:
+	extends Node
+
+	var budget: RefCounted = null
+	var _connected: Dictionary = {}
+	var _listener: Vector3 = Vector3.ZERO
+	var _floor_fn: Callable = Callable()
+
+	func setup(step_budget: RefCounted, floor_fn: Callable = Callable()) -> void:
+		name = "StepEar"
+		_floor_fn = floor_fn
+		budget = step_budget
+
+	func _exit_tree() -> void:
+		clear()
+
+	func connected_count() -> int:
+		return _connected.size()
+
+	func sync(listener: Vector3, actors: Array[Node3D]) -> void:
+		_listener = listener
+		var keep: Dictionary = {}
+		var max_sq: float = STEP_HEAR_RANGE * STEP_HEAR_RANGE
+		if listener.is_finite():
+			for actor: Node3D in actors:
+				if actor == null or not is_instance_valid(actor):
+					continue
+				if listener.distance_squared_to(actor.position) >= max_sq:
+					continue
+				var id: int = actor.get_instance_id()
+				keep[id] = true
+				if _connected.has(id):
+					continue
+				var anim: ProceduralAnimator = actor.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+				if anim == null:
+					continue
+				var cb: Callable = _on_step.bind(actor)
+				anim.stepped.connect(cb)
+				_connected[id] = {"anim": anim, "cb": cb}
+		for id_var: Variant in _connected.keys():
+			var id: int = int(id_var)
+			if keep.has(id):
+				continue
+			var entry: Dictionary = _connected[id]
+			var anim_var: Variant = entry["anim"]
+			var cb: Callable = entry["cb"] as Callable
+			if is_instance_valid(anim_var):
+				var anim: ProceduralAnimator = anim_var as ProceduralAnimator
+				if anim.stepped.is_connected(cb):
+					anim.stepped.disconnect(cb)
+			_connected.erase(id)
+
+	func flush(delta: float) -> void:
+		if budget != null:
+			budget.call("flush", delta)
+
+	func clear() -> void:
+		for id_var: Variant in _connected.keys():
+			var entry: Dictionary = _connected[id_var]
+			var anim_var: Variant = entry["anim"]
+			var cb: Callable = entry["cb"] as Callable
+			if is_instance_valid(anim_var):
+				var anim: ProceduralAnimator = anim_var as ProceduralAnimator
+				if anim.stepped.is_connected(cb):
+					anim.stepped.disconnect(cb)
+		_connected.clear()
+		if budget != null:
+			budget.call("clear")
+
+	func _on_step(other: bool, actor: Node3D) -> void:
+		if budget == null or not is_instance_valid(actor) or not _listener.is_finite():
+			return
+		var anim: ProceduralAnimator = actor.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+		if anim == null or anim.move_speed < 0.85:
+			return
+		var ground_y: float = float(_floor_fn.call(actor.position)) if _floor_fn.is_valid() else float((load("res://src/stages/tribal/tribal_terrain.gd") as Script).call("get_surface_height", actor.position.x, actor.position.z))
+		if actor.position.y > ground_y + 0.40:
+			return
+		var dist: float = _listener.distance_to(actor.position)
+		var gain_db: float = TribeLife.step_db(dist)
+		if not is_finite(gain_db):
+			return
+		var ground: String = TribeLife.ground_sound(actor.position.x, actor.position.z)
+		var force: float = clampf((anim.move_speed - 1.5) / 8.5, 0.15, 0.65)
+		budget.call("offer", dist, ground, force, other, gain_db, false)

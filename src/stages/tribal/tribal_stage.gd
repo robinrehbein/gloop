@@ -131,6 +131,8 @@ var _signs: VillageSigns = null
 var _asked_village: int = -1 # Waiting for the second tap that sends the tribe there.
 var _asked_time: float = 0.0
 var _glide: Vector3 = Vector3.INF # Where the camera is on its way to.
+var _glide_soft: bool = false
+var _step_ear: TribeLife.StepEar = null
 var _hut_btns: Dictionary = {}
 var _dock_wrap: MarginContainer
 var _thumb_dock: Control
@@ -228,6 +230,10 @@ func _ready() -> void:
 	add_child(_rival_chiefs)
 	_rival_chiefs.setup(self, _nav)
 	await StageBreath.pause()
+	_step_ear = TribeLife.StepEar.new()
+	_step_ear.setup(AudioSynth.make_step_budget(), Callable(_work, "floor_at"))
+	add_child(_step_ear)
+	_sync_step_ear(0.0)
 	_build_ui()
 	await StageBreath.pause()
 	_restore_run()
@@ -249,6 +255,8 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _step_ear != null and is_instance_valid(_step_ear):
+		_step_ear.clear()
 	TribeLife.kept_free = Vector3.INF
 	GameFeel.set_view_line(Vector3.ZERO, Vector3.ZERO, 0.0)
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
@@ -1093,16 +1101,20 @@ func _process(delta: float) -> void:
 		var seat: Vector3 = _hunt.friend.beast.position + Vector3.UP * 2.2
 		_cam_focus = _cam_focus.lerp(seat, 1.0 - exp(-5.0 * safe_delta))
 		_glide = Vector3.INF
+		_glide_soft = false
 	elif mv.is_finite() and mv.length() > 0.05:
 		_cam_focus += (right * mv.x - fwd * mv.y) * safe_delta * 18.0
 		_cam_focus.x = clampf(_cam_focus.x, -38.0, 38.0)
 		_cam_focus.z = clampf(_cam_focus.z, -38.0, 38.0)
 		_cam_focus.y = TribalTerrain.get_surface_height(_cam_focus.x, _cam_focus.z)
 		_glide = Vector3.INF
+		_glide_soft = false
 	elif _glide.is_finite():
-		_cam_focus = _cam_focus.lerp(_glide, 1.0 - exp(-5.0 * safe_delta))
+		var pace: float = 2.0 if _glide_soft else 5.0
+		_cam_focus = _cam_focus.lerp(_glide, 1.0 - exp(-pace * safe_delta))
 		if _cam_focus.distance_to(_glide) < 0.1:
 			_glide = Vector3.INF
+			_glide_soft = false
 	_update_camera()
 	_shake = GameFeel.shake(_cam, _shake, safe_delta)
 
@@ -1117,6 +1129,7 @@ func _process(delta: float) -> void:
 	_update_guest(safe_delta)
 	_update_wild_fauna_and_eggs(safe_delta)
 	_update_rivals_and_raiders(safe_delta)
+	_sync_step_ear(safe_delta)
 	_update_concert_minigame(safe_delta)
 	_update_hud_exclusion_rects() # Containers settle late and panels come and go.
 	_update_signs(safe_delta)
@@ -2139,10 +2152,12 @@ func _tap_sign(idx: int) -> void:
 	if idx > _rivals.size():
 		if _guest != null and _signs.signs[idx].way != Vector2.ZERO:
 			_glide = Vector3(_guest.actor.position.x, 0.72, _guest.actor.position.z)
+			_glide_soft = false
 		else:
 			_greet_guest()
 		return
 	_glide = Vector3(TravelBoat.BERTH.x, 0.72, TravelBoat.BERTH.z)
+	_glide_soft = false
 	_board_travel_boat()
 
 
@@ -2157,6 +2172,7 @@ func _tap_beast() -> void:
 		_send_selected("haul", at, -1)
 		return
 	_glide = Vector3(at.x, _cam_focus.y, at.z)
+	_glide_soft = false
 	if not _hunt.hunters().is_empty():
 		_hunt_beast()
 	else:
@@ -2200,6 +2216,7 @@ func _tap_village(ri: int) -> void:
 	if _signs.signs[ri].way != Vector2.ZERO:
 		# Stop a little before the village, so that hut and sign stay below the upper edge.
 		_glide = rpos + Vector3(sin(_cam_yaw), 0.0, cos(_cam_yaw)) * (3.5 if LayoutManager.is_portrait else 1.0)
+		_glide_soft = false
 	if str(r["status"]) == "neutral":
 		_set_status("%s: %s. Tipp noch einmal, um %s." % [r["name"], _mood_text(r), "dort zu musizieren" if with_music else "anzugreifen"])
 	else:
@@ -2336,6 +2353,16 @@ func _land_guest() -> void:
 				m["stroll_time"] = 5.0
 				_stroll(m, free)
 	add_child(_guest)
+	if (
+		LayoutManager.is_portrait
+		and not _glide.is_finite()
+		and not _transitioning
+		and not _concert_active
+		and (_hunt == null or not _hunt.friend.is_ridden())
+		and not (TouchInput.move_vector.is_finite() and TouchInput.move_vector.length() > 0.05)
+	):
+		_glide = VillageGuest.landing_focus()
+		_glide_soft = true
 	var mark: VillageSigns.Sign = _signs.signs[_rivals.size() + 1]
 	mark.title = str(who["by"])
 	mark.at = Vector2.INF
@@ -2762,10 +2789,48 @@ func _on_pinch(d: float) -> void:
 	_cam_dist = clampf(_cam_dist - d * 3.5, 10.0, 44.0)
 
 
+func _step_listener() -> Vector3:
+	var cam_y: float = _cam_focus.y + 8.0
+	if is_instance_valid(_cam):
+		cam_y = _cam.global_position.y if _cam.is_inside_tree() else _cam.position.y
+	return Vector3(_cam_focus.x, cam_y, _cam_focus.z)
+
+
+func _sync_step_ear(delta: float) -> void:
+	if _step_ear == null or not is_instance_valid(_step_ear):
+		return
+	var actors: Array[Node3D] = []
+	for m: Dictionary in _members:
+		var m_var: Variant = m.get("node", null)
+		if is_instance_valid(m_var) and not (_hunt != null and _hunt.friend.is_ridden() and is_same(m, _hunt.friend.rider)):
+			actors.append(m_var as Node3D)
+	if _guest != null and is_instance_valid(_guest) and is_instance_valid(_guest.actor) and _guest.step in [VillageGuest.Step.COMING, VillageGuest.Step.GOING]:
+		actors.append(_guest.actor)
+	for rv: Dictionary in _rivals:
+		var chief_var: Variant = rv.get("chief", null)
+		if is_instance_valid(chief_var):
+			actors.append(chief_var as Node3D)
+		for w: Dictionary in rv.get("workers", []):
+			var w_var: Variant = w.get("node", null)
+			if is_instance_valid(w_var):
+				actors.append(w_var as Node3D)
+	for rd: Dictionary in _raiders:
+		var r_var: Variant = rd.get("node", null)
+		if is_instance_valid(r_var):
+			actors.append(r_var as Node3D)
+	if _ride_visit != null and is_instance_valid(_ride_visit) and is_instance_valid(_ride_visit.child) and _ride_visit.step in [RideVisit.Step.MARVEL, RideVisit.Step.THANKS]:
+		actors.append(_ride_visit.child)
+	_step_ear.sync(_step_listener(), actors)
+	_step_ear.flush(delta)
+
+
 func _on_orbit(dv: Vector2) -> void:
 	if not dv.is_finite():
 		return
 	_cam_yaw -= dv.x * 0.006
+	if _glide_soft and dv.length_squared() > 0.01:
+		_glide = Vector3.INF
+		_glide_soft = false
 
 
 func _begin_city_hall_transition() -> void:
