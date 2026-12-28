@@ -72,6 +72,13 @@ func words() -> String:
 	return ""
 
 
+## Is this one marvelling at the animal, or on the way back from it?
+func has_called(chief: Node3D) -> bool:
+	if step in [Step.MARVEL, Step.THANKS] and _rival()["chief"] == chief:
+		return true
+	return _homing.any(func(one: Dictionary) -> bool: return is_same(one["node"], chief))
+
+
 func tick(delta: float) -> void:
 	_time += delta
 	_sulk = maxf(0.0, _sulk - delta)
@@ -142,7 +149,7 @@ func _begin(ri: int) -> void:
 
 static func _door(r: Dictionary) -> Vector3:
 	var pos: Vector3 = r["pos"]
-	return pos + Vector3(-pos.x, 0.0, -pos.z).normalized() * 2.6
+	return pos + RivalWork.facing(pos) * 2.6
 
 
 static func _ground(at: Vector3) -> Vector3:

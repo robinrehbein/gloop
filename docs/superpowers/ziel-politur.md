@@ -119,7 +119,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [ ] Stamm: Steht das Tier dicht am Dorffeuer, verdecken Hütte und Tier einen Teil der staunenden Nachbarn
 - [ ] Stamm: Ob 1,35 Sekunden zum Zurückspringen am Handy passen, muss jemand mit dem Finger ausprobieren
 - [x] Stamm: Jedes Nachbardorf hat ein sichtbares Handwerk. Es pflückt Obst, fischt mit dem Speer, zieht Rüben aus dem Beet oder bricht Steine, trägt alles heim und stapelt es; ist der Stapel voll, wird gefeiert. Vorher standen die Sammler in vier von fünf Dörfern dauerhaft vor einem Baumstamm fest (`rival_work.gd`, nur Optik)
-- [ ] Stamm: Der Häuptling eines Nachbardorfs steht noch meist still am Feuer
+- [x] Stamm: Die Häuptlinge der Nachbardörfer leben. Mit Federstab rühren sie im Kessel, prüfen den Vorrat und schauen bei der Arbeit zu. Deinem Stamm gehen sie entgegen, je nach Stimmung freundlich oder drohend, zu Musik tanzen sie immer wilder, und im Überfall kommen die Gegenschläge sichtbar von ihnen (`rival_chief.gd`, nur Optik)
+- [x] Stamm: Ein Nachbardorf stand mit Feuer, Banner und Hütte im Bach, Dörfer suchen sich jetzt trockenen Boden
 - [ ] Stamm: Hochkant liegt der Steg des Gasts links außerhalb des Bildes, nur das Herz am Rand weist hin
 - [ ] Bündnisse und Ranglisten auch außerhalb des Weltraums, falls sie zu einer Phase passen
 - [x] Live-Anzeige anderer Spieler (Position in Echtzeit) durch asynchrone Spuren ersetzt, die Route `/v1/live` gibt es nicht mehr
