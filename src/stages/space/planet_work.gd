@@ -2,7 +2,7 @@ class_name PlanetWork
 extends RefCounted
 
 ## What the captain's tools leave on a planet, and where: lakes of ice asteroids, volcanoes, groves and
-## herds stay at the place over which the ship hovered. A new climate spreads from there around the globe.
+## herds stay around the place over which the ship hovered. A new climate spreads from there around the globe.
 
 const MOST: Dictionary = {"flora": 9, "fauna": 9, "lake": 3, "volcano": 3}
 ## Free ground around a lake or a volcano, in radians.
@@ -17,6 +17,8 @@ const WORLD: String = "res://src/shaders/planet_world.gdshader"
 static var _beasts: Array[ArrayMesh] = []
 static var _cone: ArrayMesh = null
 static var _smoke: ArrayMesh = null
+static var _drop: ArrayMesh = null
+static var _beast_mats: Array[ShaderMaterial] = []
 
 ## What comes up right now: kind, or empty.
 var fresh: String = ""
@@ -28,6 +30,12 @@ var _old: Dictionary = {}
 var _mat: ShaderMaterial = null
 var _planet: Dictionary = {}
 var _risers: Array[Node3D] = []
+## Time for the herds, and how frightened each sort is.
+var _clock: float = 0.0
+var _fright: Array[float] = [0.0, 0.0, 0.0]
+var _packs: Array[MultiMeshInstance3D] = []
+## The herd that has just been settled, until the next look at the planet.
+var newest_pack: MultiMeshInstance3D = null
 
 
 ## Places of one kind as [direction, sort], the oldest first. Whatever a save holds, only usable ones come out.
@@ -148,6 +156,7 @@ func grown() -> float:
 
 
 func tick(delta: float) -> void:
+	_walk(delta)
 	if not is_busy():
 		return
 	_age += delta
@@ -159,6 +168,48 @@ func tick(delta: float) -> void:
 	_lift()
 	if not fresh.is_empty() and _age >= GROW_SECONDS:
 		fresh = ""
+
+
+func _walk(delta: float) -> void:
+	_clock += delta
+	for sort: int in range(_beast_mats.size()):
+		_fright[sort] = maxf(0.0, _fright[sort] - delta * 0.55)
+		_beast_mats[sort].set_shader_parameter("clock", _clock)
+		_beast_mats[sort].set_shader_parameter("fright", minf(1.0, _fright[sort]))
+
+
+func frighten(sort: int) -> void:
+	_fright[clampi(sort, 0, 2)] = 1.6
+
+
+## Where the animal `i` of a herd is right now, in its own space. The same sums as in tiny_beast.gdshader.
+static func roam(i: int, phase: float, clock: float) -> Transform3D:
+	var t: float = clock * 0.55 + phase * 40.0 + sin(float(i) * 1.7) * 0.35
+	var turn: float = (t + sin(t) * 0.95) * 0.618
+	var out: Vector3 = Vector3(cos(turn), 0.0, sin(turn))
+	return Transform3D(Basis(out, Vector3.UP, Vector3(-out.z, 0.0, out.x)), out * 1.2)
+
+
+func beast_at(pack: MultiMeshInstance3D, index: int) -> Transform3D:
+	return pack.global_transform * (pack.get_meta("stands")[index] as Transform3D) * roam(index, (pack.get_meta("tints")[index] as Color).a, _clock)
+
+
+## The animal nearest to `way` that is not on `skip`: {pack, index, at, sort}, or empty.
+func nearest_beast(way: Vector3, skip: Callable = Callable()) -> Dictionary:
+	var best: Dictionary = {}
+	var least: float = INF
+	for pack: MultiMeshInstance3D in _packs:
+		if not is_instance_valid(pack) or pack.is_queued_for_deletion():
+			continue
+		for i: int in range(pack.multimesh.instance_count):
+			if skip.is_valid() and skip.call(pack, i):
+				continue
+			var at: Transform3D = beast_at(pack, i)
+			var away: float = at.origin.angle_to(way)
+			if away < least:
+				least = away
+				best = {"pack": pack, "index": i, "at": at, "sort": int(pack.get_meta("sort", 0))}
+	return best
 
 
 func _show() -> void:
@@ -178,6 +229,8 @@ func _lift() -> void:
 ## Everything that stands at the marked places. Whatever is new comes as nodes of its own that can rise.
 func furnish(group: Node3D, p: Dictionary, seed: Vector3, leaf: Color, taken: Array[Vector3], herds: int) -> void:
 	var here: Dictionary = p if p == _planet else {}
+	_packs.clear()
+	newest_pack = null
 	for kind: String in ["flora", "fauna"]:
 		var dirs: Array = places(p, kind)
 		var most: int = herds if kind == "fauna" else dirs.size()
@@ -196,7 +249,11 @@ func furnish(group: Node3D, p: Dictionary, seed: Vector3, leaf: Color, taken: Ar
 		for part: Array in [dirs, newest]:
 			for node: Node3D in (_groves(part, seed, leaf, taken) if kind == "flora" else _herds(part, seed, taken)):
 				group.add_child(node)
-				if part == newest:
+				if kind == "fauna":
+					_packs.append(node)
+					if part == newest:
+						newest_pack = node
+				elif part == newest:
 					add_riser(node)
 	var fires: Array[Vector3] = directions(p, "volcano")
 	for i: int in range(fires.size()):
@@ -208,6 +265,12 @@ func furnish(group: Node3D, p: Dictionary, seed: Vector3, leaf: Color, taken: Ar
 
 static func _is_free(at: Vector3, seed: Vector3, taken: Array[Vector3], room: float) -> bool:
 	return PlanetLand.height(at, seed) > 0.015 and taken.all(func(other: Vector3) -> bool: return at.angle_to(other) >= room)
+
+
+static func _is_dry_round(at: Vector3, seed: Vector3) -> bool:
+	var side: Vector3 = at.cross(Vector3.RIGHT if absf(at.y) > 0.9 else Vector3.UP).normalized() * 0.065
+	var front: Vector3 = at.cross(side)
+	return [side, -side, front, -front].all(func(step: Vector3) -> bool: return PlanetLand.height((at + step).normalized(), seed) > 0.0)
 
 
 ## Grass, bushes and trees around the places where they were sown.
@@ -244,16 +307,28 @@ static func _herds(list: Array, seed: Vector3, taken: Array[Vector3]) -> Array[N
 			dice.seed = hash(one[0]) + 5
 			var way: float = dice.randf() * TAU
 			for t: int in range([7, 5, 4][sort]):
-				var off: Vector3 = Vector3(dice.randfn(), dice.randfn(), dice.randfn()) * 0.055
+				var off: Vector3 = Vector3(dice.randfn(), dice.randfn(), dice.randfn()) * 0.068
+				var phase: float = fposmod(float(hash(one[0])) * 0.000137, 1.0)
 				var turn: float = way + dice.randfn() * 0.5
-				var big: float = [0.24, 0.34, 0.32][sort] * dice.randf_range(0.8, 1.12)
+				var big: float = [0.32, 0.42, 0.40][sort] * dice.randf_range(0.8, 1.12)
 				var pale: float = dice.randf_range(0.0, 0.25)
 				var at: Vector3 = ((one[0] as Vector3) + off).normalized()
+				# Near a coast the herd stays closer together, so that nobody wanders into the sea.
+				for closer: int in range(3):
+					if not _is_dry_round(at, seed):
+						off *= 0.65
+						at = ((one[0] as Vector3) + off).normalized()
 				if _is_free(at, seed, taken, 0.10):
 					spots.append(PlanetLand.standing(at, GROUND, turn, Vector3.ONE * big))
-					tints.append(Color.WHITE.darkened(pale))
+					tints.append(Color(Color.WHITE.darkened(pale), phase))
 		if not spots.is_empty():
-			out.append(PlanetLand.crowd("Herd_%d" % sort, beast_mesh(sort), spots, tints))
+			var pack: MultiMeshInstance3D = PlanetLand.crowd("Herd_%d" % sort, beast_mesh(sort), spots, tints)
+			pack.set_meta("sort", sort)
+			# Kept here as well: reading them back from the graphics card is slow.
+			pack.set_meta("stands", spots)
+			pack.set_meta("tints", tints)
+			pack.extra_cull_margin = 0.6
+			out.append(pack)
 	return out
 
 
@@ -279,8 +354,20 @@ static func beast_mesh(sort: int) -> ArrayMesh:
 			var mat: ShaderMaterial = ShaderMaterial.new()
 			mat.shader = load("res://src/shaders/tiny_beast.gdshader")
 			tool.set_material(mat)
+			_beast_mats.append(mat)
 			_beasts.append(tool.commit())
 	return _beasts[sort]
+
+
+## A round drop, white, for whatever comes aboard without legs.
+static func drop_mesh() -> ArrayMesh:
+	if _drop == null:
+		var tool: SurfaceTool = SurfaceTool.new()
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_lump(tool, Vector3.ZERO, Vector3(0.36, 0.46, 0.36), Color.WHITE)
+		tool.generate_normals()
+		_drop = tool.commit()
+	return _drop
 
 
 static func _lump(tool: SurfaceTool, mid: Vector3, half: Vector3, tone: Color) -> void:

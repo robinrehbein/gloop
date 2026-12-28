@@ -144,7 +144,8 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [x] Weltraum: Ein Tipp auf einen Feind markiert ihn, das Schiff schießt mit dem Laser weiter, bis alle besiegt sind, die Waffen öffnen sich von selbst, und Pfeile am Rand zeigen Feinde außerhalb des Bildes
 - [ ] Weltraum: Zielen durch Antippen mit Finger und Controller am Gerät ausprobieren
 - [x] Weltraum: Terraforming geschieht dort, wo das Schiff schwebt. Ein neues Klima läuft als Welle um den Planeten, der Vulkan-Zünder lässt einen rauchenden Kegel aufsteigen (im Meer eine Insel), der Eis-Asteroid schlägt einen Kratersee (im Meer ein Atoll), Gesätes begrünt den Boden ringsum, und Tierherden sind zu sehen. Alles bleibt im Spielstand (`planet_work.gd`)
-- [ ] Weltraum: Herden stehen an ihrem Platz und hüpfen nur; sie könnten umherziehen, und der Leuchtfaden könnte einzelne Tiere holen
+- [x] Weltraum: Herden ziehen in weiten Runden umher, bleiben stehen und grasen. Der Leuchtfaden fliegt zur nächsten Herde, hebt zwei Tiere taumelnd an Bord (die übrigen erschrecken, nach einer Weile wächst Nachwuchs nach) und setzt sie auf jungen Welten eins nach dem anderen ab; die Kamera senkt sich dabei. Mengen und Preise sind gleich geblieben (`life_beam.gd`)
+- [ ] Weltraum: Man wählt noch nicht, welche Tierart an Bord kommt, und der Vorrat zeigt nur eine Zahl statt der Tiere
 - [ ] Weltraum: Der Heimatplanet anderer zeigt deren Vulkane, Seen und Herden noch nicht
 
 ## Liste: Kreaturen
