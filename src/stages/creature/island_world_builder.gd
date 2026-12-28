@@ -120,6 +120,7 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 	env.fog_density = 0.0032
 	LookKit.apply_environment(env, "island")
 	WorldSky.build(parent)
+	await StageBreath.pause()
 	env_node.environment = env
 	parent.add_child(env_node)
 	result["env"] = env
@@ -144,14 +145,17 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 
 	# Sea bed, shore, soil and meadow all read the same baked maps.
 	var maps: Dictionary = Continent.maps()
+	await StageBreath.pause()
 	FloraKit.set_water_level(WATER_LEVEL)
 	FloraKit.set_land(maps)
 	var water: MeshInstance3D = ShoreKit.build_sea(maps, ISLAND_RADIUS, 4200.0)
+	await StageBreath.pause()
 	water.name = "OceanWater"
 	result["water_mat"] = water.material_override
 	var world: WildWorld = WildWorld.new()
 	parent.add_child(world)
-	world.setup(LookKit.make_terrain_material(WATER_LEVEL, SAND_TOP, maps), ShoreKit.meadow_material(maps, SAND_TOP), water, Wonders.clearings())
+	await world.setup(LookKit.make_terrain_material(WATER_LEVEL, SAND_TOP, maps), ShoreKit.meadow_material(maps, SAND_TOP), water, Wonders.clearings())
+	await StageBreath.pause()
 	result["world"] = world
 
 	# Lovingly placed instanced 3D wildflowers & grass tufts across sunlit meadow (MultiMeshInstance3D)
@@ -173,20 +177,28 @@ static func build_world(parent: Node3D, keep_clear: Array[Vector2] = []) -> Dict
 		var xf: Transform3D = Transform3D(Basis().rotated(Vector3.UP, f_rng.randf_range(0.0, TAU)).scaled(Vector3.ONE * f_rng.randf_range(0.7, 1.35)), Vector3(fx, fy - 0.02, fz))
 		t_transforms.append(xf)
 		t_colors.append(f_pal[ti % f_pal.size()])
+		await StageBreath.pause()
 	_add_patches(parent, "MeadowWildflowers", FloraKit.blossom_mesh(), t_transforms, t_colors)
+	await StageBreath.pause()
 
 	_build_coastal_pebbles(parent)
+	await StageBreath.pause()
 
 	# Biome flora & props
 	var glow_mats: Array[StandardMaterial3D] = []
 	var berries: Array[Dictionary] = []
 	var obstacles: Array[Vector4] = []
-	_populate_biomes(parent, glow_mats, berries, obstacles, keep_clear)
-	_grow_groves(parent, obstacles, keep_clear)
+	await _populate_biomes(parent, glow_mats, berries, obstacles, keep_clear)
+	await _grow_groves(parent, obstacles, keep_clear)
+	await StageBreath.pause()
 	_scatter_surf_rocks(parent, obstacles)
-	Wonders.build(parent, obstacles)
+	await StageBreath.pause()
+	await Wonders.build(parent, obstacles)
+	await StageBreath.pause()
 	ShoreKit.build_islets(parent, WATER_LEVEL, Vector3(Continent.CENTER.x, 0.0, Continent.CENTER.y), 1500.0)
+	await StageBreath.pause()
 	for plant: Node in parent.find_children("Gloop*", "MeshInstance3D", true, false):
+		await StageBreath.pause()
 		for low: String in ["GloopFern", "GloopFlowers", "GloopReeds", "GloopDewBush"]:
 			if str(plant.name).begins_with(low):
 				FloraKit.limit_range(plant, SMALL_PLANT_RANGE)
@@ -556,9 +568,11 @@ static func _populate_biomes(parent: Node3D, glow_mats: Array[StandardMaterial3D
 			parent.add_child(bush_root)
 			berries.append({"node": bush_root, "pos": bush_root.position, "cooldown": 0.0})
 		bush_idx += 1
+		await StageBreath.pause()
 
 	# Additional scattered berry bushes for exploration
 	for b_sc_i: int in range(18):
+		await StageBreath.pause()
 		var sx: float = rng.randf_range(-36.0, 36.0) * WORLD_SCALE
 		var sz: float = rng.randf_range(-36.0, 36.0) * WORLD_SCALE
 		var sy2: float = sample_height(sx, sz)
@@ -598,6 +612,7 @@ static func _grow_groves(parent: Node3D, obstacles: Array[Vector4], keep_clear: 
 		if hearts.any(func(o: Vector2) -> bool: return o.distance_squared_to(c) < 130.0):
 			continue
 		hearts.append(c)
+		await StageBreath.pause()
 		var look: int = [0, 1, 2, 3, 0, 1, 3, 4][rng.randi_range(0, 7)]
 		for i: int in range(rng.randi_range(8, 13) if palm_stand else rng.randi_range(5, 9)):
 			var p: Vector2 = c + Vector2(rng.randfn(0.0, 1.0), rng.randfn(0.0, 1.0)) * (3.1 if palm_stand else 4.3)
@@ -628,12 +643,16 @@ static func _grow_groves(parent: Node3D, obstacles: Array[Vector4], keep_clear: 
 					_store(ferns if f == 0 or palm_stand else bushes, rng.randi_range(0, 2), Transform3D(fs, Vector3(fp.x, fh - 0.05, fp.y)))
 	for v: int in trees:
 		_add_levels(parent, "GroveTrees%d" % v, WildKit.Kind.LEAF, v, trees[v])
+		await StageBreath.pause()
 	for v: int in palms:
 		_add_levels(parent, "GrovePalms%d" % v, WildKit.Kind.PALM, v, palms[v])
+		await StageBreath.pause()
 	for v: int in ferns:
 		_add_patches(parent, "GroveFerns%d" % v, FloraKit.fern_mesh(v), ferns[v], [])
+		await StageBreath.pause()
 	for v: int in bushes:
 		_add_patches(parent, "GroveShrubs%d" % v, FloraKit.shrub_mesh(v), bushes[v], [], null, SMALL_PLANT_RANGE, true)
+		await StageBreath.pause()
 
 
 ## Full plants close by, simpler ones in the distance.

@@ -195,7 +195,7 @@ func _set_up(new_village: Dictionary) -> void:
 	if new_village != village:
 		if _land != null:
 			_land.queue_free()
-		_land = RaidProps.build_ground(new_village)
+		_land = await RaidProps.build_ground(new_village)
 		add_child(_land)
 	village = new_village
 	battle = RaidBattle.new(village)

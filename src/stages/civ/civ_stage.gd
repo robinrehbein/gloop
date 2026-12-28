@@ -217,31 +217,41 @@ static func compute_civ_trait(mil: int, eco: int, rel: int) -> int:
 	return GameState.TraitColor.BLUE
 
 
+## Everything is in place; before that nothing may run, see StageBreath.
+var built: bool = false
+
+
 func _ready() -> void:
 	GameState.current_stage = GameState.Stage.CIV
-	TouchInput.set_gameplay_capture(true)
-	TouchInput.pinch_zoom.connect(_on_pinch)
-	TouchInput.orbit_drag.connect(_on_orbit)
-	TouchInput.world_tap.connect(_on_world_tap)
-	_build_planet()
-	_spawn_cities_and_geysers()
+	await _build_planet()
+	await _spawn_cities_and_geysers()
 	var avoid_normals: Array[Vector3] = []
 	for c_av: Dictionary in _cities:
 		avoid_normals.append(c_av["normal"] as Vector3)
 	for g_av: Dictionary in _geysers:
 		avoid_normals.append(g_av["normal"] as Vector3)
 	_finds.build(_globe_root)
+	await StageBreath.pause()
 	_crates = CrateBeach.new(self, _globe_root)
 	add_child(_crates)
+	await StageBreath.pause()
 	for one: Dictionary in _finds.places:
 		avoid_normals.append(one["normal"] as Vector3)
-	CivGlobeNav.decorate_continents(_globe_root, avoid_normals)
+	await CivGlobeNav.decorate_continents(_globe_root, avoid_normals)
+	await StageBreath.pause()
 	_light_towns()
 	_spawn_ambient_airships()
+	await StageBreath.pause()
 	_recompute_all_city_stats()
 	_build_ui()
+	await StageBreath.pause()
 	_restore_run()
+	await StageBreath.pause()
 	add_to_group("stage_run")
+	TouchInput.set_gameplay_capture(true)
+	TouchInput.pinch_zoom.connect(_on_pinch)
+	TouchInput.orbit_drag.connect(_on_orbit)
+	TouchInput.world_tap.connect(_on_world_tap)
 	_update_selection_ring()
 	LayoutManager.layout_changed.connect(_on_layout_changed)
 	_on_layout_changed(LayoutManager.get_layout_info())
@@ -251,6 +261,7 @@ func _ready() -> void:
 		if not swm.is_connected("world_event_received", ev_cb):
 			swm.connect("world_event_received", ev_cb)
 	_update_camera()
+	built = true
 
 
 ## Everything the player has built up in this phase, as plain values.
@@ -472,7 +483,9 @@ func _build_planet() -> void:
 
 	_globe_root = Node3D.new()
 	add_child(_globe_root)
-	CivGlobeNav.build_planet_visuals(_globe_root)
+	await StageBreath.pause()
+	await CivGlobeNav.build_planet_visuals(_globe_root)
+	await StageBreath.pause()
 
 	_clouds_mesh = _globe_root.get_node_or_null("PlanetClouds") as MeshInstance3D
 	if _clouds_mesh != null:
@@ -570,6 +583,7 @@ func _spawn_cities_and_geysers() -> void:
 		var col: Color = _faction_color(is_player, city_style)
 		var ground: MeshInstance3D = CityKit.make_ground(col)
 		city_node.add_child(ground)
+		await StageBreath.pause()
 		var homes: MeshInstance3D = CityKit.make_homes(col)
 		city_node.add_child(homes)
 
@@ -599,7 +613,9 @@ func _spawn_cities_and_geysers() -> void:
 		var hall_holder: Node3D = Node3D.new()
 		hall_holder.position.y = CityKit.GROUND_TOP + 0.07
 		city_node.add_child(hall_holder)
+		await StageBreath.pause()
 		_populate_city_hall(hall_holder, is_player, city_style)
+		await StageBreath.pause()
 
 		var slot_ring: Node3D = Node3D.new()
 		city_node.add_child(slot_ring)
@@ -645,6 +661,7 @@ func _spawn_cities_and_geysers() -> void:
 		}
 		CivCityPlanner.rebuild_city_slot_meshes(city_dict)
 		_cities.append(city_dict)
+		await StageBreath.pause()
 
 	# 6 Spice Geysers placed on land around the globe (contestable in capture battles)
 	var geyser_dirs: Array[Vector3] = [
@@ -692,6 +709,7 @@ func _spawn_cities_and_geysers() -> void:
 		var aura_ring: MeshInstance3D = _make_collar("GeyserAuraHalo", 0.60, 0.70, _make_geyser_aura_mat(g_col))
 		aura_ring.position.y = 0.05
 		g_node.add_child(aura_ring)
+		await StageBreath.pause()
 
 		_geysers.append({
 			"index": gi,

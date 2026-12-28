@@ -40,6 +40,7 @@ func setup(host: Node3D, nav: RefCounted) -> void:
 	var rivals: Array = host.get("_rivals")
 	for i: int in range(rivals.size()):
 		_yards.append(_build_yard(rivals[i], TRADES[i % TRADES.size()]))
+		await StageBreath.pause()
 	_grove = TribeWork.new()
 	_grove.setup(self, _trees)
 	for i: int in range(rivals.size()):

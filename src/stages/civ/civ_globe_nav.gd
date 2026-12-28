@@ -508,7 +508,8 @@ static func build_planet_visuals(globe_root: Node3D) -> void:
 	globe_root.add_child(ocean)
 
 	# 2. Displaced procedural terrain sphere matching sample_height() 1:1 with hand-painted PBR grass detail
-	var terrain_mesh: ArrayMesh = _build_displaced_terrain_mesh(216, 120)
+	var terrain_mesh: ArrayMesh = await _build_displaced_terrain_mesh(216, 120)
+	await StageBreath.pause()
 	var terrain_mi: MeshInstance3D = MeshInstance3D.new()
 	terrain_mi.name = "ContinentTerrain"
 	terrain_mi.mesh = terrain_mesh
@@ -581,6 +582,7 @@ static func _build_displaced_terrain_mesh(lon_segs: int, lat_segs: int) -> Array
 			row_c.append(col)
 		grid_pos.append(row_p)
 		grid_col.append(row_c)
+		await StageBreath.pause()
 
 	for lat: int in range(safe_lat):
 		var r0: Array = grid_pos[lat]
@@ -613,8 +615,10 @@ static func _build_displaced_terrain_mesh(lon_segs: int, lat_segs: int) -> Array
 			st.add_vertex(p01)
 			st.set_color(col11)
 			st.add_vertex(p11)
+		await StageBreath.pause()
 
 	_sea_bed = _paint_sea_bed(bed, safe_lon)
+	await StageBreath.pause()
 	st.generate_normals()
 	return st.commit()
 
@@ -647,8 +651,11 @@ static func decorate_continents(globe_root: Node3D, avoid_normals: Array[Vector3
 	globe_root.add_child(props_root)
 	var nature: Dictionary = place_nature(avoid_normals)
 	props_root.add_child(PlanetLand.crowd("Mountains", PlanetLand.peak_mesh(), nature["rocks"], nature["rock_tints"]))
+	await StageBreath.pause()
 	props_root.add_child(PlanetLand.crowd("Groves", PlanetLand.tree_mesh(), nature["trees"], nature["tree_tints"]))
+	await StageBreath.pause()
 	props_root.add_child(PlanetLand.crowd("Firs", PlanetLand.fir_mesh(), nature["firs"], nature["fir_tints"]))
+	await StageBreath.pause()
 	var land: MeshInstance3D = globe_root.get_node_or_null("ContinentTerrain") as MeshInstance3D
 	if land != null and land.material_override is ShaderMaterial:
 		(land.material_override as ShaderMaterial).set_shader_parameter("ground_map", PlanetLand.ground_map(nature["ground"]))

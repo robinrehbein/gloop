@@ -54,6 +54,21 @@ func settle(eye: Vector3) -> void:
 	_update(eye, 1000)
 
 
+## Like settle, but lets the veil move in between.
+func arrive(eye: Vector3) -> void:
+	for _pass: int in range(LEVELS + 2):
+		_update(eye, 1000)
+		if _waiting == 0:
+			break
+		for key: Vector3i in _tiles.keys():
+			var t: Tile = _tiles[key]
+			if t.task >= 0:
+				await StageBreath.job(t.task)
+				_adopt(t)
+				await StageBreath.pause()
+	_update(eye, 1000)
+
+
 func follow(eye: Vector3) -> void:
 	_frame += 1
 	var adopted: int = 0

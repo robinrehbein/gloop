@@ -45,7 +45,7 @@ static func build_ground(village: Dictionary) -> Node3D:
 			keep *= smoothstep(0.3, 1.1, here.distance_to(Geometry2D.get_closest_point_to_segment(here, to, Vector2.ZERO)))
 		col.a = keep if h > SAND_TOP * 0.6 else 0.0
 		return col
-	var maps: Dictionary = ShoreKit.bake(height, cover, 64.0, WATER_LEVEL)
+	var maps: Dictionary = await ShoreKit.bake(height, cover, 64.0, WATER_LEVEL)
 	FloraKit.set_night(0.0)
 	FloraKit.set_water_level(WATER_LEVEL)
 

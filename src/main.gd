@@ -111,6 +111,9 @@ func _handle_back_action() -> bool:
 		return false
 	if _quick_layer == null or not is_instance_valid(_quick_layer) or not _quick_layer.visible:
 		return false
+	if _is_transitioning:
+		# Nothing to pause while the next world is being built.
+		return true
 	if _gloopedia != null and is_instance_valid(_gloopedia) and _gloopedia.visible:
 		_gloopedia.visible = false
 		return true
@@ -168,7 +171,7 @@ func _run_transition_queue(initial_request: Dictionary) -> void:
 			if str(req.get("kind", "stage")) == "stage" and _get_stock() != null:
 				# The old world goes first, so that there is never more than one in memory.
 				_leave_scene()
-				await _stock.fetch(get_tree(), _get_stage_script_path(int(req.get("stage", 0))), _veil.show_share)
+				await _stock.fetch(get_tree(), _get_stage_script_path(int(req.get("stage", 0))), func(part: float) -> void: _veil.show_share(part * StageBreath.LOADED))
 				if not is_inside_tree():
 					break
 				if not _pending_transition.is_empty():
@@ -183,7 +186,7 @@ func _run_transition_queue(initial_request: Dictionary) -> void:
 		else:
 			var raw_params: Variant = req.get("params", {})
 			var safe_params: Dictionary = raw_params if raw_params is Dictionary else {}
-			_execute_switch_stage(int(req.get("stage", GameState.Stage.MAIN_MENU)), safe_params)
+			await _execute_switch_stage(int(req.get("stage", GameState.Stage.MAIN_MENU)), safe_params)
 		req = _pending_transition.duplicate()
 		_pending_transition.clear()
 	_is_transitioning = false
@@ -289,9 +292,12 @@ func _execute_switch_stage(stage: int, params: Dictionary) -> void:
 	if scene_root == null:
 		scene_root = _build_fallback_notice(resolved_stage)
 
-	add_child(scene_root)
-	if is_instance_valid(scene_root):
-		_current_scene = scene_root
+	if _has_loaded_first_stage and DisplayServer.get_name() != "headless":
+		await _build_slowly(scene_root)
+	else:
+		add_child(scene_root)
+		if is_instance_valid(scene_root):
+			_current_scene = scene_root
 	if not _pending_transition.is_empty() or not is_inside_tree():
 		return
 	_update_quick_bar(resolved_stage)
@@ -299,6 +305,27 @@ func _execute_switch_stage(stage: int, params: Dictionary) -> void:
 	if _has_loaded_first_stage:
 		_veil.lift()
 	_has_loaded_first_stage = true
+
+
+## Adds a phase behind the veil. One that knows `built` puts itself together over many frames and must
+## neither run nor be drawn before it is complete.
+func _build_slowly(scene_root: Node) -> void:
+	_current_scene = scene_root
+	if not "built" in scene_root:
+		add_child(scene_root)
+		return
+	var mode: Node.ProcessMode = scene_root.process_mode
+	scene_root.process_mode = Node.PROCESS_MODE_DISABLED
+	var view: Window = get_window()
+	view.disable_3d = true
+	StageBreath.open(_veil.show_share)
+	add_child(scene_root)
+	while is_instance_valid(scene_root) and scene_root.is_inside_tree() and not scene_root.get("built"):
+		await get_tree().process_frame
+	StageBreath.close()
+	view.disable_3d = false
+	if is_instance_valid(scene_root):
+		scene_root.process_mode = mode
 
 
 ## Where "Fortsetzen" would lead.
