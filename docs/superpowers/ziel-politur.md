@@ -51,6 +51,7 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Stamm: Tiergehege mit Zaun, Heu, Stroh und Tränke statt flacher gelber Scheibe
 - [x] Stamm: Baumkronen dicht vor der Kamera werden durchsichtig
 - [x] Controller: Laufen, Kamera, Zoom, Aktionen, alle Menüs und der Editor samt Ziehen von Teilen (`pad_input.gd`)
+- [x] Editor: Die Kamera passt sich dem Körper an. Mund, Schwanz und Ziehtropfen bleiben frei zwischen den Leisten, auch bei acht Wirbeln, von der Seite und hochkant; das Zoomen mit den Fingern zählt obendrauf. Hochkant stehen drei statt zwei Teile nebeneinander
 - [ ] Controller mit einem echten Gerät am Handy ausprobieren
 - [x] Leistung: das Radar zeichnet nur noch seine Punkte neu, etwa 4 ms → 0,1 ms Rechenzeit je Bild (am Entwicklungsrechner), übrige Phasen im echten Fenster nachgemessen
 - [x] Stadtplanet: Bergketten und Haine statt einzelner großer Nadelbäume, weiche Küsten
