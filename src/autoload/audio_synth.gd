@@ -57,6 +57,10 @@ const _SFX: Dictionary = {
 	"step_swim": [3, 0.06, -1],
 	"step_giant": [3, 0.05, 0],
 }
+## Synthesised in memory at startup (no wav files in assets/audio/sfx).
+const _SYNTH_SFX: Dictionary = {
+	"step_wood": [4, 0.07, -1],
+}
 
 ## Belohnungsklänge, die oft im selben Moment ausgelöst werden: nur der größte klingt.
 const _REWARDS: Array[String] = ["milestone", "idle_claim", "dna", "evolve", "superpower"]
@@ -272,6 +276,12 @@ func _ready() -> void:
 			var stream: AudioStream = _load_stream("%s%s_%d.wav" % [_SFX_DIR, key, v + 1])
 			if stream != null:
 				list.append(stream)
+		_streams[key] = list
+	for key: String in _SYNTH_SFX:
+		var list: Array[AudioStream] = []
+		for v: int in range(int(_SYNTH_SFX[key][0])):
+			if key == "step_wood":
+				list.append(_make_wood_step(v))
 		_streams[key] = list
 
 
@@ -511,7 +521,9 @@ func _play(key: String, pitch: float = 1.0, volume_db: float = 0.0) -> int:
 	var now: float = _now()
 	if key != "tone" and now - float(_last_played.get(key, -10.0)) < _REPEAT_GAP:
 		return -1
-	var spec: Array = _SFX[key]
+	var spec: Array = _SFX.get(key, _SYNTH_SFX.get(key, []))
+	if spec.is_empty():
+		return -1
 	var spread: float = float(spec[1])
 	var prio: int = int(spec[2])
 	var idx: int = _pick_player(prio)
@@ -749,11 +761,11 @@ func _allow_step(now: float = -1.0) -> bool:
 	return true
 
 
-## One foot comes down. `ground` is grass, sand, stone, snow, wade, swim or giant; `force` 0 to 1 is a creep
+## One foot comes down. `ground` is grass, sand, stone, snow, wood, wade, swim or giant; `force` 0 to 1 is a creep
 ## or a run. `gain_db` lowers distant or quiet steps. The other foot sounds a little different, or it would tick like a clock.
 func play_step(ground: String, force: float, other: bool = false, gain_db: float = 0.0) -> void:
 	var key: String = "step_" + ground
-	if not _SFX.has(key):
+	if not _SFX.has(key) and not _SYNTH_SFX.has(key):
 		return
 	if not _allow_step():
 		return
@@ -793,6 +805,94 @@ func _setup_buses() -> void:
 	var limiter: AudioEffectHardLimiter = AudioEffectHardLimiter.new()
 	limiter.ceiling_db = -1.0
 	AudioServer.add_bus_effect(0, limiter)
+
+
+## Short, dull, slightly hollow plank step synthesised in memory (no wav asset).
+static func _make_wood_step(variant: int) -> AudioStreamWAV:
+	var sr: int = 32000
+	var dur: float = 0.086 + 0.004 * float(variant % 4)
+	var n: int = int(round(dur * float(sr)))
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 4070 + variant * 131
+	var buf: PackedFloat32Array = PackedFloat32Array()
+	buf.resize(n)
+
+	var f_low: float = 134.0 + 10.0 * float(variant)
+	var f_body: float = 232.0 + 17.0 * float(variant)
+	var ph_low: float = 0.0
+	var ph0: float = 0.0
+	var ph1: float = 0.0
+	var ph2: float = 0.0
+	var lp_n: float = 0.0
+	var hp_y: float = 0.0
+	var hp_x: float = 0.0
+	var lp_y: float = 0.0
+	var dt: float = 1.0 / float(sr)
+	var hp_a: float = exp(-TAU * 95.0 * dt)
+	var lp_a: float = exp(-TAU * 1550.0 * dt)
+	var n_a: float = exp(-TAU * 900.0 * dt)
+	var peak: float = 0.0001
+
+	for i: int in range(n):
+		var t: float = float(i) * dt
+		# Dull low plank thump with fast downward pitch drop.
+		ph_low += TAU * f_low * (1.0 + 0.52 * exp(-t / 0.011)) * dt
+		var thump: float = sin(ph_low) * exp(-t / 0.022) * 0.55
+		# Hollow wooden plank resonance: damped non-harmonic cavity modes.
+		var hollow: float = 0.0
+		if t >= 0.0018:
+			var th: float = t - 0.0018
+			ph0 += TAU * f_body * dt
+			ph1 += TAU * (f_body * 1.84) * dt
+			ph2 += TAU * (f_body * 2.86) * dt
+			hollow = (
+				sin(ph0) * exp(-th / 0.024)
+				+ 0.44 * sin(ph1) * exp(-th / 0.014)
+				+ 0.14 * sin(ph2) * exp(-th / 0.007)
+			) * 0.72
+		# Brief damped foot-contact grain.
+		lp_n = lp_n * n_a + rng.randf_range(-1.0, 1.0) * (1.0 - n_a)
+		var scuff: float = lp_n * exp(-t / 0.010) * 0.28
+		var s: float = thump + hollow + scuff
+		hp_y = hp_a * (hp_y + s - hp_x)
+		hp_x = s
+		lp_y = lp_y * lp_a + hp_y * (1.0 - lp_a)
+		buf[i] = lp_y
+		peak = maxf(peak, absf(lp_y))
+
+	var atk: int = maxi(1, int(0.0018 * float(sr)))
+	var rel: int = maxi(1, int(0.022 * float(sr)))
+	var sum_sq: float = 0.0
+	for i: int in range(n):
+		var env: float = 1.0
+		if i < atk:
+			env = 0.5 - 0.5 * cos(PI * float(i) / float(atk))
+		elif i >= n - rel:
+			env = 0.5 - 0.5 * cos(PI * float(n - 1 - i) / float(rel))
+		var v: float = tanh(1.3 * buf[i] / peak) * env
+		buf[i] = v
+		sum_sq += v * v
+
+	var rms: float = sqrt(sum_sq / float(maxi(1, n)))
+	var gain: float = 0.065 / maxf(rms, 0.0001)
+	var max_peak: float = 0.0
+	for i: int in range(n):
+		max_peak = maxf(max_peak, absf(buf[i] * gain))
+	if max_peak > 0.38:
+		gain *= 0.38 / max_peak
+
+	var pcm: PackedByteArray = PackedByteArray()
+	pcm.resize(n * 2)
+	for i: int in range(n):
+		var sample: int = clampi(int(round(buf[i] * gain * 32767.0)), -32768, 32767)
+		pcm.encode_s16(i * 2, sample)
+
+	var wav: AudioStreamWAV = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sr
+	wav.stereo = false
+	wav.data = pcm
+	return wav
 
 
 func _load_stream(path: String) -> AudioStream:

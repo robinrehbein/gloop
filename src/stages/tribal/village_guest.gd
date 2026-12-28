@@ -32,6 +32,7 @@ var step: Step = Step.LANDING
 var actor: Node3D = null
 
 var _boat: Node3D = null
+var _boat_box: AABB = AABB()
 var _basket: Node3D = null
 var _anim: ProceduralAnimator = null
 var _nav: RefCounted = null
@@ -55,7 +56,9 @@ func setup(who: Dictionary, nav: RefCounted, fire: Vector3) -> void:
 	if who.get("back") is Dictionary:
 		color = Color.from_string(str(((who["back"] as Dictionary)["village"] as Dictionary).get("color", "")), color)
 	_boat = Node3D.new()
-	_boat.add_child(TribalProps.build_wood_boat(1.15))
+	var hull: Node3D = TribalProps.build_wood_boat(1.15)
+	_boat.add_child(hull)
+	_boat_box = _mesh_bounds(hull)
 	var flag: Node3D = TribalProps.build_tribal_banner(color, 0.58)
 	flag.position = Vector3(0.0, 0.18, -1.15)
 	_boat.add_child(flag)
@@ -72,6 +75,40 @@ func setup(who: Dictionary, nav: RefCounted, fire: Vector3) -> void:
 		_basket.scale = Vector3.ONE * 1.5
 		(actor.get_node("BodyRoot") if actor.has_node("BodyRoot") else actor).add_child(_basket)
 	_float(0.0)
+
+
+## True when `pos` lies on the guest's wooden boat at its landing.
+func on_wood(pos: Vector3) -> bool:
+	if _boat == null or not is_instance_valid(_boat) or _boat_box.size == Vector3.ZERO or _boat.scale.x < 0.5:
+		return false
+	var local: Vector3 = (pos - _boat.position).rotated(Vector3.UP, -_boat.rotation.y)
+	return (
+		local.x >= _boat_box.position.x - 0.15
+		and local.x <= _boat_box.end.x + 0.15
+		and local.z >= _boat_box.position.z - 0.15
+		and local.z <= _boat_box.end.z + 0.15
+	)
+
+
+static func _mesh_bounds(node: Node3D) -> AABB:
+	var box: AABB = AABB()
+	var has: bool = false
+	var stack: Array[Dictionary] = [{"node": node, "xf": Transform3D.IDENTITY}]
+	while not stack.is_empty():
+		var item: Dictionary = stack.pop_back()
+		var cur: Node = item["node"] as Node
+		var xf: Transform3D = item["xf"] as Transform3D
+		if cur is Node3D and cur != node:
+			xf = xf * (cur as Node3D).transform
+		if cur is MeshInstance3D:
+			var mi: MeshInstance3D = cur as MeshInstance3D
+			if mi.mesh != null:
+				var xa: AABB = xf * mi.mesh.get_aabb()
+				box = xa if not has else box.merge(xa)
+				has = true
+		for ch: Node in cur.get_children():
+			stack.append({"node": ch, "xf": xf})
+	return box
 
 
 func is_here() -> bool:

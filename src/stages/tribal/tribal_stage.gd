@@ -231,7 +231,7 @@ func _ready() -> void:
 	_rival_chiefs.setup(self, _nav)
 	await StageBreath.pause()
 	_step_ear = TribeLife.StepEar.new()
-	_step_ear.setup(AudioSynth.make_step_budget(), Callable(_work, "floor_at"))
+	_step_ear.setup(AudioSynth.make_step_budget(), Callable(_work, "floor_at"), Callable(self, "_is_on_wood"))
 	add_child(_step_ear)
 	_sync_step_ear(0.0)
 	_build_ui()
@@ -1055,6 +1055,7 @@ func _spawn_rivals_and_food() -> void:
 			"is_online_player": is_online_peer,
 			"player_id": online_id,
 			"pos": pos,
+			"hearth_pos": r_hearth_pos,
 			"hut": hut,
 			"chief": chief,
 			"banner_idx": banner_idx,
@@ -2787,6 +2788,16 @@ func _on_pinch(d: float) -> void:
 	if not is_finite(d):
 		return
 	_cam_dist = clampf(_cam_dist - d * 3.5, 10.0, 44.0)
+
+
+func _is_on_wood(pos: Vector3) -> bool:
+	if _work != null and _work.on_planks(pos):
+		return true
+	if _guest != null and is_instance_valid(_guest) and _guest.on_wood(pos):
+		return true
+	if _travel_boat != null and is_instance_valid(_travel_boat) and _travel_boat.on_wood(pos):
+		return true
+	return false
 
 
 func _step_listener() -> Vector3:

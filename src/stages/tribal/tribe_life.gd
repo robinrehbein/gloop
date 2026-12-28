@@ -91,8 +91,10 @@ static func _free_place(members: Array[Dictionary], fire: Vector3) -> Vector3:
 	return Vector3.INF
 
 
-## What a foot meets in the valley: grass, sand or wading in water.
-static func ground_sound(x: float, z: float) -> String:
+## What a foot meets in the valley: wood on planks, grass, sand or wading in water.
+static func ground_sound(x: float, z: float, wood_fn: Callable = Callable()) -> String:
+	if wood_fn.is_valid() and bool(wood_fn.call(Vector3(x, 0.0, z))):
+		return "wood"
 	var terrain: Script = load("res://src/stages/tribal/tribal_terrain.gd")
 	if bool(terrain.call("is_water", x, z)):
 		return "wade"
@@ -116,10 +118,12 @@ class StepEar:
 	var _connected: Dictionary = {}
 	var _listener: Vector3 = Vector3.ZERO
 	var _floor_fn: Callable = Callable()
+	var _wood_fn: Callable = Callable()
 
-	func setup(step_budget: RefCounted, floor_fn: Callable = Callable()) -> void:
+	func setup(step_budget: RefCounted, floor_fn: Callable = Callable(), wood_fn: Callable = Callable()) -> void:
 		name = "StepEar"
 		_floor_fn = floor_fn
+		_wood_fn = wood_fn
 		budget = step_budget
 
 	func _exit_tree() -> void:
@@ -191,6 +195,6 @@ class StepEar:
 		var gain_db: float = TribeLife.step_db(dist)
 		if not is_finite(gain_db):
 			return
-		var ground: String = TribeLife.ground_sound(actor.position.x, actor.position.z)
+		var ground: String = TribeLife.ground_sound(actor.position.x, actor.position.z, _wood_fn)
 		var force: float = clampf((anim.move_speed - 1.5) / 8.5, 0.15, 0.65)
 		budget.call("offer", dist, ground, force, other, gain_db, false)

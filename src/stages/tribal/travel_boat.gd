@@ -21,19 +21,35 @@ var news_by: String = ""
 var invited_by: String = ""
 var _messenger: Node3D = null
 var _shout: float = 1.0
+var _boat_box: AABB = AABB()
 
 
 func setup(color: Color) -> void:
 	name = "TravelBoat"
 	position = BERTH
 	rotation.y = atan2(AWAY.x - BERTH.x, AWAY.z - BERTH.z)
-	add_child(TribalProps.build_wood_boat(1.25))
+	var hull: Node3D = TribalProps.build_wood_boat(1.25)
+	add_child(hull)
+	_boat_box = VillageGuest._mesh_bounds(hull)
 	var flag: Node3D = TribalProps.build_tribal_banner(color, 0.62)
 	flag.position = Vector3(0.0, 0.18, -1.25)
 	add_child(flag)
 	_bubble = RaidVisit.bubble("tribe", 0)
 	_bubble.position.y = 2.7
 	add_child(_bubble)
+
+
+## True when `pos` lies on the travel boat's wooden hull.
+func on_wood(pos: Vector3) -> bool:
+	if _boat_box.size == Vector3.ZERO or sailing >= 0.0:
+		return false
+	var local: Vector3 = (pos - position).rotated(Vector3.UP, -rotation.y)
+	return (
+		local.x >= _boat_box.position.x - 0.15
+		and local.x <= _boat_box.end.x + 0.15
+		and local.z >= _boat_box.position.z - 0.15
+		and local.z <= _boat_box.end.z + 0.15
+	)
 
 
 ## Whoever raided the village waits at the boat to show how it went.

@@ -105,6 +105,18 @@ func floor_at(pos: Vector3) -> float:
 	return maxf(ground, DECK_TOP) if _deck_at(pos) >= 0 else ground
 
 
+## True when `pos` stands on the wooden planks of a fishing pier above the terrain.
+func on_planks(pos: Vector3) -> bool:
+	var idx: int = _deck_at(pos)
+	if idx < 0:
+		return false
+	var dock: Node3D = _food[idx]["node"] as Node3D
+	if not is_instance_valid(dock):
+		return false
+	var deck_top: float = dock.position.y + (DECK_TOP - 0.35)
+	return deck_top >= TribalTerrain.get_surface_height(pos.x, pos.z) - 0.02
+
+
 ## One of the tribe at work, `t` seconds into it. Returns the extra time a helping tap has earned.
 func work(m: Dictionary, fi: int, t: float, delta: float) -> float:
 	var node: Node3D = m["node"] as Node3D
