@@ -91,7 +91,7 @@ static func open_book() -> Dictionary:
 			for key: String in ["feast", "invite"]:
 				if (raw as Dictionary).get(key) is Dictionary:
 					book[key] = (raw as Dictionary)[key]
-			for key: String in ["known", "struck", "guest_known", "hosted"]:
+			for key: String in ["known", "struck", "guest_known", "hosted", "fame", "pole"]:
 				if typeof((raw as Dictionary).get(key)) in [TYPE_FLOAT, TYPE_INT]:
 					book[key] = int((raw as Dictionary)[key])
 			book["shared"] = (raw as Dictionary).get("shared") is bool and bool((raw as Dictionary)["shared"])

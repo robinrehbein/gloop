@@ -132,6 +132,33 @@ class TestGloopWorldServer(unittest.TestCase):
         raid = sync("ziel")[1]["raids"][0]
         self.assertEqual((raid["by"], raid["orders"], raid["stars"], raid["village"]["items"]), ("@Rauf", orders, 2, VILLAGE["items"]))
 
+    def test_fame_grows_with_raids_and_picks_the_opponents(self) -> None:
+        def sync(player: str) -> dict[str, Any]:
+            return self._post_json("/v1/raid/sync", {"player_id": player, "village": VILLAGE})[1]
+
+        def raid(player: str, target: str, stars: int) -> bool:
+            body = {"player_id": player, "target_id": target, "rev": 1, "orders": [[0, "warrior", 1, 1]], "stars": stars, "percent": 40}
+            return self._post_json("/v1/raid/report", body)[1]["counted"]
+
+        for player in ("anna", "ben", "cleo", "dora"):
+            self._post_json("/v1/presence/sync", {"player_id": player, "handle": "@" + player, "species_name": "A", "stage": "tribal", "dna_bundle": {}})
+            self.assertEqual(sync(player)["fame"], {"points": 0, "place": 1, "of": ("anna", "ben", "cleo", "dora").index(player) + 1, "best": []})
+        for target in ("ben", "cleo", "dora"):
+            self.assertTrue(raid("anna", target, 3))
+        self.assertEqual(sync("anna")["fame"]["points"], 26 + 25 + 24, "weaker villages are worth less")
+        self.assertTrue(raid("ben", "anna", 0))
+        self.assertEqual(sync("ben")["fame"]["points"], 0, "nobody falls below nothing")
+        league = sync("cleo")["fame"]
+        self.assertEqual((league["points"], league["place"], league["best"][0]), (0, 2, {"handle": "@anna", "points": 75 + 6, "own": False}))
+        self.assertTrue(raid("anna", "ben", 3), "ben struck back, so anna may answer")
+        again = self._post_json("/v1/raid/report", {"player_id": "ben", "target_id": "anna", "rev": 1, "orders": [[0, "warrior", 1, 1]], "stars": 3, "percent": 40})[1]
+        self.assertEqual((again["counted"], again["fame"]), (True, 0), "the answer says what it was worth")
+        self.assertEqual(sync("anna")["fame"]["points"], 81, "but only the first raid a day makes famous")
+        self.assertTrue(raid("dora", "ben", 3) and raid("dora", "cleo", 3))
+        self.assertEqual(sync("cleo")["targets"][-1]["id"] in ("anna", "dora"), True, "villages of the same fame come first")
+        self._post_json("/v1/forget", {"player_id": "anna"})
+        self.assertNotIn("@anna", [row["handle"] for row in sync("cleo")["fame"]["best"]])
+
     def test_a_raid_can_be_answered_once(self) -> None:
         def sync(player: str) -> dict[str, Any]:
             return self._post_json("/v1/raid/sync", {"player_id": player, "village": VILLAGE})[1]
