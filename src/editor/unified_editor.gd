@@ -67,6 +67,18 @@ var _orbit_yaw: float = 0.55
 var _orbit_pitch: float = 0.25
 var _orbit_dist: float = 4.2
 var _cam_target_y: float = 0.75
+## Distance of the current mode without any zoom, and what the size of the body makes of it.
+var _mode_dist: float = 4.2
+var _fit: float = 1.0
+var _fit_goal: float = 1.0
+var _look: Vector3 = Vector3(0.0, 0.75, 0.0)
+var _look_goal: Vector3 = Vector3(0.0, 0.75, 0.0)
+var _middle: float = 0.0
+var _middle_goal: float = 0.0
+var _fit_at_once: bool = true
+const FIT_SHARE: float = 0.92
+const FIT_LEAST: float = 0.85
+const FIT_MOST: float = 3.2
 var _turntable: Node3D
 var _actor: Node3D
 var _handles_root: Node3D
@@ -418,6 +430,10 @@ func _apply_mode_camera_defaults() -> void:
 			_orbit_pitch = 0.25
 			_orbit_dist = 3.6
 			_cam_target_y = 0.72
+	_mode_dist = _orbit_dist
+	_look = Vector3(0.0, _cam_target_y, 0.0)
+	_look_goal = _look
+	_fit_at_once = true
 	_update_camera()
 	if LayoutManager.is_portrait:
 		call_deferred("_update_camera")
@@ -902,39 +918,130 @@ func _update_camera() -> void:
 		var port_dist_mult: float = clampf(1.18 / aspect, 1.55, 2.35)
 		eff_dist = _orbit_dist * port_dist_mult
 
-	var target: Vector3 = Vector3(0.0, _cam_target_y, 0.0)
+	eff_dist *= _fit
+	var target: Vector3 = _look
 	var horiz: float = cos(_orbit_pitch) * eff_dist
 	var cam_pos: Vector3 = target + Vector3(sin(_orbit_yaw) * horiz, sin(_orbit_pitch) * eff_dist, cos(_orbit_yaw) * horiz)
 	_cam.look_at_from_position(cam_pos, target)
 
+	# The subject stands in the middle of what the panels leave free.
 	var vp_h: float = maxf(vp.y, 1.0)
 	var world_per_px: float = (2.0 * eff_dist * tan(deg_to_rad(_cam.fov * 0.5))) / vp_h
-	if is_port:
-		# Vertically stacked panels: no horizontal offset; center subject below open top drawer
-		_cam.h_offset = 0.0
-		var drawer_shown: bool = (not _test_drive) and ((_drawer_open and _left_panel != null) or (_inspector_open and _right_panel != null))
-		if drawer_shown:
-			var top_y: float = _get_portrait_drawer_bottom_y(vp)
-			var bot_y: float = _get_portrait_dock_top_y(vp)
-			if top_y > 1.0 and bot_y > top_y + 40.0:
-				var window_center_y: float = (top_y + bot_y) * 0.5
-				var px_down: float = window_center_y - (vp_h * 0.5)
-				# Positive v_offset shifts frustum up, moving the world subject down on screen
-				_cam.v_offset = px_down * world_per_px
-			else:
-				_cam.v_offset = 0.0
-		else:
-			_cam.v_offset = 0.0
+	var off: Vector2 = _open_window(vp).get_center() - vp * 0.5
+	_cam.h_offset = -off.x * world_per_px
+	# Positive v_offset shifts frustum up, moving the world subject down on screen
+	_cam.v_offset = off.y * world_per_px + _middle * eff_dist
+
+
+## The part of the screen between the bars and panels.
+func _open_window(vp: Vector2) -> Rect2:
+	if _test_drive:
+		return Rect2(Vector2.ZERO, vp)
+	var left: float = 0.0
+	var right: float = vp.x
+	var top: float = 0.0
+	if _mode_bar != null and is_instance_valid(_mode_bar) and _mode_bar.is_visible_in_tree():
+		top = _mode_bar.get_global_rect().end.y
+	elif _top_row != null and is_instance_valid(_top_row) and _top_row.is_visible_in_tree():
+		top = _top_row.get_global_rect().end.y
+	if LayoutManager.is_portrait:
+		top = maxf(top, _get_portrait_drawer_bottom_y(vp))
 	else:
-		_cam.v_offset = 0.0
-		# Keep subject centered in the open window between asymmetric left/right landscape panels
-		if (not _test_drive) and _left_panel != null and _right_panel != null:
-			var lw: float = _left_panel.custom_minimum_size.x if _drawer_open else 0.0
-			var rw: float = _right_panel.custom_minimum_size.x if _inspector_open else 0.0
-			var px_shift: float = (lw - rw) * 0.5
-			_cam.h_offset = -px_shift * world_per_px
-		else:
-			_cam.h_offset = 0.0
+		if _left_panel != null and _drawer_open:
+			left = _left_panel.custom_minimum_size.x
+		if _right_panel != null and _inspector_open:
+			right = vp.x - _right_panel.custom_minimum_size.x
+	var bottom: float = _get_portrait_dock_top_y(vp)
+	if right < left + 60.0 or bottom < top + 60.0:
+		return Rect2(Vector2.ZERO, vp)
+	return Rect2(left, top, right - left, bottom - top)
+
+
+## How far away the camera has to be from `look` so that all `points` are inside a window
+## that reaches `reach` (tangents of the angles) to each side of the middle. The second number is how
+## much higher than `look` the middle of the picture is: seen from above, the near end is the larger one.
+static func distance_to_fit(points: PackedVector3Array, look: Vector3, yaw: float, pitch: float, reach: Vector2) -> Vector2:
+	var toward: Vector3 = Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
+	var side: Vector3 = Vector3(cos(yaw), 0.0, -sin(yaw))
+	var up: Vector3 = toward.cross(side)
+	var need: float = 0.0
+	var mid: float = 0.0
+	for turn: int in range(4):
+		need = 0.0
+		for p: Vector3 in points:
+			var q: Vector3 = p - look
+			var high: float = q.dot(up)
+			var room: float = reach.y + mid if high > 0.0 else reach.y - mid
+			need = maxf(need, q.dot(toward) + maxf(absf(q.dot(side)) / reach.x, absf(high) / room))
+		var top: float = -INF
+		var low: float = INF
+		for p: Vector3 in points:
+			var q: Vector3 = p - look
+			var tall: float = q.dot(up) / maxf(0.1, need - q.dot(toward))
+			top = maxf(top, tall)
+			low = minf(low, tall)
+		mid = clampf((top + low) * 0.5, -reach.y * 0.5, reach.y * 0.5)
+	return Vector2(need, mid)
+
+
+## Corners of everything that is part of the body.
+func _body_corners() -> PackedVector3Array:
+	var out: PackedVector3Array = []
+	if _actor == null or not is_instance_valid(_actor) or not _actor.is_inside_tree():
+		return out
+	var home: Transform3D = _actor.global_transform.affine_inverse()
+	for node: Node in _actor.find_children("*", "MeshInstance3D", true, false):
+		var piece: MeshInstance3D = node as MeshInstance3D
+		if piece.mesh == null or not piece.is_visible_in_tree():
+			continue
+		var at: Transform3D = home * piece.global_transform
+		var box: AABB = piece.get_aabb()
+		for i: int in range(8):
+			var corner: Vector3 = at * box.get_endpoint(i)
+			if _is_finite_vec3(corner):
+				out.append(corner)
+	return out
+
+
+## Looks at the whole body: whatever grows stays in the picture. The zoom of the player counts on top.
+func _refit() -> void:
+	if _cam == null or _test_drive or _dragging_part_idx >= 0 or _dragging_spine_idx >= 0:
+		return
+	var points: PackedVector3Array = _body_corners()
+	var vp: Vector2 = LayoutManager.viewport_size
+	if points.is_empty() or not _is_finite_vec2(vp) or vp.x <= 1.0 or vp.y <= 1.0:
+		return
+	var box: AABB = AABB(points[0], Vector3.ZERO)
+	for p: Vector3 in points:
+		box = box.expand(p)
+	_look_goal = Vector3(0.0, box.get_center().y, box.get_center().z)
+	if _front_arrow != null and is_instance_valid(_front_arrow) and _front_arrow.visible:
+		points.append(_front_arrow_pos + _front_arrow_dir * 0.25)
+		points.append(_back_arrow_pos + _back_arrow_dir * 0.25)
+	var window: Rect2 = _open_window(vp)
+	var reach: Vector2 = window.size / vp.y * tan(deg_to_rad(_cam.fov * 0.5)) * FIT_SHARE
+	var usual: float = _mode_dist
+	if LayoutManager.is_portrait:
+		usual *= clampf(1.18 / maxf(0.35, vp.x / vp.y), 1.55, 2.35)
+	var found: Vector2 = distance_to_fit(points, _look_goal, _orbit_yaw, _orbit_pitch, reach)
+	_fit_goal = clampf(found.x / usual, FIT_LEAST, FIT_MOST)
+	_middle_goal = found.y
+	if _fit_at_once:
+		_fit_at_once = false
+		_fit = _fit_goal
+		_look = _look_goal
+		_middle = _middle_goal
+	_update_camera()
+
+
+func _glide_camera(delta: float) -> void:
+	if absf(_fit - _fit_goal) < 0.002 and absf(_middle - _middle_goal) < 0.001 and _look.distance_squared_to(_look_goal) < 0.00001:
+		return
+	var step: float = 1.0 - exp(-delta * 6.0)
+	_fit = lerpf(_fit, _fit_goal, step)
+	_middle = lerpf(_middle, _middle_goal, step)
+	_look = _look.lerp(_look_goal, step)
+	_update_camera()
 
 
 func _rebuild_actor() -> void:
@@ -973,6 +1080,7 @@ func _rebuild_actor() -> void:
 	_actor.position = Vector3(_test_pos.x, _test_y, _test_pos.z) if _test_drive else Vector3.ZERO
 	_rebuild_handles()
 	_refresh_stats_and_inspector()
+	_refit()
 
 
 func _sync_actor_in_place() -> void:
@@ -1265,6 +1373,7 @@ func _update_extension_arrows() -> void:
 
 func _process(delta: float) -> void:
 	_anim_time += delta
+	_glide_camera(delta)
 
 	# Fade symmetry plane flash smoothly
 	if _sym_plane_timer > 0.0:
@@ -1450,7 +1559,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _on_pad_orbit(delta_v: Vector2) -> void:
 	_orbit_yaw -= delta_v.x * 0.0065
 	_orbit_pitch = clampf(_orbit_pitch + delta_v.y * 0.0045, -0.15, 1.32)
-	_update_camera()
+	_refit()
 
 
 func _scale_selected_spine_radius(delta_r: float) -> void:
@@ -1631,6 +1740,9 @@ func _end_pointer_up(screen_pos: Vector2) -> void:
 
 	if _dragging_bg and _drag_moved < 16.0:
 		_handle_3d_tap(screen_pos)
+	elif _dragging_bg:
+		# Turned: a long body needs another distance from here.
+		_refit()
 
 	_dragging_bg = false
 	_drag_undo_pushed = false
@@ -2900,8 +3012,8 @@ func _apply_drawer_visibility() -> void:
 	if _inspector_btn != null:
 		UITheme.set_orb_active(_inspector_btn, (not _test_drive) and _inspector_open, AQUA_CYAN)
 	_update_camera()
-	if LayoutManager.is_portrait:
-		call_deferred("_update_camera")
+	# Once the bars have found their places.
+	call_deferred("_refit")
 
 
 func _open_inspector_for_selection() -> void:
@@ -3030,7 +3142,7 @@ func _make_part_catalog_button(p: Dictionary, unlocked: bool) -> Button:
 	var pcat: String = str(p.get("category", "detail"))
 	var cost: int = maxi(0, int(p.get("dna_cost", 10)))
 	var ic_name: String = _part_icon_name(pid, pcat)
-	var b: Button = UITheme.make_secondary_button("", Vector2(136.0, 92.0))
+	var b: Button = UITheme.make_secondary_button("", Vector2(124.0 if LayoutManager.is_portrait else 136.0, 92.0))
 	b.icon = null
 	b.disabled = not unlocked
 	b.tooltip_text = pname if unlocked else "Gesperrt: %s" % pname

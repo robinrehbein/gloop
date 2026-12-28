@@ -7692,6 +7692,7 @@ func _test_planet_looks() -> void:
 	await _test_travel_crate()
 	await _test_planet_work()
 	await _test_shader_book()
+	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
 	await _test_tribe_work()
@@ -9802,3 +9803,56 @@ func _test_life_beam() -> void:
 	stage.free()
 	gs.sporebucks = purse
 	gs.set_stage_run(gs.Stage.SPACE, run)
+
+
+func _test_editor_view() -> void:
+	print("\n--- R270: The editor keeps the whole body in view ---")
+	var Editor: GDScript = load("res://src/editor/unified_editor.gd")
+	var dots: PackedVector3Array = [Vector3(-2, 0, 0), Vector3(2, 0, 0), Vector3(0, 1, 0), Vector3(0, -1, 0)]
+	var found: Vector2 = Editor.distance_to_fit(dots, Vector3.ZERO, 0.0, 0.0, Vector2(0.5, 0.5))
+	_assert(is_equal_approx(found.x, 4.0) and absf(found.y) < 0.001, "R270: The widest side decides on the distance")
+	_assert(Editor.distance_to_fit([Vector3(0, 0, 2), Vector3(0, 0, -2)] as PackedVector3Array, Vector3.ZERO, 0.0, 0.8, Vector2(0.5, 0.5)).y < -0.01, "R270: Seen from above the picture moves up for the larger near end")
+	var editor: Node = Editor.new()
+	root.add_child(editor)
+	await process_frame
+	editor._apply_drawer_visibility()
+	await process_frame
+	var vp: Vector2 = root.get_node("LayoutManager").viewport_size
+	var misses: Array[String] = []
+	var spread: Callable = func(label: String) -> void:
+		for i: int in range(120):
+			editor._glide_camera(1.0 / 30.0)
+		var window: Rect2 = editor._open_window(vp)
+		var cam: Camera3D = editor._cam
+		var tall: float = tan(deg_to_rad(cam.fov * 0.5))
+		for corner: Vector3 in editor._body_corners():
+			var q: Vector3 = cam.global_transform.affine_inverse() * (editor._actor.global_transform * corner) - Vector3(cam.h_offset, cam.v_offset, 0.0)
+			var at: Vector2 = vp * 0.5 + Vector2(q.x, -q.y) / (-q.z * tall) * vp.y * 0.5
+			if not window.grow(vp.y * 0.02).has_point(at):
+				misses.append("%s %s" % [label, at])
+				return
+	for mode: String in ["cell", "creature", "outfit", "vehicle", "building", "spaceship"]:
+		editor._switch_editor_mode(mode)
+		await process_frame
+		spread.call(mode)
+	for mode: String in ["cell", "creature"]:
+		editor._switch_editor_mode(mode)
+		for i: int in range(6):
+			editor._extend_spine_at_end("back" if i % 2 == 1 else "front")
+		await process_frame
+		spread.call(mode + " long")
+		editor._orbit_yaw = PI * 0.5
+		editor._refit()
+		spread.call(mode + " from the side")
+	_assert(misses.is_empty(), "R270: Nothing is hidden behind bars and panels %s" % [misses])
+	var zoom: float = editor._orbit_dist
+	editor._orbit_dist = zoom + 1.0
+	editor._refit()
+	_assert(is_equal_approx(editor._orbit_dist, zoom + 1.0), "R270: The zoom of the player stays as it is")
+	editor._dragging_part_idx = 0
+	var goal: float = editor._fit_goal
+	editor._orbit_yaw = 0.0
+	editor._refit()
+	_assert(is_equal_approx(editor._fit_goal, goal), "R270: The picture keeps still while a part is dragged")
+	root.remove_child(editor)
+	editor.free()
