@@ -50,6 +50,20 @@ func _run() -> void:
 	var cell_script: GDScript = load("res://src/stages/cell/cell_stage.gd")
 	var raid_script: GDScript = load("res://src/stages/raid/raid_stage.gd")
 
+	# 0. On a slow device (100 ms per frame) the building must not consist of pauses alone.
+	var slow: Callable = func() -> void: OS.delay_msec(100)
+	process_frame.connect(slow)
+	StageBreath.open(func(_part: float) -> void: pass)
+	var frame_from: int = Engine.get_process_frames()
+	for _i: int in range(60):
+		OS.delay_msec(10)
+		await StageBreath.pause()
+	var pauses: int = Engine.get_process_frames() - frame_from
+	StageBreath.close()
+	process_frame.disconnect(slow)
+	_assert(pauses >= 2 and pauses <= 10, "600 ms of work take few pauses when frames are slow (%d)" % pauses)
+	_assert(StageBreath.stretch_after(16) == StageBreath.STRETCH_MS and StageBreath.stretch_after(5000) == StageBreath.STRETCH_MAX_MS, "Fast frames keep short stretches, very slow ones have a limit")
+
 	# 1. Synchronous build without StageBreath (cell)
 	var t0: int = Time.get_ticks_msec()
 	var cell_sync: Node3D = cell_script.new()

@@ -59,7 +59,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Nachtseite des Stadtplaneten: Mondlicht und Lichter rund um die Städte
 - [x] Kreaturphase: Kamera näher und mit engerem Blickwinkel, Rudel läuft neben statt hinter der Kreatur
 - [x] Kreaturphase mit der neuen Kamera: vor dem Riesen (Kamera geht zurück), in der Luft und beim Schwimmen angesehen
-- [ ] iOS-Bau prüfen: Die Exportvorlage ist da, gebaut und getestet wurde sie noch nie (braucht einen Mac und ein Apple-Konto)
+- [x] iOS-Bau: Export und Übersetzung ohne Signatur laufen fehlerfrei durch (Xcode 27)
+- [ ] iOS: auf einem echten iPhone starten (braucht ein Apple-Konto zum Signieren)
 - [x] Kreaturphase: Warnung steht mittig unter der Kreatur und zeigt mit einem Pfeil zur Gefahr, auch bei Jägern und Alphas (`threat_pill.gd`)
 - [x] Kreaturphase: Rudel kleiner und in anderen Tönen, die eigene Kreatur ist sofort erkennbar
 - [x] Weltraum: sechs Arten Gasriesen mit eigenen Wolkenbändern, Sturm, Ringen und Schatten; in einem System gleicht keiner dem anderen
@@ -85,7 +86,7 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Überfall: Rache-Taste nach einem Angriff auf das eigene Dorf, je Angriff einmal, +5 DNA (braucht die neue Serverversion)
 - [x] Überfall: Dörfer werden berühmt. Sterne und gehaltene Angriffe bringen Ruhm, sieben Ränge stapeln sich als bemalte Köpfe zum Ruhmespfahl neben dem Dorf, und eine Rangliste zeigt den eigenen Platz. Der Server sucht Gegner nach Stufe und Ruhm, offline gibt es eine Bot-Liga, und nach zwei Niederlagen kommt ein leichteres Dorf. Wer überfallen wird, verliert nichts (`raid_fame.gd`, braucht die neue Serverversion)
 - [x] Überfall: Der Server rechnet jeden Kampf aus den Befehlen nach (`server/raid_battle.py`), behauptete Sterne zählen nicht mehr. `tests/data/raid_fights.json` hält 19 Kämpfe fest, die Spiel und Server gleich beenden müssen. Wer eine Kampfregel ändert, ändert sie auf beiden Seiten, erhöht `VERSION` und lässt `tools/raid/make_fights.gd` laufen
-- [ ] Wettschwimmen: Der Server glaubt dem Gerät noch die Bestzeit
+- [x] Wettschwimmen: Der Server prüft die mitgeschickte Bahn, bevor eine Bestzeit zählt
 - [x] Überfall: Eingang aus der Stammesphase, ein Boot am eigenen Ufer bringt den Häuptling zu fremden Dörfern und wieder heim (mehr Truppenarten sind zurückgestellt)
 - [x] Stamm: Jedes Dorf trägt ein Schild mit dem Gesicht seines Häuptlings und seiner Stimmung statt der Textleiste oben; was außer Sicht ist, zeigt ein Pfeil am Rand. Erst schauen, zweiter Tipp schickt den Stamm los
 - [x] Zivilisation: Städte sind aus der Ferne lesbar: heller Platz, Stadtmauer mit Türmen, alle Dächer in der Farbe des Besitzers, Rathaus als höchster Bau
@@ -152,6 +153,7 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [x] Kreatur: Kämpfe sind lesbar. Gegner holen sichtbar aus, eine Gefahrenzone am Boden zeigt die Reichweite, wer hinausläuft, weicht aus; Name, Lebensbalken und Krone liegen nicht mehr übereinander
 - [ ] Kreatur: Ob 0,6 Sekunden zum Ausweichen am Handy passen, muss jemand mit dem Finger ausprobieren
 - [x] Stufenstart: Die lange Pause beim ersten Betreten einer Phase ist fast weg (Kreatur im Software-Renderer 14,7 → 1,6 Sekunden). Die Engine bereitete Materialien für die falsche Kantenglättung vor und baute alles doppelt; das Spiel wärmt jetzt im Hintergrund die nächste Phase vor (`shader_warmth.gd`), und der Export liefert übersetzte Shader mit (`shader_book.tres`, neu erzeugen mit `tools/shader_book/collect.gd`)
+- [x] Stufenstart: Auf langsamen Geräten baut eine Phase nach jedem Bild so lange weiter, wie das Bild gedauert hat. Vorher bestand das Laden dort fast nur aus Pausen (Stamm im überlasteten Emulator fast zwei Minuten)
 - [ ] Stufenstart: Auf einem echten Handy messen, wie lange der erste Start nach dem Installieren dauert und ob das Vorwärmen unbemerkt bleibt
 - [x] Stufenstart: Skript, Modelle, Bilder und Shader der nächsten Phase laden jetzt nebeneinander im Hintergrund, während sich das Ladebild bewegt und ein Balken wächst; bei Zwischenszenen schon während der Geschichte. Der Stillstand danach ist nur noch der Aufbau selbst (ohne Grafik gemessen: Weltraum 1140 → 285 ms, Zelle 1004 → 355, Zivilisation 1194 → 538, Kreatur und Stamm rund 1,8 → 0,9 s). Liste neu erzeugen, wenn Phasen neue Dateien brauchen: `python3 tools/stage_stock/collect.py` (`stage_stock.gd`)
 - [x] Stufenstart: Kreatur, Stamm und Zivilisation bauen sich hinter dem Ladebild in kleinen Portionen auf, Bild und Balken laufen weiter. Längster Stillstand beim Aufbau ohne Grafik gemessen: Kreatur 950 → 84 ms, Stamm 1090 → 78, Zivilisation 590 → 116 (`stage_breath.gd`; neue lange Schritte mit `await StageBreath.pause()` trennen)
