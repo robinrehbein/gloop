@@ -170,10 +170,15 @@ func _place_for(id: String) -> int:
 func _settle(idx: int, home: Dictionary) -> void:
 	homes[idx] = home
 	var sys: Dictionary = _stage._systems[idx]
+	var same_player: bool = str(sys.get("player_id", "")) == str(home["id"])
 	sys["name"] = "%s-System" % home["name"]
 	sys["owner"] = "%s · %s" % [home["species"], home["by"]]
 	sys["player_id"] = home["id"]
-	sys["relation"] = maxi(60, int(sys["relation"]))
+	if same_player:
+		sys["relation"] = maxi(60, int(sys["relation"]))
+	else:
+		sys["relation"] = 60
+		sys["hostile"] = false
 	if not _stage._empire_stats.has(sys["owner"]):
 		_stage._empire_stats[sys["owner"]] = {"gifts": 0, "missions": 0, "embassy": false, "conflict": 0}
 	var plan: Dictionary = home["planet"]
@@ -196,6 +201,7 @@ func _settle(idx: int, home: Dictionary) -> void:
 	p["eco_stabilized"] = true
 	p["destroyed"] = false
 	p["_best_t_score"] = 3
+	p["peak_t"] = 3
 
 
 ## A heart over the stars where others live, as long as they wait for a gift. Their names are on the flags.
@@ -381,7 +387,10 @@ func give(kind: String, wish: Vector3) -> void:
 	_shine(_stage._ship.global_position, thing["node"].global_position, 1.1)
 	_stage._flight.go(thing["node"].global_position)
 	AudioSynth.play_sing(1.1)
-	_stage._apply_relation_delta(sys, 10)
+	var prev_rel: int = clampi(int(sys.get("relation", 50)), 0, 100)
+	var next_rel: int = int(_stage._apply_relation_delta(sys, 10))
+	if next_rel >= SpaceRules.ALLY_RELATION and prev_rel < SpaceRules.ALLY_RELATION:
+		_stage._on_empire_allied(str(sys["owner"]), thing["node"].global_position + Vector3.UP * 2.2)
 	_stage._award_xp(40)
 	_stage._spawn_world_float(thing["node"].global_position + Vector3.UP * 2.2, "+10 Beziehung", UITheme.ACCENT_GREEN, 19)
 	if homes.has(idx):
@@ -531,7 +540,7 @@ func place_mark(mark: Node3D, time: float) -> void:
 	mark.scale = Vector3.ONE
 	match _stage._zoom_tier:
 		_stage.ZoomTier.GALAXY:
-			mark.visible = true
+			mark.visible = not _stage._core_fight
 			mark.scale = Vector3.ONE * 1.8
 			mark.position = (_stage._systems[_stage._home_sys_idx]["pos"] as Vector3) + Vector3(0.0, 3.0 + sway, -1.6)
 		_stage.ZoomTier.SYSTEM:

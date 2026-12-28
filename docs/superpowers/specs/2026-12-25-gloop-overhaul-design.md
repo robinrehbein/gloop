@@ -80,6 +80,15 @@ Finale sind eigene Entwürfe. Das setzt den „Clean-Room“-Anspruch der README
 - Der Stick beendet jeden Weg sofort. Eine kurze Berührung auf der Stickseite ohne Schieben gilt als Tipp, in allen Phasen mit Stick.
 - Der Weg wird Bild für Bild gesucht (neun Richtungen, Stämme, Felsen und Steilwände kosten). Kommt die Kreatur vier Sekunden nicht näher, gibt sie auf.
 
+## Kreaturphase: Lernen und Träumen
+
+- **Lernen:** Das Gehirn wächst in fünf Stufen. Freunde, Jagd, Fossilien, Wunder, Biome, Tänze und Duelle lehren etwas. Wer in einer Stufe immer dasselbe tut, lernt jedes Mal weniger. Alle Zahlen stehen in `creature_rules.gd`.
+- **Traum am Nest:** Am Ende jeder der ersten vier Stufen ist der Kopf voll. Ein Traum am eigenen Nest kostet DNA und bringt einen von zwei Instinkten. Nach dem ersten und dritten Traum zieht das Rudel um.
+- **Bogen:** Mit jedem Traum werden die anderen Arten zäher, beißen härter und wollen länger besungen werden. In der letzten Stufe muss man einen Alpha besiegen oder als Freund gewinnen.
+- **Sicheres Nest:** Wer sich ans Heimatnest rettet und nicht angreift, wird in Ruhe gelassen.
+- **Alte Spielstände:** Fällige Träume gelten als geträumt, das Gehirn bleibt, wie es war.
+- **Messen:** `tests/tools/creature_playthrough.gd` spielt die Phase. Vorher 0,5 bis 1,5 Minuten, jetzt 6,3 bis 10,5 Minuten.
+
 ## Zellphase: Tempo und Nahrungskette
 
 - Regeln und Zahlen stehen in `src/stages/cell/cell_ecology.gd`, die Wasserschichten in `cell_layers.gd`.
@@ -158,4 +167,4 @@ Gilt für Insel und Stamm, die Zwischensequenzen nutzen Wasser- und Bodenshader 
 - **Gefallen:** Jedes Volk bietet zwei Missionen an, die zu ihm passen und mit der Zeit größer werden. Den Dank gibt es bei dem Volk, das gefragt hat.
 - **Alte Spielstände:** Der Rang bleibt erhalten. Wer Rang 5 schon hatte, kommt ohne Lied in den Kern.
 - **Gefechte:** Gegner halten auf ein fahrendes Schiff vor, ein Haken nach ihrem Schuss weicht aus. Vorher zielten sie dorthin, wo das Schiff gerade war, und trafen in zehn Minuten sechsmal. Wachen an Bollwerken und Kern sind zäher und schießen härter als Piraten.
-- **Messen:** `tests/tools/space_playthrough.gd` spielt die Phase. Vorher 1,9 bis 2,3 Minuten, jetzt 9,4 bis 14,3 Minuten. Bei schwachem Können gelingt der Kern im zweiten oder dritten Anlauf.
+- **Messen:** `tests/tools/space_playthrough.gd` spielt die Phase. Vorher 1,9 bis 2,3 Minuten, jetzt 10,7 bis 17,9 Minuten. Bei schwachem Können kann der Kern einen zweiten Anlauf brauchen.

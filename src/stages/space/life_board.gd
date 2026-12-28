@@ -73,7 +73,7 @@ static func advice(p: Dictionary, carries: int) -> String:
 	if carries == 0:
 		return wrong
 	var missing: Array = next_slot(p, carries)
-	if not missing.is_empty() and not bool(p.get("eco_stabilized", false)):
+	if not missing.is_empty():
 		return "Es fehlen Pflanzen" if missing[0] == "flora" else "Es fehlen Tiere"
 	return "Ein Paradies!" if carries == 3 else wrong
 

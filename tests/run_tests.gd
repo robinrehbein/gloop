@@ -66,6 +66,7 @@ func _run_all() -> void:
 		_test_tribal_rules()
 		_test_civ_rules()
 		_test_space_rules()
+		_test_creature_rules(gs)
 		_test_cell_world_and_graphics(gs)
 		_test_species_maker()
 		await _test_planet_looks()
@@ -7533,6 +7534,1218 @@ func _test_space_rules() -> void:
 	dlg_p.free()
 	_close_stage(sp)
 
+	# R301-1: all 6 friendly empires spawn in the galaxy
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var r1_seen: Dictionary = {}
+	for s1: Dictionary in (sp.get("_systems") as Array):
+		var o1: String = str(s1.get("owner", ""))
+		if o1 != "Unbesiedelt" and o1 != "Eisenschwarm" and o1 != str(gs.get("species_name")):
+			r1_seen[o1] = true
+	var r1_all: bool = true
+	for ep1: Dictionary in SpaceCatalog.EMPIRE_PROFILES:
+		var en1: String = str(ep1.get("name", ""))
+		if en1 != "Eisenschwarm" and not r1_seen.has(en1):
+			r1_all = false
+	_assert(r1_all and r1_seen.size() == 6, "R301-1: All 6 friendly empires spawn in the galaxy")
+	_close_stage(sp)
+
+	# R301-2: colony_pack/fanatical_frenzy refused on foreign/player systems; planet_buster gated by _core_reached
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var r2_sys_arr: Array = sp.get("_systems") as Array
+	var r2_emp_sys: Dictionary = r2_sys_arr[emp_idx] as Dictionary
+	var r2_emp_owner: String = str(r2_emp_sys.get("owner", ""))
+	gs.set("sporebucks", 10000)
+	sp.set("_captain_xp", SpaceRules.NEW_RANK_XP[9])
+	sp.call("_jump_to_system", emp_idx)
+	sp.call("_use_tool", "colony_pack")
+	var r2_col_foreign_refused: bool = (
+		str(r2_emp_sys.get("owner", "")) == r2_emp_owner
+		and int(gs.get("sporebucks")) == 10000
+		and str((sp.get("_status_lbl") as Label).text) == "Hier wohnt schon ein Volk."
+	)
+	gs.set("consequence_history", {"cell": _gs_script.TraitColor.RED, "creature": _gs_script.TraitColor.RED, "tribal": _gs_script.TraitColor.GREEN, "civ": _gs_script.TraitColor.GREEN})
+	sp.set("_superpower_cd", 0.0)
+	r2_emp_sys["relation"] = 70
+	sp.call("_trigger_superpower")
+	var r2_frenzy_foreign_refused: bool = (
+		str(r2_emp_sys.get("owner", "")) == r2_emp_owner
+		and is_equal_approx(float(sp.get("_superpower_cd")), 0.0)
+	)
+	var r2_visits: Node = sp.get("_visits") as Node
+	var r2_home_mock: Dictionary = HomeRules.clean_home({"id": "p_r2", "by": "Mia", "species": "Wellen", "name": "Korall", "planet": {"temp": 0, "atmo": 0, "flora": [3, 3, 3], "fauna": [3, 3, 3], "colonies": 2}})
+	r2_visits.call("_settle", outer_idx, r2_home_mock)
+	sp.call("_jump_to_system", outer_idx)
+	sp.call("_use_tool", "colony_pack")
+	var r2_col_player_refused: bool = (
+		str((r2_sys_arr[outer_idx] as Dictionary).get("owner", "")) != str(gs.get("species_name"))
+		and int(gs.get("sporebucks")) == 10000
+	)
+	var r2_free_idx: int = -1
+	for fi2: int in range(r2_sys_arr.size()):
+		if fi2 != home_idx and fi2 != outer_idx and str((r2_sys_arr[fi2] as Dictionary).get("owner", "")) == "Unbesiedelt":
+			r2_free_idx = fi2
+			break
+	sp.call("_jump_to_system", r2_free_idx)
+	sp.set("_core_reached", false)
+	sp.call("_use_tool", "planet_buster")
+	var r2_pb_before_core: bool = (
+		not bool((((r2_sys_arr[r2_free_idx] as Dictionary)["planets"] as Array)[0] as Dictionary).get("destroyed", false))
+		and str((sp.get("_status_lbl") as Label).text) == "Der Planeten-Sprenger schläft, bis das Erste Leuchten brennt."
+	)
+	sp.set("_core_reached", true)
+	sp.call("_jump_to_system", home_idx)
+	sp.call("_use_tool", "planet_buster")
+	var r2_pb_home_refused: bool = not bool((((r2_sys_arr[home_idx] as Dictionary)["planets"] as Array)[0] as Dictionary).get("destroyed", false))
+	sp.call("_jump_to_system", r2_free_idx)
+	sp.call("_use_tool", "planet_buster")
+	var r2_pb_after_core: bool = bool((((r2_sys_arr[r2_free_idx] as Dictionary)["planets"] as Array)[0] as Dictionary).get("destroyed", false))
+	_assert(
+		r2_col_foreign_refused and r2_frenzy_foreign_refused and r2_col_player_refused
+		and r2_pb_before_core and r2_pb_home_refused and r2_pb_after_core,
+		"R301-2: Foreign/player colonies refused and planet_buster requires _core_reached and never hits home"
+	)
+	_close_stage(sp)
+
+	# R301-3: old save with all bulwarks colonized frees them and grants courage notes; new save does not
+	gs.call("reset_new_game")
+	var r3_sys_old: Dictionary = {}
+	for bi3: int in range(11):
+		r3_sys_old[str(bi3)] = {"relation": 50, "planets": [{"colonized": true, "colony_level": 1}]}
+	gs.call("set_stage_run", _gs_script.Stage.SPACE, {"_captain_xp": 380, "systems": r3_sys_old})
+	sp = _open_stage(_space_script)
+	var r3_old_ok: bool = (
+		(sp.get("_freed") as Dictionary).size() >= 11
+		and int((sp.get("_song_notes") as Dictionary).get("courage", 0)) == 3
+	)
+	_close_stage(sp)
+	gs.call("reset_new_game")
+	gs.call("set_stage_run", _gs_script.Stage.SPACE, {
+		"_captain_xp": 380,
+		"_song_version": SpaceRules.SONG_VERSION,
+		"systems": {str(bw_idx): {"relation": 5, "planets": [{"colonized": false, "colony_level": 0}]}},
+	})
+	sp = _open_stage(_space_script)
+	var r3_new_ok: bool = (sp.get("_freed") as Dictionary).is_empty() and bool(sp.call("_is_bulwark", bw_idx))
+	_assert(r3_old_ok and r3_new_ok, "R301-3: Old saves auto-free colonized bulwarks; new saves do not")
+	_close_stage(sp)
+
+	# R301-4: mission whose giver has no system left can be claimed at home without relation
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	gs.set("sporebucks", 1000)
+	sp.set("_active_mission", {
+		"type": "visit_systems",
+		"title": "Verlorenes Volk",
+		"desc": "Test",
+		"target": 1,
+		"progress": 1,
+		"reward_sb": 550,
+		"reward_xp": 90,
+		"giver": "Verschwunden-Volk",
+	})
+	sp.call("_jump_to_system", emp_idx)
+	sp.call("_on_diplomacy_action", "claim_mission", {})
+	var r4_refused_elsewhere: bool = not (sp.get("_active_mission") as Dictionary).is_empty() and int(gs.get("sporebucks")) == 1000
+	sp.call("_jump_to_system", home_idx)
+	sp.call("_on_diplomacy_action", "claim_mission", {})
+	var r4_claimed_home: bool = (
+		(sp.get("_active_mission") as Dictionary).is_empty()
+		and int(gs.get("sporebucks")) == 1550
+		and not (sp.get("_empire_stats") as Dictionary).has("Verschwunden-Volk")
+	)
+	_assert(r4_refused_elsewhere and r4_claimed_home, "R301-4: Mission of vanished giver is claimed at home without relation")
+	_close_stage(sp)
+
+	# R301-5: player homes excluded, life only counts above peak_t (saved), eco_stabilizer does not fake life
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var r5_sys: Array = sp.get("_systems") as Array
+	var r5_visits: Node = sp.get("_visits") as Node
+	r5_visits.call("_settle", outer_idx, HomeRules.clean_home({"id": "p_r5", "by": "Leo", "species": "Stern", "name": "Luma", "planet": {"temp": 0, "atmo": 0, "flora": [3, 3, 3], "fauna": [3, 3, 3], "colonies": 1}}))
+	var r5_vp: Dictionary = ((r5_sys[outer_idx] as Dictionary)["planets"] as Array)[0] as Dictionary
+	r5_vp["peak_t"] = 0
+	sp.set("_current_sys_idx", outer_idx)
+	sp.set("_current_planet_idx", 0)
+	sp.call("_on_planet_life_raised", r5_vp, 3)
+	var r5_player_home_excluded: bool = (sp.call("_grown_levels") as Array).is_empty() and int(r5_vp.get("grown", 0)) == 0
+	var r5_dead_p: Dictionary = {
+		"temp": 0.0, "atmo": 0.0, "eco_stabilized": true,
+		"flora": {"small": 0, "medium": 0, "large": 0},
+		"fauna": {"herbivore_1": 0, "herbivore_2": 0, "carnivore": 0},
+	}
+	var r5_stab_no_life: bool = int(_space_script.compute_stabilized_t_score(r5_dead_p)) == 0
+	var r5_test_idx: int = emp_idx
+	var r5_p: Dictionary = ((r5_sys[r5_test_idx] as Dictionary)["planets"] as Array)[0] as Dictionary
+	r5_p["temp"] = 0.0
+	r5_p["atmo"] = 0.0
+	r5_p["flora"] = {"small": 2, "medium": 2, "large": 2}
+	r5_p["fauna"] = {"herbivore_1": 2, "herbivore_2": 2, "carnivore": 2}
+	r5_p["peak_t"] = 2
+	r5_p["grown"] = 0
+	sp.set("_active_mission", {"type": "terraform_planet", "title": "T", "desc": "T", "target": 1, "progress": 0, "reward_sb": 500, "reward_xp": 90, "giver": "Heimat"})
+	sp.set("_current_sys_idx", r5_test_idx)
+	sp.set("_current_planet_idx", 0)
+	sp.call("_on_planet_life_raised", r5_p, 2)
+	var r5_osc_ignored: bool = int(r5_p.get("grown", 0)) == 0 and int((sp.get("_active_mission") as Dictionary).get("progress", 0)) == 0
+	sp.call("_on_planet_life_raised", r5_p, 3)
+	var r5_above_peak_ok: bool = int(r5_p.get("peak_t", 0)) == 3 and int(r5_p.get("grown", 0)) == 3 and int((sp.get("_active_mission") as Dictionary).get("progress", 0)) == 1
+	sp.call("store_run")
+	var r5_saved: Dictionary = JSON.parse_string(JSON.stringify(gs.call("get_stage_run", _gs_script.Stage.SPACE))) as Dictionary
+	_close_stage(sp)
+	gs.call("set_stage_run", _gs_script.Stage.SPACE, r5_saved)
+	sp = _open_stage(_space_script)
+	var r5_restored_peak: int = int(((((sp.get("_systems") as Array)[r5_test_idx] as Dictionary)["planets"] as Array)[0] as Dictionary).get("peak_t", 0))
+	_close_stage(sp)
+	_assert(
+		r5_player_home_excluded and r5_stab_no_life and r5_osc_ignored and r5_above_peak_ok and r5_restored_peak == 3,
+		"R301-5: Real-player homes excluded, peak_t blocks oscillation and persists, eco_stabilizer needs foodweb"
+	)
+
+	# R301-6: bulwark blocks planet view/tools, galaxy exit works, and wave rewards pay once per wave (saved)
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	gs.set("sporebucks", 5000)
+	sp.set("_captain_xp", SpaceRules.NEW_RANK_XP[4])
+	sp.call("_jump_to_system", bw_idx)
+	sp.call("_set_zoom_tier", 0)
+	var r6_planet_blocked: bool = int(sp.get("_zoom_tier")) != 0 and str((sp.get("_status_lbl") as Label).text) == "Erst muss das Bollwerk fallen."
+	sp.call("_use_tool", "eco_stabilizer")
+	var r6_tool_blocked: bool = int(gs.get("sporebucks")) == 5000
+	var r6_sb_before_w0: int = int(gs.get("sporebucks"))
+	var r6_xp_before_w0: int = int(sp.get("_captain_xp"))
+	for e6: Dictionary in (sp.get("_enemies") as Array):
+		e6["hp"] = 0.0
+	sp.call("_tick_combat", 0.016)
+	var r6_sb_after_w0: int = int(gs.get("sporebucks"))
+	var r6_xp_after_w0: int = int(sp.get("_captain_xp"))
+	sp.call("_set_zoom_tier", 2)
+	var r6_gal_ok: bool = int(sp.get("_zoom_tier")) == 2 and not bool(sp.get("_bulwark_fight"))
+	sp.call("store_run")
+	var r6_saved: Dictionary = JSON.parse_string(JSON.stringify(gs.call("get_stage_run", _gs_script.Stage.SPACE))) as Dictionary
+	_close_stage(sp)
+	gs.call("set_stage_run", _gs_script.Stage.SPACE, r6_saved)
+	sp = _open_stage(_space_script)
+	sp.call("_set_zoom_tier", 1)
+	var r6_sb_retry: int = int(gs.get("sporebucks"))
+	var r6_xp_retry: int = int(sp.get("_captain_xp"))
+	for e6b: Dictionary in (sp.get("_enemies") as Array):
+		e6b["hp"] = 0.0
+	sp.call("_tick_combat", 0.016)
+	var r6_no_double_pay: bool = int(gs.get("sporebucks")) == r6_sb_retry and int(sp.get("_captain_xp")) == r6_xp_retry
+	_assert(
+		r6_planet_blocked and r6_tool_blocked and r6_gal_ok
+		and r6_sb_after_w0 > r6_sb_before_w0 and r6_xp_after_w0 > r6_xp_before_w0
+		and r6_no_double_pay,
+		"R301-6: Bulwark blocks planet view/tools, allows galaxy exit, and pays each wave once across reloads"
+	)
+	_close_stage(sp)
+
+	# R301-7: combat pauses during diplomacy/bond/pause; death closes dialog; _win_bulwark refreshes dialog
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	sp.call("_jump_to_system", bw_idx)
+	var r7_en: Dictionary = (sp.get("_enemies") as Array)[0] as Dictionary
+	r7_en["fire_cd"] = 0.0
+	(r7_en["node"] as Node3D).position = (sp.get("_ship_pos") as Vector3) + Vector3(0.0, 0.0, 5.0)
+	sp.call("_open_trade")
+	sp.call("_tick_combat", 0.05)
+	var r7_paused_dip: bool = (sp.get("_projectiles") as Array).is_empty()
+	(sp.get("_dip_dialog") as Control).call("_on_close")
+	var r7_bond: Node = sp.get("_bond") as Node
+	(r7_bond.get("_card") as Control).visible = true
+	sp.call("_tick_combat", 0.05)
+	var r7_paused_bond: bool = (sp.get("_projectiles") as Array).is_empty()
+	(r7_bond.get("_card") as Control).visible = false
+	var r7_ti: Node = root.get_node("TouchInput")
+	r7_ti.call("set_gameplay_capture", false)
+	sp.call("_tick_combat", 0.05)
+	var r7_paused_menu: bool = (sp.get("_projectiles") as Array).is_empty()
+	r7_ti.call("set_gameplay_capture", true)
+	sp.call("_open_trade")
+	sp.call("_win_bulwark")
+	var r7_refreshed_owner: bool = str(((sp.get("_dip_dialog") as Control).get("_title_lbl") as Label).text) == "Unbesiedelter Sektor"
+	sp.call("_jump_to_system", bw2_idx)
+	sp.call("_open_trade")
+	sp.set("_ship_shield", 0.0)
+	sp.set("_ship_hp", 5.0)
+	sp.call("_damage_player", 20.0)
+	var r7_closed_on_death: bool = not (sp.get("_dip_dialog") as Control).visible
+	_assert(
+		r7_paused_dip and r7_paused_bond and r7_paused_menu and r7_refreshed_owner and r7_closed_on_death,
+		"R301-7: Combat pauses during modals/pause, death closes dialog, and _win_bulwark refreshes it"
+	)
+	_close_stage(sp)
+
+	# R301-8: during core fight a tap only aims and does not jump to a star behind it
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	sp.call("_set_zoom_tier", 2)
+	sp.set("_captain_xp", SpaceRules.NEW_RANK_XP[4])
+	sp.set("_song_pass", true)
+	sp.set("_ship_pos", Vector3(1.0, 2.0, 0.0))
+	sp.call("_tick_core_guard", 0.1)
+	sp.call("_process", 0.016)
+	var r8_cam: Camera3D = sp.get("_cam") as Camera3D
+	var r8_star_pos: Vector3 = ((sp.get("_systems") as Array)[0] as Dictionary)["pos"] as Vector3
+	var r8_screen: Vector2 = r8_cam.unproject_position(r8_star_pos)
+	sp.call("_on_world_tap", r8_screen)
+	var r8_ring_hidden: bool = not (sp.get("_jump_range_ring") as Node3D).visible
+	_assert(
+		bool(sp.get("_core_fight")) and int(sp.get("_zoom_tier")) == 2 and r8_ring_hidden,
+		"R301-8: During core fight world tap only aims and jump range ring stays hidden"
+	)
+	_close_stage(sp)
+
+	# R301-9: enemy lead-aiming never shoots backwards when player flies fast toward enemy
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	sp.set("_enemies", [] as Array[Dictionary])
+	sp.call("_spawn_enemy_wave", 1, true, 3.0)
+	var r9_e: Dictionary = (sp.get("_enemies") as Array)[0] as Dictionary
+	var r9_ship: Vector3 = sp.get("_ship_pos") as Vector3
+	(r9_e["node"] as Node3D).position = r9_ship + Vector3(0.0, 0.0, 10.0)
+	r9_e["fire_cd"] = 0.0
+	sp.set("_projectiles", [] as Array[Dictionary])
+	sp.set("_ship_vel", Vector3(0.0, 0.0, 30.0))
+	sp.call("_tick_combat", 0.01)
+	var r9_shots: Array = sp.get("_projectiles") as Array
+	var r9_vel: Vector3 = r9_shots[0]["vel"] as Vector3 if r9_shots.size() == 1 else Vector3.ZERO
+	_assert(
+		r9_shots.size() == 1 and r9_vel.z < -1.0 and r9_vel.is_finite(),
+		"R301-9: Enemy lead aiming is capped at 60% of distance and never shoots backwards"
+	)
+	_close_stage(sp)
+
+	# R301-10: unlocked wormhole_key costs 0, has cooldown, and each wormhole pays XP once (saved)
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var r10_wh: Dictionary = (sp.get("_wormholes") as Array)[0] as Dictionary
+	var r10_a: int = int(r10_wh["sys_a"])
+	var r10_b: int = int(r10_wh["sys_b"])
+	sp.set("_captain_xp", SpaceRules.NEW_RANK_XP[1])
+	gs.set("sporebucks", 900)
+	sp.call("_use_tool", "wormhole_key")
+	var r10_cost_after: int = int(sp.call("_tool_cost", SpaceCatalog.get_tool("wormhole_key")))
+	sp.call("_jump_to_system", r10_a)
+	(sp.get("_tool_cooldowns") as Dictionary).clear()
+	var r10_xp_before: int = int(sp.get("_captain_xp"))
+	sp.call("_use_tool", "wormhole_key")
+	var r10_jumped: bool = int(sp.get("_current_sys_idx")) == r10_b
+	var r10_has_cd: bool = float((sp.get("_tool_cooldowns") as Dictionary).get("wormhole_key", 0.0)) > 0.5
+	var r10_xp_first: int = int(sp.get("_captain_xp")) - r10_xp_before
+	sp.call("store_run")
+	var r10_saved: Dictionary = JSON.parse_string(JSON.stringify(gs.call("get_stage_run", _gs_script.Stage.SPACE))) as Dictionary
+	_close_stage(sp)
+	gs.call("set_stage_run", _gs_script.Stage.SPACE, r10_saved)
+	sp = _open_stage(_space_script)
+	(sp.get("_tool_cooldowns") as Dictionary).clear()
+	var r10_xp_before2: int = int(sp.get("_captain_xp"))
+	sp.call("_use_tool", "wormhole_key")
+	var r10_xp_second: int = int(sp.get("_captain_xp")) - r10_xp_before2
+	_assert(
+		r10_cost_after == 0 and r10_jumped and r10_has_cd
+		and r10_xp_first >= SpaceRules.XP_WORMHOLE
+		and r10_xp_second == 0,
+		"R301-10: Unlocked wormhole_key is free with cooldown and pays XP once per wormhole across saves"
+	)
+	_close_stage(sp)
+
+	# R301-11: no charge at cap (79/100) and refusal visible inside open diplomacy dialog
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var r11_sys: Dictionary = (sp.get("_systems") as Array)[emp_idx] as Dictionary
+	var r11_name: String = str(r11_sys.get("owner", ""))
+	sp.call("_jump_to_system", emp_idx)
+	r11_sys["relation"] = SpaceRules.NO_FAVOUR_REL_CAP
+	gs.set("sporebucks", 5000)
+	sp.set("_captain_xp", SpaceRules.NEW_RANK_XP[2])
+	sp.call("_open_trade")
+	sp.call("_on_diplomacy_action", "gift", {"empire": r11_name})
+	var r11_notice: Label = (sp.get("_dip_dialog") as Control).get("_notice_lbl") as Label
+	var r11_gift_blocked: bool = (
+		int(gs.get("sporebucks")) == 5000
+		and int(((sp.get("_empire_stats") as Dictionary).get(r11_name, {}) as Dictionary).get("gifts", 0)) == 0
+		and r11_notice != null and r11_notice.visible and not r11_notice.text.is_empty()
+	)
+	sp.call("_on_diplomacy_action", "embassy", {"empire": r11_name})
+	var r11_emb_blocked: bool = int(gs.get("sporebucks")) == 5000 and not bool(((sp.get("_empire_stats") as Dictionary).get(r11_name, {}) as Dictionary).get("embassy", false))
+	_assert(r11_gift_blocked and r11_emb_blocked, "R301-11: Gift/embassy at cap charge nothing and show notice inside dialog")
+	_close_stage(sp)
+
+	# R301-12: one embassy per people, same rank rule in dialog & dock, happy_ray capped & <= gift XP
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var r12_sys: Dictionary = (sp.get("_systems") as Array)[emp_idx] as Dictionary
+	var r12_name: String = str(r12_sys.get("owner", ""))
+	sp.call("_jump_to_system", emp_idx)
+	r12_sys["relation"] = 50
+	gs.set("sporebucks", 5000)
+	sp.set("_captain_xp", 0)
+	sp.call("_on_diplomacy_action", "embassy", {"empire": r12_name})
+	var r12_rank_refused: bool = int(gs.get("sporebucks")) == 5000 and not bool(((sp.get("_empire_stats") as Dictionary).get(r12_name, {}) as Dictionary).get("embassy", false))
+	sp.set("_captain_xp", SpaceRules.NEW_RANK_XP[2])
+	sp.call("_use_tool", "embassy")
+	var r12_first_emb: bool = int(gs.get("sporebucks")) == 3800 and bool(((sp.get("_empire_stats") as Dictionary).get(r12_name, {}) as Dictionary).get("embassy", false))
+	(sp.get("_tool_cooldowns") as Dictionary).clear()
+	r12_sys["relation"] = 60
+	sp.call("_use_tool", "embassy")
+	var r12_second_emb_blocked: bool = int(gs.get("sporebucks")) == 3800
+	var r12_xp_before_hr: int = int(sp.get("_captain_xp"))
+	sp.call("_use_tool", "happy_ray")
+	var r12_hr_xp_ok: bool = int(sp.get("_captain_xp")) - r12_xp_before_hr <= SpaceRules.XP_GIFT
+	(sp.get("_tool_cooldowns") as Dictionary).clear()
+	r12_sys["relation"] = SpaceRules.NO_FAVOUR_REL_CAP
+	var r12_sb_cap: int = int(gs.get("sporebucks"))
+	var r12_xp_cap: int = int(sp.get("_captain_xp"))
+	sp.call("_use_tool", "happy_ray")
+	var r12_hr_cap_blocked: bool = int(gs.get("sporebucks")) == r12_sb_cap and int(sp.get("_captain_xp")) == r12_xp_cap
+	_assert(
+		r12_rank_refused and r12_first_emb and r12_second_emb_blocked and r12_hr_xp_ok and r12_hr_cap_blocked,
+		"R301-12: Embassy requires rank 3 and is once per people; happy_ray stops at cap with <= gift XP"
+	)
+	_close_stage(sp)
+
+	# R301-13: relation syncs across all systems of an empire; alliance pays once per people
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var r13_sys_arr: Array = sp.get("_systems") as Array
+	var r13_a: int = emp_idx
+	var r13_name: String = str((r13_sys_arr[r13_a] as Dictionary).get("owner", ""))
+	var r13_b: int = -1
+	for i13: int in range(r13_sys_arr.size()):
+		if i13 != r13_a and str((r13_sys_arr[i13] as Dictionary).get("owner", "")) == r13_name:
+			r13_b = i13
+			break
+	sp.call("_jump_to_system", r13_a)
+	(r13_sys_arr[r13_a] as Dictionary)["relation"] = 50
+	sp.call("_apply_relation_delta", r13_sys_arr[r13_a], 15)
+	var r13_synced: bool = r13_b >= 0 and int((r13_sys_arr[r13_b] as Dictionary).get("relation", 0)) == 65
+	var r13_est: Dictionary = (sp.get("_empire_stats") as Dictionary)[r13_name] as Dictionary
+	r13_est["missions"] = 1
+	(r13_sys_arr[r13_a] as Dictionary)["relation"] = 76
+	var r13_xp1: int = int(sp.get("_captain_xp"))
+	sp.call("_on_diplomacy_action", "ally", {"empire": r13_name})
+	var r13_gain1: int = int(sp.get("_captain_xp")) - r13_xp1
+	sp.call("_on_diplomacy_action", "war", {"empire": r13_name})
+	gs.set("sporebucks", 5000)
+	sp.call("_on_diplomacy_action", "peace", {"empire": r13_name})
+	(r13_sys_arr[r13_a] as Dictionary)["relation"] = 76
+	var r13_xp2: int = int(sp.get("_captain_xp"))
+	sp.call("_on_diplomacy_action", "ally", {"empire": r13_name})
+	var r13_gain2: int = int(sp.get("_captain_xp")) - r13_xp2
+	_assert(
+		r13_synced and r13_gain1 >= SpaceRules.XP_ALLY and r13_gain2 == 0,
+		"R301-13: Relation belongs to the people across systems and alliance XP pays once"
+	)
+	_close_stage(sp)
+
+	# R301-14: only fulfillable missions are offered
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var r14_vis: Dictionary = sp.get("_systems_visited") as Dictionary
+	var r14_sys_arr: Array = sp.get("_systems") as Array
+	for i14: int in range(r14_sys_arr.size()):
+		r14_vis[i14] = true
+	var r14_off_home: Array = sp.call("_mission_offers") as Array
+	var r14_no_visit: bool = not r14_off_home.any(func(m: Dictionary) -> bool: return str(m.get("type", "")) == "visit_systems")
+	for s14: Dictionary in r14_sys_arr:
+		var o14: String = str(s14.get("owner", ""))
+		if o14 != "Unbesiedelt" and o14 != "Eisenschwarm" and o14 != str(gs.get("species_name")):
+			s14["relation"] = 100
+		for p14: Dictionary in (s14["planets"] as Array):
+			p14["colonized"] = true
+	var r14_off_empty: Array = sp.call("_mission_offers") as Array
+	_assert(r14_no_visit and r14_off_empty.is_empty(), "R301-14: Impossible missions are filtered out of offers")
+	_close_stage(sp)
+
+	# R301-15: Erste Ernte has giver Heimat; claim_mission and war are refused in a bulwark
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var r15_giver_ok: bool = str((sp.get("_active_mission") as Dictionary).get("giver", "")) == "Heimat"
+	(sp.get("_active_mission") as Dictionary)["progress"] = 4
+	gs.set("sporebucks", 1000)
+	sp.call("_jump_to_system", bw_idx)
+	var r15_en_before: int = (sp.get("_enemies") as Array).size()
+	sp.call("_on_diplomacy_action", "claim_mission", {})
+	var r15_claim_blocked: bool = not (sp.get("_active_mission") as Dictionary).is_empty() and int(gs.get("sporebucks")) == 1000
+	sp.call("_on_diplomacy_action", "war", {"empire": "Eisenschwarm"})
+	var r15_war_blocked: bool = (sp.get("_enemies") as Array).size() == r15_en_before
+	_assert(r15_giver_ok and r15_claim_blocked and r15_war_blocked, "R301-15: Erste Ernte giver is Heimat and bulwark refuses claim_mission and war")
+	_close_stage(sp)
+
+	# R301-16: bio_protected halves enemy damage only in planet view
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var r16_p: Dictionary = sp.call("_get_current_planet") as Dictionary
+	r16_p["bio_protected"] = true
+	r16_p["uber_turret"] = false
+	sp.set("_enemies", [] as Array[Dictionary])
+	sp.call("_spawn_enemy_wave", 1, false)
+	var r16_e: Dictionary = (sp.get("_enemies") as Array)[0] as Dictionary
+	(r16_e["node"] as Node3D).position = (sp.get("_ship_pos") as Vector3) + Vector3(0.0, 0.0, 5.0)
+	r16_e["fire_cd"] = 0.0
+	sp.set("_projectiles", [] as Array[Dictionary])
+	sp.call("_tick_combat", 0.01)
+	var r16_sys_dmg: float = 0.0
+	for pr16: Dictionary in (sp.get("_projectiles") as Array):
+		if not bool(pr16.get("from_player", true)):
+			r16_sys_dmg = float(pr16.get("dmg", 0.0))
+			break
+	sp.call("_set_zoom_tier", 0)
+	sp.set("_enemies", [] as Array[Dictionary])
+	sp.call("_spawn_enemy_wave", 1, false)
+	var r16_e2: Dictionary = (sp.get("_enemies") as Array)[0] as Dictionary
+	(r16_e2["node"] as Node3D).position = (sp.get("_ship_pos") as Vector3) + Vector3(0.0, 0.0, 4.0)
+	r16_e2["fire_cd"] = 0.0
+	sp.set("_projectiles", [] as Array[Dictionary])
+	sp.call("_tick_combat", 0.01)
+	var r16_planet_dmg: float = 0.0
+	for pr16b: Dictionary in (sp.get("_projectiles") as Array):
+		if not bool(pr16b.get("from_player", true)):
+			r16_planet_dmg = float(pr16b.get("dmg", 0.0))
+			break
+	_assert(r16_sys_dmg > 0.0 and is_equal_approx(r16_planet_dmg, r16_sys_dmg * 0.5), "R301-16: bio_protected halves enemy damage only in planet view")
+	_close_stage(sp)
+
+	# R301-17: save in a bulwark starts in galaxy view above it, and _exit_tree resets music intensity
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	sp.call("_jump_to_system", bw_idx)
+	var r17_music_active: bool = float(root.get_node("AudioSynth").get("_user_intensity")) > 0.0
+	sp.call("store_run")
+	var r17_saved: Dictionary = JSON.parse_string(JSON.stringify(gs.call("get_stage_run", _gs_script.Stage.SPACE))) as Dictionary
+	_close_stage(sp)
+	var r17_music_reset: bool = is_equal_approx(float(root.get_node("AudioSynth").get("_user_intensity")), 0.0)
+	gs.call("set_stage_run", _gs_script.Stage.SPACE, r17_saved)
+	sp = _open_stage(_space_script)
+	var r17_galaxy_start: bool = int(sp.get("_current_sys_idx")) == bw_idx and int(sp.get("_zoom_tier")) == 2 and not bool(sp.get("_bulwark_fight"))
+	_assert(r17_music_active and r17_music_reset and r17_galaxy_start, "R301-17: Reload in bulwark starts in galaxy view and exit resets music intensity")
+	_close_stage(sp)
+
+	# R301-18: raising relation >= 25 clears hostile flag
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var r18_sys: Dictionary = (sp.get("_systems") as Array)[emp_idx] as Dictionary
+	sp.call("_jump_to_system", emp_idx)
+	sp.call("_on_diplomacy_action", "war", {"empire": str(r18_sys.get("owner", ""))})
+	var r18_was_hostile: bool = bool(r18_sys.get("hostile", false))
+	sp.call("_apply_relation_delta", r18_sys, 25)
+	_assert(r18_was_hostile and not bool(r18_sys.get("hostile", true)), "R301-18: Raising relation to >= 25 clears hostile")
+	_close_stage(sp)
+
+	# R301-19: HomeVisits eviction resets relation/hostile; give & soothing_song trigger alliance; soothing_song skips Eisenschwarm
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	var r19_sys_arr: Array = sp.get("_systems") as Array
+	var r19_visits: Node = sp.get("_visits") as Node
+	r19_visits.call("_settle", outer_idx, HomeRules.clean_home({"id": "p_old", "by": "Alt", "species": "A", "name": "Altwelt", "planet": {"temp": 0, "atmo": 0, "flora": [3, 3, 3], "fauna": [3, 3, 3], "colonies": 1}}))
+	(r19_sys_arr[outer_idx] as Dictionary)["relation"] = 100
+	(r19_sys_arr[outer_idx] as Dictionary)["hostile"] = true
+	r19_visits.call("_settle", outer_idx, HomeRules.clean_home({"id": "p_new", "by": "Neu", "species": "B", "name": "Neuwelt", "planet": {"temp": 0, "atmo": 0, "flora": [3, 3, 3], "fauna": [3, 3, 3], "colonies": 1}}))
+	var r19_evict_ok: bool = int((r19_sys_arr[outer_idx] as Dictionary).get("relation", 0)) == 60 and not bool((r19_sys_arr[outer_idx] as Dictionary).get("hostile", true))
+	var r19_emp_sys: Dictionary = r19_sys_arr[emp_idx] as Dictionary
+	var r19_emp_name: String = str(r19_emp_sys.get("owner", ""))
+	((sp.get("_empire_stats") as Dictionary)[r19_emp_name] as Dictionary)["missions"] = 1
+	r19_emp_sys["relation"] = 75
+	sp.set("_active_mission", {"type": "ally_empire", "title": "Bund", "desc": "T", "target": 1, "progress": 0, "reward_sb": 500, "reward_xp": 90, "giver": "Heimat"})
+	var r19_bw_rel_before: int = int((r19_sys_arr[bw_idx] as Dictionary).get("relation", 5))
+	gs.set("consequence_history", {"cell": _gs_script.TraitColor.GREEN, "creature": _gs_script.TraitColor.GREEN, "tribal": _gs_script.TraitColor.BLUE, "civ": _gs_script.TraitColor.BLUE})
+	sp.set("_superpower_cd", 0.0)
+	sp.call("_trigger_superpower")
+	var r19_song_ok: bool = (
+		int((r19_sys_arr[bw_idx] as Dictionary).get("relation", 0)) == r19_bw_rel_before
+		and int(r19_emp_sys.get("relation", 0)) >= 80
+		and int((sp.get("_active_mission") as Dictionary).get("progress", 0)) == 1
+	)
+	(r19_sys_arr[outer_idx] as Dictionary)["relation"] = 75
+	sp.set("_active_mission", {"type": "ally_empire", "title": "Bund2", "desc": "T", "target": 1, "progress": 0, "reward_sb": 500, "reward_xp": 90, "giver": "Heimat"})
+	sp.call("_jump_to_system", outer_idx)
+	sp.call("_set_zoom_tier", 0)
+	r19_visits.call("give", "tree", Vector3.UP)
+	var r19_give_ally: bool = int((r19_sys_arr[outer_idx] as Dictionary).get("relation", 0)) >= 80 and int((sp.get("_active_mission") as Dictionary).get("progress", 0)) == 1
+	_assert(r19_evict_ok and r19_song_ok and r19_give_ally, "R301-19: Eviction resets relation/hostile and give/soothing_song trigger allies while skipping Eisenschwarm")
+	_close_stage(sp)
+
+	# R301-20: no XP or charge without effect on staff_of_life, fanatical_frenzy, eco_stabilizer, shields/nanites
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	gs.set("sporebucks", 5000)
+	sp.set("_captain_xp", SpaceRules.NEW_RANK_XP[8])
+	var r20_xp0: int = int(sp.get("_captain_xp"))
+	sp.call("_use_tool", "staff_of_life")
+	sp.call("_use_tool", "eco_stabilizer")
+	sp.call("_use_tool", "uber_turret")
+	sp.call("_use_tool", "energy_shield")
+	sp.call("_use_tool", "repair_nanites")
+	gs.set("consequence_history", {"cell": _gs_script.TraitColor.RED, "creature": _gs_script.TraitColor.RED, "tribal": _gs_script.TraitColor.GREEN, "civ": _gs_script.TraitColor.GREEN})
+	sp.set("_superpower_cd", 0.0)
+	sp.call("_trigger_superpower")
+	_assert(
+		int(sp.get("_captain_xp")) == r20_xp0
+		and int(gs.get("sporebucks")) == 5000
+		and is_equal_approx(float(sp.get("_superpower_cd")), 0.0)
+		and (sp.get("_tool_cooldowns") as Dictionary).is_empty(),
+		"R301-20: Tools and superpowers grant no XP, cost, or cooldown without effect"
+	)
+	_close_stage(sp)
+
+	# R301-21: gravitation_wave scales with _weapon_mult(), wingmen do not
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	sp.set("_weapon_level", 4)
+	sp.set("_enemies", [] as Array[Dictionary])
+	sp.call("_spawn_enemy_wave", 1, true, 7.0)
+	var r21_e: Dictionary = (sp.get("_enemies") as Array)[0] as Dictionary
+	var r21_hp0: float = float(r21_e["hp"])
+	gs.set("consequence_history", {"cell": _gs_script.TraitColor.RED, "creature": _gs_script.TraitColor.RED, "tribal": _gs_script.TraitColor.BLUE, "civ": _gs_script.TraitColor.BLUE})
+	sp.set("_superpower_cd", 0.0)
+	sp.call("_trigger_superpower")
+	var r21_gw_dealt: float = r21_hp0 - float(r21_e["hp"])
+	sp.call("_spawn_ally_wingmen", 1, 10.0, false)
+	((sp.get("_allies") as Array)[0] as Dictionary)["fire_cd"] = 0.0
+	sp.set("_projectiles", [] as Array[Dictionary])
+	sp.call("_tick_combat", 0.01)
+	var r21_ally_dmg: float = float(((sp.get("_projectiles") as Array)[0] as Dictionary).get("dmg", 0.0)) if not (sp.get("_projectiles") as Array).is_empty() else 0.0
+	var r21_mult: float = float(sp.call("_weapon_mult"))
+	_assert(
+		is_equal_approx(r21_gw_dealt, SpaceRules.GRAVITATION_WAVE_DMG * r21_mult)
+		and is_equal_approx(r21_ally_dmg, SpaceRules.WINGMAN_DMG),
+		"R301-21: gravitation_wave scales with _weapon_mult(), wingmen only help"
+	)
+	_close_stage(sp)
+
+	# R301-22: cash_infusion keeps spice cargo intact
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	gs.set("sporebucks", 1000)
+	sp.set("_spice_cargo", 6)
+	gs.set("consequence_history", {"cell": _gs_script.TraitColor.BLUE, "creature": _gs_script.TraitColor.BLUE, "tribal": _gs_script.TraitColor.BLUE, "civ": _gs_script.TraitColor.BLUE})
+	sp.set("_superpower_cd", 0.0)
+	sp.call("_trigger_superpower")
+	_assert(
+		int(sp.get("_spice_cargo")) == 6
+		and int(gs.get("sporebucks")) == 1000 + SpaceRules.CASH_INFUSION_BASE + 6 * SpaceRules.CASH_INFUSION_PER_UNIT,
+		"R301-22: cash_infusion pays Lumen without wiping spice cargo"
+	)
+	_close_stage(sp)
+
+	# R301-23: market saturation new_sold clamps at saturation cap
+	var r23_res: Dictionary = SpaceRules.sell_value(40, 100.0, 16)
+	_assert(int(r23_res.get("new_sold", 99)) == 16, "R301-23: Market saturation debt clamps at cap 16")
+
+	# R301-24: monolith needs stab T>=1, spice_storage needs colonized, labels synced, _advance_mission fires once, Song header uncapped
+	gs.call("reset_new_game")
+	sp = _open_stage(_space_script)
+	gs.set("sporebucks", 10000)
+	sp.set("_captain_xp", SpaceRules.NEW_RANK_XP[4])
+	sp.call("_jump_to_system", outer_idx)
+	var r24_p: Dictionary = sp.call("_get_current_planet") as Dictionary
+	r24_p["temp"] = 0.0
+	r24_p["atmo"] = 0.0
+	r24_p["flora"] = {"small": 0, "medium": 0, "large": 0}
+	r24_p["fauna"] = {"herbivore_1": 0, "herbivore_2": 0, "carnivore": 0}
+	r24_p["colonized"] = false
+	sp.call("_use_tool", "monolith")
+	var r24_mono_blocked: bool = int(gs.get("sporebucks")) == 10000
+	sp.call("_use_tool", "spice_storage")
+	var r24_silo_blocked: bool = int(gs.get("sporebucks")) == 10000
+	var r24_labels_ok: bool = (
+		str(_space_script.CONCISE_TOOL_LABELS.get("eco_seed", "")) == "Säer"
+		and str(_space_script.CONCISE_TOOL_LABELS.get("eco_stabilizer", "")) == "Klima"
+		and str(_space_script.CONCISE_TOOL_LABELS.get("bio_protector", "")) == "Schutz"
+	)
+	sp.set("_active_mission", {"type": "visit_systems", "title": "Einmal", "desc": "T", "target": 1, "progress": 1, "reward_sb": 500, "reward_xp": 90, "giver": "Heimat"})
+	sp.call("_set_status", "Vorher")
+	sp.call("_advance_mission", "visit_systems", 1)
+	var r24_no_refire: bool = str((sp.get("_status_lbl") as Label).text) == "Vorher"
+	sp.set("_song_notes", {"life": 3, "friends": 3, "reach": 3, "courage": 3})
+	var dip_scr_24: GDScript = load("res://src/stages/space/space_diplomacy_dialog.gd") as GDScript
+	var dlg_24: Control = dip_scr_24.new() as Control
+	root.add_child(dlg_24)
+	dlg_24.call("refresh_state", sp.call("_build_diplomacy_state"))
+	var r24_hdr_ok: bool = false
+	var r24_card: Node = (dlg_24.get("_rank_box") as Node).get_node_or_null("SongOfGlowCard")
+	if r24_card != null:
+		for lbl_n: Node in r24_card.find_children("*", "Label", true, false):
+			if (lbl_n as Label).text == "12 / 10 · Offen":
+				r24_hdr_ok = true
+				break
+	root.remove_child(dlg_24)
+	dlg_24.free()
+	_assert(
+		r24_mono_blocked and r24_silo_blocked and r24_labels_ok and r24_no_refire and r24_hdr_ok,
+		"R301-24: monolith/silo guards, concise labels, single mission banner, and uncapped Song header"
+	)
+	_close_stage(sp)
+
+	gs.call("deserialize_state", backup)
+
+
+func _test_creature_rules(gs: Node) -> void:
+	var backup: Dictionary = (gs.call("serialize_state") as Dictionary).duplicate(true)
+	var ti: Node = root.get_node("TouchInput")
+	var prev_move: Vector2 = ti.get("move_vector") as Vector2
+	var cr: Node = null
+	var dream: Node = null
+	gs.call("reset_new_game")
+
+	# A: lesson() falls with every repetition down to a floor above zero, unknown gives 0, factor works
+	var lessons_ok: bool = (
+		CreatureRules.lesson("unknown_kind", 0) == 0.0
+		and CreatureRules.lesson("", 2, 2.0) == 0.0
+	)
+	for kind_v: Variant in CreatureRules.LESSONS.keys():
+		var kind: String = str(kind_v)
+		var l0: float = CreatureRules.lesson(kind, 0)
+		var l1: float = CreatureRules.lesson(kind, 1)
+		var l2: float = CreatureRules.lesson(kind, 2)
+		var l3: float = CreatureRules.lesson(kind, 3)
+		var l4: float = CreatureRules.lesson(kind, 4)
+		var l99: float = CreatureRules.lesson(kind, 99)
+		var lneg: float = CreatureRules.lesson(kind, -1)
+		if not (l0 > l1 and l1 > l2 and l2 > l3 and l3 > 0.0 and is_equal_approx(l4, l3) and is_equal_approx(l99, l3) and is_equal_approx(lneg, l0)):
+			lessons_ok = false
+	var factor_ok: bool = (
+		is_equal_approx(
+			CreatureRules.lesson("friend", 0, CreatureRules.SPECIAL_LESSON),
+			CreatureRules.lesson("friend", 0) * CreatureRules.SPECIAL_LESSON
+		)
+		and is_equal_approx(
+			CreatureRules.lesson("hunt", 1, CreatureRules.GIANT_LESSON),
+			CreatureRules.lesson("hunt", 1) * CreatureRules.GIANT_LESSON
+		)
+	)
+	_assert(lessons_ok and factor_ok, "R302-A: lesson() diminishes to a positive floor, unknown kind gives 0, and factor scales")
+
+	# B: brain_cap / dream_due / dreams_owed at borders (0.1999, 0.2, 0.4, 1.0)
+	var borders_ok: bool = (
+		is_equal_approx(CreatureRules.brain_cap(0, false), CreatureRules.LEVEL_SHARE)
+		and is_equal_approx(CreatureRules.brain_cap(1, false), CreatureRules.LEVEL_SHARE * 2.0)
+		and is_equal_approx(CreatureRules.brain_cap(3, false), CreatureRules.LEVEL_SHARE * 4.0)
+		and is_equal_approx(CreatureRules.brain_cap(4, false), CreatureRules.PROOF_CAP)
+		and is_equal_approx(CreatureRules.brain_cap(4, true), 1.0)
+		and not CreatureRules.dream_due(0.199, 0)
+		and CreatureRules.dream_due(0.1999, 0)
+		and CreatureRules.dream_due(0.2, 0)
+		and not CreatureRules.dream_due(0.2, 1)
+		and CreatureRules.dream_due(0.4, 1)
+		and not CreatureRules.dream_due(0.4, 2)
+		and CreatureRules.dream_due(1.0, 3)
+		and not CreatureRules.dream_due(1.0, 4)
+		and CreatureRules.dreams_owed(0.199) == 0
+		and CreatureRules.dreams_owed(0.1999) == 1
+		and CreatureRules.dreams_owed(0.2) == 1
+		and CreatureRules.dreams_owed(0.4) == 2
+		and CreatureRules.dreams_owed(1.0) == CreatureRules.DREAMS
+	)
+	_assert(borders_ok, "R302-B: brain_cap, dream_due and dreams_owed match boundaries 0.1999, 0.2, 0.4 and 1.0")
+
+	# C: brain stops at the first cap however many friends are made, while DNA is still paid
+	cr = _open_stage(_creature_script)
+	gs.set("dna_points", 0)
+	var rivals_c: Array = cr.get("_rivals") as Array
+	var dna_always_paid: bool = true
+	var friends_made: int = 0
+	for r_v: Variant in rivals_c:
+		var r: Dictionary = r_v as Dictionary
+		if bool(r["is_alpha"]):
+			continue
+		var dna_before: int = int(gs.get("dna_points"))
+		cr.call("_on_rival_allied", r)
+		if int(gs.get("dna_points")) <= dna_before:
+			dna_always_paid = false
+		friends_made += 1
+		if friends_made >= 6:
+			break
+	_assert(
+		friends_made == 6
+		and dna_always_paid
+		and is_equal_approx(float(cr.get("_brain_progress")), CreatureRules.brain_cap(0, false))
+		and int(cr.call("_brain_level")) == 0
+		and bool(cr.call("_dream_due")),
+		"R302-C: Brain stops at first cap regardless of friends made while DNA keeps paying"
+	)
+
+	# D: dream refused away from nest, without enough DNA, during migration, or with unoffered instinct
+	var nest_d: Vector3 = cr.get("_nest_pos") as Vector3
+	var player_d: Node3D = cr.get("_player") as Node3D
+	var opts_d: Array = cr.call("_dream_options") as Array
+	var cost_d0: int = CreatureRules.dream_cost(0)
+	var offered_d0: String = str(opts_d[0])
+	var unoffered_d: String = str((CreatureRules.DREAM_PAIRS[1] as Array)[0])
+	gs.set("dna_points", cost_d0 + 50)
+	player_d.position = nest_d + Vector3(40.0, 0.0, 0.0)
+	var refused_far: bool = not bool(cr.call("_hold_dream", offered_d0)) and int(gs.get("dna_points")) == cost_d0 + 50
+	player_d.position = nest_d
+	gs.set("dna_points", cost_d0 - 1)
+	var refused_dna: bool = not bool(cr.call("_hold_dream", offered_d0)) and int(gs.get("dna_points")) == cost_d0 - 1
+	gs.set("dna_points", cost_d0 + 50)
+	cr.set("_migration_active", true)
+	var refused_mig: bool = not bool(cr.call("_hold_dream", offered_d0)) and int(gs.get("dna_points")) == cost_d0 + 50
+	cr.set("_migration_active", false)
+	var refused_bad: bool = (
+		not bool(cr.call("_hold_dream", unoffered_d))
+		and not bool(cr.call("_hold_dream", "nonexistent_instinct"))
+		and int(gs.get("dna_points")) == cost_d0 + 50
+	)
+	_assert(
+		refused_far and refused_dna and refused_mig and refused_bad
+		and (cr.get("_instincts") as Array).is_empty(),
+		"R302-D: Dream is refused away from nest, without DNA, during migration, or for unoffered instincts without spending DNA"
+	)
+
+	# E: held dream costs dream_cost, clears lessons, lifts cap, grants instinct; migrations start on 1st and 3rd only
+	var start_dna_e: int = 1000
+	gs.set("dna_points", start_dna_e)
+	cr.set("_lessons", {"friend": 2, "hunt": 1})
+	cr.set("_migration_stage", 0)
+	cr.set("_migration_active", false)
+	player_d.position = cr.get("_nest_pos") as Vector3
+	var opt0: String = str((cr.call("_dream_options") as Array)[0])
+	var cost0: int = CreatureRules.dream_cost(0)
+	var ok_e1: bool = bool(cr.call("_hold_dream", opt0))
+	var e1_ok: bool = (
+		ok_e1
+		and int(gs.get("dna_points")) == start_dna_e - cost0
+		and (cr.get("_lessons") as Dictionary).is_empty()
+		and (cr.get("_instincts") as Array) == [opt0]
+		and CreatureRules.brain_cap((cr.get("_instincts") as Array).size(), false) > CreatureRules.brain_cap(0, false)
+		and bool(cr.get("_migration_active"))
+		and int(cr.get("_migration_stage")) == 1
+	)
+	cr.set("_migration_active", false)
+	player_d.position = cr.get("_nest_pos") as Vector3
+	cr.set("_brain_progress", CreatureRules.brain_cap(1, false))
+	var opt1: String = str((cr.call("_dream_options") as Array)[0])
+	var cost1: int = CreatureRules.dream_cost(1)
+	var dna_before_e2: int = int(gs.get("dna_points"))
+	var ok_e2: bool = bool(cr.call("_hold_dream", opt1))
+	var e2_ok: bool = (
+		ok_e2
+		and int(gs.get("dna_points")) == dna_before_e2 - cost1
+		and (cr.get("_instincts") as Array).size() == 2
+		and not bool(cr.get("_migration_active"))
+		and int(cr.get("_migration_stage")) == 1
+	)
+	cr.set("_brain_progress", CreatureRules.brain_cap(2, false))
+	var opt2: String = str((cr.call("_dream_options") as Array)[0])
+	var cost2: int = CreatureRules.dream_cost(2)
+	var dna_before_e3: int = int(gs.get("dna_points"))
+	var ok_e3: bool = bool(cr.call("_hold_dream", opt2))
+	var e3_ok: bool = (
+		ok_e3
+		and int(gs.get("dna_points")) == dna_before_e3 - cost2
+		and (cr.get("_instincts") as Array).size() == 3
+		and bool(cr.get("_migration_active"))
+		and int(cr.get("_migration_stage")) == 2
+	)
+	_close_stage(cr)
+	_assert(e1_ok and e2_ok and e3_ok, "R302-E: Dreams charge exact cost, clear lessons, lift cap, grant instinct and migrate on 1st and 3rd only")
+
+	# F: each of the eight instincts changes its value once and survives store/restore without stacking
+	gs.call("reset_new_game")
+	cr = _open_stage(_creature_script)
+	var set_inst: Callable = func(stage: Node, ids: Array) -> void:
+		var typed: Array[String] = []
+		for id_v: Variant in ids:
+			typed.append(str(id_v))
+		stage.set("_instincts", typed)
+	var measure_bite: Callable = func(stage: Node) -> float:
+		var r_list: Array = stage.get("_rivals") as Array
+		var tgt: Dictionary = r_list[0] as Dictionary
+		tgt["extinct"] = false
+		tgt["allied"] = false
+		tgt["max_hp"] = 500.0
+		tgt["hp"] = 500.0
+		var tgt_node: Node3D = tgt["node"] as Node3D
+		(stage.get("_player") as Node3D).position = tgt_node.position + Vector3(0.0, 0.0, 1.2)
+		var cds: Array = stage.get("_attack_cds") as Array
+		cds[0] = 0.0
+		stage.set("_action_cd", 0.0)
+		stage.set("_stats", {"bite": 4, "strike": 0, "spit": 0, "charge": 0, "health": 80, "sense_radius": 46.0, "speed": 4, "social_power": 2})
+		stage.call("_perform_attack", 0, null, 1.0)
+		return 500.0 - float(tgt["hp"])
+	var measure_hunger: Callable = func(stage: Node) -> float:
+		stage.set("_hunger", 100.0)
+		stage.set("_player_vel", Vector3.ZERO)
+		stage.set("_is_gliding", false)
+		stage.call("_update_hunger_and_survival", 1.0)
+		return 100.0 - float(stage.get("_hunger"))
+	var measure_hurt: Callable = func(stage: Node) -> float:
+		stage.set("_damage_cd", 0.0)
+		var max_hp_v: float = float(stage.get("_player_max_hp"))
+		stage.set("_player_hp", max_hp_v)
+		stage.call("_damage_player", 20.0, "")
+		return max_hp_v - float(stage.get("_player_hp"))
+	var measure_speed: Callable = func(stage: Node) -> float:
+		var p_n: Node3D = stage.get("_player") as Node3D
+		p_n.position = stage.get("_nest_pos") as Vector3
+		stage.set("_is_grounded", true)
+		stage.set("_run_time", 0.0)
+		stage.set("_player_vel", Vector3.ZERO)
+		stage.set("_stats", {"bite": 4, "strike": 0, "spit": 0, "charge": 0, "health": 80, "sense_radius": 46.0, "speed": 4, "social_power": 2})
+		ti.set("move_vector", Vector2(1.0, 0.0))
+		stage.call("_update_player", 0.1)
+		ti.set("move_vector", Vector2.ZERO)
+		return (stage.get("_player_vel") as Vector3).length()
+	var measure_song: Callable = func(stage: Node) -> float:
+		var r_list: Array = stage.get("_rivals") as Array
+		var tgt: Dictionary = r_list[1] as Dictionary
+		tgt["extinct"] = false
+		tgt["allied"] = false
+		tgt["ally_progress"] = 0.0
+		stage.set("_wheel_mode", "social")
+		stage.set("_action_cd", 0.0)
+		stage.set("_active_social_target", tgt)
+		stage.set("_stats", {"bite": 4, "strike": 0, "spit": 0, "charge": 0, "health": 80, "sense_radius": 46.0, "speed": 4, "social_power": 2})
+		var rhy: RefCounted = stage.get("_rhythm") as RefCounted
+		rhy.set("active_target", tgt)
+		rhy.set("combo", 0)
+		rhy.set("cue_emote", "sing")
+		rhy.set("cue_duration", 2.0)
+		rhy.set("cue_remaining", 0.2)
+		stage.call("_trigger_wheel_action", 0)
+		return float(tgt["ally_progress"])
+	var measure_pack: Callable = func(stage: Node) -> float:
+		var r_list: Array = stage.get("_rivals") as Array
+		var tgt: Dictionary = r_list[2] as Dictionary
+		tgt["extinct"] = false
+		tgt["allied"] = false
+		tgt["max_hp"] = 500.0
+		tgt["hp"] = 500.0
+		var tgt_node: Node3D = tgt["node"] as Node3D
+		var mates: Array = stage.get("_packmates") as Array
+		for mi: int in range(mates.size()):
+			var md: Dictionary = mates[mi] as Dictionary
+			md["attack_cd"] = 0.0 if mi == 0 else 99.0
+			if mi == 0:
+				(md["node"] as Node3D).position = tgt_node.position
+		stage.set("_pack_combat_target", tgt)
+		stage.call("_update_pack", 0.01)
+		return 500.0 - float(tgt["hp"])
+
+	# Baseline measurements with no instincts
+	cr.set("_stats", {"bite": 4, "strike": 0, "spit": 0, "charge": 0, "health": 80, "sense_radius": 46.0, "speed": 4, "social_power": 2})
+	cr.call("_refresh_max_hp", true)
+	var base_hp: float = float(cr.get("_player_max_hp"))
+	var base_sense: float = float(cr.call("_get_sense_radius"))
+	var base_bite: float = float(measure_bite.call(cr))
+	var base_hunger: float = float(measure_hunger.call(cr))
+	var base_hurt: float = float(measure_hurt.call(cr))
+	var base_speed: float = float(measure_speed.call(cr))
+	var base_pack: float = float(measure_pack.call(cr))
+	# Compare voice at level 1 against another level-1 instinct to isolate voice from song_gain
+	set_inst.call(cr, ["nose"])
+	var base_song_l1: float = float(measure_song.call(cr))
+
+	# Batch 1: hide, nose, jaws, belly
+	set_inst.call(cr, ["hide", "nose", "jaws", "belly"])
+	cr.call("_refresh_max_hp", true)
+	cr.call("_refresh_max_hp", false)
+	var hp_boost: float = float(cr.get("_player_max_hp"))
+	var sense_boost: float = float(cr.call("_get_sense_radius"))
+	var bite_boost: float = float(measure_bite.call(cr))
+	var hunger_boost: float = float(measure_hunger.call(cr))
+	cr.call("store_run")
+	_close_stage(cr)
+	cr = _open_stage(_creature_script)
+	cr.set("_stats", {"bite": 4, "strike": 0, "spit": 0, "charge": 0, "health": 80, "sense_radius": 46.0, "speed": 4, "social_power": 2})
+	cr.call("_refresh_max_hp", true)
+	var hp_after: float = float(cr.get("_player_max_hp"))
+	var sense_after: float = float(cr.call("_get_sense_radius"))
+	var bite_after: float = float(measure_bite.call(cr))
+	var hunger_after: float = float(measure_hunger.call(cr))
+	var batch1_ok: bool = (
+		is_equal_approx(hp_boost, base_hp * 1.25) and is_equal_approx(hp_after, hp_boost)
+		and is_equal_approx(sense_boost, base_sense * 1.4) and is_equal_approx(sense_after, sense_boost)
+		and is_equal_approx(bite_boost, base_bite * 1.2) and is_equal_approx(bite_after, bite_boost)
+		and is_equal_approx(hunger_boost, base_hunger * 0.6) and is_equal_approx(hunger_after, hunger_boost)
+	)
+
+	# Batch 2: calm, legs, voice, pack
+	set_inst.call(cr, ["voice"])
+	var voice_l1: float = float(measure_song.call(cr))
+	set_inst.call(cr, ["calm", "legs", "voice", "pack"])
+	cr.call("_refresh_max_hp", true)
+	var hurt_boost: float = float(measure_hurt.call(cr))
+	var speed_boost: float = float(measure_speed.call(cr))
+	var pack_boost: float = float(measure_pack.call(cr))
+	cr.call("store_run")
+	_close_stage(cr)
+	cr = _open_stage(_creature_script)
+	var hurt_after: float = float(measure_hurt.call(cr))
+	var speed_after: float = float(measure_speed.call(cr))
+	var song_after: float = float(measure_song.call(cr))
+	var pack_after: float = float(measure_pack.call(cr))
+	var expected_song_l4: float = voice_l1 * (CreatureRules.song_gain(4) / CreatureRules.song_gain(1))
+	var batch2_ok: bool = (
+		base_song_l1 > 0.0 and voice_l1 > 0.0
+		and is_equal_approx(hurt_boost, base_hurt * 0.8) and is_equal_approx(hurt_after, hurt_boost)
+		and is_equal_approx(speed_boost, base_speed * 1.1) and is_equal_approx(speed_after, speed_boost)
+		and is_equal_approx(voice_l1, base_song_l1 * 1.25) and is_equal_approx(song_after, expected_song_l4)
+		and is_equal_approx(pack_boost, base_pack * 1.6) and is_equal_approx(pack_after, pack_boost)
+	)
+	_close_stage(cr)
+	_assert(batch1_ok and batch2_ok, "R302-F: All eight instincts apply once and keep the same effect after store/restore")
+
+	# G: rivals scale HP and damage with level while keeping health ratio; allies stay unchanged
+	gs.call("reset_new_game")
+	cr = _open_stage(_creature_script)
+	var rivals_g: Array = cr.get("_rivals") as Array
+	var r_wild: Dictionary = rivals_g[0] as Dictionary
+	var r_ally: Dictionary = rivals_g[1] as Dictionary
+	r_ally["allied"] = true
+	var ally_max0: float = float(r_ally["max_hp"])
+	var ally_hp0: float = float(r_ally["hp"])
+	var ally_dmg0: float = float(r_ally["attack_dmg"])
+	var wild_base_hp: float = float(r_wild["base_hp"])
+	var wild_base_dmg: float = float(r_wild["base_dmg"])
+	var want_ratio: float = 0.4
+	r_wild["hp"] = float(r_wild["max_hp"]) * want_ratio
+	var scale_inst: Array[String] = ["nose", "voice", "hide", "pack"]
+	var scale_ok: bool = true
+	for lvl: int in range(1, CreatureRules.LEVELS):
+		set_inst.call(cr, scale_inst.slice(0, lvl))
+		cr.call("_scale_all_rivals")
+		var got_max: float = float(r_wild["max_hp"])
+		var got_hp: float = float(r_wild["hp"])
+		var got_dmg: float = float(r_wild["attack_dmg"])
+		if not (
+			is_equal_approx(got_max, wild_base_hp * CreatureRules.rival_hp(lvl))
+			and is_equal_approx(got_dmg, wild_base_dmg * CreatureRules.rival_damage(lvl))
+			and is_equal_approx(got_hp / got_max, want_ratio)
+			and is_equal_approx(float(r_ally["max_hp"]), ally_max0)
+			and is_equal_approx(float(r_ally["hp"]), ally_hp0)
+			and is_equal_approx(float(r_ally["attack_dmg"]), ally_dmg0)
+		):
+			scale_ok = false
+	_close_stage(cr)
+	_assert(scale_ok, "R302-G: Rival health and damage follow the level with health ratio kept while allies stay unchanged")
+
+	# H: last level stops at PROOF_CAP; alpha before 4th dream doesn't count; alpha after 4th completes brain and milestone
+	gs.call("reset_new_game")
+	cr = _open_stage(_creature_script)
+	var first_alpha: Dictionary = {}
+	for r_v: Variant in cr.get("_rivals") as Array:
+		var r: Dictionary = r_v as Dictionary
+		if bool(r["is_alpha"]):
+			first_alpha = r
+			break
+	set_inst.call(cr, ["nose", "voice", "hide"])
+	cr.call("_apply_damage_to_rival", first_alpha, 999999.0, false)
+	var early_alpha_ignored: bool = (
+		not bool(cr.get("_alpha_proof"))
+		and not bool(gs.call("has_milestone", "creature_complete"))
+	)
+	set_inst.call(cr, ["nose", "voice", "hide", "pack"])
+	cr.set("_brain_progress", 0.85)
+	cr.call("_add_brain_progress", 0.5)
+	var capped_at_proof: bool = (
+		is_equal_approx(float(cr.get("_brain_progress")), CreatureRules.PROOF_CAP)
+		and not bool(gs.call("has_milestone", "creature_complete"))
+	)
+	var alpha_beat: Dictionary = cr.call("_spawn_rival_entry", Vector2(12.0, 12.0), "alpha", "carnivore", 201) as Dictionary
+	cr.call("_apply_damage_to_rival", alpha_beat, 999999.0, false)
+	var beat_completes: bool = (
+		bool(cr.get("_alpha_proof"))
+		and is_equal_approx(float(cr.get("_brain_progress")), 1.0)
+		and bool(gs.call("has_milestone", "creature_complete"))
+	)
+	_close_stage(cr)
+	gs.call("reset_new_game")
+	cr = _open_stage(_creature_script)
+	set_inst.call(cr, ["nose", "voice", "hide", "pack"])
+	cr.set("_brain_progress", CreatureRules.PROOF_CAP)
+	cr.set("_alpha_proof", false)
+	var alpha_friend: Dictionary = cr.call("_spawn_rival_entry", Vector2(14.0, 14.0), "alpha", "carnivore", 202) as Dictionary
+	cr.call("_on_rival_allied", alpha_friend)
+	var friend_completes: bool = (
+		bool(cr.get("_alpha_proof"))
+		and is_equal_approx(float(cr.get("_brain_progress")), 1.0)
+		and bool(gs.call("has_milestone", "creature_complete"))
+	)
+	_assert(
+		early_alpha_ignored and capped_at_proof and beat_completes and friend_completes,
+		"R302-H: Last level caps at PROOF_CAP, early alpha does not count, and post-4th-dream alpha completes the brain"
+	)
+
+	# I: an alpha comes back in the last level when none is left
+	set_inst.call(cr, ["nose", "voice", "hide", "pack"])
+	cr.set("_brain_progress", CreatureRules.PROOF_CAP)
+	cr.set("_alpha_proof", false)
+	for r_v: Variant in cr.get("_rivals") as Array:
+		var r: Dictionary = r_v as Dictionary
+		if bool(r["is_alpha"]):
+			r["extinct"] = true
+	cr.set("_alpha_respawn_timer", 0.0)
+	var none_before: bool = not bool(cr.call("_has_active_alpha"))
+	cr.call("_process", 0.1)
+	var timer_armed: bool = float(cr.get("_alpha_respawn_timer")) > 0.0
+	cr.set("_alpha_respawn_timer", 0.05)
+	cr.call("_process", 0.1)
+	var respawned: bool = bool(cr.call("_has_active_alpha"))
+	_close_stage(cr)
+	_assert(none_before and timer_armed and respawned, "R302-I: An alpha respawns in the last level when none is left")
+
+	# J: save/restore keep instincts, lessons, proof; broken data does no harm
+	gs.call("reset_new_game")
+	cr = _open_stage(_creature_script)
+	set_inst.call(cr, ["nose", "voice", "hide", "pack"])
+	cr.set("_lessons", {"friend": 2, "hunt": 1, "duel": 3})
+	cr.set("_alpha_proof", true)
+	cr.set("_brain_progress", 0.9)
+	cr.call("store_run")
+	_close_stage(cr)
+	cr = _open_stage(_creature_script)
+	var roundtrip_ok: bool = (
+		(cr.get("_instincts") as Array) == ["nose", "voice", "hide", "pack"]
+		and int((cr.get("_lessons") as Dictionary).get("friend", -1)) == 2
+		and int((cr.get("_lessons") as Dictionary).get("hunt", -1)) == 1
+		and int((cr.get("_lessons") as Dictionary).get("duel", -1)) == 3
+		and bool(cr.get("_alpha_proof"))
+	)
+	_close_stage(cr)
+	gs.call("set_stage_run", 3, {
+		"brain": 0.6,
+		"instincts": ["bogus", "nose", "nose", "voice", "hide", "pack", "calm", 123, null],
+		"lessons": {"bogus": 5, "friend": -3, "hunt": "abc", "duel": 2},
+		"proof": false,
+	})
+	cr = _open_stage(_creature_script)
+	var got_inst_j: Array = cr.get("_instincts") as Array
+	var got_less_j: Dictionary = cr.get("_lessons") as Dictionary
+	var corrupt_ok: bool = (
+		got_inst_j.size() <= CreatureRules.DREAMS
+		and got_inst_j == ["nose", "voice", "hide", "pack"]
+		and not got_less_j.has("bogus")
+		and int(got_less_j.get("friend", -1)) == 0
+		and int(got_less_j.get("hunt", 0)) == 0
+		and int(got_less_j.get("duel", -1)) == 2
+	)
+	_close_stage(cr)
+	gs.call("set_stage_run", 3, {
+		"brain": 0.5,
+		"instincts": "not_an_array",
+		"lessons": 42,
+		"proof": "bad",
+		"social": 3,
+	})
+	cr = _open_stage(_creature_script)
+	var wrong_types_ok: bool = (
+		(cr.get("_instincts") as Array).is_empty()
+		and (cr.get("_lessons") as Dictionary).is_empty()
+		and int(cr.get("_social_score")) == 3
+	)
+	_close_stage(cr)
+	_assert(roundtrip_ok and corrupt_ok and wrong_types_ok, "R302-J: Save/restore preserves instincts, lessons and proof and safely filters broken data")
+
+	# K: old save with brain 0.5 without instincts gets owed dreams for free; creature_complete is not gated
+	gs.call("reset_new_game")
+	gs.call("set_stage_run", 3, {"brain": 0.5})
+	cr = _open_stage(_creature_script)
+	var legacy_owed: int = CreatureRules.dreams_owed(0.5)
+	var legacy_ok: bool = (
+		is_equal_approx(float(cr.get("_brain_progress")), 0.5)
+		and (cr.get("_instincts") as Array).size() == legacy_owed
+		and legacy_owed == 2
+		and not bool(cr.call("_dream_due"))
+	)
+	cr.call("_add_brain_progress", 0.05)
+	legacy_ok = legacy_ok and is_equal_approx(float(cr.get("_brain_progress")), 0.55)
+	_close_stage(cr)
+	gs.call("reset_new_game")
+	gs.call("unlock_milestone", "creature_complete")
+	gs.call("set_stage_run", 3, {"brain": 0.5, "instincts": [], "proof": false})
+	cr = _open_stage(_creature_script)
+	var complete_ungated: bool = not bool(cr.call("_dream_due")) and bool(cr.get("_alpha_proof"))
+	cr.call("_add_brain_progress", 0.6)
+	complete_ungated = complete_ungated and is_equal_approx(float(cr.get("_brain_progress")), 1.0)
+	_close_stage(cr)
+	_assert(legacy_ok and complete_ungated, "R302-K: Legacy save gets owed dreams for free and creature_complete is never gated")
+
+	# L: goal text names DNA for dream, the nest and the alpha at the right time
+	gs.call("reset_new_game")
+	cr = _open_stage(_creature_script)
+	cr.set("_hunger", 100.0)
+	cr.set("_migration_active", false)
+	cr.set("_brain_progress", CreatureRules.brain_cap(0, false))
+	var cost_l: int = CreatureRules.dream_cost(0)
+	var miss_l: int = 15
+	gs.set("dna_points", cost_l - miss_l)
+	var goal_need_dna: String = str(cr.call("_next_goal"))
+	gs.set("dna_points", cost_l + 10)
+	var goal_have_dna: String = str(cr.call("_next_goal"))
+	set_inst.call(cr, ["nose", "voice", "hide", "pack"])
+	cr.set("_brain_progress", CreatureRules.PROOF_CAP)
+	cr.set("_alpha_proof", false)
+	var goal_alpha: String = str(cr.call("_next_goal"))
+	_close_stage(cr)
+	_assert(
+		goal_need_dna.contains("Nest") and goal_need_dna.contains("DNA") and goal_need_dna.contains(str(miss_l))
+		and goal_have_dna.contains("Nest") and goal_have_dna.contains("DNA") and goal_have_dna.contains(str(cost_l))
+		and goal_alpha.contains("Alpha"),
+		"R302-L: Goal text names missing DNA, dream cost at the nest, and the alpha at the right moments"
+	)
+
+	# M: NestDream emits chosen once, refuses without enough DNA, and fits in 360x640 and 640x360
+	var nd_script: GDScript = load("res://src/stages/creature/nest_dream.gd") as GDScript
+	dream = nd_script.new() as Node
+	root.add_child(dream)
+	var picked: Array[String] = []
+	dream.connect("chosen", func(inst_id: String) -> void: picked.append(inst_id))
+	var opts_m: Array[String] = ["nose", "legs"]
+	dream.call("open", 0, 60, 30, opts_m)
+	dream.call("_on_option_pressed", 0)
+	var btns_m: Array = dream.get("_option_btns") as Array
+	var disabled_no_dna: bool = bool((btns_m[0] as Button).disabled) and bool((btns_m[1] as Button).disabled)
+	var none_without_dna: bool = picked.is_empty() and disabled_no_dna
+	dream.call("open", 0, 60, 60, opts_m)
+	dream.call("_on_option_pressed", 0)
+	dream.call("_on_option_pressed", 0)
+	dream.call("_on_option_pressed", 1)
+	var emitted_once: bool = picked == ["nose"]
+	var lm: Node = root.get_node("LayoutManager")
+	var orig_vp: Vector2 = lm.get("viewport_size") as Vector2
+	var orig_tab: bool = bool(lm.get("is_tablet"))
+	var orig_port: bool = bool(lm.get("is_portrait"))
+	var orig_dpi: float = float(lm.get("screen_dpi"))
+	var orig_insets: Dictionary = (lm.get("safe_area_insets") as Dictionary).duplicate()
+	var margin_m: Control = dream.get("_margin") as Control
+	var panel_m: Control = dream.get("_panel") as Control
+	var fits_ok: bool = true
+	var fit_info: String = ""
+	(dream as Control).set_anchors_preset(Control.PRESET_TOP_LEFT)
+	for vp_sz: Vector2 in [Vector2(360.0, 640.0), Vector2(640.0, 360.0)]:
+		_set_layout_sim(lm, vp_sz, false, vp_sz.y > vp_sz.x, 320.0)
+		(dream as Control).position = Vector2.ZERO
+		(dream as Control).size = vp_sz
+		dream.call("open", 0, 60, 100, opts_m)
+		dream.call("_apply_layout")
+		# Force container sort so wrapped labels measure at the assigned card width in a synchronous test.
+		margin_m.notification(Container.NOTIFICATION_SORT_CHILDREN)
+		panel_m.notification(Container.NOTIFICATION_SORT_CHILDREN)
+		panel_m.get_child(0).notification(Container.NOTIFICATION_SORT_CHILDREN)
+		panel_m.reset_size()
+		var min_sz: Vector2 = panel_m.get_combined_minimum_size()
+		if panel_m.size.x > vp_sz.x or panel_m.size.y > vp_sz.y or min_sz.x > vp_sz.x or min_sz.y > vp_sz.y:
+			fits_ok = false
+			fit_info += " vp=%s size=%s min=%s" % [str(vp_sz), str(panel_m.size), str(min_sz)]
+	lm.set("viewport_size", orig_vp)
+	lm.set("is_tablet", orig_tab)
+	lm.set("is_portrait", orig_port)
+	lm.set("screen_dpi", orig_dpi)
+	lm.set("safe_area_insets", orig_insets)
+	lm.emit_signal("layout_changed", lm.call("get_layout_info"))
+	root.remove_child(dream)
+	dream.free()
+	_assert(
+		none_without_dna and emitted_once and fits_ok,
+		"R302-M: NestDream blocks choice without DNA, emits chosen once, and fits in 360x640 and 640x360%s" % fit_info
+	)
+
+	ti.set("move_vector", prev_move)
 	gs.call("deserialize_state", backup)
 
 
@@ -7580,7 +8793,7 @@ func _test_goals_and_kept_progress(gs: Node, sm: Node) -> void:
 	cr = _open_stage(_creature_script)
 	rivals = cr.get("_rivals") as Array
 	_assert(
-		saved and loaded and brain > 0.4
+		saved and loaded and is_equal_approx(brain, CreatureRules.lesson("friend", 0) + CreatureRules.lesson("hunt", 0))
 		and is_equal_approx(float(cr.get("_brain_progress")), brain)
 		and (cr.get("_packmates") as Array).size() == pack
 		and bool(rivals[0]["allied"]) and bool(rivals[1]["extinct"]) and not bool(rivals[2]["extinct"]),

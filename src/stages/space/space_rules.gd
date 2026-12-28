@@ -73,7 +73,9 @@ const BULWARK_REWARD_XP: int = 150
 const THREAT_PER_NOTE: float = 0.08
 ## Ships that guard something are tougher than raiders.
 const BULWARK_HP: float = 1.8
-const CORE_HP: float = 2.4
+const CORE_HP: float = 3.2
+## Friends help, but the player has to win.
+const WINGMAN_DMG: float = 18.0
 const BULWARK_DMG: float = 1.7
 const CORE_DMG: float = 2.3
 ## Enemies aim ahead of a moving ship, some better than others: a turn after their shot dodges it.
@@ -450,11 +452,12 @@ static func sell_value(units: int, unit_price: float, sold_before: int) -> Dicti
 		last_factor = f
 	var avg_factor: float = (factor_sum / float(safe_units)) if safe_units > 0 else market_factor(safe_sold)
 	var gain: int = maxi(0, int(round(total))) if is_finite(total) else 0
+	var sat_cap: int = maxi(0, int(ceilf((1.0 - MARKET_MIN_FACTOR) / MARKET_STEP)))
 	return {
 		"gain": gain,
 		"avg_factor": avg_factor,
 		"last_factor": last_factor,
-		"new_sold": safe_sold + safe_units,
+		"new_sold": mini(safe_sold + safe_units, sat_cap),
 		"saturated": safe_units > 0 and (avg_factor < MARKET_SATURATED_WARN or last_factor < MARKET_SATURATED_WARN),
 	}
 
@@ -531,24 +534,32 @@ static func _make_offer(tmpl: Dictionary, giver: String, done_total: int) -> Dic
 	}
 
 
-static func offers(empire_name: String, done_here: int, done_total: int) -> Array[Dictionary]:
+static func offers(empire_name: String, done_here: int, done_total: int, can_fulfill: Callable = Callable()) -> Array[Dictionary]:
 	var clean: String = empire_name.strip_edges()
 	var out: Array[Dictionary] = []
 	if clean.is_empty() or clean == "Unbesiedelt" or clean == "Eisenschwarm":
 		return out
 	var safe_here: int = maxi(0, done_here)
+	var use_filter: bool = can_fulfill.is_valid()
 	if clean == "Heimat" or clean == "home" or clean == "Heimatsystem":
-		var idx: int = safe_here % HOME_MISSION_POOL.size()
-		out.append(_make_offer(HOME_MISSION_POOL[idx], "Heimat", done_total))
+		for offset: int in range(HOME_MISSION_POOL.size()):
+			var idx: int = (safe_here + offset) % HOME_MISSION_POOL.size()
+			var cand: Dictionary = _make_offer(HOME_MISSION_POOL[idx], "Heimat", done_total)
+			if not use_filter or bool(can_fulfill.call(cand)):
+				out.append(cand)
+				break
 		return out
 	var pool: Array = EMPIRE_MISSION_POOLS.get(clean, DEFAULT_EMPIRE_POOL)
 	if pool.is_empty():
 		return out
-	var first_idx: int = safe_here % pool.size()
-	var second_idx: int = (safe_here + 1) % pool.size()
-	out.append(_make_offer(pool[first_idx] as Dictionary, clean, done_total))
-	if pool.size() > 1:
-		out.append(_make_offer(pool[second_idx] as Dictionary, clean, done_total))
+	var want: int = mini(2, pool.size())
+	for offset: int in range(pool.size()):
+		var idx: int = (safe_here + offset) % pool.size()
+		var cand: Dictionary = _make_offer(pool[idx] as Dictionary, clean, done_total)
+		if not use_filter or bool(can_fulfill.call(cand)):
+			out.append(cand)
+			if out.size() >= want:
+				break
 	return out
 
 

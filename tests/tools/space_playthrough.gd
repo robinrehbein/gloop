@@ -310,6 +310,9 @@ func _execute_run(
 	rng.seed = run_seed
 
 	game_state.call("reset_new_game")
+	for arg: String in OS.get_cmdline_user_args():
+		if arg.begins_with("--difficulty="):
+			game_state.set("difficulty", arg.trim_prefix("--difficulty="))
 	if _has_prop(game_state, "online_enabled"):
 		game_state.set("online_enabled", false)
 	if swm != null and _has_prop(swm, "is_online"):

@@ -36,6 +36,7 @@ var _tabs_flow: HFlowContainer = null
 var _tab_dip_btn: Button
 var _tab_mis_btn: Button
 var _tab_rank_btn: Button
+var _notice_lbl: Label = null
 var _dip_box: VBoxContainer
 var _mis_box: VBoxContainer
 var _rank_box: VBoxContainer
@@ -307,6 +308,16 @@ func _build_dialog() -> void:
 	_tab_rank_btn = UITheme.make_secondary_button("Rang & Orden", Vector2(130.0, 38.0), "star")
 	_tab_rank_btn.pressed.connect(func() -> void: _switch_tab("rank"))
 	_tabs_flow.add_child(_tab_rank_btn)
+
+	_notice_lbl = Label.new()
+	_notice_lbl.name = "DialogNoticeLabel"
+	_notice_lbl.visible = false
+	_notice_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_notice_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_notice_lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
+	_notice_lbl.add_theme_font_size_override("font_size", 12)
+	_notice_lbl.add_theme_color_override("font_color", UITheme.ACCENT_AMBER)
+	_outer_vb.add_child(_notice_lbl)
 
 	# Main split: Hologram left/top + Scrollable Tab Content right/bottom
 	_body_box = BoxContainer.new()
@@ -756,6 +767,7 @@ func open_with_state(state: Dictionary, initial_tab: String = "diplomacy") -> vo
 	if not is_instance_valid(self) or is_queued_for_deletion():
 		return
 	_kill_open_tween()
+	show_notice("")
 	_apply_responsive_layout()
 	_switch_tab(initial_tab)
 	refresh_state(state)
@@ -774,6 +786,15 @@ func open_with_state(state: Dictionary, initial_tab: String = "diplomacy") -> vo
 		if _dim_bg != null and is_instance_valid(_dim_bg):
 			_open_tween.tween_property(_dim_bg, "modulate:a", 1.0, 0.18).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	call_deferred("_recenter_panel")
+
+
+func show_notice(msg: String, is_error: bool = true) -> void:
+	if _notice_lbl == null or not is_instance_valid(_notice_lbl):
+		return
+	var clean: String = msg.strip_edges()
+	_notice_lbl.text = clean
+	_notice_lbl.visible = not clean.is_empty()
+	_notice_lbl.add_theme_color_override("font_color", UITheme.ACCENT_AMBER if is_error else UITheme.ACCENT_GREEN)
 
 
 func _set_header_icon(icon_name: String) -> void:
@@ -888,7 +909,9 @@ func refresh_state(state: Dictionary) -> void:
 		_set_breakdown_rows(b_rows)
 		_rebuild_hologram(captain_seed, false)
 
-	_rebuild_diplomacy_tab(empire_name, rel, is_own, is_uncolonized, has_embassy, spice_cargo, gifts_given)
+	var cap_xp: int = maxi(0, _safe_int(state.get("captain_xp", 0), 0))
+	var cur_rank: int = maxi(1, _safe_int(SpaceCatalogScript.get_rank_for_xp(cap_xp).get("rank", 1), 1))
+	_rebuild_diplomacy_tab(empire_name, rel, is_own, is_uncolonized, has_embassy, spice_cargo, gifts_given, cur_rank)
 	_rebuild_missions_tab(state)
 	_rebuild_rank_tab(state)
 
@@ -980,7 +1003,7 @@ func _rebuild_hologram(seed_val: int, use_player: bool) -> void:
 	_holo_root.add_child(_holo_captain)
 
 
-func _rebuild_diplomacy_tab(empire_name: String, rel: int, is_own: bool, is_uncolonized: bool, has_embassy: bool, spice_cargo: int, gifts_given: int = 0) -> void:
+func _rebuild_diplomacy_tab(empire_name: String, rel: int, is_own: bool, is_uncolonized: bool, has_embassy: bool, spice_cargo: int, gifts_given: int = 0, cur_rank: int = 1) -> void:
 	if _dip_box == null or not is_instance_valid(_dip_box):
 		return
 	for c: Node in _dip_box.get_children():
@@ -1120,14 +1143,18 @@ func _rebuild_diplomacy_tab(empire_name: String, rel: int, is_own: bool, is_unco
 	actions.add_child(b_trade)
 
 	if not has_embassy:
+		var emb_info: Dictionary = SpaceCatalogScript.get_tool("embassy")
+		var emb_min_rank: int = maxi(1, int(emb_info.get("min_rank", 3)))
 		var b_emb: Button = UITheme.make_button("Botschaft (-1200 LM, +25)", UITheme.ACCENT_CYAN, Vector2(btn_w_gift + 6.0, 42.0), "city")
+		if cur_rank < emb_min_rank:
+			b_emb.tooltip_text = "Benötigt Kapitäns-Rang %d" % emb_min_rank
 		b_emb.pressed.connect(func() -> void:
 			if is_instance_valid(self) and not safe_empire.is_empty():
 				action_requested.emit("embassy", {"empire": safe_empire})
 		)
 		actions.add_child(b_emb)
 
-	if safe_rel >= 75 and safe_rel < 95:
+	if safe_rel >= SpaceRulesScript.ALLY_ACTION_MIN_REL and safe_rel < SpaceRulesScript.ALLY_RELATION:
 		var b_ally: Button = UITheme.make_button("Bündnis schließen!", UITheme.ACCENT_GREEN, Vector2(160.0, 42.0), "diplomacy")
 		b_ally.pressed.connect(func() -> void:
 			if is_instance_valid(self) and not safe_empire.is_empty():
@@ -1532,7 +1559,7 @@ func _rebuild_rank_tab(state: Dictionary) -> void:
 		song_hdr.add_child(song_title)
 
 		var song_cnt: Label = Label.new()
-		song_cnt.text = ("%d / %d · Offen" % [mini(song_total, SpaceRulesScript.SONG_OPEN_TOTAL), SpaceRulesScript.SONG_OPEN_TOTAL]) if song_open else ("%d / %d" % [song_total, SpaceRulesScript.SONG_OPEN_TOTAL])
+		song_cnt.text = ("%d / %d · Offen" % [song_total, SpaceRulesScript.SONG_OPEN_TOTAL]) if song_open else ("%d / %d" % [song_total, SpaceRulesScript.SONG_OPEN_TOTAL])
 		song_cnt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		song_cnt.add_theme_font_override("font", UITheme.get_display_font(650))
 		song_cnt.add_theme_font_size_override("font_size", 12)
@@ -1796,6 +1823,7 @@ func _apply_tab_style(btn: Button, is_active: bool) -> void:
 func _switch_tab(tab: String) -> void:
 	var safe_tab: String = _normalize_tab(tab)
 	_active_tab = safe_tab
+	show_notice("")
 	if _dip_box != null and is_instance_valid(_dip_box):
 		_dip_box.visible = (safe_tab == "diplomacy")
 	if _mis_box != null and is_instance_valid(_mis_box):

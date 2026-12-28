@@ -196,7 +196,7 @@ const SPACE_TOOLS: Array[Dictionary] = [
 		"cost": 2500,
 		"min_rank": 9,
 		"cooldown": 12.0,
-		"desc": "Zerstört einen Planeten, verärgert aber alle Völker (-35).",
+		"desc": "Zerstört nach dem Ersten Leuchten einen Planeten; alle Völker -35.",
 	},
 	# --- KOLONIE / COLONY (6) ---
 	{
