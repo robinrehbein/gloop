@@ -1532,7 +1532,7 @@ func _rebuild_rank_tab(state: Dictionary) -> void:
 		song_hdr.add_child(song_title)
 
 		var song_cnt: Label = Label.new()
-		song_cnt.text = ("%d/9 · Offen" % mini(song_total, SpaceRulesScript.SONG_OPEN_TOTAL)) if song_open else ("%d / %d" % [song_total, SpaceRulesScript.SONG_OPEN_TOTAL])
+		song_cnt.text = ("%d / %d · Offen" % [mini(song_total, SpaceRulesScript.SONG_OPEN_TOTAL), SpaceRulesScript.SONG_OPEN_TOTAL]) if song_open else ("%d / %d" % [song_total, SpaceRulesScript.SONG_OPEN_TOTAL])
 		song_cnt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		song_cnt.add_theme_font_override("font", UITheme.get_display_font(650))
 		song_cnt.add_theme_font_size_override("font_size", 12)

@@ -31,6 +31,7 @@ var _ship_hp: float = 180.0
 var _ship_max_hp: float = 180.0
 var _base_ship_max_hp: float = 180.0
 var _ship_shield: float = 100.0
+var _ship_vel: Vector3 = Vector3.ZERO
 var _ship_max_shield: float = 100.0
 var _drive_level: int = 1
 var _weapon_level: int = 1
@@ -2185,6 +2186,7 @@ func _process(delta: float) -> void:
 	var spd_mult: float = float(bon.get("speed_mult", 1.0)) * (1.75 if _speed_boost_timer > 0.0 else 1.0)
 	var spd: float = ((20.0 if _zoom_tier == ZoomTier.GALAXY and not _core_fight else 11.5) + float(_drive_level) * 2.5) * spd_mult
 	var is_moving: bool = mv.length() > 0.05
+	var moved_from: Vector3 = _ship_pos
 	if _zoom_tier == ZoomTier.PLANET:
 		_flight.fly(mv, spd_mult * (0.92 + 0.08 * float(_drive_level)), delta)
 		_ship_pos = _flight.height()
@@ -2193,6 +2195,7 @@ func _process(delta: float) -> void:
 		var step: Vector3 = Vector3(mv.x, 0.0, mv.y).normalized() * spd * delta
 		_ship_pos += step
 		_ship.rotation.y = lerp_angle(_ship.rotation.y, atan2(step.x, step.z), delta * 8.0)
+	_ship_vel = (_ship_pos - moved_from).limit_length(40.0 * delta) / maxf(delta, 0.0001)
 
 	_warp_trail_timer -= delta
 	if is_moving and _warp_trail_timer <= 0.0:
@@ -2613,7 +2616,7 @@ func _tick_random_events(delta: float) -> void:
 		if not bool(p.get("bio_protected", false)) and not bool(p.get("eco_stabilized", false)) and compute_t_score(float(p["temp"]), float(p["atmo"])) >= 1:
 			p["temp"] = clampf(float(p["temp"]) + 0.18, -1.0, 1.0)
 			_refresh_planet_visuals()
-			_set_status("ÖKO-KATASTROPHE auf %s! Stabilisiere das Klima oder nutze Bio-Protektor!" % str(p["name"]))
+			_set_status("ÖKO-KATASTROPHE auf %s! Stabilisiere das Klima oder nutze den Lebens-Schutz!" % str(p["name"]))
 		else:
 			_spawn_enemy_wave(raid_count, false)
 			_set_status("Piraten-Späher gesichtet! Waffensysteme bereit.")
@@ -2636,9 +2639,10 @@ func _spawn_enemy_wave(count: int, is_iron_swarm: bool, leader_hp_mult: float = 
 		if _zoom_tier == ZoomTier.PLANET:
 			e_node.position = e_node.position.normalized() * _ship_pos.length()
 			e_node.scale *= 0.62
+		var guard_mult: float = SpaceRulesScript.CORE_HP if _core_fight else (SpaceRulesScript.BULWARK_HP if _bulwark_fight else 1.0)
 		var is_leader: bool = leader_hp_mult > 0.0 and i == 0
-		var max_hp: float = (95.0 if is_iron_swarm else 65.0) * GameState.get_difficulty_health_mult() * threat_mult
-		var dmg_mult: float = threat_mult
+		var max_hp: float = (95.0 if is_iron_swarm else 65.0) * GameState.get_difficulty_health_mult() * threat_mult * guard_mult
+		var dmg_mult: float = threat_mult * (SpaceRulesScript.CORE_DMG if _core_fight else (SpaceRulesScript.BULWARK_DMG if _bulwark_fight else 1.0))
 		var fire_mult: float = 1.0
 		if is_leader:
 			max_hp *= leader_hp_mult
@@ -2927,7 +2931,9 @@ func _tick_combat(delta: float) -> void:
 				var dmg: float = (14.0 if bool(e["is_swarm"]) else 9.0) * GameState.get_difficulty_damage_mult() * float(e.get("dmg_mult", 1.0))
 				if bool(cur_p.get("bio_protected", false)):
 					dmg *= 0.5
-				_spawn_projectile(en.position, to_ship, false, dmg, 18.0, Color(1.0, 0.20, 0.13))
+				var lead: float = 1.0 if bool(e.get("is_leader", false)) else randf_range(SpaceRulesScript.AIM_LEAD_MIN, SpaceRulesScript.AIM_LEAD_MAX)
+				var aim: Vector3 = to_ship + _ship_vel * (dist / SpaceRulesScript.ENEMY_SHOT_SPEED) * lead
+				_spawn_projectile(en.position, aim, false, dmg, SpaceRulesScript.ENEMY_SHOT_SPEED, Color(1.0, 0.20, 0.13))
 			e["fire_cd"] = fcd
 		keep_enemies.append(e)
 	_enemies = keep_enemies
@@ -3361,25 +3367,25 @@ func _use_tool(tool_id: String) -> void:
 			_silo_cargo_bonus += SpaceRulesScript.SILO_CARGO_BONUS
 			_apply_song_gifts()
 			AudioSynth.play_build()
-			_set_status("Glimmersalz-Silo gebaut! Planetenspeicher: %d, Schiffsfracht: %d." % [int(p["spice_cap"]), _spice_cargo_cap])
+			_set_status("Salz-Lager gebaut! Planetenspeicher: %d, Schiffsfracht: %d." % [int(p["spice_cap"]), _spice_cargo_cap])
 			spent = true
 		"uber_turret":
 			p["uber_turret"] = true
 			_refresh_planet_visuals()
 			AudioSynth.play_build()
-			_set_status("Über-Geschütz im Orbit von %s installiert!" % str(p["name"]))
+			_set_status("Planeten-Geschütz im Orbit von %s installiert!" % str(p["name"]))
 			spent = true
 		"eco_stabilizer":
 			p["eco_stabilized"] = true
 			_refresh_planet_visuals()
 			_award_xp(45)
 			AudioSynth.play_evolve()
-			_set_status("Öko-Stabilisator aktiv: Das Leben auf %s bleibt erhalten." % str(p["name"]))
+			_set_status("Klima-Halter aktiv: Das Leben auf %s bleibt erhalten." % str(p["name"]))
 			spent = true
 		"bio_protector":
 			p["bio_protected"] = true
 			AudioSynth.play_build()
-			_set_status("Bio-Protektor schützt %s vor Öko-Katastrophen & Piraten!" % str(p["name"]))
+			_set_status("Lebens-Schutz bewahrt %s vor Öko-Katastrophen & Piraten!" % str(p["name"]))
 			spent = true
 		"spice_harvester":
 			if _spice_cargo >= _spice_cargo_cap:
@@ -3544,7 +3550,7 @@ func _use_tool(tool_id: String) -> void:
 				AudioSynth.play_dna()
 				_spawn_world_float(float_anchor, "+%d Lumen" % gain, UITheme.ACCENT_AMBER, 19)
 				var sat_hint: String = " Der Markt hier ist satt, anderswo zahlt man mehr." if bool(sale["saturated"]) else ""
-				_set_status("%d Glimmersalz verkauft für %d Lumen (+25%% Handelskonverter-Bonus)!%s" % [sold_amt, gain, sat_hint])
+				_set_status("%d Glimmersalz verkauft für %d Lumen (+25%% durch Salz-Verkauf)!%s" % [sold_amt, gain, sat_hint])
 				spent = true
 		"super_drive":
 			if _drive_level >= 5:
@@ -5557,7 +5563,7 @@ func _next_goal() -> String:
 		for st: Dictionary in prog_list:
 			if int(st["notes"]) < int(pick["notes"]):
 				pick = st
-		return "Lied des Leuchtens %d/9 · %s: %s" % [mini(_song_total(), SpaceRulesScript.SONG_OPEN_TOTAL), str(pick["name"]), str(pick["text"])]
+		return "Lied des Leuchtens %d/%d · %s: %s" % [mini(_song_total(), SpaceRulesScript.SONG_OPEN_TOTAL), SpaceRulesScript.SONG_OPEN_TOTAL, str(pick["name"]), str(pick["text"])]
 	var rank: int = int(SpaceCatalogScript.get_rank_for_xp(_captain_xp).get("rank", 1))
 	if rank < CORE_RANK:
 		return "Ziel: Rang %d für den Galaxiekern (jetzt %d). Missionen bringen Erfahrung." % [CORE_RANK, rank]

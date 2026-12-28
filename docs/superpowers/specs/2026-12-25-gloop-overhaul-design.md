@@ -151,10 +151,11 @@ Gilt für Insel und Stamm, die Zwischensequenzen nutzen Wasser- und Bodenshader 
 
 ## Raumfahrtphase: Lied des Leuchtens
 
-- **Bogen:** Das Erste Leuchten im Kern antwortet auf ein Lied aus vier Strophen: Leben, Freundschaft, Weite und Mut. Jede Strophe hat drei Töne. Der Kern öffnet sich ab Rang 5 mit neun der zwölf Töne, darunter mindestens einer je Strophe. Die Reihenfolge ist frei. Alle Zahlen stehen in `space_rules.gd`.
+- **Bogen:** Das Erste Leuchten im Kern antwortet auf ein Lied aus vier Strophen: Leben, Freundschaft, Weite und Mut. Jede Strophe hat drei Töne. Der Kern öffnet sich ab Rang 5 mit zehn der zwölf Töne, darunter mindestens einer je Strophe. Die Reihenfolge ist frei. Alle Zahlen stehen in `space_rules.gd`.
 - **Leben:** Welten, die der Spieler selbst belebt hat. **Freundschaft:** verbündete Völker, und ein Volk verbündet sich erst nach einem erfüllten Gefallen. **Weite:** besuchte Systeme und Kolonien. **Mut:** befreite Bollwerke des Eisenschwarms, das sind Gefechte in mehreren Wellen.
 - **Belohnung:** Jeder Ton stärkt das Schiff: Hülle, Geleitschutz, Frachtraum oder Waffen.
 - **Geld:** Ein Markt, der viel Glimmersalz gekauft hat, zahlt weniger und erholt sich langsam. Kolonien und Geschenke werden mit der Zahl teurer.
 - **Gefallen:** Jedes Volk bietet zwei Missionen an, die zu ihm passen und mit der Zeit größer werden. Den Dank gibt es bei dem Volk, das gefragt hat.
 - **Alte Spielstände:** Der Rang bleibt erhalten. Wer Rang 5 schon hatte, kommt ohne Lied in den Kern.
-- **Messen:** `tests/tools/space_playthrough.gd` spielt die Phase.
+- **Gefechte:** Gegner halten auf ein fahrendes Schiff vor, ein Haken nach ihrem Schuss weicht aus. Vorher zielten sie dorthin, wo das Schiff gerade war, und trafen in zehn Minuten sechsmal. Wachen an Bollwerken und Kern sind zäher und schießen härter als Piraten.
+- **Messen:** `tests/tools/space_playthrough.gd` spielt die Phase. Vorher 1,9 bis 2,3 Minuten, jetzt 9,4 bis 14,3 Minuten. Bei schwachem Können gelingt der Kern im zweiten oder dritten Anlauf.

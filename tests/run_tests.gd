@@ -7085,14 +7085,14 @@ func _test_space_rules() -> void:
 		"R300-B: Market factor falls per unit to its floor and recovers through _tick_market"
 	)
 
-	# C: song gate (closed with 9 notes and one empty strophe, open with 3/2/2/2, pass opens)
+	# C: song gate (closed with one empty strophe or 9 notes, open with 3/3/2/2, pass opens)
 	_assert(
 		not SpaceRules.song_is_open({"life": 3, "friends": 3, "reach": 3, "courage": 0}, false)
-		and SpaceRules.song_is_open({"life": 3, "friends": 2, "reach": 2, "courage": 2}, false)
-		and not SpaceRules.song_is_open({"life": 2, "friends": 2, "reach": 2, "courage": 2}, false)
+		and SpaceRules.song_is_open({"life": 3, "friends": 3, "reach": 2, "courage": 2}, false)
+		and not SpaceRules.song_is_open({"life": 3, "friends": 2, "reach": 2, "courage": 2}, false)
 		and SpaceRules.song_is_open({"life": 0, "friends": 0, "reach": 0, "courage": 0}, true)
 		and SpaceRules.song_total({"life": 5, "friends": 3, "reach": 3, "courage": 0}) == 9,
-		"R300-C: Song stays closed with an empty strophe, opens at 3/2/2/2 and with pass"
+		"R300-C: Song stays closed with an empty strophe, opens at 3/3/2/2 and with pass"
 	)
 
 	# D: life notes thresholds; the home planet never counts
@@ -7447,7 +7447,7 @@ func _test_space_rules() -> void:
 		and not bool(sp.get("_core_reached"))
 		and Vector2((sp.get("_ship_pos") as Vector3).x, (sp.get("_ship_pos") as Vector3).z).length() >= 6.4
 	)
-	sp.set("_song_notes", {"life": 3, "friends": 2, "reach": 2, "courage": 2})
+	sp.set("_song_notes", {"life": 3, "friends": 3, "reach": 2, "courage": 2})
 	sp.set("_ship_pos", Vector3(1.0, 2.0, 0.0))
 	sp.call("_tick_core_guard", 0.1)
 	var n_started: bool = bool(sp.get("_core_fight"))
@@ -7473,6 +7473,31 @@ func _test_space_rules() -> void:
 		and bool(sp.get("_core_reached")),
 		"R300-N: Core refuses rank 5 without song, accepts with song, and spawns a leader in the last wave"
 	)
+
+	# Q: guards are tougher than raiders, and everybody aims ahead of a moving ship
+	var q_sp: Node = _open_stage(_space_script)
+	q_sp.set("_song_notes", {"life": 0, "friends": 0, "reach": 0, "courage": 0})
+	q_sp.set("_enemies", [] as Array[Dictionary])
+	q_sp.call("_spawn_enemy_wave", 1, true)
+	var q_raider: float = float((q_sp.get("_enemies") as Array)[0]["max_hp"])
+	q_sp.set("_enemies", [] as Array[Dictionary])
+	q_sp.set("_bulwark_fight", true)
+	q_sp.call("_spawn_enemy_wave", 1, true, 3.0)
+	q_sp.set("_bulwark_fight", false)
+	var q_guard: Dictionary = (q_sp.get("_enemies") as Array)[0]
+	var q_ship: Vector3 = q_sp.get("_ship_pos")
+	(q_guard["node"] as Node3D).position = q_ship + Vector3(0.0, 0.0, 9.0)
+	q_guard["fire_cd"] = 0.0
+	q_sp.set("_projectiles", [] as Array[Dictionary])
+	q_sp.set("_ship_vel", Vector3(11.5, 0.0, 0.0))
+	q_sp.call("_tick_combat", 0.01)
+	var q_shots: Array = q_sp.get("_projectiles") as Array
+	_assert(
+		is_equal_approx(float(q_guard["max_hp"]), q_raider * SpaceRules.BULWARK_HP * 3.0)
+		and q_shots.size() == 1 and (q_shots[0]["vel"] as Vector3).x > 5.0,
+		"R300-Q: Guards are tougher than raiders and aim ahead of a moving ship"
+	)
+	_close_stage(q_sp)
 
 	# O: harvester gives nothing on an empty planet
 	var o_p: Dictionary = sp.call("_get_current_planet") as Dictionary
@@ -7657,7 +7682,7 @@ func _test_goals_and_kept_progress(gs: Node, sm: Node) -> void:
 	sp.call("_tick_core_guard", 0.1)
 	_assert(not bool(sp.get("_core_reached")) and not bool(sp.get("_core_fight")) and (sp.get("_ship_pos") as Vector3).length() > 6.0, "R168-Q: Swarm keeps low ranks out of the core")
 	sp.set("_captain_xp", 2300)
-	sp.set("_song_notes", {"life": 3, "friends": 2, "reach": 2, "courage": 2})
+	sp.set("_song_notes", {"life": 3, "friends": 3, "reach": 2, "courage": 2})
 	sp.set("_ship_pos", Vector3(1.0, 2.0, 0.0))
 	sp.call("_tick_core_guard", 0.1)
 	var waves: int = 0

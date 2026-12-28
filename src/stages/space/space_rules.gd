@@ -7,7 +7,7 @@ extends RefCounted
 # --- Song of Glow ("Lied des Leuchtens") ---
 const SONG_VERSION: int = 1
 const NOTES_PER_STROPHE: int = 3
-const SONG_OPEN_TOTAL: int = 9
+const SONG_OPEN_TOTAL: int = 10
 const SONG_OPEN_EACH: int = 1
 const SONG_CHECK_INTERVAL: float = 1.0
 
@@ -16,10 +16,10 @@ const LIFE_T2_NEED: int = 2
 const LIFE_T3_NEED: int = 1
 const LIFE_T2_FINAL_NEED: int = 3
 
-const FRIENDS_NEEDS: Array[int] = [1, 2, 4]
-const REACH_SYSTEM_NEEDS: Array[int] = [5, 10, 16]
-const REACH_COLONY_NEEDS: Array[int] = [1, 3, 5]
-const COURAGE_NEEDS: Array[int] = [1, 2, 4]
+const FRIENDS_NEEDS: Array[int] = [1, 3, 5]
+const REACH_SYSTEM_NEEDS: Array[int] = [6, 12, 18]
+const REACH_COLONY_NEEDS: Array[int] = [1, 4, 6]
+const COURAGE_NEEDS: Array[int] = [1, 3, 5]
 
 const STROPHE_ORDER: Array[String] = ["life", "friends", "reach", "courage"]
 const STROPHE_NAMES: Dictionary = {
@@ -63,14 +63,23 @@ const CORE_WAVES: Array[int] = [4, 5, 6]
 const BULWARK_BREATHER_SEC: float = 3.0
 const BULWARK_SHIELD_RESTORE: float = 0.5
 const BULWARK_LEADER_HP_MULT: float = 3.0
-const CORE_LEADER_HP_MULT: float = 5.0
+const CORE_LEADER_HP_MULT: float = 7.0
 const LEADER_SIZE_MULT: float = 1.35
 const LEADER_DMG_MULT: float = 1.6
 const LEADER_FIRE_CD_MULT: float = 1.45
 const BULWARK_REWARD_SB: int = 900
 const BULWARK_REWARD_XP: int = 150
 
-const THREAT_PER_NOTE: float = 0.05
+const THREAT_PER_NOTE: float = 0.08
+## Ships that guard something are tougher than raiders.
+const BULWARK_HP: float = 1.8
+const CORE_HP: float = 2.4
+const BULWARK_DMG: float = 1.7
+const CORE_DMG: float = 2.3
+## Enemies aim ahead of a moving ship, some better than others: a turn after their shot dodges it.
+const ENEMY_SHOT_SPEED: float = 18.0
+const AIM_LEAD_MIN: float = 0.45
+const AIM_LEAD_MAX: float = 1.05
 const RAID_SHIPS_BASE: int = 2
 const RAID_SHIPS_HIGH: int = 3
 const RAID_HIGH_NOTES: int = 5
