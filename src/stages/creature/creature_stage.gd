@@ -66,6 +66,8 @@ var _day_phase_name: String = "Morgen"
 var _player: Node3D
 var _visit: NestVisit = null # At the nest of somebody met on the way.
 var _help: FriendHelp
+var _strike_marks: Array[StrikeMark] = []
+var _hit_side: float = 1.0
 var _friends: Array[Dictionary] = [] # {id, by, day, look} of everybody danced with; each has flowers at the own nest.
 var _garland: Node3D = null
 var _dance_news: Array[Dictionary] = [] # Dances others had with the own creature, not watched yet.
@@ -278,6 +280,10 @@ func _ready() -> void:
 	_help.struck.connect(_on_help_struck)
 	_help.cheered.connect(_on_help_cheered)
 	add_child(_help)
+	_strike_marks.clear()
+	for i: int in range(3):
+		_strike_marks.append(StrikeMark.new())
+		add_child(_strike_marks[i])
 	_show_garland()
 	_ask_duels()
 
@@ -677,8 +683,19 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 		# On top of the head, wherever this body plan carries it.
 		var nose: Dictionary = (dna.get("spine_nodes", [{}]) as Array)[0]
 		var nose_at: Array = nose.get("pos", [0.0, 1.2, 0.25])
-		crown_node.position = Vector3(0.0, float(nose_at[1]) + float(nose.get("radius", 0.4)) + 0.22, float(nose_at[2]))
-		actor.add_child(crown_node)
+		var brow: Vector3 = Vector3(0.0, float(nose_at[1]) + float(nose.get("radius", 0.4)) + 0.10, float(nose_at[2]))
+		var body: Node3D = actor.get_node("BodyRoot")
+		var eyes: Array[Node] = body.get_children().filter(func(n: Node) -> bool: return n is Node3D and str(n.get_meta("part_id", "")).contains("eye"))
+		if not eyes.is_empty():
+			var top_eye: Vector3 = (eyes[0] as Node3D).position
+			for eye: Node3D in eyes:
+				top_eye = eye.position if eye.position.y > top_eye.y else top_eye
+			brow = Vector3(0.0, top_eye.y + 0.24, top_eye.z - 0.10)
+		crown_node.position = brow
+		# On the moving body, so that it goes along with a bite.
+		body.add_child(crown_node)
+
+	var top: float = IslandBuilder.top_of(actor)
 
 	# Nest / Aura ring
 	var nring: Node3D = null
@@ -736,11 +753,8 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 	var name_tag: Label3D = null
 	if is_alpha or is_online_player or not creator_tag.is_empty():
 		var tag_col: Color = Color(0.36, 0.98, 0.84) if is_online_player else (UITheme.ACCENT_AMBER if is_alpha else UITheme.ACCENT_CYAN)
-		var tag_txt: String = display_name
-		if is_alpha:
-			tag_txt = "Alpha · " + display_name
-		name_tag = IslandBuilder.make_world_name_tag(tag_txt, tag_col)
-		name_tag.position = Vector3(0.0, 2.35 if is_alpha else 1.88, 0.0)
+		name_tag = IslandBuilder.make_world_name_tag(display_name, tag_col)
+		name_tag.position = Vector3(0.0, top + 0.22, 0.0)
 		name_tag.visible = false
 		actor.add_child(name_tag)
 
@@ -766,6 +780,8 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 		"nest_aura_mat": sp_aura_mat,
 		"crown": crown_node,
 		"name_tag": name_tag,
+		"top": top,
+		"wind": 0.0,
 		"home": Vector3(rx, ry, rz),
 		"name": display_name,
 		"creator": creator_tag,
@@ -2104,6 +2120,7 @@ func _update_rivals(delta: float) -> void:
 		# Toggle floating name tag cleanly by proximity & HUD exclusion rects (360×780 portrait safe)
 		var name_tag: Label3D = r.get("name_tag", null) as Label3D
 		if name_tag != null and is_instance_valid(name_tag):
+			_keep_on_screen(r, rn, top_guard_y, block_rects)
 			var tag_vis: bool = d_player < (26.0 if not is_alpha else maxf(26.0, sense_rad * 0.65))
 			if tag_vis and vp_ok and _cam != null and is_instance_valid(_cam) and name_tag.is_inside_tree():
 				var tag_sp: Vector2 = GloopHUD.project_to_screen(_cam, name_tag.global_position)
@@ -2124,6 +2141,12 @@ func _update_rivals(delta: float) -> void:
 							tag_vis = false
 							break
 			name_tag.visible = tag_vis
+			# With a life bar both share one spot, the name always sits right above the bar.
+			var hurt: bool = float(r["hp"]) < float(r["max_hp"]) * 0.995
+			name_tag.offset.y = (0.13 * rn.scale.y + 0.13) / name_tag.pixel_size if hurt else 0.0
+			name_tag.no_depth_test = hurt
+			name_tag.render_priority = 22 if hurt else 0
+			name_tag.outline_render_priority = 21 if hurt else -1
 
 		# Pulse Alpha Crown & aura highlight
 		if is_alpha and not is_allied:
@@ -2143,11 +2166,18 @@ func _update_rivals(delta: float) -> void:
 		if is_epic:
 			_show_giant_life(r, d_player)
 		else:
-			GameFeel.update_hp_bar(rn, float(r["hp"]) / maxf(1.0, float(r["max_hp"])), 2.1)
+			GameFeel.update_hp_bar(rn, float(r["hp"]) / maxf(1.0, float(r["max_hp"])), float(r["top"]) + 0.22)
+			var bar: Node3D = rn.get_node_or_null("HpBar") as Node3D
+			if bar != null and name_tag != null:
+				bar.position.y = name_tag.position.y
 		_tick_hunting_instinct(r, d_player, delta)
 		r["stun"] = maxf(0.0, float(r.get("stun", 0.0)) - delta)
 		if float(r["stun"]) > 0.0:
 			target = rn.position
+			r["wind"] = 0.0
+		elif float(r["wind"]) > 0.0:
+			target = rn.position
+			_wind_up(r, rn, bait, delta)
 		elif is_epic:
 			# Giant Epic patrols wide loop around outer island; lunges if player gets close
 			r["wander_ang"] = float(r["wander_ang"]) + delta * 0.14 / WORLD_SCALE
@@ -2155,14 +2185,7 @@ func _update_rivals(delta: float) -> void:
 			if d_player < 9.5 or bait != null:
 				target = bait.position if bait != null else _player.position
 				move_spd = 2.6
-				if bait != null:
-					_bite_friend(r, rn, bait, 4.6)
-				elif d_player < 4.6 and float(r["attack_cd"]) <= 0.0:
-					r["attack_cd"] = 1.6
-					_damage_player(float(r.get("attack_dmg", 28.0)), "Urgigant! (-%d LP)" % int(r.get("attack_dmg", 28.0)), r)
-					var e_anim: ProceduralAnimator = rn.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
-					if e_anim != null:
-						e_anim.trigger_emote("charge", 0.8)
+				_start_strike(r, rn, target)
 			else:
 				target = Vector3(cos(ang) * 34.0 * WORLD_SCALE, 0.0, sin(ang) * 34.0 * WORLD_SCALE)
 				if bool(r.get("wild", false)):
@@ -2172,15 +2195,7 @@ func _update_rivals(delta: float) -> void:
 			# Retaliates when attacked
 			target = bait.position if bait != null else _player.position
 			move_spd = 2.8 if is_alpha or is_rogue else 2.2
-			if bait != null:
-				_bite_friend(r, rn, bait, 3.0)
-			elif d_player < 3.0 and float(r["attack_cd"]) <= 0.0:
-				r["attack_cd"] = 1.45
-				var dmg: float = float(r.get("attack_dmg", 16.0 if (is_alpha or is_rogue) else 10.0))
-				_damage_player(dmg, "%s! (-%d LP)" % [str(r["name"]), int(round(dmg))], r)
-				var ra: ProceduralAnimator = rn.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
-				if ra != null:
-					ra.trigger_emote("bite", 0.65)
+			_start_strike(r, rn, target)
 		elif is_rogue:
 			# Rogue roams widely between Mushroom Grove and Forest
 			r["wander_ang"] = float(r["wander_ang"]) + delta * 0.25
@@ -2227,14 +2242,71 @@ func _update_rivals(delta: float) -> void:
 	_show_threat(alpha_near_tier)
 
 
-func _bite_friend(r: Dictionary, rn: Node3D, bait: Node3D, reach: float) -> void:
-	if rn.position.distance_to(bait.position) >= reach or float(r["attack_cd"]) > 0.0:
+## Close up the space above a tall enemy ends under the top bar: name and life bar slide down with it.
+func _keep_on_screen(r: Dictionary, rn: Node3D, top_y: float, blocks: Array) -> void:
+	var tag: Label3D = r["name_tag"] as Label3D
+	var high: float = float(r["top"]) + 0.22
+	var at: Vector3 = rn.position + Vector3(0.0, high * rn.scale.y, 0.0)
+	if float(r["hp"]) < float(r["max_hp"]) * 0.995 and _cam != null and _cam.is_inside_tree() and not _cam.is_position_behind(at):
+		var spot: Vector2 = _cam.unproject_position(at)
+		var on: float = spot.y
+		var unit: float = _cam.unproject_position(at - Vector3(0.0, 0.5, 0.0)).y - on
+		var wide: float = unit * 2.0 * 1.2 * rn.scale.x
+		for b: Rect2 in blocks:
+			if b.position.y < get_viewport().get_visible_rect().size.y * 0.35 and spot.x + wide > b.position.x and spot.x - wide < b.end.x:
+				top_y = maxf(top_y, b.end.y)
+		# The name above the bar needs room as well.
+		var missing: float = top_y + unit * 1.1 - on
+		if missing > 0.0 and unit > 1.0:
+			high = maxf(high * 0.45, high - missing / unit * 0.5 / rn.scale.y)
+	tag.position.y = lerpf(tag.position.y, high, 0.18)
+
+
+static func strike_reach(r: Dictionary) -> float:
+	return 4.6 if bool(r["is_epic"]) else 3.0
+
+
+static func strike_time(r: Dictionary) -> float:
+	return 0.9 if bool(r["is_epic"]) else 0.6
+
+
+## The enemy stops, opens its jaw and marks its reach on the ground. The jaw snaps shut when the time is up.
+func _start_strike(r: Dictionary, rn: Node3D, prey: Vector3) -> void:
+	if float(r["attack_cd"]) > 0.0 or rn.position.distance_to(prey) >= strike_reach(r):
 		return
-	r["attack_cd"] = 1.45
+	var secs: float = strike_time(r)
+	r["wind"] = secs
 	var anim: ProceduralAnimator = rn.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
 	if anim != null:
-		anim.trigger_emote("bite", 0.65)
-	_help.take_hit()
+		anim.trigger_emote("bite", secs / 0.52)
+	for m: StrikeMark in _strike_marks:
+		if not m.visible:
+			m.lay(rn.position, strike_reach(r), func(x: float, z: float) -> float: return _footing(island_height(x, z)))
+			r["mark"] = m
+			break
+
+
+func _wind_up(r: Dictionary, rn: Node3D, bait: Node3D, delta: float) -> void:
+	r["wind"] = float(r["wind"]) - delta
+	var mark: StrikeMark = r.get("mark") as StrikeMark
+	if mark != null:
+		mark.grow(1.0 - float(r["wind"]) / strike_time(r))
+	if float(r["wind"]) > 0.0:
+		return
+	r["wind"] = 0.0
+	r["mark"] = null
+	r["attack_cd"] = 0.9
+	var reach: float = strike_reach(r)
+	if bait != null and rn.position.distance_to(bait.position) < reach:
+		_help.take_hit()
+	elif rn.position.distance_to(_player.position) < reach:
+		var dmg: float = float(r.get("attack_dmg", 10.0))
+		_damage_player(dmg, "%s! (-%d LP)" % ["Urgigant" if bool(r["is_epic"]) else str(r["name"]), int(round(dmg))], r)
+	elif bait == null:
+		# A bite into thin air leaves the enemy open for a moment.
+		r["attack_cd"] = 1.7
+		_spawn_world_float(_player.position + Vector3(0.0, 2.1, 0.0), "Ausgewichen!", UITheme.ACCENT_GREEN, 20)
+		GameFeel.sound(["play_dodge"])
 
 
 ## Names the worst danger nearby and points at it. The corners belong to goals and buttons, so it stands in the middle.
@@ -3300,7 +3372,11 @@ func _apply_damage_to_rival(r: Dictionary, dmg: float, from_pack: bool, from_tho
 	if rn != null and is_instance_valid(rn) and float(r["hp"]) > 0.0:
 		var lbl: String = ("-%d Dornen" % int(round(dmg))) if from_thorns else ("-%d" % int(round(dmg)))
 		var fcol: Color = UITheme.ACCENT_PURPLE if from_thorns else Color(1.0, 0.48, 0.36)
-		_spawn_world_float(rn.position + Vector3(0.0, 1.8, 0.0), lbl, fcol, 15)
+		# Hits alternate between both sides of the body, so that numbers neither pile up nor cover the face.
+		_hit_side = -_hit_side
+		var aside: Vector3 = _cam.global_basis.x * _hit_side * (0.75 * rn.scale.x + randf() * 0.35) if _cam != null else Vector3.ZERO
+		var high: float = float(r.get("top", 1.8)) * rn.scale.y * randf_range(0.55, 0.75)
+		_spawn_world_float(rn.position + aside + Vector3(0.0, high, 0.0), lbl, fcol, 16 if from_pack or from_thorns else 22)
 	if float(r["hp"]) <= 0.0:
 		r["extinct"] = true
 		_drop_kin(r)

@@ -116,7 +116,8 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [ ] Zivilisation: Der eigene Stadtplan zählt nur in der Abwehr; Fabriken und Parks könnten Handel und Glauben der Besucher bremsen
 - [x] Zelle und Kreatur: Andere ziehen auf ihren gespeicherten Wegen durch die Welt, mit Pfotenabdrücken oder Ringen hinter sich. Singen, Tanzen oder Berühren wird erwidert, der andere bekommt Post. Offline spazieren Stammgäste. Im Stamm übernimmt das Boot diese Rolle
 - [x] Kreatur: Freunde vom Tanz kommen in harten Kämpfen zu Hilfe, werfen den Gegner um, lenken ihn ab und teilen danach Beeren; Angreifer bleiben vor ihrer Beute stehen statt in ihr
-- [ ] Kreatur: Name, Krone und Lebensbalken des Alphas liegen aus der Nähe übereinander
+- [x] Kreatur: Kämpfe sind lesbar. Gegner holen sichtbar aus, eine Gefahrenzone am Boden zeigt die Reichweite, wer hinausläuft, weicht aus; Name, Lebensbalken und Krone liegen nicht mehr übereinander
+- [ ] Kreatur: Ob 0,6 Sekunden zum Ausweichen am Handy passen, muss jemand mit dem Finger ausprobieren
 - [ ] Stufenstart: Beim ersten Laden werden rund 200 Shader-Varianten übersetzt; wie lange das auf einem Handy dauert, ist ungemessen
 - [x] Weltraum: Heimatplaneten anderer liegen in der eigenen Galaxie, man lässt ein Geschenk da, und der andere sieht im Film, wie es gebracht wird. Die Live-Positionen sind hier weg
 - [x] Weltraum: Bund mit bis zu fünf Reichen. Wer beschenkt hat, fragt an, der andere antwortet später; zusammen speist man ein Leuchtfeuer mit Glimmersalz, die hellsten der Woche stehen als Lichtsäulen nebeneinander. Offline machen Völker der Galaxie mit

@@ -1059,22 +1059,6 @@ static func make_alpha_crown() -> Node3D:
 			gem.position = Vector3(cos(ang) * 0.38, 0.04, sin(ang) * 0.38)
 			crown.add_child(gem)
 
-	var halo: MeshInstance3D = MeshInstance3D.new()
-	halo.name = "AlphaAuraRing"
-	var hm: TorusMesh = TorusMesh.new()
-	hm.inner_radius = 1.05
-	hm.outer_radius = 1.22
-	hm.rings = 24
-	hm.ring_segments = 8
-	halo.mesh = hm
-	halo.position = Vector3(0.0, -1.65, 0.0)
-	var hmat: StandardMaterial3D = PartMeshFactory.make_solid_material(
-		Color(1.0, 0.42, 0.14), 0.25, 0.0, Color(1.0, 0.34, 0.10)
-	)
-	hmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	hmat.albedo_color = Color(1.0, 0.42, 0.14, 0.62)
-	halo.material_override = hmat
-	crown.add_child(halo)
 	return crown
 
 
@@ -1083,10 +1067,26 @@ static func make_world_name_tag(text: String, accent: Color = Color(0.82, 0.94, 
 	lbl.name = "SpeciesTag"
 	lbl.text = text
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lbl.font_size = 24
-	lbl.outline_size = 6
-	lbl.pixel_size = 0.008
+	lbl.font_size = 48
+	lbl.outline_size = 14
+	lbl.pixel_size = 0.0045
 	lbl.modulate = accent
 	lbl.outline_modulate = Color(0.032, 0.088, 0.106, 0.92)
 	lbl.no_depth_test = false
 	return lbl
+
+
+## The highest point of a creature in its own space, so that names and life bars clear horns and fins.
+static func top_of(actor: Node3D) -> float:
+	var top: float = 1.0
+	for n: Node in actor.find_children("*", "MeshInstance3D", true, false):
+		var part: MeshInstance3D = n as MeshInstance3D
+		if part.mesh == null:
+			continue
+		var frame: Transform3D = part.transform
+		var up: Node = part.get_parent()
+		while up != actor and up is Node3D:
+			frame = (up as Node3D).transform * frame
+			up = up.get_parent()
+		top = maxf(top, (frame * part.mesh.get_aabb()).end.y)
+	return minf(top, 4.0)
