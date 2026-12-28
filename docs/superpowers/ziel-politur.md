@@ -126,7 +126,10 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [x] Kreatur: Freunde vom Tanz kommen in harten Kämpfen zu Hilfe, werfen den Gegner um, lenken ihn ab und teilen danach Beeren; Angreifer bleiben vor ihrer Beute stehen statt in ihr
 - [x] Kreatur: Kämpfe sind lesbar. Gegner holen sichtbar aus, eine Gefahrenzone am Boden zeigt die Reichweite, wer hinausläuft, weicht aus; Name, Lebensbalken und Krone liegen nicht mehr übereinander
 - [ ] Kreatur: Ob 0,6 Sekunden zum Ausweichen am Handy passen, muss jemand mit dem Finger ausprobieren
-- [ ] Stufenstart: Beim ersten Laden werden rund 200 Shader-Varianten übersetzt; wie lange das auf einem Handy dauert, ist ungemessen
+- [x] Stufenstart: Die lange Pause beim ersten Betreten einer Phase ist fast weg (Kreatur im Software-Renderer 14,7 → 1,6 Sekunden). Die Engine bereitete Materialien für die falsche Kantenglättung vor und baute alles doppelt; das Spiel wärmt jetzt im Hintergrund die nächste Phase vor (`shader_warmth.gd`), und der Export liefert übersetzte Shader mit (`shader_book.tres`, neu erzeugen mit `tools/shader_book/collect.gd`)
+- [ ] Stufenstart: Auf einem echten Handy messen, wie lange der erste Start nach dem Installieren dauert und ob das Vorwärmen unbemerkt bleibt
+- [ ] Stufenstart: Der Aufbau einer Phase blockiert noch rund 2 Sekunden am Stück; er ließe sich auf mehrere Bilder verteilen
+- [ ] Die APK wächst durch die übersetzten Shader von 108 auf 134 MB; x86_64 weglassen würde sie wieder kleiner machen
 - [x] Weltraum: Heimatplaneten anderer liegen in der eigenen Galaxie, man lässt ein Geschenk da, und der andere sieht im Film, wie es gebracht wird. Die Live-Positionen sind hier weg
 - [x] Weltraum: Bund mit bis zu fünf Reichen. Wer beschenkt hat, fragt an, der andere antwortet später; zusammen speist man ein Leuchtfeuer mit Glimmersalz, die hellsten der Woche stehen als Lichtsäulen nebeneinander. Offline machen Völker der Galaxie mit
 - [ ] Weltraum: Ein Bund könnte mehr gemeinsam tun (ein Riff, ein Riesenkristall oder ein Festplanet, an dem alle nacheinander bauen)

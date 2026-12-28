@@ -1015,7 +1015,6 @@ func _build_city_scene(env: Environment, sun: DirectionalLight3D) -> void:
 	var lamp: StandardMaterial3D = StandardMaterial3D.new()
 	lamp.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	lamp.albedo_color = Color(1.0, 0.66, 0.30)
-	lamp.emission_enabled = true
 	lamp.emission = Color(1.0, 0.60, 0.24)
 	lamp.emission_energy_multiplier = 0.8
 	for i: int in range(18):

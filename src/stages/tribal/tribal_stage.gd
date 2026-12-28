@@ -4370,7 +4370,6 @@ func _spawn_totem_upgrade_burst(outcome: String, tribe_color: Color, height_off:
 		mat.albedo_color = mote_col
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.emission_enabled = true
 		mat.emission = Color(mote_col.r, mote_col.g, mote_col.b)
 		mat.emission_energy_multiplier = 1.6
 		var mote: MeshInstance3D = PartMeshFactory._sphere(0.16, mat)

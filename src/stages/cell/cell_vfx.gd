@@ -69,7 +69,7 @@ func _make_glow_mat(col: Color, emission_strength: float = 1.1, additive: bool =
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	mat.albedo_color = safe_col
 	mat.roughness = 0.12
-	mat.emission_enabled = true
+	mat.emission_enabled = not additive
 	mat.emission = Color(safe_col.r, safe_col.g, safe_col.b)
 	mat.emission_energy_multiplier = safe_emission
 	if additive:

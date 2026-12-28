@@ -713,7 +713,6 @@ func _build_3d_universe() -> void:
 	_galaxy_group.add_child(_starlanes_group)
 	_starlane_mat = StandardMaterial3D.new()
 	_starlane_mat.albedo_color = Color(0.26, 0.95, 0.76, 0.55)
-	_starlane_mat.emission_enabled = true
 	_starlane_mat.emission = Color(0.22, 0.92, 0.78)
 	_starlane_mat.emission_energy_multiplier = 1.6
 	_starlane_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -880,7 +879,6 @@ func _build_3d_universe() -> void:
 	_tractor_beam_mesh.mesh = tb_cyl
 	var tb_mat: StandardMaterial3D = StandardMaterial3D.new()
 	tb_mat.albedo_color = Color(0.22, 0.94, 0.80, 0.42)
-	tb_mat.emission_enabled = true
 	tb_mat.emission = Color(0.20, 0.90, 0.76)
 	tb_mat.emission_energy_multiplier = 1.4
 	tb_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -2640,7 +2638,6 @@ func _spawn_vfx_burst(pos: Vector3, col: Color, max_scale: float = 3.2, dur: flo
 func _spawn_terraform_ring(col: Color, start_scale: float = 0.9, end_scale: float = 2.0, dur: float = 0.85) -> void:
 	var rmat: StandardMaterial3D = StandardMaterial3D.new()
 	rmat.albedo_color = Color(col.r, col.g, col.b, 0.82)
-	rmat.emission_enabled = true
 	rmat.emission = col
 	rmat.emission_energy_multiplier = 2.2
 	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -2684,7 +2681,6 @@ func _spawn_warp_trail_puff(world_pos: Vector3, col: Color) -> void:
 		return
 	var pmat: StandardMaterial3D = StandardMaterial3D.new()
 	pmat.albedo_color = Color(col.r, col.g, col.b, 0.72)
-	pmat.emission_enabled = true
 	pmat.emission = col
 	pmat.emission_energy_multiplier = 1.9
 	pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA

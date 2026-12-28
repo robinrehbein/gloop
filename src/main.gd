@@ -19,6 +19,7 @@ var _timeline: TimelineModal = null
 var _pause_tween: Tween = null
 var _transition_layer: CanvasLayer = null
 var _veil: LoadingVeil = null
+var _warmth: ShaderWarmth = null
 var _has_loaded_first_stage: bool = false
 var _prev_capture_state: bool = false
 var _is_transitioning: bool = false
@@ -141,6 +142,8 @@ func _build_transition_overlay() -> void:
 
 	_veil = LoadingVeil.new()
 	_transition_layer.add_child(_veil)
+	_warmth = ShaderWarmth.new()
+	add_child(_warmth)
 
 
 func _run_transition_queue(initial_request: Dictionary) -> void:
@@ -270,9 +273,15 @@ func _execute_switch_stage(stage: int, params: Dictionary) -> void:
 	if not _pending_transition.is_empty() or not is_inside_tree():
 		return
 	_update_quick_bar(resolved_stage)
+	_warmth.expect(resolved_stage, _saved_stage() if resolved_stage == GameState.Stage.MAIN_MENU else -1)
 	if _has_loaded_first_stage:
 		_veil.lift()
 	_has_loaded_first_stage = true
+
+
+## Where "Fortsetzen" would lead.
+func _saved_stage() -> int:
+	return int(SaveManager.get_save_summary(0).get("current_stage", -1)) if SaveManager.has_save(0) else -1
 
 
 func _get_stage_script_path(stage: int) -> String:
