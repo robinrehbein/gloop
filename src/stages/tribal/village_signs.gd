@@ -50,13 +50,13 @@ func add_sign(spot: Vector3, tint: Color, title: String) -> Sign:
 	return one
 
 
-## Portraits in the order of the signs.
-func show_faces(dnas: Array[Dictionary]) -> void:
+## Portraits in the order of the signs, or for the signs with these numbers.
+func show_faces(dnas: Array[Dictionary], numbers: Array[int] = []) -> void:
 	_photos = CreaturePhotos.new()
 	add_child(_photos)
 	_photos.show_creatures(dnas)
 	for i: int in range(dnas.size()):
-		signs[i].face = _photos.picture(str(i))
+		signs[numbers[i] if i < numbers.size() else i].face = _photos.picture(str(i))
 
 
 ## Number of the sign under the finger, or -1.

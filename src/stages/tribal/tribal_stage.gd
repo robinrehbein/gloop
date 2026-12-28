@@ -17,6 +17,8 @@ const FOOD_PILE_POS: Vector3 = Vector3(3.4, 0.72, 2.2)
 const TOTEM_POS: Vector3 = Vector3(-4.2, 0.72, 2.4)
 const CAMPFIRE_POS: Vector3 = Vector3(0.0, 0.72, 3.8)
 const GIFT_COST: int = 10
+const BEAST_HIGH: Array[float] = [6.4, 5.4, 4.6]
+const BEAST_LOW: Array[float] = [3.0, 2.2]
 const VILLAGE_HP: float = 390.0
 
 const HUT_CATALOG: Array[Dictionary] = [
@@ -53,6 +55,7 @@ var _guest: VillageGuest = null
 var _guest_wait: float = -1.0 # Until the next guest lands.
 var _jumping_fish: Array[Dictionary] = []
 var _work: TribeWork = null
+var _hunt: TribeHunt = null
 var _dock_splash_rings: Array[Dictionary] = []
 var _ephemeral_fx: Array[Dictionary] = []
 var _player_tribe_color: Color = Color(0.22, 0.74, 0.98)
@@ -206,6 +209,9 @@ func _ready() -> void:
 	_spawn_rivals_and_food()
 	_work = TribeWork.new()
 	_work.setup(self, _food_nodes)
+	_hunt = TribeHunt.new()
+	_hunt.setup(self, _nav)
+	add_child(_hunt)
 	_build_ui()
 	_restore_run()
 	add_to_group("stage_run")
@@ -550,6 +556,7 @@ func store_run() -> void:
 		"feasts": _feast_talents.duplicate(),
 		"rivals": rivals,
 		"tamed": tamed,
+		"hunts": _hunt.hunts,
 	})
 
 
@@ -593,6 +600,8 @@ func _restore_run() -> void:
 			if fi < TribalRules.FEAST_PAIRS.size() and not TribalRules.FEAST_PAIRS[fi].is_empty():
 				_feast_talents.append(str(TribalRules.FEAST_PAIRS[fi][0]))
 	_apply_talents()
+	_hunt.hunts = maxi(0, int(run.get("hunts", 0)))
+	_hunt.put_up_trophies()
 	var tamed: Variant = run.get("tamed", [])
 	if tamed is Array:
 		for wv: Variant in (tamed as Array):
@@ -1005,6 +1014,7 @@ func _process(delta: float) -> void:
 
 	_update_food_nodes(safe_delta)
 	_work.tick(safe_delta)
+	_hunt.tick(safe_delta)
 	_update_members(safe_delta)
 	_update_travel_boat(safe_delta)
 	_update_guest(safe_delta)
@@ -1025,7 +1035,9 @@ func _update_members(delta: float) -> void:
 		if not is_instance_valid(node):
 			continue
 		var role: String = str(m["role"])
-		if role != "raid" and role != "defend":
+		if _hunt.holds(m, delta):
+			continue
+		if role != "raid" and role != "defend" and role != "hunt":
 			m["hp"] = minf(float(m["max_hp"]), float(m["hp"]) + delta * (9.0 if role == "rest" else 4.0))
 			if role == "rest" and float(m["hp"]) >= float(m["max_hp"]):
 				role = "idle"
@@ -1070,7 +1082,7 @@ func _update_members(delta: float) -> void:
 			var steer_in: Vector3 = _safe_norm(diff, Vector3.ZERO)
 			var steer_dir: Vector3 = _work.steer(_nav, node.position, steer_in) if steer_in.length_squared() > 0.000001 else Vector3.ZERO
 			steer_dir = _safe_norm(Vector3(steer_dir.x, 0.0, steer_dir.z), Vector3.ZERO)
-			var base_speed: float = 6.0 if (role == "defend" or role == "raid") else 5.2
+			var base_speed: float = 6.0 if role in ["defend", "raid", "hunt"] else 5.2
 			var speed: float = base_speed * _ur_speed_mult * (1.12 if _has_talent("swift") else 1.0)
 			if steer_dir.length_squared() > 0.000001:
 				node.position.x += steer_dir.x * delta * speed
@@ -1174,6 +1186,13 @@ func _update_members(delta: float) -> void:
 						_advance_raid(ri2, 9.0 + float(_weapon_bonus) * 0.5)
 				else:
 					m["role"] = "idle"
+			elif role == "hunt":
+				if _hunt.can_be_hunted():
+					_hunt.strike(m)
+				elif not _hunt.is_here():
+					m["role"] = "idle"
+			elif role == "haul":
+				_hunt.haul(m)
 			elif role == "defend":
 				var rdi: int = _find_nearest_raider(node.position, 2.6)
 				if rdi >= 0:
@@ -1202,7 +1221,7 @@ func _animate_member_tool(m: Dictionary, delta: float, role: String) -> void:
 		return
 	m["swing_phase"] = float(m["swing_phase"]) + delta * 10.0
 	var ph: float = float(m["swing_phase"])
-	if role == "raid" or role == "defend":
+	if role == "raid" or role == "defend" or role == "hunt":
 		sock.rotation.x = sin(ph * 1.4) * 0.75
 		sock.rotation.z = 0.0
 	elif role == "music":
@@ -1222,9 +1241,13 @@ func _refresh_member_tool(m: Dictionary) -> void:
 	if role == "gather":
 		# Hands free for fruit, a spear for fish.
 		desired = "spear" if str(m["gather_kind"]) == "fish" else ""
+	elif role == "haul":
+		desired = ""
+	elif role == "hunt" and _owned_weapons.is_empty():
+		desired = "spear"
 	elif role == "gift":
 		desired = "gift"
-	elif (role == "raid" or role == "defend") and not _owned_weapons.is_empty():
+	elif role in ["raid", "defend", "hunt"] and not _owned_weapons.is_empty():
 		desired = _owned_weapons[_owned_weapons.size() - 1]
 	elif role == "music" and not _owned_instruments.is_empty():
 		if _owned_instruments.has(_requested_inst):
@@ -1994,6 +2017,9 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 		_board_travel_boat()
 		return
 	var hit: Vector3 = _raycast_terrain(screen_pos)
+	if _hunt.is_hit(_cam, screen_pos, hit):
+		_tap_beast()
+		return
 	if not hit.is_finite():
 		return
 
@@ -2052,6 +2078,9 @@ func _tap_sign(idx: int) -> void:
 	if idx < _rivals.size():
 		_tap_village(idx)
 		return
+	if idx == _rivals.size() + 2:
+		_tap_beast()
+		return
 	if idx > _rivals.size():
 		if _guest != null and _signs.signs[idx].way != Vector2.ZERO:
 			_glide = Vector3(_guest.actor.position.x, 0.72, _guest.actor.position.z)
@@ -2060,6 +2089,23 @@ func _tap_sign(idx: int) -> void:
 		return
 	_glide = Vector3(TravelBoat.BERTH.x, 0.72, TravelBoat.BERTH.z)
 	_board_travel_boat()
+
+
+## Jump back while it rears up, otherwise go there: to hunt it or to fetch what is left of it.
+func _tap_beast() -> void:
+	if _hunt.jump_back():
+		return
+	var at: Vector3 = _hunt.spot()
+	if not at.is_finite() or _hunt.step == TribeHunt.Step.FALLING:
+		return
+	if not _hunt.can_be_hunted():
+		_send_selected("haul", at, -1)
+		return
+	_glide = Vector3(at.x, _cam_focus.y, at.z)
+	if _selected_indices.all(func(i: int) -> bool: return i < 0 or i >= _members.size() or str(_members[i]["role"]) in ["hunt", "rest"]):
+		return
+	_send_selected("hunt", at, -1)
+	_set_status("Auf zur Jagd! Tippt, sobald sich das %s aufbäumt, dann springen alle zurück." % TribeHunt.TITLE)
 
 
 ## The first tap looks at a village, a second one shortly after sends the tribe there.
@@ -2104,6 +2150,16 @@ func _update_signs(delta: float) -> void:
 			one.bars.append([float(r["cheer"]) / 100.0, UITheme.ACCENT_GREEN])
 		if neutral and float(r["hp"]) < float(r["max_hp"]) - 0.5:
 			one.bars.append([float(r["hp"]) / maxf(1.0, float(r["max_hp"])), UITheme.ACCENT_RED])
+	var beast: VillageSigns.Sign = _signs.signs[_rivals.size() + 2]
+	beast.hidden = not _hunt.is_here() or _hunt.step == TribeHunt.Step.FALLING
+	if not beast.hidden:
+		var rears: bool = _hunt.step == TribeHunt.Step.REARING and not _hunt.hunters().is_empty()
+		beast.spot = _hunt.spot()
+		beast.chosen = _hunt.can_be_hunted() and not _hunt.hunters().is_empty()
+		beast.bars = [[_hunt.life / _hunt.full_life, UITheme.ACCENT_RED]]
+		beast.mood = UITheme.ACCENT_RED if rears else UITheme.ACCENT_AMBER
+		beast.word = "Tippen: Zurück!" if rears else ("Benommen! Drauf!" if _hunt.step == TribeHunt.Step.DAZED else "Gleich bäumt es sich auf")
+		beast.above = BEAST_LOW if _hunt.step == TribeHunt.Step.SPOILS else BEAST_HIGH
 	_signs.visible = _travel_boat.sailing < 0.0
 	_signs.arrange(_cam, _cam_focus, _cam_yaw, delta)
 
@@ -2303,7 +2359,7 @@ func _send_selected(role: String, target: Vector3, target_idx: int) -> void:
 			if not is_instance_valid(node):
 				continue
 			# Wounded members keep resting instead of walking into the next blow.
-			if str(m["role"]) == "rest" and (role == "raid" or role == "defend"):
+			if str(m["role"]) == "rest" and role in ["raid", "defend", "hunt"]:
 				continue
 			var off: Vector3 = Vector3(cos(float(idx) * 1.45) * 1.5, 0.0, sin(float(idx) * 1.45) * 1.5)
 			var dest: Vector3 = target + off
@@ -2808,7 +2864,7 @@ func _build_ui() -> void:
 		var with_owner: bool = not owner_handle.is_empty() and owner_handle != str(r["name"])
 		_signs.add_sign(r["pos"], r["color"], "%s · %s" % [r["name"], owner_handle] if with_owner else str(r["name"]))
 		faces.append(r["dna"])
-	_signs.show_faces(faces)
+	faces.append(TribeHunt.look())
 	# The boat has its own bubble; the sign only shows the way when it is out of sight.
 	var boat: VillageSigns.Sign = _signs.add_sign(TravelBoat.BERTH - Vector3.UP * 2.9, _player_tribe_color, "Fremde Dörfer")
 	boat.only_away = true
@@ -2820,6 +2876,10 @@ func _build_ui() -> void:
 	friend.mood = UITheme.ACCENT_GREEN
 	friend.hidden = true
 	friend.plate_up = true
+	var beast: VillageSigns.Sign = _signs.add_sign(Vector3.ZERO, Color(0.66, 0.40, 0.22), TribeHunt.TITLE)
+	beast.icon = AssetLib.icon("meat", 24)
+	beast.hidden = true
+	_signs.show_faces(faces, [0, 1, 2, 3, 4, _rivals.size() + 2])
 
 	# 3. Sleek Compact Frosted Status Pill
 	_status_pill = PanelContainer.new()
@@ -3885,6 +3945,8 @@ func _update_hud() -> void:
 			var rcol: Color = UITheme.ACCENT_GREEN if str(rv["status"]) == "allied" else (Color(0.5, 0.5, 0.5) if str(rv["status"]) == "conquered" else (rv["color"] as Color))
 			tblips.append({"pos": Vector2(rp3.x, rp3.z), "color": rcol, "radius": 4.0})
 		tblips.append({"pos": Vector2(TravelBoat.BERTH.x, TravelBoat.BERTH.z), "color": Color.WHITE, "radius": 3.4})
+		if _hunt.is_here():
+			tblips.append({"pos": Vector2(_hunt.spot().x, _hunt.spot().z), "color": UITheme.ACCENT_RED, "radius": 3.8})
 		_radar.set_radar_data(Vector2(_cam_focus.x, _cam_focus.z), _cam_yaw, tblips, 46.0)
 
 	# Update Concert Mini-Game HUD

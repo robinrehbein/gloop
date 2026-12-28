@@ -4703,13 +4703,13 @@ func test_round44_ui_and_retry_ramp() -> void:
 				arc_ok = false
 		if max_z - min_z <= 0.35:
 			arc_ok = false
-		var signs_ok: bool = (tri_r141.get("_signs").signs as Array).size() == 7 # five villages, boat, guest
+		var signs_ok: bool = (tri_r141.get("_signs").signs as Array).size() == 8 # five villages, boat, guest, big animal
 		tri_ok_r141 = arc_ok and signs_ok
 		root.remove_child(tri_r141)
 		tri_r141.free()
 	_assert(
 		tri_ok_r141,
-		"R141-B: TribalStage gathers 4 members in campfire arc & has a sign for each village and the boat"
+		"R141-B: TribalStage gathers 4 members in campfire arc & has a sign for each village, the boat, a guest and the big animal"
 	)
 
 	# R142-A: CivStage slate-sandstone plaza contrast & single-draw-call CivRouteArcs MultiMesh
@@ -7693,6 +7693,7 @@ func _test_planet_looks() -> void:
 	await _test_planet_work()
 	await _test_shader_book()
 	await _test_stage_stock()
+	await _test_tribe_hunt()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -9894,3 +9895,73 @@ func _test_stage_stock() -> void:
 	veil.dress(gs.Stage.CELL)
 	_assert(veil._bar.value == 0.0, "R271: The next veil starts with an empty bar")
 	veil.free()
+
+
+func _test_tribe_hunt() -> void:
+	print("\n--- R272: The tribe hunts a big animal together ---")
+	var Hunt: GDScript = load("res://src/stages/tribal/tribe_hunt.gd")
+	var ground: GDScript = load("res://src/stages/tribal/tribal_terrain.gd")
+	var gs: Node = root.get_node("GameState")
+	var food_before: int = gs.food_points
+	var runs_before: Dictionary = gs.get_stage_run(gs.Stage.TRIBAL).duplicate(true)
+	gs.set_stage_run(gs.Stage.TRIBAL, {})
+	var stage: Node = load("res://src/stages/tribal/tribal_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	stage.set_process(false)
+	stage._raid_cooldown = 9999.0
+	var hunt: Node3D = stage._hunt
+	var dry: bool = true
+	for at: Vector3 in Hunt.PASTURES:
+		for k: int in range(12):
+			dry = dry and not ground.is_water(at.x + sin(TAU * k / 12.0) * Hunt.BLOW, at.z + cos(TAU * k / 12.0) * Hunt.BLOW)
+	_assert(dry, "R272: Every pasture is dry land all around")
+	_assert(not hunt.is_here() and not hunt.jump_back(), "R272: At first the valley is quiet")
+	hunt.appear()
+	var run_until: Callable = func(done: Callable, most: int) -> bool:
+		for i: int in range(most):
+			if done.call():
+				return true
+			stage._process(1.0 / 30.0)
+		return done.call()
+	run_until.call(func() -> bool: return false, 60)
+	_assert(stage._members.all(func(m: Dictionary) -> bool: return is_equal_approx(m["hp"], m["max_hp"])), "R272: Left alone it harms nobody")
+	stage._tap_beast()
+	_assert(hunt.hunters().size() == 4 and str(stage._members[0]["tool_id"]) == "spear", "R272: A tap sends the tribe out with spears")
+	_assert(run_until.call(func() -> bool: return hunt.step == Hunt.Step.REARING, 1200) and hunt.life < hunt.full_life, "R272: They surround and hurt it, then it rears up")
+	stage._tap_beast()
+	run_until.call(func() -> bool: return hunt.step != Hunt.Step.REARING, 90)
+	_assert(hunt.step == Hunt.Step.DAZED and stage._members.all(func(m: Dictionary) -> bool: return is_equal_approx(m["hp"], m["max_hp"])), "R272: Who jumps back is unhurt and it is dazed")
+	run_until.call(func() -> bool: return hunt.step == Hunt.Step.REARING, 600)
+	run_until.call(func() -> bool: return hunt.step != Hunt.Step.REARING, 90)
+	_assert(hunt.step == Hunt.Step.GRAZING and stage._members.any(func(m: Dictionary) -> bool: return float(m["hp"]) < float(m["max_hp"]) - 10.0), "R272: Who stays gets hurt")
+	hunt.wound(hunt.life)
+	_assert(run_until.call(func() -> bool: return hunt.step == Hunt.Step.SPOILS, 90) and hunt.hunts == 1 and hunt.has_node("Trophy0"), "R272: It falls, and its horns adorn the way")
+	var had: int = gs.food_points
+	_assert(run_until.call(func() -> bool: return bool(stage._members[0].get("piece", false)), 300), "R272: Everybody takes a load")
+	var all_pieces: int = hunt.pieces + stage._members.filter(func(m: Dictionary) -> bool: return m.get("piece", false)).size()
+	stage._selected_indices.assign([0])
+	stage._send_selected("idle", Vector3(0.0, 0.0, 6.0), -1)
+	hunt.tick(0.0)
+	_assert(hunt.pieces + stage._members.filter(func(m: Dictionary) -> bool: return m.get("piece", false)).size() == all_pieces, "R272: A dropped load is not lost")
+	run_until.call(func() -> bool: return hunt.step == Hunt.Step.AWAY, 3000)
+	_assert(hunt.step == Hunt.Step.AWAY and gs.food_points - had == Hunt.PIECES * Hunt.food_per_piece(0), "R272: All of it reaches the store (%d)" % (gs.food_points - had))
+	stage.store_run()
+	stage.free()
+	stage = load("res://src/stages/tribal/tribal_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	_assert(stage._hunt.hunts == 1 and stage._hunt.has_node("Trophy0"), "R272: The horns are still there after loading")
+	stage.free()
+	gs.food_points = food_before
+	gs.set_stage_run(gs.Stage.TRIBAL, runs_before)
+	var feel: GDScript = load("res://src/visual/game_feel.gd")
+	Engine.time_scale = feel.FREEZE_SCALE
+	feel._freeze_until_ms = Time.get_ticks_msec() + 60
+	feel._thaw(self)
+	var slow: bool = Engine.time_scale < 1.0
+	var since: int = Time.get_ticks_msec()
+	while Engine.time_scale < 1.0 and Time.get_ticks_msec() - since < 1000:
+		await process_frame
+	_assert(slow and Engine.time_scale == 1.0, "R272: Slow motion ends even if its timer rings too early")
+	Engine.time_scale = 1.0

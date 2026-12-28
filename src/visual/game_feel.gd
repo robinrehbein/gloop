@@ -20,11 +20,19 @@ static func hit_stop(node: Node, secs: float) -> void:
 		return
 	_freeze_until_ms = until
 	Engine.time_scale = FREEZE_SCALE
-	node.get_tree().create_timer(float(until - now) / 1000.0, true, false, true).timeout.connect(_thaw)
+	_thaw_later(node.get_tree(), until - now)
 
 
-static func _thaw() -> void:
-	if Time.get_ticks_msec() + 4 >= _freeze_until_ms:
+static func _thaw_later(tree: SceneTree, wait_ms: int) -> void:
+	tree.create_timer(float(wait_ms) / 1000.0, true, false, true).timeout.connect(_thaw.bind(tree))
+
+
+static func _thaw(tree: SceneTree) -> void:
+	# After a long picture the timer rings too early; giving up then would leave the game in slow motion.
+	var left: int = _freeze_until_ms - Time.get_ticks_msec()
+	if left > 4:
+		_thaw_later(tree, left)
+	else:
 		Engine.time_scale = 1.0
 
 
