@@ -93,6 +93,6 @@ Gloop ist ein eigenständiges Spiel mit eigener Welt, eigenen Begriffen und eige
 - `src/` — Autoloads, Phasen (`cell`, `creature`, `tribal`, `civ`, `space`), Editor, UI & Shader
 - `assets/` — Fonts, Icons, Klänge, 3D-Modelle (`.glb`) & Texturen
 - `tools/` — Generatoren für Schrift, Icons (`ui_art/`) und Klang (`audio/`)
-- `server/` — Shared-World-Multiplayer-Server (`gloop_world_server.py`), Nachrechnung der Überfälle (`raid_battle.py`) & Unit-Tests
+- `server/` — Shared-World-Multiplayer-Server (`gloop_world_server.py`), Nachrechnung der Überfälle (`raid_battle.py`), Prüfung der Schwimmrennen (`swim_course.py`) & Unit-Tests
 - `tests/` — Automatisierte Godot-Headless-Test-Suite (`run_tests.gd`)
 - `project.godot` / `export_presets.cfg` — Godot-4.8-Konfiguration & Android-/iOS-Export-Presets

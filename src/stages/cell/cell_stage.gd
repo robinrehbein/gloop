@@ -2919,12 +2919,37 @@ func _stored_swims() -> Dictionary:
 func _restore_swims(raw: Variant) -> void:
 	if not (raw is Dictionary):
 		return
+	var from_save: Dictionary = {}
 	for water: int in range(CellRegions.NAMES.size()):
 		var saved: Variant = (raw as Dictionary).get(str(water))
 		if saved is Dictionary:
 			var run: Dictionary = SwimRules.clean_run(water, (saved as Dictionary).get("time"), SwimRules.from_rows((saved as Dictionary).get("track")))
 			if not run.is_empty():
-				_swims[water] = {"run": run, "place": clampi(int((saved as Dictionary).get("place", 9)), 1, 9)}
+				from_save[water] = run
+				var place: int = clampi(int((saved as Dictionary).get("place", 9)), 1, 9)
+				if _swims.has(water):
+					var old: Dictionary = _swims[water]
+					var better: bool = int(run["time"]) < int((old["run"] as Dictionary)["time"])
+					_swims[water] = {"run": run if better else old["run"], "place": mini(int(old["place"]), place)}
+				else:
+					_swims[water] = {"run": run, "place": place}
+	if not from_save.is_empty():
+		_apply_swim_book(SwimRules.merge_book(from_save))
+
+
+func _apply_swim_book(book: Dictionary) -> void:
+	for water: int in book:
+		var run: Dictionary = book[water]
+		if _swims.has(water):
+			var old: Dictionary = _swims[water]
+			if int(run["time"]) < int((old["run"] as Dictionary)["time"]):
+				_swims[water] = {"run": run, "place": int(old["place"])}
+		else:
+			_swims[water] = {"run": run, "place": SwimRules.REWARD.size() + 1}
+
+
+func _load_swim_book() -> void:
+	_apply_swim_book(SwimRules.open_book())
 
 
 ## The starting signs near the player, and the button next to one.
@@ -3068,6 +3093,7 @@ func _on_race_swum() -> void:
 	_boost_orb.visible = false
 	if run.is_empty():
 		return
+	_load_swim_book()
 	var old: Dictionary = _swims.get(water, {"run": {"time": SwimRules.MAX_TIME + 1}, "place": SwimRules.REWARD.size() + 1})
 	# Every place pays once in every water; a better one pays the difference.
 	var paid: int = 0 if int(old["place"]) > SwimRules.REWARD.size() else SwimRules.REWARD[int(old["place"]) - 1]
@@ -3080,6 +3106,8 @@ func _on_race_swum() -> void:
 	if better and _swims.has(water):
 		_race.add_words("Neue Bestzeit!")
 	_swims[water] = {"run": run if better else old["run"], "place": mini(int(old["place"]), _race.place)}
+	if better:
+		SwimRules.note_best(water, run)
 	SaveManager.save_game()
 	_race_asked.erase(water)
 	_ask_swimmers(water)
@@ -3131,6 +3159,7 @@ func take_swimmers(water: int, answer: Dictionary) -> void:
 
 ## Who was faster than the own best time since it was set.
 func _ask_swim_news() -> void:
+	_load_swim_book()
 	if not SharedWorldManager.online_enabled:
 		return
 	var answer: Dictionary = await SharedWorldManager.ask_server("/v1/swim/news", {})

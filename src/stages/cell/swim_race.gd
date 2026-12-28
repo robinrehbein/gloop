@@ -118,12 +118,12 @@ func run(delta: float) -> float:
 		seconds += delta
 		var here: Vector2 = _to_course(_player.position)
 		keeps = _touch_hurdles(here)
-		if _next < _gates.size() and SwimRules.passes(_before, here, _gates[_next], SwimRules.GATE):
-			_pass_gate()
 		# The place exactly at every step, between two pictures.
-		while float(track.size() / 2) * SwimRules.STEP <= seconds and phase == "swim":
+		while float(track.size() / 2) * SwimRules.STEP <= seconds:
 			var f: float = clampf((float(track.size() / 2) * SwimRules.STEP - old_seconds) / maxf(0.0001, delta), 0.0, 1.0)
 			_note(_before.lerp(here, f))
+		if _next < _gates.size() and SwimRules.passes(_before, here, _gates[_next], SwimRules.GATE):
+			_pass_gate()
 		_before = here
 		if seconds > 0.7:
 			_big.text = ""

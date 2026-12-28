@@ -12,12 +12,15 @@ const GATE: float = 3.1
 const HURDLE: float = 0.95
 ## Tenths a cell may cover between two places of a track.
 const MAX_LEAP: int = 220
+const MAX_BOOK_BYTES: int = 262144
 const BOTS: Array[float] = [11.4, 9.8, 8.2]
 const REWARD: Array[int] = [30, 18, 10, 5]
 ## Gates, radius, strength and number of the waves in the ring.
 const SHAPES: Array[Array] = [
 	[12, 39.0, 0.14, 2.0], [20, 38.0, 0.22, 5.0], [15, 39.0, 0.34, 3.0], [16, 38.0, 0.0, 0.0], [16, 33.0, 0.24, 4.0],
 ]
+
+static var book_path: String = "user://swims.json"
 
 
 ## Where the starting line of a water lies in the world, in the patch next to the first one.
@@ -181,3 +184,136 @@ static func from_rows(rows: Variant) -> Array:
 
 static func clock(time: int) -> String:
 	return "%d:%02d,%d" % [time / 60000, time / 1000 % 60, time / 100 % 10]
+
+
+## Validates a dictionary of runs keyed by water (as string or int). Ignores foreign or broken entries.
+static func clean_book(raw: Variant) -> Dictionary:
+	var out: Dictionary = {}
+	if not (raw is Dictionary):
+		return out
+	var data: Dictionary = raw as Dictionary
+	for water: int in range(SHAPES.size()):
+		for key: Variant in [str(water), water]:
+			var saved: Variant = data.get(key)
+			if not (saved is Dictionary):
+				continue
+			var track_v: Variant = (saved as Dictionary).get("track")
+			var flat: Variant = from_rows(track_v) if (track_v is Array and not (track_v as Array).is_empty() and (track_v as Array)[0] is Array) else track_v
+			var run: Dictionary = clean_run(water, (saved as Dictionary).get("time"), flat)
+			if not run.is_empty() and (not out.has(water) or int(run["time"]) < int((out[water] as Dictionary)["time"])):
+				out[water] = run
+	return out
+
+
+## Reads the device book of best swim times. Damaged or foreign content returns only valid runs.
+static func open_book() -> Dictionary:
+	var path: String = book_path.strip_edges()
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return {}
+	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return {}
+	var size: int = file.get_length()
+	if size <= 0 or size > MAX_BOOK_BYTES:
+		file.close()
+		return {}
+	var text: String = file.get_as_text()
+	var read_err: Error = file.get_error()
+	file.close()
+	if read_err != OK and read_err != ERR_FILE_EOF:
+		return {}
+	var parser: JSON = JSON.new()
+	if parser.parse(text) != OK:
+		return {}
+	return clean_book(parser.data)
+
+
+## Merges valid runs into the device book without ever replacing a better time with a worse one.
+static func merge_book(runs: Dictionary) -> Dictionary:
+	var merged: Dictionary = open_book()
+	var incoming: Dictionary = clean_book(runs)
+	var changed: bool = false
+	for water: int in incoming:
+		var run: Dictionary = incoming[water]
+		if not merged.has(water) or int(run["time"]) < int((merged[water] as Dictionary)["time"]):
+			merged[water] = run
+			changed = true
+	if changed:
+		_write_book(merged)
+	return merged
+
+
+## Saves a single run if it beats the stored best time for that water.
+static func note_best(water: int, run: Dictionary) -> bool:
+	if water < 0 or water >= SHAPES.size():
+		return false
+	var clean: Dictionary = clean_run(water, run.get("time"), run.get("track"))
+	if clean.is_empty():
+		return false
+	var merged: Dictionary = open_book()
+	if merged.has(water) and int((merged[water] as Dictionary)["time"]) <= int(clean["time"]):
+		return false
+	merged[water] = clean
+	return _write_book(merged)
+
+
+## Merges with existing times on disk and writes the book safely.
+static func save_book(runs: Dictionary) -> bool:
+	var merged: Dictionary = open_book()
+	var incoming: Dictionary = clean_book(runs)
+	for water: int in incoming:
+		var run: Dictionary = incoming[water]
+		if not merged.has(water) or int(run["time"]) < int((merged[water] as Dictionary)["time"]):
+			merged[water] = run
+	return _write_book(merged)
+
+
+static func _write_book(runs: Dictionary) -> bool:
+	var path: String = book_path.strip_edges()
+	if path.is_empty():
+		return false
+	var payload: Dictionary = {}
+	for water: int in range(SHAPES.size()):
+		if runs.has(water):
+			var run: Dictionary = runs[water]
+			payload[str(water)] = {"time": int(run["time"]), "track": run["track"]}
+	var text: String = JSON.stringify(payload)
+	var expected: int = text.to_utf8_buffer().size()
+	if expected <= 0 or expected > MAX_BOOK_BYTES:
+		return false
+	var dir: String = path.get_base_dir()
+	if not dir.is_empty() and dir != "user://" and dir != "res://":
+		DirAccess.make_dir_recursive_absolute(dir)
+	var tmp: String = path + ".tmp"
+	var file: FileAccess = FileAccess.open(tmp, FileAccess.WRITE)
+	if file == null:
+		return false
+	file.store_string(text)
+	var write_err: Error = file.get_error()
+	file.flush()
+	var flush_err: Error = file.get_error()
+	var written: int = file.get_length()
+	file.close()
+	if write_err != OK or flush_err != OK or written < expected:
+		DirAccess.remove_absolute(tmp)
+		return false
+	var verify: JSON = JSON.new()
+	if verify.parse(FileAccess.get_file_as_string(tmp)) != OK or not (verify.data is Dictionary):
+		DirAccess.remove_absolute(tmp)
+		return false
+	var rename_err: Error = DirAccess.rename_absolute(tmp, path)
+	if rename_err != OK:
+		if FileAccess.file_exists(path):
+			var bak: String = path + ".bak"
+			DirAccess.copy_absolute(path, bak)
+			if DirAccess.remove_absolute(path) == OK:
+				rename_err = DirAccess.rename_absolute(tmp, path)
+				if rename_err != OK and FileAccess.file_exists(bak):
+					DirAccess.copy_absolute(bak, path)
+			if FileAccess.file_exists(bak):
+				DirAccess.remove_absolute(bak)
+		if rename_err != OK:
+			if FileAccess.file_exists(tmp):
+				DirAccess.remove_absolute(tmp)
+			return false
+	return true

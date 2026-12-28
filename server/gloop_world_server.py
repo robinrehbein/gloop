@@ -28,6 +28,7 @@ import uuid
 from urllib.parse import parse_qs, urlparse
 
 import raid_battle
+import swim_course
 
 PEER_TTL_SEC: int = 300
 MAX_BODY_BYTES: int = 65536
@@ -80,10 +81,10 @@ MAX_DUEL_ROUNDS: int = 8
 MAX_DUELS_KEPT: int = 5
 # A dance at the nest of somebody else: steps per round, out of four kinds.
 DANCE_ROUNDS: tuple[int, ...] = (2, 3, 4)
-SWIM_WATERS: int = 5
+SWIM_WATERS: int = swim_course.WATERS
 # Milliseconds a race may take, and tenths between two places of a track, 250 ms apart.
-SWIM_TIME: tuple[int, int] = (5_000, 90_000)
-MAX_SWIM_LEAP: int = 221
+SWIM_TIME: tuple[int, int] = (swim_course.MIN_TIME, swim_course.MAX_TIME)
+MAX_SWIM_LEAP: int = int(swim_course.MAX_STEP_TENTHS)
 TOWN_SLOTS: int = 8
 TOWN_BUILDINGS: tuple[str, ...] = ("house", "entertainment", "factory", "turret", "empty")
 TOWN_PATHS: tuple[str, ...] = ("military", "economic", "religious")
@@ -425,18 +426,9 @@ def sanitize_dance(raw: Any) -> list[list[Any]] | None:
     return rounds
 
 
-def sanitize_swim(time_ms: Any, track: Any) -> tuple[int, list[int]] | None:
-    """Check the track of a swim race: x and z in turn, as many places as the time needs, no leaps."""
-    if type(time_ms) not in (int, float) or not SWIM_TIME[0] <= time_ms <= SWIM_TIME[1] or not isinstance(track, list):
-        return None
-    ms = int(time_ms)
-    if len(track) != (-(-ms // 250) + 1) * 2 or any(type(v) not in (int, float) or not abs(v) < 2000 for v in track):
-        return None
-    clean = [int(v) for v in track]
-    for i in range(2, len(clean), 2):
-        if math.hypot(clean[i] - clean[i - 2], clean[i + 1] - clean[i - 1]) > MAX_SWIM_LEAP:
-            return None
-    return ms, clean
+def sanitize_swim(water: int, time_ms: Any, track: Any) -> tuple[int, list[int]] | None:
+    """Check a swim race track against the course of that water: start, all gates in order, speed limit, length."""
+    return swim_course.clean_run(water, time_ms, track)
 
 
 def sanitize_town(raw: Any) -> list[str] | None:
@@ -1468,8 +1460,8 @@ class WorldStore:
         if not player_id or not 0 <= water < SWIM_WATERS:
             raise ValueError("Invalid swim")
         run = None
-        if payload.get("track") is not None:
-            run = sanitize_swim(payload.get("time"), payload.get("track"))
+        if payload.get("track") is not None or payload.get("time") is not None:
+            run = sanitize_swim(water, payload.get("time"), payload.get("track"))
             if run is None:
                 raise ValueError("Invalid 'track'")
         with self._lock:

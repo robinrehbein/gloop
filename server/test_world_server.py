@@ -24,6 +24,7 @@ if SERVER_DIR not in sys.path:
 
 import gloop_world_server as gws  # noqa: E402
 import raid_battle  # noqa: E402
+import swim_course  # noqa: E402
 
 
 def add_player(server: Any, player_id: str, token: str) -> None:
@@ -46,6 +47,29 @@ WINNING: list[list[Any]] = [
 ]
 LOSING: list[list[Any]] = [[0, "warrior", 1, 1]]
 FIGHTS: str = os.path.join(SERVER_DIR, "..", "tests", "data", "raid_fights.json")
+SWIM_RACES: str = os.path.join(SERVER_DIR, "..", "tests", "data", "swim_races.json")
+
+
+def make_valid_swim_track(water: int, ms: int) -> list[int]:
+    """Trace every gate of a water smoothly so it takes exactly ms milliseconds."""
+    pts = [(0.0, 0.0), *swim_course.COURSES[water]]
+    seg_lens = [((pts[i][0] - pts[i - 1][0]) ** 2 + (pts[i][1] - pts[i - 1][1]) ** 2) ** 0.5 for i in range(1, len(pts))]
+    total = sum(seg_lens)
+    count = swim_course.places_in(ms)
+    track: list[int] = []
+    for idx in range(count):
+        dist = total * (idx / max(1, count - 1))
+        rem = dist
+        x, z = pts[-1]
+        for k, seg in enumerate(seg_lens):
+            if rem <= seg or k == len(seg_lens) - 1:
+                f = 0.0 if seg <= 0.0 else min(1.0, rem / seg)
+                x = pts[k][0] + (pts[k + 1][0] - pts[k][0]) * f
+                z = pts[k][1] + (pts[k + 1][1] - pts[k][1]) * f
+                break
+            rem -= seg
+        track.extend([round(x * 10.0), round(z * 10.0)])
+    return track
 
 
 class TestGloopWorldServer(unittest.TestCase):
@@ -433,12 +457,9 @@ class TestGloopWorldServer(unittest.TestCase):
             self.assertEqual(self._post_json("/v1/bond", {"player_id": "ben", **bad})[0], 400, bad)
 
     def test_swimmers_race_against_stored_tracks(self) -> None:
-        def track(ms: int, step: int = 10) -> list[int]:
-            return [v for i in range(-(-ms // 250) + 1) for v in (i * step, 0)]
-
-        def swim(player: str, ms: int | None = None, **extra: Any) -> tuple[int, dict[str, Any]]:
-            run = {} if ms is None else {"time": ms, "track": track(ms)}
-            return self._post_json("/v1/swim/sync", {"player_id": player, "water": 1, **run, **extra})
+        def swim(player: str, ms: int | None = None, water: Any = 1, **extra: Any) -> tuple[int, dict[str, Any]]:
+            run = {} if ms is None else {"time": ms, "track": make_valid_swim_track(water if isinstance(water, int) and 0 <= water < swim_course.WATERS else 1, ms)}
+            return self._post_json("/v1/swim/sync", {"player_id": player, "water": water, **run, **extra})
 
         for player in ("anna", "ben", "cleo", "dora", "emil"):
             self._post_json("/v1/presence/sync", {"player_id": player, "handle": "@" + player, "species_name": "A", "stage": "cell",
@@ -449,7 +470,7 @@ class TestGloopWorldServer(unittest.TestCase):
         answer = swim("cleo", 30000)[1]
         self.assertEqual((answer["rank"], answer["of"]), (3, 4), "a slower run does not replace the best one")
         self.assertEqual([r["by"] for r in answer["rivals"]], ["@ben", "@anna", "@dora"], "the next ones ahead, then the one behind")
-        self.assertEqual((answer["rivals"][0]["track"], answer["rivals"][0]["look"]["name"]), (track(21000), "ben"))
+        self.assertEqual((answer["rivals"][0]["track"], answer["rivals"][0]["look"]["name"]), (make_valid_swim_track(1, 21000), "ben"))
         self.assertEqual([r["by"] for r in swim("emil")[1]["rivals"]], ["@dora", "@cleo", "@ben"], "the slowest for a newcomer")
         news = lambda player: self._post_json("/v1/swim/news", {"player_id": player})[1]["news"]
         self.assertEqual(news("anna"), [])
@@ -457,11 +478,115 @@ class TestGloopWorldServer(unittest.TestCase):
         self.assertEqual(news("anna"), [{"water": 1, "time": 19000, "by": "@dora"}])
         swim("anna", 18000)
         self.assertEqual(news("anna"), [])
-        for bad in ({"water": 5}, {"water": None}, {"time": 4000, "track": track(4000)}, {"time": 20000, "track": track(19000)},
-                    {"time": 20000, "track": track(20000, 230)}, {"time": True, "track": track(20000)}, {"time": 20000, "track": "x"}):
+        valid_20 = make_valid_swim_track(1, 20000)
+        leap_20 = list(valid_20)
+        leap_20[4] = leap_20[2] + 225
+        for bad in (
+            {"water": 5}, {"water": None}, {"time": 4000, "track": make_valid_swim_track(1, 5000)[:34]},
+            {"time": 20000, "track": make_valid_swim_track(1, 19000)},
+            {"time": 20000, "track": leap_20}, {"time": True, "track": valid_20}, {"time": 20000, "track": "x"},
+            {"time": 20000}, {"track": valid_20},
+        ):
             self.assertEqual(swim("ben", **bad)[0], 400, bad)
         self._post_json("/v1/forget", {"player_id": "dora"})
         self.assertNotIn("@dora", [r["by"] for r in swim("ben")[1]["rivals"]])
+
+    def test_swim_courses_and_honest_races_match_game(self) -> None:
+        with open(SWIM_RACES, encoding="utf-8") as file:
+            data = json.load(file)
+        self.assertEqual(data["min_time"], swim_course.MIN_TIME)
+        self.assertEqual(data["max_time"], swim_course.MAX_TIME)
+        self.assertEqual(data["gate"], swim_course.GATE)
+        self.assertEqual(data["max_leap"], swim_course.MAX_LEAP)
+        self.assertEqual(len(data["courses"]), swim_course.WATERS)
+        for entry in data["courses"]:
+            water = entry["water"]
+            expected = entry["gates"]
+            actual = swim_course.COURSES[water]
+            self.assertEqual(len(actual), len(expected), f"water {water} gate count")
+            for idx, ((ax, az), (ex, ez)) in enumerate(zip(actual, expected)):
+                self.assertAlmostEqual(ax, ex, places=3, msg=f"water {water} gate {idx} x")
+                self.assertAlmostEqual(az, ez, places=3, msg=f"water {water} gate {idx} z")
+        races = data["races"]
+        self.assertGreaterEqual(len(races), 100)
+        self.assertEqual({r["water"] for r in races}, set(range(swim_course.WATERS)))
+        self.assertGreaterEqual(len({r["style"] for r in races}), 8)
+        players = [f"honest_{k}" for k in range(4)]
+        for pid in players:
+            self._post_json("/v1/presence/sync", {"player_id": pid, "handle": "@" + pid, "species_name": "A", "stage": "cell",
+                                                  "dna_bundle": {"cell": {"mode": "cell", "name": pid}}})
+        for idx, race in enumerate(races):
+            self.assertIsNotNone(gws.sanitize_swim(race["water"], race["time"], race["track"]), f"race {idx} ({race['style']})")
+            status, body = self._post_json("/v1/swim/sync", {
+                "player_id": players[idx % len(players)], "water": race["water"], "time": race["time"], "track": race["track"],
+            })
+            self.assertEqual(status, 200, f"race {idx} ({race['style']}, water {race['water']}): {body}")
+
+    def test_cheated_swim_tracks_are_refused(self) -> None:
+        self._post_json("/v1/presence/sync", {"player_id": "cheat", "handle": "@Cheat", "species_name": "A", "stage": "cell",
+                                              "dna_bundle": {"cell": {"mode": "cell", "name": "cheat"}}})
+        valid = make_valid_swim_track(1, 22000)
+
+        # 1. Stationary track claiming a fast time.
+        still = [0] * (swim_course.places_in(6000) * 2)
+        # 2. Straight line that never visits the gates.
+        straight = [v for i in range(swim_course.places_in(20000)) for v in (i * 10, 0)]
+        # 3. Does not start at the starting line (4.0 > GATE 3.1).
+        bad_start = [40, 0] + valid[2:]
+        # 4. Skips a middle gate by routing directly from gate 4 to gate 6.
+        course1 = swim_course.COURSES[1]
+        skip_pts = [(0.0, 0.0), *course1[:4], *course1[5:]]
+        seg_lens = [((skip_pts[i][0] - skip_pts[i - 1][0]) ** 2 + (skip_pts[i][1] - skip_pts[i - 1][1]) ** 2) ** 0.5 for i in range(1, len(skip_pts))]
+        total_skip = sum(seg_lens)
+        skip_count = swim_course.places_in(22000)
+        skipped_gate: list[int] = []
+        for idx in range(skip_count):
+            rem = total_skip * (idx / (skip_count - 1))
+            x, z = skip_pts[-1]
+            for k, seg in enumerate(seg_lens):
+                if rem <= seg or k == len(seg_lens) - 1:
+                    f = 0.0 if seg <= 0.0 else min(1.0, rem / seg)
+                    x = skip_pts[k][0] + (skip_pts[k + 1][0] - skip_pts[k][0]) * f
+                    z = skip_pts[k][1] + (skip_pts[k + 1][1] - skip_pts[k][1]) * f
+                    break
+                rem -= seg
+            skipped_gate.extend([round(x * 10.0), round(z * 10.0)])
+        # 5. Reversed gate order (still starts and ends at (0, 0)).
+        reversed_track = [v for i in range(len(valid) - 2, -1, -2) for v in (valid[i], valid[i + 1])]
+        # 6. Stops before the final gate.
+        short_finish = list(valid)
+        short_finish[-2], short_finish[-1] = short_finish[-8], short_finish[-7]
+        short_finish[-4], short_finish[-3] = short_finish[-8], short_finish[-7]
+        short_finish[-6], short_finish[-5] = short_finish[-8], short_finish[-7]
+        # 7. Valid track of water 0 sent for water 1.
+        wrong_water = make_valid_swim_track(0, 22000)
+        # 8. Speed limit exceeded on a single step (222 tenths > MAX_SWIM_LEAP 221).
+        too_fast = list(valid)
+        too_fast[2], too_fast[3] = too_fast[0] + 222, too_fast[1]
+        # 9. Time does not match the number of track points.
+        too_few_pts = valid[:-2]
+        too_many_pts = valid + [0, 0]
+
+        cases = [
+            ("stationary", 1, 6000, still),
+            ("straight line", 1, 20000, straight),
+            ("bad start", 1, 22000, bad_start),
+            ("skipped gate", 1, 22000, skipped_gate),
+            ("reversed order", 1, 22000, reversed_track),
+            ("stopped before finish", 1, 22000, short_finish),
+            ("wrong water", 1, 22000, wrong_water),
+            ("speed limit exceeded", 1, 22000, too_fast),
+            ("too few points", 1, 22000, too_few_pts),
+            ("too many points", 1, 22000, too_many_pts),
+            ("claimed faster time for same track", 1, 21500, valid),
+            ("time below min", 1, 4999, valid),
+            ("time above max", 1, 90001, valid),
+        ]
+        for label, water, ms, track in cases:
+            status, _ = self._post_json("/v1/swim/sync", {"player_id": "cheat", "water": water, "time": ms, "track": track})
+            self.assertEqual(status, 400, f"should refuse: {label}")
+        # Control: the unmodified valid track is accepted.
+        self.assertEqual(self._post_json("/v1/swim/sync", {"player_id": "cheat", "water": 1, "time": 22000, "track": valid})[0], 200)
 
     def test_impossible_villages_are_refused(self) -> None:
         fire = ["fire", 17, 17]

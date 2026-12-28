@@ -1,6 +1,6 @@
 FROM python:3.13-slim
 WORKDIR /app
-COPY gloop_world_server.py raid_battle.py ./
+COPY gloop_world_server.py raid_battle.py swim_course.py ./
 # Mount persistent storage here, otherwise every redeploy forgets all creatures.
 RUN mkdir /data && chown nobody:nogroup /data
 USER nobody
