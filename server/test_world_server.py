@@ -272,6 +272,12 @@ class TestGloopWorldServer(unittest.TestCase):
             self.assertEqual(sync(player)[0], 200)
         homes = {h["id"]: h for h in sync("anna")[1]["homes"]}
         self.assertEqual(sorted(homes), ["ben", "cleo"])
+        rich = {**planet, "land": [96, 0, 82], "marks": {"volcano": [0, 100, 0, 0, 60, 0, -80, 0], "lake": []}}
+        self.assertEqual(sync("cleo", {**rich, "marks": {**rich["marks"], "bomb": [1]}})[0], 200)
+        self.assertEqual(next(h for h in sync("anna")[1]["homes"] if h["id"] == "cleo")["planet"], {**rich, "marks": {"volcano": rich["marks"]["volcano"]}})
+        for wrong in ({"land": [97, 0, 0]}, {"land": 3}, {"marks": []}, {"marks": {"lake": [0, 100, 0]}}, {"marks": {"lake": [0, 100, 0, 3]}}, {"marks": {"lake": [0, 101, 0, 0]}}, {"marks": {"lake": [0, 100, 0, 0] * 4}}, {"marks": {"lake": [0, True, 0, 0]}}):
+            self.assertEqual(sync("cleo", {**planet, **wrong})[0], 400, str(wrong))
+        sync("cleo")
         self.assertEqual((homes["ben"]["by"], homes["ben"]["name"], homes["ben"]["species"], homes["ben"]["planet"], homes["ben"]["ship"]["name"]), ("@ben", "Pben", "Sben", planet, "ben"))
         self.assertTrue(give("anna", "ben", kind="animal")[1]["counted"])
         self.assertFalse(give("anna", "ben")[1]["counted"], "only once a day")

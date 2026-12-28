@@ -10,6 +10,9 @@ const GROUND: float = 6.45
 const FLIGHT: float = 2.4
 const BEAM: float = 1.6
 const LEAVE: float = 1.3
+## How long the planet may be looked at before the news come up.
+const LOOK_AFTER: float = 1.4
+const TONES: Dictionary = {"volcano": UITheme.ACCENT_RED, "lake": UITheme.ACCENT_CYAN}
 ## Where a gift lies in the film, seen from the middle of the planet.
 const STAGE_SPOT: Vector3 = Vector3(0.0, 0.94, 0.34)
 
@@ -20,6 +23,10 @@ var news: Array = [] # Those nobody has watched here yet, oldest first.
 var watching: bool = false
 var _stage: Node = null
 var _wait: float = 1.0
+var _arrived: float = 0.0
+var _arrived_at: int = -1
+## The new thing to which the ship is on its way: {there, left}.
+var _coming: Dictionary = {}
 var _chosen: String = ""
 var _spots: Array[Vector3] = [] # Everything that stands on this planet.
 var _marks: Node3D = null
@@ -123,6 +130,8 @@ func take(raw_homes: Variant, raw_gifts: Variant) -> void:
 			var idx: int = _place_for(home["id"])
 			# The planet the player is looking at does not change under their hands.
 			if idx >= 0 and (idx != _stage._current_sys_idx or not homes.has(idx)):
+				if homes.has(idx) and homes[idx]["id"] == home["id"] and _stage._systems_visited.has(idx):
+					home["news"] = HomeRules.news_between(homes[idx], home)
 				_settle(idx, home)
 	_mark_galaxy()
 	_stage._bond.refresh()
@@ -176,6 +185,14 @@ func _settle(idx: int, home: Dictionary) -> void:
 	p["flora"] = {"small": plan["flora"][0], "medium": plan["flora"][1], "large": plan["flora"][2]}
 	p["fauna"] = {"herbivore_1": plan["fauna"][0], "herbivore_2": plan["fauna"][1], "carnivore": plan["fauna"][2]}
 	p["colony_level"] = plan["colonies"]
+	p.erase("land")
+	if not (plan["land"] as Array).is_empty():
+		p["land"] = plan["land"]
+	p["marks"] = HomeRules.spread_marks(plan["marks"])
+	# What is new since the last visit comes up while the visitor watches.
+	var fresh: String = home["news"]
+	if (p["marks"] as Dictionary).has(fresh):
+		p["marks"][fresh] = (p["marks"][fresh] as Array).slice(0, -4)
 	p["eco_stabilized"] = true
 	p["destroyed"] = false
 	p["_best_t_score"] = 3
@@ -406,6 +423,18 @@ func tick(delta: float) -> void:
 		_guest_ship.rotation.y = -turn + PI
 	_tick_beam(delta)
 	_tick_news_mark(time)
+	if not can_look() or _arrived_at != _stage._current_sys_idx:
+		_arrived = 0.0
+		_coming = {}
+		_arrived_at = _stage._current_sys_idx
+	else:
+		_arrived += delta
+	if _arrived > LOOK_AFTER and _arrived - delta <= LOOK_AFTER:
+		tell_news(int(Time.get_unix_time_from_system() / 86400.0))
+	if not _coming.is_empty():
+		_coming["left"] -= delta
+		if float(_coming["left"]) <= 0.0 or (_coming["there"] as Vector3).angle_to(_stage._flight.up) < 0.42:
+			raise_news()
 	var open: bool = can_give()
 	if open != _row.visible:
 		_row.visible = open
@@ -418,6 +447,69 @@ func tick(delta: float) -> void:
 		_place_row()
 	if watching:
 		_run_film(delta)
+
+
+## Whether the ship is over the home planet of somebody else and nothing distracts from it.
+func can_look() -> bool:
+	var sys: Dictionary = _stage._systems[_stage._current_sys_idx]
+	if watching or _stage._zoom_tier != _stage.ZoomTier.PLANET or _stage._current_planet_idx != 0 or _is_own_home():
+		return false
+	return not bool(sys["hostile"]) and str(sys["owner"]) != "Unbesiedelt" and not bool(sys["planets"][0].get("destroyed", false)) and _stage._enemies.is_empty()
+
+
+## Shows what others have built on their planet since the last visit. Peoples of the galaxy build
+## as well, at most one thing a day, so this works without a connection.
+func tell_news(day: int) -> void:
+	var idx: int = _stage._current_sys_idx
+	var sys: Dictionary = _stage._systems[idx]
+	var p: Dictionary = sys["planets"][0]
+	var who: String = str(sys["owner"])
+	var kind: String = ""
+	if homes.has(idx):
+		kind = homes[idx]["news"]
+		var newest: Array = _newest(idx)
+		if newest.is_empty():
+			return
+		who = homes[idx]["by"]
+		# The ship stops a little above it on the screen, so that it does not hide what comes up.
+		var there: Vector3 = _stage._to_land().inverse() * (newest[0] as Vector3)
+		_stage._flight.go((there + Vector3.UP.slide(there).normalized() * 0.3).normalized() * GROUND)
+		_coming = {"there": there, "left": 5.0}
+	else:
+		var last: int = int(p.get("built_day", 0))
+		p["built_day"] = maxi(day, last)
+		if last == 0 or day <= last or _stage._get_planet_kind(p) == "gas":
+			return
+		var lakes: int = PlanetWork.places(p, "lake").size()
+		var fires: int = PlanetWork.places(p, "volcano").size()
+		kind = "lake" if lakes <= fires else "volcano"
+		if mini(lakes, fires) >= int(PlanetWork.MOST[kind]):
+			return
+		_stage._work_planet(p, TONES[kind], kind)
+		AudioSynth.play_build()
+	_stage._set_status("Neu bei %s seit deinem letzten Besuch: %s!" % [who, HomeRules.WORKS[kind]])
+
+
+## What is new on the planet of another player as [direction, sort], or empty.
+func _newest(idx: int) -> Array:
+	var kind: String = homes[idx]["news"]
+	var all: Array = PlanetWork.places({"marks": HomeRules.spread_marks(homes[idx]["planet"]["marks"])}, kind) if not kind.is_empty() else []
+	return all[-1] if not all.is_empty() else []
+
+
+## The ship is there: now it comes up out of the ground.
+func raise_news() -> void:
+	_coming = {}
+	var idx: int = _stage._current_sys_idx
+	var newest: Array = _newest(idx)
+	if newest.is_empty():
+		return
+	var kind: String = homes[idx]["news"]
+	homes[idx]["news"] = ""
+	var p: Dictionary = _stage._systems[idx]["planets"][0]
+	PlanetWork.mark(p, kind, newest[0], newest[1])
+	_stage._show_work(p, newest[0], TONES[kind], kind)
+	AudioSynth.play_build()
 
 
 func _tick_news_mark(time: float) -> void:

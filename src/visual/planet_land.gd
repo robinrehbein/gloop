@@ -12,8 +12,17 @@ static var _peak: ArrayMesh = null
 
 
 static func seed_of(p: Dictionary) -> Vector3:
+	return Vector3(rolls_of(p)) * 0.73
+
+
+## Three whole numbers that decide where land and sea lie. The home planet of another player brings
+## its own in "land", so that it has the same coasts as in their game.
+static func rolls_of(p: Dictionary) -> Vector3i:
+	var own: Variant = p.get("land")
+	if own is Array and (own as Array).size() == 3:
+		return Vector3i(own[0], own[1], own[2])
 	var roll: int = absi(hash(str(p.get("name", "")) + str(p.get("orbit_r", 0.0))))
-	return Vector3(roll % 97, (roll / 97) % 89, (roll / 8633) % 83) * 0.73
+	return Vector3i(roll % 97, (roll / 97) % 89, (roll / 8633) % 83)
 
 
 ## Height above the highest sea, below zero is water. `dir` is in the planet's own space.

@@ -90,6 +90,9 @@ CRATE_AWAY_SEC = 7 * 86400.0
 MAX_COURSES_KEPT: int = 5
 # A home planet: climate and the levels of plants, animals and colonies.
 HOME_GIFTS: tuple[str, ...] = ("tree", "stone", "animal")
+# Which coasts it has, and how many groves, herds, lakes and volcanoes may stand on it.
+HOME_LAND: tuple[int, ...] = (97, 89, 83)
+HOME_MARKS: dict[str, int] = {"flora": 9, "fauna": 9, "lake": 3, "volcano": 3}
 MAX_HOMES: int = 5
 MAX_HOME_GIFTS_KEPT: int = 8
 MAX_GARDEN_SHOWN: int = 4
@@ -485,6 +488,25 @@ def sanitize_home(raw: Any) -> dict[str, Any] | None:
         if not isinstance(row, list) or len(row) != 3 or any(type(v) not in (int, float) or not 0 <= v <= 3 for v in row):
             return None
         home[key] = [int(v) for v in row]
+    # Both are missing in what older versions of the game send.
+    land = raw.get("land")
+    if land is not None:
+        if not isinstance(land, list) or len(land) != 3 or any(type(v) not in (int, float) or not 0 <= v < top for v, top in zip(land, HOME_LAND)):
+            return None
+        home["land"] = [int(v) for v in land]
+    marks = raw.get("marks")
+    if marks is not None:
+        if not isinstance(marks, dict):
+            return None
+        home["marks"] = {}
+        for key, most in HOME_MARKS.items():
+            flat = marks.get(key, [])
+            if not isinstance(flat, list) or len(flat) % 4 or len(flat) > most * 4:
+                return None
+            if any(type(v) not in (int, float) or not (0 <= v <= 2 if i % 4 == 3 else -100 <= v <= 100) for i, v in enumerate(flat)):
+                return None
+            if flat:
+                home["marks"][key] = [int(v) for v in flat]
     return home
 
 

@@ -154,7 +154,9 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [x] Weltraum: Terraforming geschieht dort, wo das Schiff schwebt. Ein neues Klima läuft als Welle um den Planeten, der Vulkan-Zünder lässt einen rauchenden Kegel aufsteigen (im Meer eine Insel), der Eis-Asteroid schlägt einen Kratersee (im Meer ein Atoll), Gesätes begrünt den Boden ringsum, und Tierherden sind zu sehen. Alles bleibt im Spielstand (`planet_work.gd`)
 - [x] Weltraum: Herden ziehen in weiten Runden umher, bleiben stehen und grasen. Der Leuchtfaden fliegt zur nächsten Herde, hebt zwei Tiere taumelnd an Bord (die übrigen erschrecken, nach einer Weile wächst Nachwuchs nach) und setzt sie auf jungen Welten eins nach dem anderen ab; die Kamera senkt sich dabei. Mengen und Preise sind gleich geblieben (`life_beam.gd`)
 - [ ] Weltraum: Man wählt noch nicht, welche Tierart an Bord kommt, und der Vorrat zeigt nur eine Zahl statt der Tiere
-- [ ] Weltraum: Der Heimatplanet anderer zeigt deren Vulkane, Seen und Herden noch nicht
+- [x] Weltraum: Der Heimatplanet anderer hat jetzt dieselben Küsten, Vulkane, Seen, Haine und Herden wie bei ihnen selbst. Was seit dem letzten Besuch neu ist, steigt vor den Augen des Besuchers auf; offline bauen die Völker der Galaxie höchstens ein Ding am Tag
+- [ ] Weltraum: Der Name am Schiff eines anderen liegt manchmal hinter den Geschenk-Knöpfen oder dem Hinweistext
+- [ ] Tests: Der ganze Lauf braucht fast 2 Minuten; in zwei Hälften nebeneinander wäre er schneller
 
 ## Liste: Kreaturen
 

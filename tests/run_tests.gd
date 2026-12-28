@@ -7696,6 +7696,7 @@ func _test_planet_looks() -> void:
 	await _test_tribe_hunt()
 	await _test_find_race()
 	await _test_beast_song()
+	_test_home_works()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -10147,3 +10148,74 @@ func _test_beast_song() -> void:
 	stage.free()
 	gs.food_points = food_before
 	gs.set_stage_run(gs.Stage.TRIBAL, runs_before)
+
+
+func _test_home_works() -> void:
+	# R275: the home planet of another player has their coasts, volcanoes and lakes, and shows what is new.
+	var rules: GDScript = load("res://src/stages/space/home_rules.gd")
+	var land: GDScript = load("res://src/visual/planet_land.gd")
+	var work: GDScript = load("res://src/stages/space/planet_work.gd")
+	var theirs: Dictionary = {"name": "Lunaris", "orbit_r": 5.5, "temp": 0.0, "atmo": 0.0, "colony_level": 3,
+		"flora": {"small": 3, "medium": 3, "large": 3}, "fauna": {"herbivore_1": 3, "herbivore_2": 3, "carnivore": 3}}
+	work.call("mark", theirs, "volcano", Vector3(0.3, 0.2, 0.9))
+	work.call("mark", theirs, "fauna", Vector3(0.9, 0.1, -0.2), 2)
+	var send: Callable = func() -> Dictionary: return JSON.parse_string(JSON.stringify({"id": "p1", "by": "@Mira", "name": "Lunaris", "species": "Mirali", "planet": rules.call("planet_of", theirs)}))
+	var gs: Node = root.get_node("GameState")
+	var kept: Dictionary = (gs.call("get_stage_run", gs.Stage.SPACE) as Dictionary).duplicate(true)
+	gs.call("set_stage_run", gs.Stage.SPACE, {})
+	var script: GDScript = load("res://src/stages/space/space_stage.gd")
+	var stage: Node3D = script.new()
+	root.add_child(stage)
+	stage.set_process(false)
+	var visits: Node3D = stage._visits
+	visits.call("take", [send.call()], [])
+	var idx: int = visits.homes.keys()[0]
+	var p: Dictionary = stage._systems[idx]["planets"][0]
+	var near: Callable = func(kind: String, i: int) -> bool: return (work.call("places", p, kind)[i][0] as Vector3).angle_to(work.call("places", theirs, kind)[i][0]) < 0.02
+	_assert(land.call("seed_of", p) == land.call("seed_of", theirs) and near.call("volcano", 0) and near.call("fauna", 0) and int(work.call("places", p, "fauna")[0][1]) == 2, "R275: Coasts, volcanoes and herds are those of the other player")
+	_assert(str(visits.homes[idx]["news"]).is_empty(), "R275: At the first visit nothing counts as new")
+	stage._systems_visited[idx] = true
+	work.call("mark", theirs, "lake", Vector3(-0.6, 0.1, 0.7))
+	visits.call("take", [send.call()], [])
+	visits.call("take", [send.call()], [])
+	_assert(visits.homes[idx]["news"] == "lake" and (work.call("places", p, "lake") as Array).is_empty(), "R275: What is new waits for the visitor")
+	stage.call("store_run")
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(gs.call("get_stage_run", gs.Stage.SPACE)))
+	stage.call("_jump_to_system", idx)
+	stage._current_planet_idx = 0
+	stage.call("_set_zoom_tier", stage.ZoomTier.PLANET)
+	_assert(visits.call("can_look"), "R275: Over the planet there is something to look at")
+	visits.call("tell_news", 20000)
+	_assert((work.call("places", p, "lake") as Array).is_empty() and not visits._coming.is_empty(), "R275: The ship flies there first")
+	visits.call("raise_news")
+	_assert(near.call("lake", 0) and stage._work.fresh == "lake" and str(stage._status_lbl.text).contains("@Mira") and str(visits.homes[idx]["news"]).is_empty(), "R275: The new lake comes up in front of the visitor")
+	visits.call("tell_news", 20001)
+	visits.call("raise_news")
+	_assert((work.call("places", p, "lake") as Array).size() == 1, "R275: And only once")
+	var friend: int = -1
+	for i: int in range(stage._systems.size()):
+		if stage._empire_stats.has(stage._systems[i]["owner"]) and not visits.homes.has(i) and not stage._systems[i]["hostile"] and i != stage._home_sys_idx and stage.call("_get_planet_kind", stage._systems[i]["planets"][0]) != "gas":
+			friend = i
+			break
+	stage.call("_jump_to_system", friend)
+	stage._current_planet_idx = 0
+	stage.call("_set_zoom_tier", stage.ZoomTier.PLANET)
+	var q: Dictionary = stage._systems[friend]["planets"][0]
+	var works: Callable = func() -> int: return (work.call("places", q, "lake") as Array).size() + (work.call("places", q, "volcano") as Array).size()
+	var counts: Array = []
+	for day: int in [20000, 20000, 20001, 20001, 19000, 20005]:
+		visits.call("tell_news", day)
+		counts.append(works.call())
+	for day: int in range(20010, 20030):
+		visits.call("tell_news", day)
+	_assert(counts == [0, 0, 1, 1, 1, 2] and works.call() == 6, "R275: Peoples of the galaxy build one thing a day, offline too")
+	stage.free()
+	gs.call("set_stage_run", gs.Stage.SPACE, saved)
+	stage = script.new()
+	root.add_child(stage)
+	stage.set_process(false)
+	_assert(stage._visits.homes[idx]["news"] == "lake" and land.call("seed_of", stage._systems[idx]["planets"][0]) == land.call("seed_of", theirs), "R275: The news and the coasts survive a reload")
+	stage.free()
+	gs.call("set_stage_run", gs.Stage.SPACE, kept)
+	var odd: Dictionary = rules.call("clean_home", {"id": "p9", "planet": {"flora": [1, 1, 1], "fauna": [1, 1, 1], "land": "x", "marks": {"lake": [1, "a", 3, 4, 0, 100, 0, 9], "volcano": 7}}, "news": "bomb"})
+	_assert(odd["planet"]["marks"] == {"lake": [0, 100, 0, 2]} and (odd["planet"]["land"] as Array).is_empty() and odd["news"] == "", "R275: Broken marks are left out, older homes still open")
