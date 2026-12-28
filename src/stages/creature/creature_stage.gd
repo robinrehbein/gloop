@@ -46,6 +46,7 @@ var _obstacles: Array[Vector4] = []
 const LAND_HEARD: float = -3.0
 ## How deep a swimming creature lies in the water.
 const SWIM_DRAFT: float = 0.62
+const GIANT_HEARD: float = 42.0
 const TRACE_DNA: int = 3
 const POLLEN_SHARE: float = 0.35
 var _world: WildWorld = null
@@ -561,6 +562,7 @@ func _spawn_player_and_pack() -> void:
 	_player.position = _nest_pos + Vector3(0.0, 0.0, 2.4)
 	_player.position.y = maxf(IslandBuilder.WATER_LEVEL, island_height(_player.position.x, _player.position.z))
 	add_child(_player)
+	(_player.get_node("ProceduralAnimator") as ProceduralAnimator).stepped.connect(_on_step)
 	await StageBreath.pause()
 
 	_stats = CreatureDNA.compute_stats(GameState.active_creature_dna)
@@ -878,7 +880,9 @@ func _spawn_rival_entry(p2: Vector2, role: String, diet_hint: String, seed_idx: 
 		"attack_cd": 0.0,
 		"aggro_timer": 0.0,
 	}
-	if not is_epic:
+	if is_epic:
+		(actor.get_node("ProceduralAnimator") as ProceduralAnimator).stepped.connect(_on_giant_step.bind(actor))
+	else:
 		FloraKit.limit_range(actor, 80.0)
 		if nring != null:
 			FloraKit.limit_range(nring, 100.0)
@@ -1278,9 +1282,10 @@ func _update_player(delta: float) -> void:
 	# Tactile Sprint Dust Puffs & Water Wade Splash Rings
 	if _is_grounded and cur_spd > 0.85:
 		if in_shallow_water:
+			# Every step makes a ring, see _on_step; without steps the water still parts.
 			_splash_timer -= delta
 			if _splash_timer <= 0.0:
-				_splash_timer = clampf(0.36 - cur_spd * 0.025, 0.14, 0.34)
+				_splash_timer = 0.5
 				_spawn_splash_ring(Vector3(_player.position.x, IslandBuilder.WATER_LEVEL + 0.04, _player.position.z))
 		elif cur_spd > 3.6:
 			_dust_timer -= delta
@@ -1295,6 +1300,55 @@ func _update_player(delta: float) -> void:
 		anim.is_gliding = _is_gliding
 		anim.is_jumping = has_wings and not _is_grounded and not _is_gliding
 		anim.is_swimming = _is_grounded and (raw_h < IslandBuilder.WATER_LEVEL + 0.05)
+
+
+## What a foot meets at a place, see AudioSynth.play_step.
+static func ground_sound(x: float, z: float) -> String:
+	var h: float = island_height(x, z)
+	if h < IslandBuilder.WATER_LEVEL - SWIM_DRAFT:
+		return "swim"
+	if h < IslandBuilder.WATER_LEVEL + 0.08:
+		return "wade"
+	if h < IslandBuilder.SAND_TOP:
+		return "sand"
+	match IslandBuilder.sample_biome(x, z, h):
+		IslandBuilder.Biome.SNOW:
+			return "snow"
+		IslandBuilder.Biome.ROCKY_RIDGE, IslandBuilder.Biome.CANYON, IslandBuilder.Biome.CRYSTAL:
+			return "stone"
+		IslandBuilder.Biome.BEACH, IslandBuilder.Biome.ASH:
+			return "sand"
+	return "grass"
+
+
+func _on_step(other: bool) -> void:
+	var pace: float = Vector2(_player_vel.x, _player_vel.z).length()
+	# Running downhill the feet leave the ground for a frame now and then.
+	if not _is_grounded and (_coyote_timer <= 0.0 or _player_vy > 0.0) or pace < 0.85:
+		return
+	var ground: String = ground_sound(_player.position.x, _player.position.z)
+	if ground in ["swim", "wade"]:
+		_splash_timer = 0.5
+		_spawn_splash_ring(Vector3(_player.position.x, IslandBuilder.WATER_LEVEL + 0.04, _player.position.z))
+	# A stroke takes as long as two steps.
+	if ground != "swim" or other:
+		AudioSynth.play_step(ground, (pace - 1.5) / 8.5, other)
+
+
+## Behind the camera nobody moves the legs, but the giant still has to be heard.
+var _giant_rest: float = 0.0
+var _giant_other: bool = false
+
+
+## The ancient giant can be heard before one stands at its feet.
+func _on_giant_step(other: bool, giant: Node3D) -> void:
+	_giant_rest = 0.0
+	_giant_other = other
+	if _player == null or not is_instance_valid(giant):
+		return
+	var near: float = 1.0 - _player.position.distance_to(giant.position) / GIANT_HEARD
+	if near > 0.0:
+		AudioSynth.play_step("giant", near, other)
 
 
 ## Where feet end up: on the ground, or hanging in the water with the back above it.
@@ -2224,6 +2278,11 @@ func _update_rivals(delta: float) -> void:
 		var is_rogue: bool = bool(r["is_rogue"])
 		var is_allied: bool = bool(r["allied"])
 		var d_player: float = rn.position.distance_to(_player.position)
+
+		if is_epic:
+			_giant_rest += delta
+			if _giant_rest > 0.85 and (rn.get_node("ProceduralAnimator") as ProceduralAnimator).move_speed > 0.5:
+				_on_giant_step(not _giant_other, rn)
 
 		# Toggle floating name tag cleanly by proximity & HUD exclusion rects (360×780 portrait safe)
 		var name_tag: Label3D = r.get("name_tag", null) as Label3D

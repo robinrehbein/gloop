@@ -286,6 +286,51 @@ def sfx_land(o, r, v):  # Landung: weicher Koerper, dann Gras
     at(o, 0.015, noise(0.15, SR, r, 850 - 60 * v, 420, 0.8, attack=0.01, power=1.8), 0.5)
 
 
+def sfx_step_grass(o, r, v):  # Weiche Sohle, Halme federn nach
+    at(o, 0, drum(150 + 9 * v, 0.07, SR, r, 0.0, 0.9), 0.5)
+    at(o, 0.004, noise(0.085, SR, r, 760 + 45 * v, 460, 0.8, attack=0.008, power=2.0), 0.75)
+    at(o, 0.045, noise(0.07, SR, r, 1150 + 60 * v, 1500, 1.0, attack=0.02, power=1.8), 0.2)
+
+
+def sfx_step_sand(o, r, v):  # Koernig: der Fuss sinkt ein und schiebt
+    at(o, 0, drum(128 + 7 * v, 0.06, SR, r, 0.0, 0.8), 0.35)
+    at(o, 0, noise(0.13, SR, r, 980 - 50 * v, 560, 0.9, attack=0.02, power=1.7), 0.6)
+    for k in range(7):
+        at(o, 0.01 + 0.10 * r.random(), noise(0.014, SR, r, 1500 + 500 * r.random(), 1300, 1.8, attack=0.002), 0.24)
+
+
+def sfx_step_stone(o, r, v):  # Kralle auf Fels: trockener Tick ueber dumpfem Tritt
+    at(o, 0, drum(170 + 11 * v, 0.05, SR, r, 0.0, 0.9), 0.5)
+    at(o, 0.002, damped(430 + 32 * v, [(1, 1, 0.030), (1.9, 0.45, 0.016), (3.1, 0.12, 0.008)], 0.06, SR), 0.7)
+    at(o, 0.012, noise(0.05, SR, r, 1150, 800, 1.0, attack=0.003), 0.25)
+
+
+def sfx_step_snow(o, r, v):  # Schnee knirscht: viele kleine Brueche, immer dichter
+    for k in range(16):
+        q = (k / 16.0) ** 0.8
+        at(o, 0.12 * q, noise(0.016, SR, r, 1100 + 500 * r.random() + 40 * v, 1000, 2.2, attack=0.003), 0.3 + 0.4 * q)
+    at(o, 0.02, drum(120 + 6 * v, 0.07, SR, r, 0.0, 0.8), 0.35)
+
+
+def sfx_step_wade(o, r, v):  # Bein durch flaches Wasser: Platsch, dann Tropfen
+    at(o, 0, noise(0.17, SR, r, 1250 - 70 * v, 520, 0.8, attack=0.012, power=2.0), 0.7)
+    at(o, 0.012, drop(250 + 22 * v, 0.12, SR, 0.7, 0.03, 0.4), 0.55)
+    bubbles(o, r, 0.06, 0.13, 4, 520, 1200, 0.32)
+
+
+def sfx_step_swim(o, r, v):  # Schwimmzug: Wasser schiebt sich an, gluckst weg
+    at(o, 0, noise(0.36, SR, r, 420, 900 + 60 * v, 0.9, attack=0.12, power=1.4), 0.7)
+    bubbles(o, r, 0.16, 0.20, 6, 300, 760, 0.4)
+
+
+def sfx_step_giant(o, r, v):  # Riese: der Boden gibt nach, Steinchen huepfen
+    at(o, 0, drum(98 + 6 * v, 0.34, SR, r, 0.05, 1.2), 1.0)
+    at(o, 0.004, drum(265 + 14 * v, 0.16, SR, r, 0.0, 0.9), 0.95)
+    at(o, 0.02, noise(0.26, SR, r, 620, 330, 0.8, attack=0.02, power=1.8), 0.7)
+    for k in range(4):
+        at(o, 0.10 + 0.16 * r.random(), damped(700 + 500 * r.random(), [(1, 1, 0.02)], 0.03, SR), 0.10)
+
+
 def sfx_warp(o, r, v):  # Sternensprung: Anlauf, Riss, dann Glas in der Ferne
     at(o, 0, chirp(146.83, 587.33, 0.62, SR, 0.4, curve=2.0), 0.42)
     at(o, 0, noise(0.66, SR, r, 260, 1500, 1.2, attack=0.55, power=0.6), 0.32)
@@ -319,6 +364,9 @@ SFX = {
     "hurt": (sfx_hurt, 4, -21), "player_down": (sfx_player_down, 1, -17),
     "hoof": (sfx_hoof, 4, -23), "knock": (sfx_knock, 3, -24), "dig": (sfx_dig, 3, -24),
     "flap": (sfx_flap, 4, -22), "hop": (sfx_hop, 3, -24), "land": (sfx_land, 3, -23), "warp": (sfx_warp, 2, -17),
+    "step_grass": (sfx_step_grass, 4, -30), "step_sand": (sfx_step_sand, 4, -30), "step_stone": (sfx_step_stone, 4, -32),
+    "step_snow": (sfx_step_snow, 4, -30), "step_wade": (sfx_step_wade, 4, -27), "step_swim": (sfx_step_swim, 3, -28),
+    "step_giant": (sfx_step_giant, 3, -21),
 }
 
 
