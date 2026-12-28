@@ -1240,17 +1240,14 @@ func _step_place_building(
 		if stage.has_method("_open_city_planner"):
 			stage.call("_open_city_planner", city_idx)
 		return
-	var cur_p_ci: int = _get_int(stage, "_planner_city_idx", -1)
-	if cur_p_ci != city_idx:
+	var builder: Control = stage.get("_builder") as Control
+	if _get_int(builder, "city_idx", -1) != city_idx:
 		_close_planner(stage)
 		return
-	if _has_prop(stage, "_planner_selected_slot"):
-		stage.set("_planner_selected_slot", slot_idx)
-	if stage.has_method("_place_slot_building"):
-		var pre_sb: int = _get_int(game_state, "sporebucks", 0)
-		stage.call("_place_slot_building", kind)
-		var post_sb: int = _get_int(game_state, "sporebucks", 0)
-		_account_money(bot, pre_sb, post_sb, "spend_buildings")
+	var pre_sb: int = _get_int(game_state, "sporebucks", 0)
+	builder.call("build", slot_idx, kind)
+	var post_sb: int = _get_int(game_state, "sporebucks", 0)
+	_account_money(bot, pre_sb, post_sb, "spend_buildings")
 
 
 func _step_diplo_action(
@@ -1343,12 +1340,8 @@ func _step_trigger_power(
 
 
 func _is_planner_open(stage: Node3D) -> bool:
-	if not _has_prop(stage, "_planner_overlay"):
-		return false
-	var ov: Variant = stage.get("_planner_overlay")
-	if ov is Control and is_instance_valid(ov):
-		return (ov as Control).visible
-	return false
+	var builder: Control = stage.get("_builder") as Control
+	return builder != null and builder.visible
 
 
 func _is_diplo_open(stage: Node3D) -> bool:
