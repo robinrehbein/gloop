@@ -15,6 +15,9 @@ config/description="Clean-room 3D evolution mobile game across five stages: Cell
 run/main_scene="res://src/main.tscn"
 config/features=PackedStringArray("4.8", "Mobile")
 config/icon="res://assets/icons/app_icon.png"
+boot_splash/bg_color=Color(0.02, 0.06, 0.1, 1)
+boot_splash/image="res://assets/icons/app_icon_fg.png"
+boot_splash/stretch_mode=0
 
 [autoload]
 

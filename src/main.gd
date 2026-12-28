@@ -63,6 +63,8 @@ func _exit_tree() -> void:
 	_is_transitioning = false
 	_pending_transition.clear()
 	_pause_stage_btns.clear()
+	if _stock != null:
+		_stock.finish()
 	if GameState != null:
 		if GameState.stage_router.get_object() == self:
 			GameState.stage_router = Callable()

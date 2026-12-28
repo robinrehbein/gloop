@@ -8745,6 +8745,11 @@ func _test_creature_rules(gs: Node) -> void:
 		"R302-M: NestDream blocks choice without DNA, emits chosen once, and fits in 360x640 and 640x360%s" % fit_info
 	)
 
+	# Glow works in up to seven halved steps: The hidden warm-up room must be large enough for all of them.
+	_assert(ShaderWarmth.ROOM >> 7 >= 1, "R303-A: The shader warm-up room is large enough for glow")
+	var splash: String = str(ProjectSettings.get_setting("application/boot_splash/image", ""))
+	_assert(splash.begins_with("res://assets/") and ResourceLoader.exists(splash), "R303-B: The game starts with its own picture")
+
 	ti.set("move_vector", prev_move)
 	gs.call("deserialize_state", backup)
 
@@ -11671,11 +11676,15 @@ func _test_stage_stock() -> void:
 	own.needs = {"res://src/stages/cell/cell_stage.gd": PackedStringArray(["res://assets/icons/dna.png", "res://gone.png"])}
 	var seen: Array[float] = []
 	await own.fetch(self, "res://src/stages/cell/cell_stage.gd", func(share: float) -> void: seen.append(share))
-	_assert(own._held.size() == 2 and own._asked.is_empty() and seen[-1] == 1.0, "R271: What is there arrives, what is missing does no harm")
+	_assert(own._held.size() == 2 and own._load == null and seen[-1] == 1.0, "R271: What is there arrives, what is missing does no harm")
 	own.ahead("res://src/stages/cell/cell_stage.gd")
 	own.ahead("res://src/stages/civ/civ_stage.gd")
 	await own.fetch(self, "res://src/stages/civ/civ_stage.gd", func(_share: float) -> void: pass)
-	_assert(own._held.size() == 1 and own._asked.is_empty(), "R271: A change of plans leaves nothing behind (%d)" % own._held.size())
+	_assert(own._held.size() == 1 and own._load == null, "R271: A change of plans leaves nothing behind (%d)" % own._held.size())
+	own.ahead("res://src/stages/cell/cell_stage.gd")
+	own.finish()
+	_assert(own._load == null and own._old.is_empty(), "R271: No loading thread outlives the game")
+	_assert(not (own.get_script() as GDScript).source_code.contains("load_threaded_request("), "R271: Loading ahead keeps off the engine's worker threads, or the game can stand still for ever")
 	var veil: LoadingVeil = LoadingVeil.new()
 	root.add_child(veil)
 	veil.dress(gs.Stage.CIV)

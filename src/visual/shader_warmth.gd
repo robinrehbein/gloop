@@ -9,6 +9,8 @@ extends Node
 ## Seconds after the start of a phase, then between two samples.
 const REST: float = 3.0
 const PACE: float = 0.12
+## Glow halves the picture again and again: A smaller room has no room for all its steps and fails.
+const ROOM: int = 256
 const NEXT: Dictionary[int, Array] = {
 	GameState.Stage.MAIN_MENU: ["menu", "cell"],
 	GameState.Stage.CELL: ["cell", "editor", "creature"],
@@ -107,7 +109,7 @@ func _process(delta: float) -> void:
 func _build_room() -> void:
 	var game: Viewport = get_viewport()
 	_room = SubViewport.new()
-	_room.size = Vector2i(16, 16)
+	_room.size = Vector2i(ROOM, ROOM)
 	_room.own_world_3d = true
 	_room.msaa_3d = game.msaa_3d
 	_room.use_hdr_2d = game.use_hdr_2d
