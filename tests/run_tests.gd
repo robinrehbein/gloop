@@ -7710,6 +7710,7 @@ func _test_later_rounds() -> void:
 	await _test_ride_visit()
 	_test_race_show()
 	_test_cell_feast()
+	_test_rival_work()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -10438,3 +10439,51 @@ func _test_cell_feast() -> void:
 	stage.free()
 	gs.dna_points = dna
 	gs.set_stage_run(gs.Stage.CELL, run)
+
+
+func _test_rival_work() -> void:
+	# R280: every neighbouring village has a trade that gets done; before, most of them stood at a tree for good.
+	var stage: Node3D = load("res://src/stages/tribal/tribal_stage.gd").new()
+	root.add_child(stage)
+	stage.set_process(false)
+	var trade: Node3D = stage._rival_work
+	var names: Dictionary = {}
+	var dry: bool = true
+	var brought: Array[int] = [0, 0, 0, 0, 0]
+	for ri: int in range(5):
+		names[trade.trade(ri)] = true
+	var food: int = root.get_node("GameState").food_points
+	var before: Array[int] = [0, 0, 0, 0, 0]
+	for step: int in range(900):
+		for ri: int in range(5):
+			before[ri] = trade.stock(ri)
+			trade.work(ri, stage._rivals[ri], 0.05)
+			brought[ri] += maxi(0, trade.stock(ri) - before[ri])
+			for w: Dictionary in stage._rivals[ri]["workers"]:
+				var at: Vector3 = (w["node"] as Node3D).position
+				# Shallow water at the ford is fine, the open sea is not.
+				dry = dry and load("res://src/stages/tribal/tribal_terrain.gd").get_height(at.x, at.z) > -0.6
+		trade.tick(0.05)
+	_assert(names.size() == 4, "R280: Neighbours pick fruit, fish, dig and break stone")
+	_assert(brought.min() >= 4, "R280: Every village brings its goods home again and again (%s)" % str(brought))
+	_assert(dry, "R280: Nobody ends up in the sea")
+	_assert(range(5).all(func(ri: int) -> bool: return trade.stock(ri) <= 11) and root.get_node("GameState").food_points == food, "R280: Full stacks are eaten up, the own food stays as it is")
+	var r: Dictionary = stage._rivals[2]
+	var w0: Dictionary = r["workers"][0]
+	w0["marvels"] = true
+	var stood: Vector3 = (w0["node"] as Node3D).position
+	for step: int in range(40):
+		trade.work(2, r, 0.05)
+	var waited: bool = (w0["node"] as Node3D).position.is_equal_approx(stood)
+	w0.erase("marvels")
+	for step: int in range(200):
+		trade.work(2, r, 0.05)
+	_assert(waited and not (w0["node"] as Node3D).position.is_equal_approx(stood), "R280: Whoever marvels leaves the work alone and takes it up again")
+	r["status"] = "conquered"
+	trade.work(2, r, 0.05)
+	stood = (w0["node"] as Node3D).position
+	for step: int in range(60):
+		trade.work(2, r, 0.05)
+	_assert((w0["node"] as Node3D).position.is_equal_approx(stood), "R280: A conquered village rests")
+	root.remove_child(stage)
+	stage.free()
