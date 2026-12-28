@@ -103,6 +103,7 @@ var _player_bite_fx_cd: float = 0.0
 var _thorns_fx_cd: float = 0.0
 var _player_base_scale: float = 0.82
 var _eat_pop: float = 0.0
+var _feast: CellFeast = null
 var _food_plant_mat: StandardMaterial3D = null
 var _food_meat_mat: StandardMaterial3D = null
 
@@ -174,6 +175,8 @@ func _ready() -> void:
 	_vfx = CellVFX.new()
 	_vfx.name = "CellVFX"
 	add_child(_vfx)
+	_feast = CellFeast.new()
+	add_child(_feast)
 
 	_build_environment()
 	_spawn_player()
@@ -931,23 +934,41 @@ func _has_part(part_id: String) -> bool:
 	return false
 
 
-func _on_player_eaten() -> void:
+func _on_player_eaten(eater: Node3D = null) -> void:
 	_growth_progress = CellEcology.after_death(_growth_progress)
 	_player_hp = _player_max_hp
-	_safe_timer = 3.0
+	_safe_timer = 3.0 + CellFeast.HELD
 	_player_vel = Vector3.ZERO
+	TouchInput.vibrate(40)
+	_add_camera_shake(0.36)
+	GameFeel.sound(["play_player_down", "play_splash"])
+	GameFeel.hit_stop(self, 0.14)
+	_set_status("Gefressen!")
+	_eat_pop = 0.0
+	_feast.swallow(_player, _player_base_scale, eater, _clear_giants, _on_hatched)
+
+
+## Out of sight: the giants are somewhere else when the light returns.
+func _clear_giants() -> void:
 	var home: Vector3 = _player.position
+	_cam_at = Vector3.INF
 	for ai: Dictionary in _ai_cells:
 		var node: Node3D = ai.get("node", null) as Node3D
 		if node != null and is_instance_valid(node) and int(ai["tier"]) > _growth_level and node.position.distance_to(home) < 18.0:
 			node.position = home + _safe_norm(node.position - home, Vector3.RIGHT) * 24.0
 			ai["lunge_state"] = "idle"
-	TouchInput.vibrate(40)
+		elif node != null and is_instance_valid(node) and node.position.distance_to(home) < 6.0 * _player_base_scale:
+			node.position = home + _safe_norm(node.position - home, Vector3.RIGHT) * 9.0 * _player_base_scale
+
+
+func _on_hatched() -> void:
+	var home: Vector3 = _player.position
+	_trigger_eat_pop(1.0)
+	TouchInput.vibrate(20)
+	AudioSynth.play_vocal("happy", 1.5)
 	_vfx.spawn_shockwave_ring(home, Color(0.32, 0.92, 0.88), 0.5, 4.5, 0.7)
-	_add_camera_shake(0.36)
-	GameFeel.sound(["play_player_down", "play_splash"])
-	GameFeel.hit_stop(self, 0.14)
-	_spawn_world_popup(home + Vector3(0.0, 0.8, 0.0), "Neu geschlüpft!", Color(0.45, 0.96, 1.0), 20)
+	_vfx.spawn_sparkle_burst(home, Color(0.75, 1.0, 0.95), 10, 3.6, 0.6)
+	_spawn_world_popup(home + _aside(), "Neu geschlüpft!", Color(0.45, 0.96, 1.0), 20)
 	_set_status("Du wurdest gefressen und bist etwas geschrumpft. Meide Zellen mit rotem Ring!")
 
 
@@ -1238,6 +1259,7 @@ func _spawn_ai_cell(rng: RandomNumberGenerator, tier: int, custom_pos: Variant =
 		"panic_bubble_cd": rng.randf_range(0.08, 0.28),
 		"phase": rng.randf_range(0.0, TAU),
 		"dna_reward": dna_reward,
+		"tone": Color.from_string(str((dna.get("colors", {}) as Dictionary).get("base", "")), Color(0.92, 0.36, 0.30)),
 	})
 
 
@@ -1399,6 +1421,7 @@ func _process(delta: float) -> void:
 	_update_foods_and_drops(delta)
 	_update_egg_clusters(delta)
 	_update_ai_cells(delta)
+	_feast.tick(delta)
 	_update_camera(delta)
 	_update_ai_labels()
 	_radar_refresh_accum += delta
@@ -1470,6 +1493,9 @@ func _update_landfall_transition(delta: float) -> void:
 func _update_player(delta: float) -> void:
 	if _player == null or not is_instance_valid(_player):
 		return
+	if _feast.is_held():
+		_player_vel = Vector3.ZERO
+		return
 	var speed_stat: float = float(_stats.get("speed", 6))
 	var max_spd: float = (5.0 + speed_stat * 0.22) * _swim_speed_mult * CellEcology.reach(_growth_level)
 	var mv: Vector2 = TouchInput.move_vector
@@ -1539,7 +1565,7 @@ func _update_player(delta: float) -> void:
 
 
 func _update_foods_and_drops(delta: float) -> void:
-	if _player == null or not is_instance_valid(_player):
+	if _player == null or not is_instance_valid(_player) or _feast.is_held():
 		return
 	var p_pos: Vector3 = _player.position
 	var pickup_r: float = 1.08 * _player_base_scale
@@ -1570,10 +1596,13 @@ func _update_foods_and_drops(delta: float) -> void:
 		var f_y: float = 1.0 - f_breathe * 0.04
 		fn.scale = Vector3(f_xz, f_y, f_xz) * food_size
 
+		var kind: String = str(f["kind"])
+		var can_eat: bool = (player_diet == "omnivore") or (player_diet == "herbivore" and kind == "plant") or (player_diet == "carnivore" and kind == "meat")
+		if can_eat:
+			fn.position += CellFeast.pull(fn.position, _player, _player_base_scale, delta)
 		if fn.position.distance_to(p_pos) < pickup_r:
-			var kind: String = str(f["kind"])
-			var can_eat: bool = (player_diet == "omnivore") or (player_diet == "herbivore" and kind == "plant") or (player_diet == "carnivore" and kind == "meat")
 			if can_eat:
+				_feast.bite(fn as MeshInstance3D, _player)
 				if kind == "plant":
 					_herb_eats += 1
 				else:
@@ -1599,7 +1628,7 @@ func _update_foods_and_drops(delta: float) -> void:
 					_vfx.spawn_sparkle_burst(fn.position, Color(1.0, 0.84, 0.38), 6, 3.8, 0.46)
 					_trigger_eat_pop(1.0)
 				_add_camera_shake(0.10 if kind == "plant" else 0.13)
-				_spawn_world_popup(fn.position + Vector3(0.0, 0.4, 0.0), "+%d DNA" % gained, popup_col, 17)
+				_spawn_world_popup(_player.position + _aside(), "+%d DNA" % gained, popup_col, 17)
 				_apply_growth_scale(true)
 				# Respawn elsewhere
 				fn.position = _hidden_spot(_rng)
@@ -1649,7 +1678,7 @@ func _update_foods_and_drops(delta: float) -> void:
 
 
 func _update_egg_clusters(delta: float) -> void:
-	if _player == null or not is_instance_valid(_player):
+	if _player == null or not is_instance_valid(_player) or _feast.is_held():
 		return
 	var p_pos: Vector3 = _player.position
 	var p_rad: float = 0.95 * _player.scale.x
@@ -1885,7 +1914,7 @@ func _update_ai_cells(delta: float) -> void:
 		node.rotation.y = lerp_angle(node.rotation.y, atan2(norm_vel.x, norm_vel.z), clampf(delta * 6.0, 0.0, 1.0))
 
 		var hit_dist: float = p_rad + 0.72 * base_sc
-		if dist < hit_dist and not (_safe_timer > 0.0 and (is_alpha or tier > _growth_level)):
+		if dist < hit_dist and not _feast.is_held() and not (_safe_timer > 0.0 and (is_alpha or tier > _growth_level)):
 			if is_alpha:
 				# Skill-based Alpha duel: player deals bite damage & Alpha bites back
 				ai["hp"] = float(ai["hp"]) - (16.0 + player_bite * 1.1) * delta * 3.0
@@ -1944,7 +1973,7 @@ func _update_ai_cells(delta: float) -> void:
 					_spawn_world_popup(p_pos + Vector3(0.0, 0.6, 0.0), "-%d" % maxi(1, int(round(dmg * 8.0))), Color(1.0, 0.34, 0.32), 18)
 
 			if _player_hp <= 0.0:
-				_on_player_eaten()
+				_on_player_eaten(node)
 				p_pos = _player.position
 
 		if float(ai["hp"]) <= 0.0:
@@ -1973,6 +2002,7 @@ func _update_ai_cells(delta: float) -> void:
 				AudioSynth.play_eat(true)
 				TouchInput.vibrate(55)
 				_vfx.spawn_alpha_defeat_burst(defeat_pos)
+				_feast.tear(node, ai["tone"], _player)
 				_trigger_eat_pop(1.0)
 				_add_camera_shake(0.46)
 				_spawn_world_popup(defeat_pos + Vector3(0.0, 0.9, 0.0), "ALPHA BESIEGT! +%d" % alpha_dna, Color(1.0, 0.84, 0.28), 23)
@@ -2003,12 +2033,14 @@ func _update_ai_cells(delta: float) -> void:
 			_gain_growth(CellEcology.prey_points(tier, _growth_level, str(_stats.get("diet", "omnivore"))))
 			AudioSynth.play_eat(true)
 			TouchInput.vibrate(25)
+			_feast.tear(node, ai["tone"], _player)
 			_vfx.spawn_meat_burst(node.position, 7)
 			_vfx.spawn_starburst_eat(node.position, Color(1.0, 0.56, 0.34), 10)
 			_vfx.spawn_sparkle_burst(node.position, Color(1.0, 0.84, 0.38), 7, 4.2, 0.50)
 			_trigger_eat_pop(1.0)
 			_add_camera_shake(0.26)
-			_spawn_world_popup(node.position + Vector3(0.0, 0.5, 0.0), "+%d DNA" % reward, Color(1.0, 0.90, 0.34), 20)
+			_cam_zoom = minf(_cam_zoom, 0.86)
+			_spawn_world_popup(_player.position + _aside(), "+%d DNA" % reward, Color(1.0, 0.90, 0.34), 20)
 			_apply_growth_scale(true)
 			# Drop a fresh meat chunk where defeated
 			if _foods.size() < 46:
@@ -2055,6 +2087,8 @@ func _hunt_smaller_cell(hunter: Dictionary, node: Node3D, tier: int, vel: Vector
 	var prey: Node3D = best["node"] as Node3D
 	if best_d < 0.9 * float(hunter["base_scale"]) + 0.6 * float(best["base_scale"]):
 		hunter["feed_cd"] = _rng.randf_range(9.0, 16.0)
+		_feast.tear(prey, best["tone"], node)
+		CellFeast._snap(node, "bite", 0.4)
 		_vfx.spawn_meat_burst(prey.position, 5)
 		if _foods.size() < 46:
 			_spawn_food(_rng, "meat", prey.position)
@@ -2164,6 +2198,11 @@ func _add_camera_shake(amount: float) -> void:
 	_cam_shake_amp = minf(0.85, maxf(_cam_shake_amp, amount))
 
 
+## Room for a number beside the player, away from the jaws.
+func _aside() -> Vector3:
+	return Vector3(1.7 * _player_base_scale, 0.4, -1.5 * _player_base_scale)
+
+
 func _spawn_world_popup(world_pos: Vector3, text: String, col: Color = Color(1.0, 0.94, 0.45), font_size: int = 18) -> void:
 	if _canvas == null or _cam == null:
 		return
@@ -2182,7 +2221,7 @@ func _update_camera(delta: float) -> void:
 	_cam_height = lerpf(_cam_height, target_h * _pinch, 1.0 - exp(-delta * 2.5))
 	var target_fov: float = clampf(68.0 + float(_vision_tier) * 2.2 + (sense_mult - 1.0) * 14.0 + portrait_fov_boost, 68.0, 84.0)
 	_cam_fov = lerpf(_cam_fov, target_fov, delta * 2.5)
-	_cam_zoom = lerpf(_cam_zoom, 1.0, 1.0 - exp(-delta * 2.6))
+	_cam_zoom = lerpf(_cam_zoom, _feast.closeness(), 1.0 - exp(-delta * (5.0 if _feast.is_held() else 2.6)))
 	_cam.fov = minf(92.0, _cam_fov * _cam_zoom)
 	# Look ahead in the direction of travel, so there is more to see where the cell is going.
 	var ahead: Vector3 = (_player_vel * 0.34).limit_length(_cam_height * 0.24)
