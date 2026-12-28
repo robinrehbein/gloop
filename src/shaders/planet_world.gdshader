@@ -9,6 +9,10 @@ uniform float cap : hint_range(0.0, 1.2) = 0.86;
 uniform float sea_glow : hint_range(0.0, 3.0) = 0.0;
 uniform float sea_rough : hint_range(0.0, 1.0) = 0.22;
 uniform float moving : hint_range(0.0, 1.0) = 0.0;
+// Wind-blown bands across open sand.
+uniform float dunes : hint_range(0.0, 1.0) = 0.0;
+// Whether the summits carry snow or bare stone.
+uniform float frost : hint_range(0.0, 1.0) = 1.0;
 uniform vec3 deep_color : source_color = vec3(0.02, 0.22, 0.46);
 uniform vec3 shallow_color : source_color = vec3(0.10, 0.62, 0.72);
 uniform vec3 shore_color : source_color = vec3(0.88, 0.76, 0.54);
@@ -35,14 +39,36 @@ float noise3(vec3 p) {
 		f.z);
 }
 
+// The same noise together with its slope, which costs hardly more than the height alone.
+vec4 slope3(vec3 p) {
+	vec3 i = floor(p);
+	vec3 w = fract(p);
+	vec3 f = w * w * (3.0 - 2.0 * w);
+	vec3 df = 6.0 * w * (1.0 - w);
+	float a = hash31(i);
+	float b = hash31(i + vec3(1, 0, 0));
+	float c = hash31(i + vec3(0, 1, 0));
+	float d = hash31(i + vec3(1, 1, 0));
+	float e = hash31(i + vec3(0, 0, 1));
+	float g = hash31(i + vec3(1, 0, 1));
+	float h = hash31(i + vec3(0, 1, 1));
+	float k = hash31(i + vec3(1, 1, 1));
+	float x0 = mix(a, b, f.x);
+	float x1 = mix(c, d, f.x);
+	float x2 = mix(e, g, f.x);
+	float x3 = mix(h, k, f.x);
+	float y0 = mix(x0, x1, f.y);
+	float y1 = mix(x2, x3, f.y);
+	return vec4(
+		mix(y0, y1, f.z),
+		mix(mix(b - a, d - c, f.y), mix(g - e, k - h, f.y), f.z) * df.x,
+		mix(x1 - x0, x3 - x2, f.z) * df.y,
+		(y1 - y0) * df.z);
+}
+
 // How much of a pattern is left when its waves get as small as the pixels of the screen.
 float kept(float waves, float step_size) {
 	return 1.0 - smoothstep(0.10, 0.42, waves * step_size);
-}
-
-// Continents and ranges without the fine grain.
-float coarse(vec3 p, float bend) {
-	return noise3(p + bend * 0.9) * 0.62 + (1.0 - abs(noise3(p * 2.7 + bend) * 2.0 - 1.0)) * 0.17;
 }
 
 void vertex() {
@@ -54,11 +80,19 @@ void fragment() {
 	vec3 p = d * 1.45 + seed + 20.0;
 	float pixel = length(fwidth(d)) * 0.7;
 	float bend = noise3(p * 1.4 + 7.0);
-	float ridge = 1.0 - abs(noise3(p * 2.7 + bend) * 2.0 - 1.0);
+	vec4 land = slope3(p + bend * 0.9);
+	vec4 range = slope3(p * 2.7 + bend);
+	float ridge = 1.0 - abs(range.x * 2.0 - 1.0);
 	// From far away only the large shapes stay: finer ones would turn into flickering dots.
-	float fine = mix(0.5, noise3(p * 6.5), kept(9.4, pixel));
-	float grain = mix(0.5, noise3(p * 15.0), kept(21.7, pixel));
-	float h = coarse(p, bend) + fine * 0.15 + grain * 0.06;
+	float fine_kept = kept(9.4, pixel);
+	float grain_kept = kept(21.7, pixel);
+	vec4 hills = slope3(p * 6.5);
+	vec4 stones = slope3(p * 15.0);
+	float grit_kept = kept(52.0, pixel);
+	vec4 grit = slope3(p * 36.0);
+	float fine = mix(0.5, hills.x, fine_kept);
+	float grain = mix(0.5, stones.x, grain_kept);
+	float h = land.x * 0.62 + ridge * 0.17 + fine * 0.15 + grain * 0.06;
 
 	// Noise gathers around the middle, so the sea level is stretched to match its share.
 	float level = mix(0.22, 0.74, sea);
@@ -73,21 +107,34 @@ void fragment() {
 	vec3 ground = mix(shore_color, low_color, smoothstep(0.008 - soft, 0.034 + soft * 0.4, soil));
 	ground = mix(ground, high_color, smoothstep(0.07, 0.15, soil + (bend - 0.5) * 0.10));
 	ground = mix(ground, rock_color, smoothstep(0.20 - soft, 0.26 + soft, soil));
-	ground = mix(ground, peak_color, smoothstep(0.30 - soft, 0.335 + soft, soil));
 	ground *= mix(0.80, 1.14, grain) * mix(0.90, 1.08, ridge);
+	// Dunes lie across the wind and bend around the hills.
+	float wave = sin(p.y * 58.0 + bend * 16.0 + hills.x * 5.0) * 0.5 + 0.5;
+	float sand = dunes * kept(11.0, pixel) * (1.0 - smoothstep(0.16, 0.26, soil));
+	ground *= 1.0 - sand * 0.26 * wave * wave;
+
+	// Snow keeps its folds: blue in the hollows, bright only on the crests.
+	float fold = clamp(ridge * 0.55 + fine * 0.65 + (grain - 0.5) * 0.5 + (grit.x - 0.5) * 0.35 * grit_kept - 0.10, 0.0, 1.0);
+	vec3 snow = mix(vec3(0.42, 0.66, 1.0), vec3(0.92, 0.97, 1.0), smoothstep(0.30, 0.80, fold)) * mix(0.34, 1.0, fold);
+	ground *= mix(1.0, mix(0.55, 1.22, fold), smoothstep(0.05, 0.20, soil));
+	ground *= 1.0 + (grit.x - 0.5) * 0.30 * grit_kept;
+	float crown = smoothstep(0.30 - soft, 0.335 + soft, soil + (grain - 0.5) * 0.05);
+	ground = mix(ground, peak_color * mix(vec3(mix(0.74, 1.04, fold)), snow * 0.62, frost), crown);
 
 	float ice = smoothstep(cap - 0.02, cap + 0.03, abs(d.y) + (fine - 0.5) * 0.16 + (bend - 0.5) * 0.10);
 	vec3 col = mix(wet, ground, dry);
-	col = mix(col, vec3(0.70, 0.79, 0.87) * mix(0.88, 1.04, grain), ice);
+	// Old ice breaks along thin blue lines.
+	float crack = smoothstep(0.095, 0.035, abs(hills.x - 0.5) + stones.x * 0.05) * fine_kept;
+	vec3 sheet = vec3(0.55, 0.62, 0.70) * snow;
+	sheet = mix(sheet, vec3(0.14, 0.40, 0.56), crack * 0.70);
+	col = mix(col, sheet, ice);
 	float open_sea = (1.0 - dry) * (1.0 - ice);
 
-	// Mountains catch the light: two more looks at the coarse shape give the slope.
-	vec3 side = normalize(cross(d, abs(d.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
-	vec3 front = cross(d, side);
-	float base = coarse(p, bend);
-	float to_side = coarse(p + side * 0.05, bend) - base;
-	float to_front = coarse(p + front * 0.05, bend) - base;
-	vec3 lean = (side * to_side + front * to_front) * 5.0 * dry * (1.0 - ice * 0.6);
+	// Mountains catch the light: the slope of every layer tilts the ground.
+	vec3 rise = land.yzw * 0.62 - range.yzw * clamp((range.x - 0.5) * 12.0, -1.0, 1.0) * 0.92;
+	rise += hills.yzw * 0.55 * fine_kept + stones.yzw * 0.40 * grain_kept + grit.yzw * 0.22 * grit_kept;
+	rise -= d * dot(rise, d);
+	vec3 lean = rise * 0.52 * max(dry, ice);
 	NORMAL = normalize(NORMAL - (VIEW_MATRIX * MODEL_MATRIX * vec4(lean, 0.0)).xyz / length(MODEL_MATRIX[0].xyz));
 
 	ALBEDO = col;

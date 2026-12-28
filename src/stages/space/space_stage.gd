@@ -1066,6 +1066,8 @@ func _make_planet_look(p: Dictionary, p_kind: String, sun_way: Vector3 = Vector3
 	mat.set_shader_parameter("cap", {"gaia": 0.90, "desert": 1.10 - life * 0.14, "lava": 1.20, "ice": 0.62 + life * 0.20}[p_kind])
 	mat.set_shader_parameter("sea_glow", 1.5 if p_kind == "lava" else 0.0)
 	mat.set_shader_parameter("sea_rough", {"gaia": 0.36, "desert": 0.80 - life * 0.4, "lava": 0.70, "ice": 0.30}[p_kind])
+	mat.set_shader_parameter("dunes", 1.0 - life if p_kind == "desert" else 0.0)
+	mat.set_shader_parameter("frost", {"gaia": 1.0, "desert": life, "lava": 0.0, "ice": 1.0}[p_kind])
 	mat.set_shader_parameter("moving", 1.0 if p_kind == "gaia" or p_kind == "lava" else 0.0)
 	return mat
 
