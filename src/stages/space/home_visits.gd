@@ -181,15 +181,12 @@ func _settle(idx: int, home: Dictionary) -> void:
 	p["_best_t_score"] = 3
 
 
-## Names over the stars where others live, with a heart as long as they wait for a gift.
+## A heart over the stars where others live, as long as they wait for a gift. Their names are on the flags.
 func _mark_galaxy() -> void:
 	for old: Node in _marks.get_children():
 		old.queue_free()
 	for idx: int in homes:
 		var at: Vector3 = _stage._systems[idx]["pos"]
-		var tag: Label3D = make_tag(homes[idx]["by"], 0.030)
-		tag.position = at + Vector3(0.0, 0.5, 2.6)
-		_marks.add_child(tag)
 		if not given.has(idx):
 			var wish: Node3D = RaidVisit.bubble("heart", 1 + idx)
 			wish.position = at + Vector3(0.0, 2.2, -1.4)

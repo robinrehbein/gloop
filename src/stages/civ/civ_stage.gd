@@ -93,7 +93,7 @@ var _unification_announced: bool = false
 
 # HUD references
 var _hud_canvas: CanvasLayer = null
-var _signs: CitySigns = null
+var _signs: PlaceSigns = null
 var _root_margin: MarginContainer
 var _top_margin: MarginContainer = null
 var _money_chip: Dictionary = {}
@@ -1780,16 +1780,14 @@ func _update_signs(delta: float) -> void:
 	_signs.visible = not _is_modal_open() and not _transitioning_to_space
 	if not _signs.visible:
 		return
-	while _signs.flags.size() < _cities.size():
-		_signs.flags.append(CitySigns.Flag.new())
 	var eye: Vector3 = _globe_root.to_local(_cam.global_position).normalized()
 	for ci: int in range(_cities.size()):
 		var c: Dictionary = _cities[ci]
-		var one: CitySigns.Flag = _signs.flags[ci]
+		var one: PlaceSigns.Flag = _signs.flag(str(ci))
 		var own: bool = str(c["owner"]) == "player"
 		var n: Vector3 = c["normal"]
 		one.title = str(c["name"])
-		one.guest = "" if own else str(c["owner_handle"]).strip_edges()
+		one.note = "" if own else str(c["owner_handle"]).strip_edges()
 		one.tone = UITheme.ACCENT_CYAN if own else CivDiplomacy.status_color(str(c["diplomacy_status"]))
 		one.icon = AssetLib.icon("city" if own else str(TownRules.ICONS.get(str(c["style"]), "city")), 24)
 		one.chosen = _selected_geyser_idx < 0 and ci == _selected_city_idx
@@ -2316,7 +2314,7 @@ func _build_ui() -> void:
 	_hud_canvas = CanvasLayer.new()
 	_hud_canvas.layer = 12
 	add_child(_hud_canvas)
-	_signs = CitySigns.new()
+	_signs = PlaceSigns.new()
 	_hud_canvas.add_child(_signs)
 
 	_root_margin = MarginContainer.new()

@@ -61,8 +61,9 @@ var _galaxy_blank: Array[int] = []
 var _flight: PlanetFlight = PlanetFlight.new()
 ## Follows the ship on the night side of a planet, by day it is off.
 var _moon: DirectionalLight3D
-var _star_tags: Array[Label3D] = []
-var _star_tag_wait: float = 0.0
+var _signs: PlaceSigns = null
+var _flagged_stars: Array[int] = []
+var _star_wait: float = 0.0
 
 # Captain progression & badges
 var _captain_xp: int = 0
@@ -1491,8 +1492,7 @@ func _rebuild_system_view() -> void:
 		pm.position = Vector3(cos(ang) * orb_r, 0.0, sin(ang) * orb_r)
 		_system_group.add_child(pm)
 		p["sys_node"] = pm
-		var title: String = str(p["name"])
-		pm.add_child(_make_system_tag("Trümmer" if is_dest else title, -p_rad - 0.75, Color(1.0, 0.92, 0.66) if _is_home_world(pi) else Color(0.80, 0.93, 0.96)))
+		pm.set_meta("reach", p_rad * (1.5 if p_kind == "gas" else 1.2))
 
 		if not is_dest and (p_kind == "gaia" or t_sc >= 2):
 			var c_shell: MeshInstance3D = PartMeshFactory._sphere(p_rad * 1.045, AssetLib.make_clouds_material())
@@ -1531,7 +1531,6 @@ func _rebuild_system_view() -> void:
 			_apply_space_prop_rim(st_glb, 0.38, 0.36, 0.90)
 			_space_station = st_glb
 			_system_group.add_child(_space_station)
-			_space_station.add_child(_make_system_tag("Handel", 1.5, UITheme.ACCENT_AMBER))
 			_station_orbit_ang = 0.4
 
 	# Outer Asteroid Belt of tumbling cratered rocks with ore veins & crystal clusters
@@ -2146,24 +2145,13 @@ func _process(delta: float) -> void:
 
 	_visits.tick(delta)
 	_bond.tick(delta)
+	_tick_signs(delta)
 	_update_hud()
 
 
 ## The planet other peoples or the player call home, it carries its own name.
 func _is_home_world(pi: int) -> bool:
 	return pi == 0 and (_current_sys_idx == _home_sys_idx or (_visits != null and _visits.homes.has(_current_sys_idx)))
-
-
-## Written below (negative) or above a thing in the system view, whichever way the thing turns.
-static func _make_system_tag(text: String, away: float, color: Color) -> Label3D:
-	var tag: Label3D = HomeVisits.make_tag(text, 0.0165)
-	tag.name = "SystemTag"
-	tag.modulate = color
-	tag.offset.y = away / tag.pixel_size
-	tag.no_depth_test = true
-	tag.render_priority = 6
-	tag.outline_render_priority = 5
-	return tag
 
 
 ## A glowing trail behind the traders (nose towards +Z).
@@ -2258,32 +2246,100 @@ func _tick_system_landmarks(delta: float, planets: Array) -> void:
 					snode.look_at(cur_p + tang.normalized(), Vector3.UP, true)
 
 
-## Names for the stars around the ship; more of them at once would only be noise.
-func _tick_star_names(delta: float) -> void:
-	_star_tag_wait -= delta
-	if _star_tag_wait > 0.0:
+## Flags at the planets of a system or at the stars around the ship.
+func _tick_signs(delta: float) -> void:
+	_signs.visible = _zoom_tier != ZoomTier.PLANET and not _core_fight and not (_dip_dialog != null and _dip_dialog.visible) and not (_finale_overlay != null and _finale_overlay.visible)
+	if not _signs.visible:
 		return
-	_star_tag_wait = 0.25
-	var near: Array = []
-	for i: int in range(_systems.size()):
-		if _visits == null or not _visits.homes.has(i):
-			near.append([(_systems[i]["pos"] as Vector3).distance_squared_to(_ship_pos), i])
-	near.sort()
-	for n: int in range(STAR_TAGS):
-		if n >= _star_tags.size():
-			var made: Label3D = HomeVisits.make_tag("", 0.026)
-			made.name = "StarName_%d" % n
-			_galaxy_group.add_child(made)
-			_star_tags.append(made)
-		var sys: Dictionary = _systems[near[n][1]]
-		var tag: Label3D = _star_tags[n]
-		tag.text = str(sys["name"])
-		tag.position = (sys["pos"] as Vector3) + Vector3(0.0, 0.5, 2.5)
-		tag.modulate = Color(1.0, 0.62, 0.58) if bool(sys["hostile"]) else (Color(1.0, 0.95, 0.75) if near[n][1] == _home_sys_idx else Color(0.80, 0.93, 0.96))
+	if _zoom_tier == ZoomTier.SYSTEM:
+		_flag_system()
+	else:
+		_flag_stars(delta)
+	_signs.blockers = _hud_rects()
+	var gear: float = 76.0
+	_signs.blockers.append(Rect2(_signs.get_viewport_rect().size.x - gear, 0.0, gear, gear))
+	var ship_at: Vector2 = _cam.unproject_position(_ship_pos)
+	_signs.crowd = [Rect2(ship_at, Vector2.ZERO).grow(ship_at.distance_to(_cam.unproject_position(_ship_pos + _cam.global_basis.x * 1.3)))]
+	_signs.arrange(_cam, Vector3.ZERO, delta)
+
+
+func _flag_system() -> void:
+	var sys: Dictionary = _systems[_current_sys_idx]
+	for pi: int in range((sys["planets"] as Array).size()):
+		var p: Dictionary = sys["planets"][pi]
+		var kind: String = _get_planet_kind(p)
+		var one: PlaceSigns.Flag = _signs.flag("planet_%d" % pi)
+		one.title = str(p["name"])
+		one.note = str(WORLD_TITLES.get(kind, ""))
+		one.note_tone = Color(0.72, 0.84, 0.88)
+		one.icon = AssetLib.icon("planet", 24)
+		one.tone = UITheme.ACCENT_RED if bool(sys["hostile"]) else UITheme.TEXT_MUTED
+		one.part = 0.0
+		if bool(p["destroyed"]):
+			one.note = "Trümmer"
+			one.icon = AssetLib.icon("close", 24)
+		elif bool(p["colonized"]):
+			one.icon = AssetLib.icon("city", 24)
+			one.tone = UITheme.ACCENT_CYAN if _is_home_world(pi) else UITheme.ACCENT_GREEN
+			one.note = "Heimat" if _is_home_world(pi) else "Kolonie"
+			var stored: int = int(p["spice_stored"])
+			if stored > 0:
+				one.note = "%d Glimmersalz" % stored
+				one.note_tone = UITheme.ACCENT_AMBER
+				one.part = float(stored) / maxf(1.0, float(p["spice_cap"]))
+				one.part_tone = UITheme.ACCENT_AMBER
+		elif _is_home_world(pi):
+			one.icon = AssetLib.icon("city", 24)
+			one.tone = UITheme.ACCENT_AMBER
+			one.note = str(_visits.homes[_current_sys_idx]["by"])
+			one.note_tone = UITheme.ACCENT_AMBER
+		one.spot = (p["sys_node"] as Node3D).global_position
+		one.reach = float((p["sys_node"] as Node3D).get_meta("reach"))
+		one.lean = Vector2.DOWN
+	if is_instance_valid(_space_station):
+		var trade: PlaceSigns.Flag = _signs.flag("station")
+		trade.title = "Handel"
+		trade.icon = AssetLib.icon("gold", 24)
+		trade.tone = UITheme.ACCENT_AMBER
+		trade.spot = _space_station.global_position
+		trade.reach = 1.0
+
+
+## More than the nearest stars at once would only be noise. Homes of others always have a flag.
+func _flag_stars(delta: float) -> void:
+	_star_wait -= delta
+	if _star_wait <= 0.0:
+		_star_wait = 0.25
+		var near: Array = []
+		_flagged_stars = []
+		for i: int in range(_systems.size()):
+			if _visits.homes.has(i):
+				_flagged_stars.append(i)
+			else:
+				near.append([(_systems[i]["pos"] as Vector3).distance_squared_to(_ship_pos), i])
+		near.sort()
+		for n: int in range(mini(STAR_TAGS, near.size())):
+			_flagged_stars.append(int(near[n][1]))
+	for i: int in _flagged_stars:
+		var sys: Dictionary = _systems[i]
+		var one: PlaceSigns.Flag = _signs.flag("star_%d" % i)
+		one.title = str(sys["name"])
+		one.icon = AssetLib.icon("star", 24)
+		one.tone = UITheme.ACCENT_RED if bool(sys["hostile"]) else (UITheme.ACCENT_CYAN if i == _home_sys_idx else UITheme.TEXT_MUTED)
+		one.note = "Heimat" if i == _home_sys_idx else ""
+		one.note_tone = Color(0.72, 0.84, 0.88)
+		if _visits.homes.has(i):
+			one.title = str(_visits.homes[i]["name"])
+			one.note = str(_visits.homes[i]["by"])
+			one.note_tone = UITheme.ACCENT_AMBER
+			one.tone = UITheme.ACCENT_AMBER
+		one.chosen = i == _current_sys_idx
+		one.spot = sys["pos"]
+		one.reach = 1.8
+		one.lean = Vector2.DOWN
 
 
 func _tick_galaxy_visuals(delta: float) -> void:
-	_tick_star_names(delta)
 	if _home_star_inner_ring != null and is_instance_valid(_home_star_inner_ring):
 		_home_star_inner_ring.rotation.y += delta * 0.45
 	if _home_star_outer_ring != null and is_instance_valid(_home_star_outer_ring):
@@ -2802,6 +2858,10 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 
 	if _visits.tap(screen_pos) or _bond.tap(screen_pos) or _aim.tap(screen_pos):
 		return
+	var flag: int = _signs.hit(screen_pos)
+	if flag >= 0:
+		_follow_flag(_signs.flags[flag].key)
+		return
 
 	var origin: Vector3 = _cam.project_ray_origin(screen_pos)
 	var dir: Vector3 = _cam.project_ray_normal(screen_pos)
@@ -2828,12 +2888,7 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 				best_d = d
 				best_i = i
 		if best_i >= 0:
-			var rank_info: Dictionary = SpaceCatalogScript.get_rank_for_xp(_captain_xp)
-			var max_jump: float = 20.0 + float(_drive_level) * 14.0 + float(rank_info.get("drive_bonus", 0.0))
-			if (_systems[best_i]["pos"] as Vector3).distance_to(_systems[_current_sys_idx]["pos"] as Vector3) <= max_jump:
-				_jump_to_system(best_i)
-			else:
-				_set_status("Zu weit (Max %.0f LJ)! Verbessere Antrieb oder Kapitäns-Rang." % max_jump)
+			_try_jump(best_i)
 	elif _zoom_tier == ZoomTier.PLANET:
 		var way: Vector3 = PlanetFlight.touched(_cam, screen_pos)
 		if way != Vector3.ZERO:
@@ -2855,11 +2910,34 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 				var vp: Vector3 = sn.position - origin
 				var dp: float = sn.position.distance_to(origin + dir * maxf(0.0, vp.dot(dir)))
 				if dp < 2.9:
-					_current_planet_idx = pi
-					_refresh_planet_visuals()
-					_set_zoom_tier(ZoomTier.PLANET)
-					AudioSynth.play_click()
+					_enter_planet(pi)
 					return
+
+
+func _follow_flag(key: String) -> void:
+	if key == "station":
+		AudioSynth.play_click()
+		_open_trade()
+	elif key.begins_with("planet_"):
+		_enter_planet(int(key.trim_prefix("planet_")))
+	else:
+		_try_jump(int(key.trim_prefix("star_")))
+
+
+func _enter_planet(pi: int) -> void:
+	_current_planet_idx = pi
+	_refresh_planet_visuals()
+	_set_zoom_tier(ZoomTier.PLANET)
+	AudioSynth.play_click()
+
+
+func _try_jump(idx: int) -> void:
+	var rank_info: Dictionary = SpaceCatalogScript.get_rank_for_xp(_captain_xp)
+	var max_jump: float = 20.0 + float(_drive_level) * 14.0 + float(rank_info.get("drive_bonus", 0.0))
+	if (_systems[idx]["pos"] as Vector3).distance_to(_systems[_current_sys_idx]["pos"] as Vector3) <= max_jump:
+		_jump_to_system(idx)
+	else:
+		_set_status("Zu weit (Max %.0f LJ)! Verbessere Antrieb oder Kapitäns-Rang." % max_jump)
 
 
 func _jump_to_system(target_idx: int) -> void:
@@ -4195,6 +4273,8 @@ func _build_ui() -> void:
 	canvas.layer = 12
 	add_child(canvas)
 	_hud_canvas = canvas
+	_signs = PlaceSigns.new()
+	canvas.add_child(_signs)
 	_aim = SpaceAim.new(self)
 	canvas.add_child(_aim)
 	canvas.move_child(_aim, 0)
@@ -4957,6 +5037,14 @@ func _update_hud() -> void:
 		_sync_hud_geometry()
 
 
+func _hud_rects() -> Array[Rect2]:
+	var rects: Array[Rect2] = []
+	for c: Control in [_top_bar, _quick_orb_bar, _bot_panel, _eco_bar_panel, _radar, _info_pill, _visits.gift_row() if _visits != null else null, _bond.offer_row() if _bond != null else null]:
+		if c != null and c.visible and c.size.x > 1.0 and c.size.y > 1.0:
+			rects.append(c.get_global_rect())
+	return rects
+
+
 func _sync_hud_geometry() -> void:
 	if not is_inside_tree():
 		return
@@ -4974,11 +5062,7 @@ func _sync_hud_geometry() -> void:
 		_radar_wrap.add_theme_constant_override("margin_bottom", int(round(clearance)))
 	if TouchInput.is_gameplay_capture_enabled():
 		TouchInput.set_joystick_bottom_clearance(clearance)
-		var rects: Array[Rect2] = []
-		for c: Control in [_top_bar, _quick_orb_bar, _bot_panel, _eco_bar_panel, _radar, _info_pill, _visits.gift_row() if _visits != null else null, _bond.offer_row() if _bond != null else null]:
-			if c != null and c.visible and c.size.x > 1.0 and c.size.y > 1.0:
-				rects.append(c.get_global_rect())
-		TouchInput.set_hud_exclusion_rects(rects)
+		TouchInput.set_hud_exclusion_rects(_hud_rects())
 
 
 func _on_layout_changed(_info: Dictionary) -> void:
