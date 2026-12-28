@@ -61,10 +61,46 @@ func stock(ri: int) -> int:
 	return int(_yards[ri]["stock"])
 
 
+## The nearest place to `pos` where a hut does not stand with one side in the water.
+static func dry_place(pos: Vector3) -> Vector3:
+	for ring: int in range(9):
+		for k: int in range(1 if ring == 0 else 16):
+			var at: Vector3 = pos + Vector3.BACK.rotated(Vector3.UP, TAU * float(k) / 16.0) * 0.5 * float(ring)
+			var dry: bool = true
+			for q: int in range(12):
+				var edge: Vector3 = at + Vector3.BACK.rotated(Vector3.UP, TAU * float(q) / 12.0) * 2.3
+				dry = dry and not TribalTerrain.is_water(edge.x, edge.z)
+			if dry:
+				return at
+	return pos
+
+
+## Which way the door of a village looks: to the middle of the island, or as close to that as fire, banner
+## and stores all stand on dry ground.
+static func facing(pos: Vector3) -> Vector3:
+	var inward: Vector3 = Vector3(-pos.x, 0.0, -pos.z)
+	inward = inward.normalized() if inward.length() > 0.001 else Vector3.FORWARD
+	for k: int in range(13):
+		var turned: Vector3 = inward.rotated(Vector3.UP, (float((k + 1) / 2) * PI / 6.0) * (1.0 if k % 2 == 1 else -1.0))
+		var side: Vector3 = Vector3(-turned.z, 0.0, turned.x)
+		var dry: bool = true
+		for spot: Vector2 in [Vector2(3.1, 0.65), Vector2(4.6, 0.65), Vector2(1.8, -2.4), Vector2(4.4, -0.7), Vector2(0.0, 3.1), Vector2(2.5, 3.3)]:
+			var at: Vector3 = pos + turned * spot.x + side * spot.y
+			dry = dry and not TribalTerrain.is_water(at.x, at.z)
+		if dry:
+			return turned
+	return inward
+
+
+## Where the goods are stacked.
+func store(ri: int) -> Vector3:
+	return _yards[ri]["store"]
+
+
 func _build_yard(r: Dictionary, trade_name: String) -> Dictionary:
 	var pos: Vector3 = r["pos"]
 	var yard: Dictionary = {"trade": trade_name, "home": pos, "stock": LEFT_OVER, "pop": 0.0, "place": -1}
-	var inward: Vector3 = Vector3(-pos.x, 0.0, -pos.z).normalized()
+	var inward: Vector3 = facing(pos)
 	var side: Vector3 = Vector3(-inward.z, 0.0, inward.x)
 	# In front of the food pile that every village has.
 	var mat_at: Vector3 = _ground(pos + side * 3.3 + inward * 2.5)
