@@ -7711,6 +7711,7 @@ func _test_later_rounds() -> void:
 	_test_race_show()
 	_test_cell_feast()
 	_test_rival_work()
+	_test_travel_sound()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -10487,3 +10488,46 @@ func _test_rival_work() -> void:
 	_assert((w0["node"] as Node3D).position.is_equal_approx(stood), "R280: A conquered village rests")
 	root.remove_child(stage)
 	stage.free()
+
+
+func _test_travel_sound() -> void:
+	# R281: rides are heard as long as they last, and change over without a jump.
+	var audio: Node = root.get_node("AudioSynth")
+	for kind: String in audio._TRAVEL:
+		var loop: AudioStreamWAV = load("res://assets/audio/music/ride_%s.wav" % kind)
+		_assert(loop != null and loop.loop_mode == AudioStreamWAV.LOOP_FORWARD, "R281: The %s ride runs in a loop" % kind)
+	for i: int in range(20):
+		audio.travel("land", 1.0)
+		audio._mix_travel(0.05)
+	var rolling: bool = audio._travel_kind == "land" and is_equal_approx(audio._travel_gain, 1.0)
+	audio.travel("sea", 1.0)
+	audio._mix_travel(0.05)
+	var fading: bool = audio._travel_kind == "land" and audio._travel_gain < 1.0
+	for i: int in range(20):
+		audio.travel("sea", 0.5)
+		audio._mix_travel(0.05)
+	_assert(rolling and fading and audio._travel_kind == "sea" and is_equal_approx(audio._travel_gain, 0.5), "R281: One ride fades out before the next begins")
+	for i: int in range(20):
+		audio._mix_travel(0.05)
+	_assert(audio._travel_gain == 0.0 and not audio._travel.playing, "R281: Without a ride it falls silent by itself")
+	audio.travel("rocket", 1.0)
+	audio.travel("air", NAN)
+	audio._mix_travel(0.05)
+	_assert(audio._travel_wish == "air" and audio._travel_gain == 0.0, "R281: Unknown rides and broken numbers do no harm")
+	audio._travel_hold = 0.0
+
+	# Who rides, hears it; whoever stands or walks alone, does not.
+	var friend: Node3D = load("res://src/stages/tribal/horn_friend.gd").new()
+	friend.beast = Node3D.new()
+	friend._pace = friend.RIDE_PACE
+	audio._travel_wish = ""
+	friend._tread(0.0)
+	var alone: bool = audio._travel_wish == ""
+	friend.rider = {"node": null}
+	friend._tread(0.0)
+	_assert(alone and audio._travel_wish == "wind", "R281: Wind blows only around riders")
+	audio._travel_hold = 0.0
+	audio._travel_wish = ""
+	audio._travel_kind = ""
+	friend.beast.free()
+	friend.free()
