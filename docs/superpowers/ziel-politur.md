@@ -120,7 +120,8 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [ ] Weltraum: Ein Bund könnte mehr gemeinsam tun (ein Riff, ein Riesenkristall oder ein Festplanet, an dem alle nacheinander bauen)
 - [x] Weltraum: Das Schiff fliegt mit Stick oder Tipp rund um den Planeten, holt über Schloten Glimmersalz hoch, die Nachtseite liegt im Mondlicht
 - [ ] Weltraum: Auf dem Heimatplaneten sind die Schneeflächen im Sonnenlicht überstrahlt
-- [ ] Weltraum: Geschosse sind schlichte Kugeln, und beim Flug um den Planeten gehen sie durch den Boden
+- [x] Weltraum: Jede Waffe hat ihr eigenes Geschoss (Bolzen, Lanze, Rakete mit Schweif, dunkle Kugel mit Ringen), Schüsse folgen der Rundung des Planeten, Schiffe zerbrechen in Funken und Trümmer, der Schild leuchtet an der Trefferstelle, gezielt wird auf den nächsten Feind
+- [ ] Weltraum: Welcher Feind das Ziel ist, sieht man nicht und kann man nicht durch Antippen wählen
 - [ ] Weltraum: Terraforming wirkt überall gleich, statt dort, wo das Schiff steht
 
 ## Liste: Kreaturen
