@@ -387,7 +387,7 @@ func _hit(yard: Dictionary, w: Dictionary, kind: String, goal: Vector3, last: bo
 				chip.scale = Vector3.ONE * randf_range(0.28, 0.45)
 				_throw(chip, face, _ground(face + Vector3(randf_range(-1.3, 1.3), 0.0, randf_range(0.2, 1.3))), 0.5, 0.7)
 			if _is_near(node.position):
-				AudioSynth.play_snap()
+				AudioSynth.play_knock()
 		"root":
 			var beds: Array[Vector3] = yard["beds"]
 			var near: int = 0
@@ -397,6 +397,8 @@ func _hit(yard: Dictionary, w: Dictionary, kind: String, goal: Vector3, last: bo
 			if last:
 				(yard["ripe"] as Array[float])[near] = 0.0
 				_throw(_one("root"), beds[near], hands, 0.45, 0.8)
+				if _is_near(node.position):
+					AudioSynth.play_dig()
 			else:
 				yard["tug"] = near
 				yard["tugged"] = 1.0

@@ -10,6 +10,8 @@ const MeshFuse: Script = preload("res://src/visual/mesh_fuse.gd")
 const HOME: Vector3 = Vector3(5.0, 0.0, 8.5)
 const RIDE_PACE: float = 8.5
 const WALK_PACE: float = 2.0
+## Metres from one hoof beat to the next.
+const STRIDE: float = 1.55
 const DEEP: float = 0.55
 const SEAT: Vector3 = Vector3(0.0, 3.05, 0.35)
 
@@ -23,6 +25,8 @@ var _way: PackedVector3Array = PackedVector3Array()
 var _calm: float = 4.0
 var _pace: float = 0.0
 var _thud: float = 0.0
+var _hoof: float = 0.0
+var _soft: bool = false
 var _time: float = 0.0
 
 
@@ -220,6 +224,14 @@ func is_wading() -> bool:
 
 ## Every few steps of a gallop shake the ground.
 func _tread(delta: float) -> void:
+	if is_ridden() and _pace > 0.6:
+		AudioSynth.travel("wind", 0.62 * _pace / RIDE_PACE)
+		_hoof += _pace * delta
+		if _hoof >= STRIDE:
+			_hoof = 0.0
+			_soft = not _soft
+			if not is_wading():
+				AudioSynth.play_hoof(_soft)
 	if _pace < RIDE_PACE * 0.7:
 		_thud = 0.0
 		return

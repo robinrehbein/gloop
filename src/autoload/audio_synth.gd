@@ -42,6 +42,9 @@ const _SFX: Dictionary = {
 	"tone": [1, 0.0, 0],
 	"hurt": [4, 0.05, 1],
 	"player_down": [1, 0.0, 3],
+	"hoof": [4, 0.05, 0],
+	"knock": [3, 0.06, 0],
+	"dig": [3, 0.05, 0],
 }
 
 ## Belohnungsklänge, die oft im selben Moment ausgelöst werden: nur der größte klingt.
@@ -66,6 +69,8 @@ const _MUSIC: Dictionary = {
 }
 const _CROSSFADE_SEC: float = 2.2
 const _MUTE_FADE_SEC: float = 0.12
+const _TRAVEL: Array[String] = ["land", "sea", "air", "wind"]
+const _TRAVEL_HOLD: float = 0.2
 const _HEAT_HOLD_SEC: float = 3.0
 const _HEAT_FADE_SEC: float = 6.0
 
@@ -116,6 +121,15 @@ var _ambience: AudioStreamPlayer = null
 var _ambience_gain: float = 0.0
 var _drone_target_freq: float = 98.0
 var _drone_target_amp: float = 0.045
+
+## Fahrgeräusch: läuft, solange travel() jedes Bild gerufen wird.
+var _travel: AudioStreamPlayer = null
+var _travel_streams: Dictionary = {}
+var _travel_wish: String = ""
+var _travel_kind: String = ""
+var _travel_goal: float = 0.0
+var _travel_gain: float = 0.0
+var _travel_hold: float = 0.0
 
 var _app_paused: bool = false
 var _focus_lost: bool = false
@@ -214,6 +228,7 @@ func _process(delta: float) -> void:
 
 	_mix_decks(dt)
 	_mix_ambience(dt)
+	_mix_travel(dt)
 
 
 # --- Musik ------------------------------------------------------------------
@@ -326,6 +341,44 @@ func set_ambient_drone(enabled: bool, base_freq: float = 98.0, amp: float = 0.04
 		_drone_target_freq = clampf(safe_freq, 55.0, 220.0)
 		_drone_target_amp = clampf(_safe_finite(amp), 0.0, 0.12)
 	ambient_enabled = enabled
+
+
+## Fahrt, Ritt oder Flug: jedes Bild rufen, sonst klingt es von selbst aus. kind ist land, sea, air oder
+## wind, pace von 0 bis 1 macht das Geräusch lauter und höher.
+func travel(kind: String, pace: float) -> void:
+	if not kind in _TRAVEL:
+		return
+	_travel_wish = kind
+	_travel_goal = clampf(_safe_finite(pace), 0.0, 1.0)
+	_travel_hold = _TRAVEL_HOLD
+
+
+func _mix_travel(dt: float) -> void:
+	_travel_hold -= dt
+	if _travel_hold <= 0.0:
+		_travel_goal = 0.0
+	var other: bool = _travel_wish != _travel_kind
+	var goal: float = 0.0 if other else _travel_goal
+	_travel_gain = move_toward(_travel_gain, goal, dt / (0.25 if other else 0.6))
+	if _travel_gain <= 0.0:
+		if _travel != null and _travel.playing:
+			_travel.stop()
+		if other and _travel_goal > 0.0:
+			_travel_kind = _travel_wish
+		return
+	if _travel == null:
+		_travel = AudioStreamPlayer.new()
+		_travel.bus = _BUS_SFX
+		add_child(_travel)
+	if not _travel.playing:
+		if not _travel_streams.has(_travel_kind):
+			_travel_streams[_travel_kind] = _load_stream("%sride_%s.wav" % [_MUSIC_DIR, _travel_kind])
+		_travel.stream = _travel_streams[_travel_kind]
+		if _travel.stream == null:
+			return
+		_travel.play()
+	_travel.pitch_scale = 0.82 + 0.33 * _travel_gain
+	_travel.volume_db = _to_db(sin(_travel_gain * PI * 0.5) * _master_gain)
 
 
 func _duck_music(depth_db: float, hold: float) -> void:
@@ -535,6 +588,19 @@ func play_poison() -> void:
 	_add_heat(0.25)
 
 
+## Ein Tritt im Galopp; jeder zweite ist leiser.
+func play_hoof(soft: bool = false) -> void:
+	_play("hoof", 0.92 if soft else 1.0, -4.0 if soft else 0.0)
+
+
+func play_knock() -> void:
+	_play("knock")
+
+
+func play_dig() -> void:
+	_play("dig")
+
+
 func play_splash() -> void:
 	_play("splash")
 
@@ -587,6 +653,8 @@ func _set_loops_paused(paused: bool) -> void:
 		deck.player.stream_paused = paused
 	if _ambience != null:
 		_ambience.stream_paused = paused
+	if _travel != null:
+		_travel.stream_paused = paused
 
 
 func _suspend_playback() -> void:
