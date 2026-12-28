@@ -1917,6 +1917,11 @@ func _work_planet(p: Dictionary, glow: Color, kind: String = "", sort: int = 0) 
 		at = PlanetLand.dry_spot(at, PlanetLand.seed_of(p), busy, 0.19, 0.04)
 	if not kind.is_empty():
 		PlanetWork.mark(p, kind, at, sort)
+	_show_work(p, at, glow, kind)
+
+
+## Lets the change begin at `at`, in the planet's own space. If something new stands there, it is marked already.
+func _show_work(p: Dictionary, at: Vector3, glow: Color, kind: String) -> void:
 	var there: Vector3 = _to_land().inverse() * at
 	# Over the sea the seeds go to the nearest coast, and the ship takes them there.
 	if there.angle_to(_flight.up) > 0.55:
