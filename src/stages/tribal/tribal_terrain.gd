@@ -116,6 +116,7 @@ static func build_terrain_mesh(maps: Dictionary) -> MeshInstance3D:
 			var x: float = -TERRAIN_EXTENT + float(ix) * step
 			var h: float = get_height(x, z)
 			verts[iz * (GRID_STEPS + 1) + ix] = Vector3(x, h, z)
+		await StageBreath.pause()
 
 	var stride: int = GRID_STEPS + 1
 	for iz: int in range(GRID_STEPS):
@@ -140,15 +141,18 @@ static func build_terrain_mesh(maps: Dictionary) -> MeshInstance3D:
 			st.add_vertex(p11)
 			st.set_color(_biome_color(p01.x, p01.z, p01.y))
 			st.add_vertex(p01)
+		await StageBreath.pause()
 
 	st.generate_normals()
 	var mesh: ArrayMesh = st.commit()
 	var mi: MeshInstance3D = MeshInstance3D.new()
 	mi.name = "SculptedValleyTerrain"
 	mi.mesh = mesh
+	await StageBreath.pause()
 
 	mi.material_override = LookKit.make_terrain_material(WATER_LEVEL_Y, SAND_TOP, maps)
 	ShoreKit.build_meadow(mi, maps, ISLAND_RADIUS, SAND_TOP, 0.85)
+	await StageBreath.pause()
 	mi.add_child(build_coastal_pebbles_multimesh())
 	mi.add_child(build_reeds())
 	return mi
@@ -333,7 +337,7 @@ static func bake_maps(trails: Array[Vector4]) -> Dictionary:
 		var col: Color = Color(0.36, 0.55, 0.20).lerp(Color(0.42, 0.52, 0.22), clampf((h - 0.8) / 2.4, 0.0, 1.0))
 		col.a = _untrodden(Vector2(x, z), trails) if h > SAND_TOP * 0.6 else 0.0
 		return col
-	return ShoreKit.bake(get_height, cover, MAP_HALF, WATER_LEVEL_Y)
+	return await ShoreKit.bake(get_height, cover, MAP_HALF, WATER_LEVEL_Y)
 
 
 static func _untrodden(p: Vector2, trails: Array[Vector4]) -> float:

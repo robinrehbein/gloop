@@ -28,6 +28,7 @@ static func bake(height: Callable, cover: Callable, half: float, water_level: fl
 		var z: float = -half + (float(iz) + 0.5) * cell
 		for ix: int in range(n):
 			heights[iz * n + ix] = float(height.call(-half + (float(ix) + 0.5) * cell, z)) - water_level
+		await StageBreath.pause()
 	var pair: PackedFloat32Array = PackedFloat32Array()
 	pair.resize(n * n * 2)
 	for iz: int in range(n):
@@ -39,6 +40,7 @@ static func bake(height: Callable, cover: Callable, half: float, water_level: fl
 			var slope: float = sqrt(gx * gx + gz * gz) / (2.0 * cell)
 			pair[i * 2] = h
 			pair[i * 2 + 1] = clampf(-h / maxf(slope, 0.012), -40.0, 40.0)
+		await StageBreath.pause()
 	var shore: Image = Image.create_from_data(n, n, false, Image.FORMAT_RGF, pair.to_byte_array())
 	# Half floats can be filtered on every phone, full floats cannot.
 	shore.convert(Image.FORMAT_RGH)
@@ -50,6 +52,7 @@ static func bake(height: Callable, cover: Callable, half: float, water_level: fl
 			var x: float = -half + (float(ix) + 0.5) * cell * 2.0
 			var z: float = -half + (float(iz) + 0.5) * cell * 2.0
 			ground.set_pixel(ix, iz, cover.call(x, z, heights[iz * 2 * n + ix * 2] + water_level) as Color)
+		await StageBreath.pause()
 	return {
 		"shore": ImageTexture.create_from_image(shore),
 		"ground": ImageTexture.create_from_image(ground),

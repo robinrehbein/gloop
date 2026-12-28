@@ -32,13 +32,20 @@ func setup(land_mat: Material, meadow_mat: ShaderMaterial, sea: MeshInstance3D, 
 	_land.name = "IslandTerrain"
 	_land.setup(Continent.height, Continent.CENTER, Continent.SIZE, land_mat)
 	add_child(_land)
+	await StageBreath.pause()
 	_carpet.name = "Meadow"
 	_carpet.setup(meadow_mat, Continent.height, _grows)
 	add_child(_carpet)
+	await StageBreath.pause()
 	flora.name = "WildFlora"
-	flora.setup(clear)
+	await flora.setup(clear)
 	add_child(flora)
-	settle(Vector3(0.0, 8.0, 12.0))
+	await StageBreath.pause()
+	_eye = Vector3(0.0, 8.0, 12.0)
+	await _land.arrive(_eye)
+	await flora.arrive(_eye)
+	_carpet.follow(_eye)
+	await StageBreath.pause()
 	Graphics.changed.connect(_on_graphics)
 
 
