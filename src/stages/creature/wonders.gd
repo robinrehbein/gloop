@@ -64,7 +64,9 @@ static func clearings() -> Array[Vector3]:
 
 static func build(parent: Node3D, solids: Array[Vector4]) -> void:
 	build_volcano(parent)
+	await StageBreath.pause()
 	for i: int in range(LIST.size()):
+		await StageBreath.pause()
 		var w: Dictionary = LIST[i]
 		var at: Vector3 = spots()[i]
 		var root: Node3D = Node3D.new()

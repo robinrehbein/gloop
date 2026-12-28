@@ -232,21 +232,21 @@ static func compute_creature_trait(social_pts: int, combat_pts: int) -> int:
 	return GameState.TraitColor.BLUE
 
 
+## Everything is in place; before that nothing may run, see StageBreath.
+var built: bool = false
+
+
 func _ready() -> void:
 	GameState.current_stage = GameState.Stage.CREATURE
 	GameState.start_micro_run("creature")
-	TouchInput.set_gameplay_capture(true)
-	TouchInput.pinch_zoom.connect(_on_pinch)
-	TouchInput.orbit_drag.connect(_on_orbit)
-	TouchInput.world_tap.connect(_on_world_tap)
-	PadInput.pad_button.connect(_on_pad_button)
 
 	_rival_rng.seed = 2026 + maxi(0, GameState.creature_stay_tier) * 17
 	_rhythm = RhythmSocial.new()
-	_build_island_world()
-	_spawn_player_and_pack()
-	_spawn_ecosystem()
+	await _build_island_world()
+	await _spawn_player_and_pack()
+	await _spawn_ecosystem()
 	_build_ui()
+	await StageBreath.pause()
 	_tap = TapWalk.new()
 	add_child(_tap)
 	_tap.setup(_canvas)
@@ -257,7 +257,7 @@ func _ready() -> void:
 	)
 	_tap.duel_wanted.connect(_start_duel)
 	_restore_run()
-	add_to_group("stage_run")
+	await StageBreath.pause()
 
 	if GameState.has_milestone("creature_complete"):
 		_tribal_unlocked_in_dock = true
@@ -301,6 +301,13 @@ func _ready() -> void:
 		add_child(_strike_marks[i])
 	_show_garland()
 	_ask_duels()
+	add_to_group("stage_run")
+	TouchInput.set_gameplay_capture(true)
+	TouchInput.pinch_zoom.connect(_on_pinch)
+	TouchInput.orbit_drag.connect(_on_orbit)
+	TouchInput.world_tap.connect(_on_world_tap)
+	PadInput.pad_button.connect(_on_pad_button)
+	built = true
 
 
 ## Everything the player has built up in this phase, as plain values.
@@ -499,7 +506,7 @@ func _build_island_world() -> void:
 		keep_clear.append((e["pos"] as Vector2) * WORLD_SCALE)
 	for spot: Vector2 in BONE_SPOTS + Flight.UPDRAFT_SITES:
 		keep_clear.append(spot * WORLD_SCALE)
-	var world_data: Dictionary = IslandBuilder.build_world(self, keep_clear)
+	var world_data: Dictionary = await IslandBuilder.build_world(self, keep_clear)
 	_env = world_data.get("env", null) as Environment
 	_world = world_data.get("world", null) as WildWorld
 	_sun = world_data.get("sun", null) as DirectionalLight3D
@@ -522,6 +529,7 @@ func _build_island_world() -> void:
 
 	_hunter = DeepHunter.new()
 	add_child(_hunter)
+	await StageBreath.pause()
 
 	_cam = Camera3D.new()
 	_cam.fov = 58.0
@@ -535,8 +543,10 @@ func _build_island_world() -> void:
 	_nest_ring = IslandBuilder.make_creature_nest(_nest_pos, 1.15, Color(0.55, 0.38, 0.20), false, _glow_mats)
 	add_child(_nest_ring)
 	_attach_home_nest_aura(_nest_ring)
+	await StageBreath.pause()
 
 	_flight.build(self, func(x: float, z: float) -> float: return maxf(IslandBuilder.WATER_LEVEL, island_height(x, z)))
+	await StageBreath.pause()
 
 	# Living sky flock & day/night ambient motes
 	_bird_flock = IslandBuilder.spawn_bird_flock(self, 7)
@@ -551,6 +561,7 @@ func _spawn_player_and_pack() -> void:
 	_player.position = _nest_pos + Vector3(0.0, 0.0, 2.4)
 	_player.position.y = maxf(IslandBuilder.WATER_LEVEL, island_height(_player.position.x, _player.position.z))
 	add_child(_player)
+	await StageBreath.pause()
 
 	_stats = CreatureDNA.compute_stats(GameState.active_creature_dna)
 	_flight.set_stats(_stats)
@@ -564,9 +575,11 @@ func _spawn_player_and_pack() -> void:
 	# 2 friendly starting packmates
 	for i: int in range(2):
 		_spawn_packmate(GameState.active_creature_dna, _nest_pos + Vector3(-2.0 + float(i) * 4.0, 0.0, -1.4))
+		await StageBreath.pause()
 
 	# 3 playful hopping baby hatchlings near the home nest
 	_spawn_hatchlings()
+	await StageBreath.pause()
 
 	# Lightweight ambient pollen & sunbeam mote field around player
 	_build_ambient_pollen_field()
@@ -924,6 +937,7 @@ func _spawn_ecosystem() -> void:
 		var diet: String = str(sp["diet"])
 		var p2: Vector2 = (sp["pos"] as Vector2) * WORLD_SCALE
 		_spawn_rival_entry(p2, role, diet, i)
+		await StageBreath.pause()
 
 	# Bone piles unlocking parts across biomes
 	var unlock_pool: Array[String] = [
@@ -982,6 +996,7 @@ func _spawn_ecosystem() -> void:
 		bone.add_child(halo_ring)
 		add_child(bone)
 		_bone_piles.append({"node": bone, "beam": beam, "ring": halo_ring, "part_id": unlock_pool[bi]})
+		await StageBreath.pause()
 
 
 func _unhandled_input(event: InputEvent) -> void:

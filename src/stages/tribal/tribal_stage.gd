@@ -199,34 +199,44 @@ static func _safe_norm(v: Vector3, fallback: Vector3 = Vector3.FORWARD) -> Vecto
 	return v / sqrt(len_sq)
 
 
+## Everything is in place; before that nothing may run, see StageBreath.
+var built: bool = false
+
+
 func _ready() -> void:
 	GameState.current_stage = GameState.Stage.TRIBAL
 	_apply_ur_mutation_bonuses()
-	TouchInput.set_gameplay_capture(true)
-	TouchInput.pinch_zoom.connect(_on_pinch)
-	TouchInput.orbit_drag.connect(_on_orbit)
-	TouchInput.world_tap.connect(_on_world_tap)
-	_build_valley()
-	_spawn_tribe()
-	_spawn_wild_fauna()
-	_spawn_rivals_and_food()
+	await _build_valley()
+	await _spawn_tribe()
+	await _spawn_wild_fauna()
+	await _spawn_rivals_and_food()
 	_work = TribeWork.new()
 	_work.setup(self, _food_nodes)
 	_rival_work = RivalWork.new()
 	add_child(_rival_work)
-	_rival_work.setup(self, _nav)
+	await _rival_work.setup(self, _nav)
+	await StageBreath.pause()
 	_hunt = TribeHunt.new()
 	_hunt.setup(self, _nav)
 	add_child(_hunt)
+	await StageBreath.pause()
 	_ride_visit = RideVisit.new()
 	_ride_visit.setup(self, _nav, _hunt.friend)
 	add_child(_ride_visit)
+	await StageBreath.pause()
 	_rival_chiefs = RivalChief.new()
 	add_child(_rival_chiefs)
 	_rival_chiefs.setup(self, _nav)
+	await StageBreath.pause()
 	_build_ui()
+	await StageBreath.pause()
 	_restore_run()
+	await StageBreath.pause()
 	add_to_group("stage_run")
+	TouchInput.set_gameplay_capture(true)
+	TouchInput.pinch_zoom.connect(_on_pinch)
+	TouchInput.orbit_drag.connect(_on_orbit)
+	TouchInput.world_tap.connect(_on_world_tap)
 	LayoutManager.layout_changed.connect(_on_layout_changed)
 	_on_layout_changed(LayoutManager.get_layout_info())
 	_look_after_village()
@@ -235,6 +245,7 @@ func _ready() -> void:
 		var ev_cb: Callable = Callable(self, "_on_world_event_received")
 		if not swm.is_connected("world_event_received", ev_cb):
 			swm.connect("world_event_received", ev_cb)
+	built = true
 
 
 func _exit_tree() -> void:
@@ -292,15 +303,18 @@ func _build_valley() -> void:
 	LookKit.apply_environment(env, "valley")
 	env_node.environment = env
 	add_child(env_node)
+	await StageBreath.pause()
 
 	_cam = Camera3D.new()
 	add_child(_cam)
+	await StageBreath.pause()
 	_update_camera()
 
 	var sun: DirectionalLight3D = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-38.0, 32.0, 0.0)
 	LookKit.apply_sun(sun, "valley")
 	add_child(sun)
+	await StageBreath.pause()
 	LookKit.add_rim_light(self, sun, Color(0.46, 0.60, 1.0), 0.30)
 
 	# Sculpted 3D Island Valley Terrain + Water Plane sharing one set of baked maps
@@ -308,11 +322,15 @@ func _build_valley() -> void:
 	for to: Vector3 in [FOOD_PILE_POS, TOTEM_POS, PEN_CENTER, Vector3(4.0, 0.0, 38.0)]:
 		trails.append(Vector4(CAMPFIRE_POS.x, CAMPFIRE_POS.z, to.x, to.z))
 	trails.append(Vector4(PEN_CENTER.x - 1.8, PEN_CENTER.z + 2.5, -26.5, 27.5))
-	var maps: Dictionary = TribalTerrain.bake_maps(trails)
-	add_child(TribalTerrain.build_terrain_mesh(maps))
+	var maps: Dictionary = await TribalTerrain.bake_maps(trails)
+	add_child(await TribalTerrain.build_terrain_mesh(maps))
+	await StageBreath.pause()
 	add_child(TribalTerrain.build_water_plane(maps))
+	await StageBreath.pause()
 	ShoreKit.build_islets(self, TribalTerrain.WATER_LEVEL_Y)
+	await StageBreath.pause()
 	WorldSky.build(self)
+	await StageBreath.pause()
 	var light: Dictionary = WorldSky.set_light(0.75, sun.transform.basis.z, Vector3.UP)
 	env.ambient_light_color = light["ambient"] as Color
 	env.ambient_light_energy = float(light["ambient_energy"])
@@ -320,6 +338,7 @@ func _build_valley() -> void:
 	_vfx_root = Node3D.new()
 	_vfx_root.name = "TribalVFX"
 	add_child(_vfx_root)
+	await StageBreath.pause()
 
 	var village_rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	village_rng.seed = 4401
@@ -329,13 +348,16 @@ func _build_valley() -> void:
 	_main_hut = TribalProps.build_hut(Color(0.82, 0.56, 0.30), 2.35, "main")
 	_main_hut.position = Vector3(0.0, hut_y, 0.0)
 	add_child(_main_hut)
+	await StageBreath.pause()
 	_nav.add_obstacle(_main_hut.position, 2.3)
 
 	# Player Campfire / Cauldron Hearth Centerpiece
 	var cf: Dictionary = TribalProps.build_campfire(1.12, 1.75, 11.5)
+	await StageBreath.pause()
 	var cf_root: Node3D = cf["root"] as Node3D
 	cf_root.position = Vector3(CAMPFIRE_POS.x, TribalTerrain.get_surface_height(CAMPFIRE_POS.x, CAMPFIRE_POS.z), CAMPFIRE_POS.z)
 	add_child(cf_root)
+	await StageBreath.pause()
 	_campfire_flame = cf["flame"] as MeshInstance3D
 	_campfire_light = cf["light"] as OmniLight3D
 	var hearth_glow_mesh: CylinderMesh = CylinderMesh.new()
@@ -430,6 +452,7 @@ func _build_valley() -> void:
 		torch_halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		torch_root.add_child(torch_halo)
 		add_child(torch_root)
+		await StageBreath.pause()
 		_village_torches.append({
 			"root": torch_root,
 			"flame": flame_orb,
@@ -443,9 +466,11 @@ func _build_valley() -> void:
 		var bpos: Vector3 = banner_offsets[bi]
 		bpos.y = TribalTerrain.get_surface_height(bpos.x, bpos.z)
 		var banner: Node3D = TribalProps.build_tribal_banner(_player_tribe_color, 0.96)
+		await StageBreath.pause()
 		banner.position = bpos
 		banner.rotation.y = -0.35 if bi == 0 else 0.35
 		add_child(banner)
+		await StageBreath.pause()
 		_banners.append({
 			"node": banner,
 			"base_rot_y": banner.rotation.y,
@@ -459,14 +484,17 @@ func _build_valley() -> void:
 	_food_pile = TribalProps.build_food_pile()
 	_food_pile.position = Vector3(FOOD_PILE_POS.x, TribalTerrain.get_surface_height(FOOD_PILE_POS.x, FOOD_PILE_POS.z), FOOD_PILE_POS.z)
 	add_child(_food_pile)
+	await StageBreath.pause()
 	_nav.add_obstacle(_food_pile.position, 1.25)
 
 	var rack: Node3D = TribalProps.build_drying_rack(1.0)
+	await StageBreath.pause()
 	var rack_pos: Vector3 = FOOD_PILE_POS + Vector3(2.3, 0.0, -1.6)
 	rack_pos.y = TribalTerrain.get_surface_height(rack_pos.x, rack_pos.z)
 	rack.position = rack_pos
 	rack.rotation.y = -0.62
 	add_child(rack)
+	await StageBreath.pause()
 	_nav.add_obstacle(rack_pos, 0.85)
 
 	# Totem Pole Base
@@ -475,10 +503,12 @@ func _build_valley() -> void:
 	_totem_root.position = Vector3(TOTEM_POS.x, TribalTerrain.get_surface_height(TOTEM_POS.x, TOTEM_POS.z), TOTEM_POS.z)
 	_totem_root.add_child(TribalProps.build_totem_base())
 	add_child(_totem_root)
+	await StageBreath.pause()
 	_nav.add_obstacle(_totem_root.position, 1.15)
 
 	# Animal Pen
 	TribalTerrain.build_animal_pen(self, PEN_CENTER, PEN_RADIUS)
+	await StageBreath.pause()
 	# Register perimeter posts around the pen except the gate so units walk around the fence
 	for pi: int in range(1, 10):
 		var pa: float = float(pi) * TAU / 10.0
@@ -487,15 +517,19 @@ func _build_valley() -> void:
 
 	# Fishing Docks on southern & southwestern coastlines
 	var dock_info: Dictionary = TribalTerrain.build_fishing_dock(self, Vector3(4.0, 0.0, 39.5))
+	await StageBreath.pause()
 	dock_info["loads"] = TribalRules.GROVE_LOADS
 	dock_info["regrow"] = 0.0
 	_food_nodes.append(dock_info)
 	_register_dock_living_props(dock_info, 0.0)
+	await StageBreath.pause()
 	var dock2_info: Dictionary = TribalTerrain.build_fishing_dock(self, Vector3(-28.0, 0.0, 29.0))
+	await StageBreath.pause()
 	dock2_info["loads"] = TribalRules.GROVE_LOADS
 	dock2_info["regrow"] = 0.0
 	_food_nodes.append(dock2_info)
 	_register_dock_living_props(dock2_info, 2.3)
+	await StageBreath.pause()
 
 	# Extra bobbing shoreline canoes along the coast & river mouth
 	var extra_boats: Array[Dictionary] = [
@@ -505,10 +539,12 @@ func _build_valley() -> void:
 	for ebi: int in range(extra_boats.size()):
 		var eb: Dictionary = extra_boats[ebi]
 		var eboat: Node3D = TribalProps.build_wood_boat(float(eb["sc"]))
+		await StageBreath.pause()
 		var ep: Vector3 = eb["pos"] as Vector3
 		eboat.position = ep
 		eboat.rotation.y = float(eb["yaw"])
 		add_child(eboat)
+		await StageBreath.pause()
 		_boats.append({
 			"node": eboat,
 			"base_y": ep.y,
@@ -519,6 +555,7 @@ func _build_valley() -> void:
 	_travel_boat = TravelBoat.new()
 	_travel_boat.setup(_player_tribe_color)
 	add_child(_travel_boat)
+	await StageBreath.pause()
 
 	# Scenic jumping fish in the meandering river
 	var river_fish_spots: Array[Vector3] = [
@@ -530,19 +567,29 @@ func _build_valley() -> void:
 
 	# Worn dirt footpath strips connecting village hub to key landmarks & fishing docks
 	TribalTerrain.build_dirt_path(self, CAMPFIRE_POS, Vector3(0.0, 0.0, 0.0), 1.45, 1.1)
+	await StageBreath.pause()
 	TribalTerrain.build_dirt_path(self, CAMPFIRE_POS, FOOD_PILE_POS, 1.2, 1.15)
+	await StageBreath.pause()
 	TribalTerrain.build_dirt_path(self, FOOD_PILE_POS, rack_pos, 1.0, 1.1)
+	await StageBreath.pause()
 	TribalTerrain.build_dirt_path(self, CAMPFIRE_POS, TOTEM_POS, 1.25, 1.15)
+	await StageBreath.pause()
 	TribalTerrain.build_dirt_path(self, CAMPFIRE_POS, PEN_CENTER + Vector3(PEN_RADIUS * 0.92, 0.0, 0.0), 1.2, 1.35)
+	await StageBreath.pause()
 	TribalTerrain.build_dirt_path(self, CAMPFIRE_POS, Vector3(4.0, 0.0, 38.0), 1.35, 1.7)
+	await StageBreath.pause()
 	TribalTerrain.build_dirt_path(self, PEN_CENTER + Vector3(-1.8, 0.0, 2.5), Vector3(-26.5, 0.0, 27.5), 1.25, 1.75)
+	await StageBreath.pause()
 
 	# Lush flower_cluster & fern_tuft borders around village, totem, and pen
 	var camp_avoid: Array[float] = [1.57, -1.57, 2.65, 0.48]
 	TribalTerrain.scatter_flora_border(self, CAMPFIRE_POS, 5.1, 8.2, 16, village_rng, camp_avoid)
+	await StageBreath.pause()
 	TribalTerrain.scatter_flora_border(self, TOTEM_POS, 1.35, 2.45, 5, village_rng)
+	await StageBreath.pause()
 	var pen_avoid: Array[float] = [0.0]
 	TribalTerrain.scatter_flora_border(self, PEN_CENTER, PEN_RADIUS + 0.5, PEN_RADIUS + 2.0, 8, village_rng, pen_avoid)
+	await StageBreath.pause()
 
 
 ## Everything the player has built up in this phase, as plain values.
@@ -640,6 +687,7 @@ func _apply_ur_mutation_bonuses() -> void:
 func _spawn_tribe() -> void:
 	for i: int in range(4):
 		_spawn_member(TribeLife.place(i, CAMPFIRE_POS))
+		await StageBreath.pause()
 		if not _members.is_empty():
 			var m: Dictionary = _members[_members.size() - 1]
 			m["swing_phase"] = float(i) * 1.45
@@ -709,12 +757,15 @@ func _spawn_wild_fauna() -> void:
 	for i: int in range(spots.size()):
 		var dna: Dictionary = CreatureDNA.generate_random_species(910 + i * 37, "creature")
 		var actor: Node3D = PartMeshFactory.build_creature_actor(dna)
+		await StageBreath.pause()
 		MeshFuse.fuse_creature(actor)
+		await StageBreath.pause()
 		actor.scale = Vector3.ONE * 0.78
 		var p: Vector3 = spots[i]
 		p.y = TribalTerrain.get_surface_height(p.x, p.z)
 		actor.position = p
 		add_child(actor)
+		await StageBreath.pause()
 		_wild_animals.append({
 			"node": actor,
 			"home": p,
@@ -751,6 +802,7 @@ func _spawn_rivals_and_food() -> void:
 	for wish: Vector3 in grove_centers:
 		var gc: Vector3 = _dry_grove(wish)
 		var tree: Node3D = TribalTerrain.build_fruit_tree(self, gc, true, rng)
+		await StageBreath.pause()
 		_nav.add_obstacle(tree.position, 1.05)
 		_food_nodes.append({
 			"node": tree,
@@ -768,6 +820,7 @@ func _spawn_rivals_and_food() -> void:
 			off.z = -absf(off.z) - 1.6
 			var t_pos: Vector3 = gc + off
 			var dec_tree: Node3D = TribalTerrain.build_fruit_tree(self, t_pos, j == 0, rng)
+			await StageBreath.pause()
 			_nav.add_obstacle(dec_tree.position, 0.95)
 
 	# Extra perimeter scenic trees
@@ -778,6 +831,7 @@ func _spawn_rivals_and_food() -> void:
 		if TribalTerrain.is_water(tp.x, tp.z):
 			continue
 		var stree: Node3D = TribalTerrain.build_fruit_tree(self, tp, false, rng)
+		await StageBreath.pause()
 		_nav.add_obstacle(stree.position, 0.95)
 
 	# Coastal & ridge sculpted boulders
@@ -788,6 +842,7 @@ func _spawn_rivals_and_food() -> void:
 		if TribalTerrain.is_water(rkp.x, rkp.z):
 			continue
 		var rock: Node3D = TribalTerrain.build_scenic_rock(self, rkp, rng)
+		await StageBreath.pause()
 		_nav.add_obstacle(rock.position, 1.15)
 
 	# 5 Distinct Rival Villages
@@ -872,18 +927,22 @@ func _spawn_rivals_and_food() -> void:
 		# Beaten-earth rival village clearing
 
 		var hut: Node3D = TribalProps.build_hut(rival_col, 2.05, "rival")
+		await StageBreath.pause()
 		hut.position = pos
 		hut.rotation.y = atan2(inward.x, inward.z)
 		add_child(hut)
+		await StageBreath.pause()
 		_nav.add_obstacle(pos, 2.0)
 
 		# Rival Cauldron Hearth centerpiece with flickering light & smoke wisps
 		var r_hearth_pos: Vector3 = pos + inward * 3.1 + side_vec * 0.65
 		r_hearth_pos.y = TribalTerrain.get_surface_height(r_hearth_pos.x, r_hearth_pos.z)
 		var rcf: Dictionary = TribalProps.build_campfire(0.76, 1.05, 6.8)
+		await StageBreath.pause()
 		var rcf_root: Node3D = rcf["root"] as Node3D
 		rcf_root.position = r_hearth_pos
 		add_child(rcf_root)
+		await StageBreath.pause()
 		var hearth_idx: int = _hearths.size()
 		_hearths.append({
 			"flame": rcf["flame"] as MeshInstance3D,
@@ -899,9 +958,11 @@ func _spawn_rivals_and_food() -> void:
 		var b_pos: Vector3 = pos + inward * 1.8 - side_vec * 2.4
 		b_pos.y = TribalTerrain.get_surface_height(b_pos.x, b_pos.z)
 		var r_banner: Node3D = TribalProps.build_tribal_banner(rival_col, 0.94)
+		await StageBreath.pause()
 		r_banner.position = b_pos
 		r_banner.rotation.y = atan2(inward.x, inward.z)
 		add_child(r_banner)
+		await StageBreath.pause()
 		var banner_idx: int = _banners.size()
 		_banners.append({
 			"node": r_banner,
@@ -914,42 +975,55 @@ func _spawn_rivals_and_food() -> void:
 
 		# Rival food pile + drying rack station
 		var r_pile: Node3D = TribalProps.build_food_pile()
+		await StageBreath.pause()
 		var pile_off: Vector3 = side_vec * 3.1
 		r_pile.position = Vector3(pos.x + pile_off.x, TribalTerrain.get_surface_height(pos.x + pile_off.x, pos.z + pile_off.z), pos.z + pile_off.z)
 		r_pile.scale = Vector3.ONE * 0.8
 		add_child(r_pile)
+		await StageBreath.pause()
 
 		var r_rack: Node3D = TribalProps.build_drying_rack(0.84)
+		await StageBreath.pause()
 		var r_rack_pos: Vector3 = r_pile.position - inward * 1.4 + side_vec * 1.4
 		r_rack_pos.y = TribalTerrain.get_surface_height(r_rack_pos.x, r_rack_pos.z)
 		r_rack.position = r_rack_pos
 		r_rack.rotation.y = atan2(inward.x, inward.z) + 0.4
 		add_child(r_rack)
+		await StageBreath.pause()
 
 		# Worn footpath linking rival hut to hearth and food pile
 		TribalTerrain.build_dirt_path(self, pos, r_hearth_pos, 1.05, 1.05)
+		await StageBreath.pause()
 		TribalTerrain.build_dirt_path(self, r_hearth_pos, r_pile.position, 0.95, 1.15)
+		await StageBreath.pause()
 
 		# Lush flower & fern border around rival village clearing
 		TribalTerrain.scatter_flora_border(self, pos + inward * 0.8, 4.4, 6.6, 8, rng)
+		await StageBreath.pause()
 
 		var chief: Node3D = PartMeshFactory.build_creature_actor(dna)
+		await StageBreath.pause()
 		MeshFuse.fuse_creature(chief)
+		await StageBreath.pause()
 		var chief_pos: Vector3 = pos + inward * 4.4 - side_vec * 0.7
 		chief_pos.y = TribalTerrain.get_surface_height(chief_pos.x, chief_pos.z)
 		chief.position = chief_pos
 		add_child(chief)
+		await StageBreath.pause()
 
 		# 2 active rival gatherers per village (carry visible food bundles home!)
 		var workers: Array[Dictionary] = []
 		for wi: int in range(2):
 			var wnode: Node3D = PartMeshFactory.build_creature_actor(dna)
+			await StageBreath.pause()
 			MeshFuse.fuse_creature(wnode)
+			await StageBreath.pause()
 			wnode.scale = Vector3.ONE * 0.78
 			var wp: Vector3 = pos + Vector3(cos(float(wi) * 2.2) * 3.8, 0.0, sin(float(wi) * 2.2) * 3.8)
 			wp.y = TribalTerrain.get_surface_height(wp.x, wp.z)
 			wnode.position = wp
 			add_child(wnode)
+			await StageBreath.pause()
 			var wbody: Node3D = wnode.get_node_or_null("BodyRoot") as Node3D
 			var wcarry: Node3D = Node3D.new()
 			wcarry.name = "CarrySocket"

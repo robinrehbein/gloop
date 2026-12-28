@@ -9487,6 +9487,7 @@ func _test_later_rounds() -> void:
 	_test_raid_fame()
 	_test_flight_sound()
 	_test_rival_chief()
+	_test_stage_breath()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -12450,5 +12451,34 @@ func _test_rival_chief() -> void:
 	var stood: Vector3 = (r["chief"] as Node3D).position
 	chiefs.tick(0.5)
 	_assert(chiefs.does(4) == "beaten" and (r["chief"] as Node3D).position.is_equal_approx(stood) and not (chiefs._days[4]["staff"] as Node3D).visible, "R285: A beaten chief lays the staff down and rests")
+	root.remove_child(stage)
+	stage.free()
+
+
+func _test_stage_breath() -> void:
+	# R286: behind the veil a phase is built over many frames; without a veil it stands at once.
+	for slug: String in ["creature", "tribal", "civ"]:
+		var stage: Node3D = load("res://src/stages/%s/%s_stage.gd" % [slug, slug]).new()
+		root.add_child(stage)
+		_assert(stage.built and stage.is_in_group("stage_run"), "R286: %s is complete at once when nobody waits behind a veil" % slug)
+		root.remove_child(stage)
+		stage.free()
+	var shares: Array[float] = []
+	StageBreath.open(func(part: float) -> void: shares.append(part))
+	var stage: Node3D = load("res://src/stages/tribal/tribal_stage.gd").new()
+	stage.process_mode = Node.PROCESS_MODE_DISABLED
+	root.add_child(stage)
+	_assert(not stage.built and not stage.is_in_group("stage_run"), "R286: Behind the veil the building pauses, and nothing half built is saved")
+	# The tests run without frames, so go on by hand.
+	for step: int in range(3000):
+		if stage.built:
+			break
+		process_frame.emit()
+	StageBreath.close()
+	var rising: bool = shares.size() > 3 and shares[0] >= StageBreath.LOADED and shares[-1] < 1.0
+	for i: int in range(1, shares.size()):
+		rising = rising and shares[i] >= shares[i - 1]
+	_assert(stage.built and stage._rivals.size() == 5 and stage._members.size() >= 4 and stage.is_in_group("stage_run"), "R286: It ends up as the same complete village")
+	_assert(rising, "R286: The bar only ever grows while building")
 	root.remove_child(stage)
 	stage.free()

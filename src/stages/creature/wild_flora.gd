@@ -91,6 +91,7 @@ func setup(clear: Array[Vector3]) -> void:
 		for v: int in range(int(WildKit.VARIANTS[kind])):
 			for level: int in range(3 if kind < K.ROCK else 1):
 				WildKit.mesh(kind, v, level)
+				await StageBreath.pause()
 
 
 func settle(eye: Vector3) -> void:
@@ -100,6 +101,17 @@ func settle(eye: Vector3) -> void:
 		if p.task >= 0:
 			WorkerThreadPool.wait_for_task_completion(p.task)
 			_adopt(p)
+
+
+## Like settle, but lets the veil move in between.
+func arrive(eye: Vector3) -> void:
+	_want(eye, 10000)
+	for key: Vector2i in _plots.keys():
+		var p: Plot = _plots[key]
+		if p.task >= 0:
+			await StageBreath.job(p.task)
+			_adopt(p)
+			await StageBreath.pause()
 
 
 func follow(eye: Vector3) -> void:
