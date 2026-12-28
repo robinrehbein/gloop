@@ -100,7 +100,9 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Zivilisation: Auf acht Inseln liegen Fundstücke (Wrack, Tempel, Riesenknochen, Himmelsmaschine). Ein Fragezeichen verrät sie, eine Expedition per Schiff oder Luft gräbt sie aus, und der Befehl entscheidet, ob Lumen, stärkere Angriffe oder stärkere Predigten herauskommen (`civ_finds.gd`)
 - [x] Zivilisation: Reisekisten treiben von Strand zu Strand. Wer eine findet, drückt einen von sechs Bildstempeln hinein und schickt sie weiter; an der eigenen sieht man später, wer sie gefunden hat. Nach acht Stempeln ist sie voll. Offline stempeln ferne Küsten nach der Uhr (`crate_beach.gd`, `crate_rules.gd`, Route `/v1/crate`)
 - [x] Zivilisation: Rivalen wetteifern um Fundstücke. Nach dem ersten Fund oder der zweiten Stadt schickt alle zwei Minuten eine Stadt eine Expedition los, das rote Schild zählt 28 Sekunden herunter. Wer schneller ist, bekommt Fund und Preis; sonst liegt der Schatz in der fremden Stadt und gehört dem, der sie gewinnt (`find_race.gd`)
-- [ ] Zivilisation: Das Schiff im Wettlauf ist auf dem ganzen Planeten klein, eine Spur oder ein Blick aus der Nähe würde helfen
+- [x] Zivilisation: Den Wettlauf sieht man. Beide Seiten haben eine Bahn aus Pfeilen, die hinter dem Gefährt verlischt, die Gefährte sind größer, und sobald die eigene Expedition startet, fährt die Kamera mit. Die Uhr nennt beide Zeiten, ein Tipp führt zurück in die Umlaufbahn (`race_show.gd`)
+- [x] Zivilisation: Nach dem Schließen der Befehle blieben ihre Flächen für Finger und Schilder gesperrt
+- [ ] Zivilisation: Beim Mitfahren fehlt noch Fahrtwind oder Motorklang; angehört hat es niemand
 - [x] Stamm: Nach einem Überfall auf das eigene Dorf wartet ein Bote des Angreifers am Boot, zwei Tipps führen direkt zum Film und von dort zur Rache. Ohne Netz schlägt höchstens einmal am Tag ein selbst überfallenes Bot-Dorf zurück, und jeder abgewehrte Stern bringt einmal 4 DNA
 - [x] Stamm: Freundliche Besuche sieht man im eigenen Dorf: Der Gast legt mit dem Boot an, singt und tanzt am Feuer, wird mit einem Tipp begrüßt, stellt seinen Korb ab, und das Boot fährt zum Gegenbesuch; offline kommt der Häuptling eines Bot-Dorfs nach einem Fest (`village_guest.gd`, `village_guests.gd`, Route `/v1/raid/visit`)
 - [x] Stamm: Sammeln sieht man. Früchte hängen so viele am Baum, wie es Ladungen gibt, werden heruntergeschüttelt und aufgelesen; gefischt wird mit dem Speer auf dem Steg, Fischschatten ziehen darum herum. Wer weiter tippt, hilft mit (`tribe_work.gd`), Erträge bleiben gleich
@@ -108,7 +110,10 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Zeitlupe nach schweren Treffern blieb nach einem Ruckler für immer an (alle Phasen, `game_feel.gd`)
 - [x] Stamm: Ein Tipp aufs Grummhorn fragt „Jagen“ oder „Singen“. Beim Singen brummt es drei Melodien aus drei Tönen vor, die man nachspielt; es gräbt danach genauso viel Nahrung aus, wie die Jagd bringt, und zieht als Freund mit Blumenkranz ins Dorf. Dort kann man auf ihm reiten, mit dem Stick oder per Tipp (`tribe_song.gd`, `horn_friend.gd`)
 - [x] Stamm: Früchte direkt vor der Kamera standen riesig im Bild, jetzt blenden sie mit dem Laub aus
-- [ ] Stamm: Der Ritt ist Selbstzweck. Nachbardörfer könnten staunen oder Kinder mitreiten; anhören, ob die drei Töne am Handy gut zu unterscheiden sind
+- [x] Stamm: Der Ritt hat einen Zweck. In jedem Nachbardorf laufen alle zusammen und staunen, ein Kind klettert auf. Nach drei Herzen Galopp bringt man es heim, und ein misstrauisches Dorf ist freundlich und überfällt nicht mehr; Nahrung und Bündnis gibt es dafür nicht (`ride_visit.gd`)
+- [x] Stamm: Das Grummhorn blieb auf getippten Wegen am Bach stecken (19 von 120 Zufallswegen). Jetzt watet es hindurch, das Meer bleibt tabu
+- [ ] Stamm: Anhören, ob die drei Töne des Grummhorns am Handy gut zu unterscheiden sind
+- [ ] Stamm: Steht das Tier dicht am Dorffeuer, verdecken Hütte und Tier einen Teil der staunenden Nachbarn
 - [ ] Stamm: Ob 1,35 Sekunden zum Zurückspringen am Handy passen, muss jemand mit dem Finger ausprobieren
 - [ ] Stamm: Rivalen sammeln noch ohne sichtbare Arbeit
 - [ ] Stamm: Hochkant liegt der Steg des Gasts links außerhalb des Bildes, nur das Herz am Rand weist hin
@@ -153,10 +158,11 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [ ] Weltraum: Zielen durch Antippen mit Finger und Controller am Gerät ausprobieren
 - [x] Weltraum: Terraforming geschieht dort, wo das Schiff schwebt. Ein neues Klima läuft als Welle um den Planeten, der Vulkan-Zünder lässt einen rauchenden Kegel aufsteigen (im Meer eine Insel), der Eis-Asteroid schlägt einen Kratersee (im Meer ein Atoll), Gesätes begrünt den Boden ringsum, und Tierherden sind zu sehen. Alles bleibt im Spielstand (`planet_work.gd`)
 - [x] Weltraum: Herden ziehen in weiten Runden umher, bleiben stehen und grasen. Der Leuchtfaden fliegt zur nächsten Herde, hebt zwei Tiere taumelnd an Bord (die übrigen erschrecken, nach einer Weile wächst Nachwuchs nach) und setzt sie auf jungen Welten eins nach dem anderen ab; die Kamera senkt sich dabei. Mengen und Preise sind gleich geblieben (`life_beam.gd`)
-- [ ] Weltraum: Man wählt noch nicht, welche Tierart an Bord kommt, und der Vorrat zeigt nur eine Zahl statt der Tiere
+- [x] Weltraum: Ein Tipp auf eine Herde holt genau diese Tierart, und der Laderaum zeigt jedes Tier, jeden Setzling und jeden Tropfen. Ein Ring zeigt, wer hier als Nächstes abgesetzt würde; passt die Art genau, gibt es ein paar XP (`life_hold.gd`)
+- [ ] Weltraum: Die großen Gebäude auf dem Heimatplaneten verdecken aus der Nähe Herde und Leuchtfaden
 - [x] Weltraum: Der Heimatplanet anderer hat jetzt dieselben Küsten, Vulkane, Seen, Haine und Herden wie bei ihnen selbst. Was seit dem letzten Besuch neu ist, steigt vor den Augen des Besuchers auf; offline bauen die Völker der Galaxie höchstens ein Ding am Tag
 - [ ] Weltraum: Der Name am Schiff eines anderen liegt manchmal hinter den Geschenk-Knöpfen oder dem Hinweistext
-- [ ] Tests: Der ganze Lauf braucht fast 2 Minuten; in zwei Hälften nebeneinander wäre er schneller
+- [x] Tests: Der Lauf geht in zwei Hälften nebeneinander und braucht so noch rund 50 Sekunden (siehe README)
 
 ## Liste: Kreaturen
 

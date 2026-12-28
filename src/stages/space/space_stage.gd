@@ -39,6 +39,9 @@ var _spice_cargo_cap: int = 12
 var _silo_cargo_bonus: int = 0
 var _bio_samples: int = 3
 const MOST_SAMPLES: int = 12
+## Which ones they are, see LifeHold. The number above always counts.
+var _bio_hold: String = ""
+const FIT_XP: int = 10
 ## Sparks the player carries away after rekindling the First Glow at the core.
 const CORE_SPARK_CHARGES: int = 12
 var _staff_charges: int = 0
@@ -309,7 +312,7 @@ func _ready() -> void:
 const WORLD_TITLES: Dictionary = {"gaia": "Grüne Welt", "gas": "Gasriese", "ice": "Eiswelt", "lava": "Lavawelt", "desert": "Wüstenwelt"}
 
 const RUN_KEYS: Array[String] = [
-	"_ship_hp", "_ship_shield", "_drive_level", "_spice_cargo", "_spice_cargo_cap", "_bio_samples",
+	"_ship_hp", "_ship_shield", "_drive_level", "_spice_cargo", "_spice_cargo_cap", "_bio_samples", "_bio_hold",
 	"_staff_charges", "_wormhole_unlocked", "_core_reached", "_captain_xp", "_badges",
 	"_active_mission", "_enemies_defeated", "_wormholes_used", "_empire_stats", "_current_sys_idx",
 	"_song_notes", "_song_pass", "_freed", "_market", "_missions_done", "_song_version",
@@ -3067,7 +3070,10 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 		if best_i >= 0:
 			_try_jump(best_i)
 	elif _zoom_tier == ZoomTier.PLANET:
+		if _point_at_herd(screen_pos):
+			return
 		var way: Vector3 = PlanetFlight.touched(_cam, screen_pos)
+		_beam.wants_beast = false
 		if way != Vector3.ZERO:
 			_flight.go(way)
 			_spawn_vfx_burst(way * 6.7, UITheme.ACCENT_CYAN, 0.7, 0.35)
@@ -3394,7 +3400,7 @@ func _use_tool(tool_id: String) -> void:
 			if _bio_samples > 0 and compute_t_score(float(p["temp"]), float(p["atmo"])) > compute_foodweb_tier(p):
 				var free: Array = LifeBoard.next_slot(p, old_raw_t)
 				if _fill_next_eco_slot(p):
-					_bio_samples -= 1
+					_spend_sample(free)
 					_sow(p, free)
 					AudioSynth.play_evolve()
 					spent = true
@@ -3405,8 +3411,10 @@ func _use_tool(tool_id: String) -> void:
 				if not beast.is_empty() and (beast["at"] as Transform3D).origin.angle_to(_flight.up) > LifeBeam.REACH:
 					_flight.go((beast["at"] as Transform3D).origin)
 					_beam.wants_beast = true
+					_beam.wanted_sort = -1
 					_set_status("Kurs auf die nächste Herde.")
 				else:
+					_beam.wanted_sort = -1
 					_take_life(not beast.is_empty(), stab_t >= 1 or flora_small > 0)
 					spent = true
 		"scanner":
@@ -3600,28 +3608,68 @@ func _fill_next_eco_slot(p: Dictionary) -> bool:
 	return true
 
 
+## Takes the best one out of the hold for this place. If it is just what was missing there, the captain learns more.
+func _spend_sample(slot: Array) -> void:
+	var hold: String = LifeHold.fit(_bio_hold, _bio_samples)
+	var want: String = LifeHold.wanted(slot)
+	var at: int = LifeHold.pick(hold, want)
+	var fits: bool = at >= 0 and hold[at] == want
+	_bio_samples -= 1
+	_bio_hold = LifeHold.fit(hold.left(at) + hold.substr(at + 1), _bio_samples)
+	if fits:
+		_award_xp(FIT_XP)
+		_spawn_world_float(_ship_pos + _ship_frame().y * 0.9, "Passt genau! +%d XP" % FIT_XP, UITheme.ACCENT_GREEN, 18)
+
+
+## A tap on a herd sends the ship there to take two of these animals aboard.
+func _point_at_herd(screen: Vector2) -> bool:
+	if not _enemies.is_empty():
+		return false
+	var beast: Dictionary = _work.touched_beast(_cam, screen, _beam.is_taken, 30.0)
+	if beast.is_empty():
+		return false
+	if _bio_samples >= MOST_SAMPLES:
+		return false
+	var place: Vector3 = (beast["at"] as Transform3D).origin
+	_flight.go(place)
+	_beam.wants_beast = true
+	_beam.wanted_sort = beast["sort"]
+	_spawn_vfx_burst(place.normalized() * 6.7, LifeBeam.LIFE, 0.9, 0.45)
+	AudioSynth.play_click()
+	_set_status("Kurs auf die Herde mit %s." % LifeHold.HERD[beast["sort"]])
+	return true
+
+
 ## The thread draws up what is below: two animals of a herd, two plants, or a drop of tiny life.
 func _take_life(herd: bool, green: bool) -> void:
 	_beam.wants_beast = false
 	var count: int = mini(2 if herd or green else 1, MOST_SAMPLES - _bio_samples)
+	var hold: String = LifeHold.fit(_bio_hold, _bio_samples)
+	var sort: int = -1
 	_bio_samples += count
 	_beam.shine(1.2)
 	AudioSynth.play_dna()
 	for i: int in range(count):
 		var wait: float = float(i) * 0.3
-		var beast: Dictionary = _work.nearest_beast(_flight.up, _beam.is_taken) if herd else {}
+		# The second animal comes from the same herd as the first one.
+		var beast: Dictionary = _work.nearest_beast(_flight.up, _beam.is_taken, _beam.wanted_sort if sort < 0 else sort) if herd else {}
 		if not beast.is_empty():
+			sort = beast["sort"]
+			hold += str(sort)
 			_beam.take_beast(beast, wait, _work)
 			_work.frighten(beast["sort"])
 			continue
 		var at: Vector3 = _flight.up.rotated(_flight.beside_frame().z, 0.05 * (float(i) - 0.5)).rotated(_flight.beside_frame().x, 0.06)
+		hold += LifeHold.SEEDLING if green else LifeHold.DROP
 		if green:
 			_beam.take_thing(PlanetLand.standing(at, PlanetWork.GROUND, float(i), Vector3.ONE * 0.42), PlanetLand.tree_mesh(), Color(0.34, 0.78, 0.26), wait, false)
 		else:
 			_beam.take_thing(PlanetLand.standing(at, PlanetWork.GROUND, 0.0, Vector3.ONE * 0.26), PlanetWork.drop_mesh(), LifeBeam.LIFE, wait, true)
-	if herd:
+	_bio_hold = hold
+	_beam.wanted_sort = -1
+	if sort >= 0:
 		AudioSynth.play_vocal("curious", 1.7)
-		_set_status("%s an Bord (Vorrat: %d)." % ["Zwei Tiere" if count == 2 else "Ein Tier", _bio_samples])
+		_set_status("%s an Bord (Vorrat: %d)." % [(LifeHold.TWO if hold.ends_with(str(sort).repeat(2)) and count == 2 else LifeHold.ONE)[sort], _bio_samples])
 	elif green:
 		_set_status("%s an Bord (Vorrat: %d)." % ["Zwei Setzlinge" if count == 2 else "Ein Setzling", _bio_samples])
 	else:
@@ -3632,7 +3680,7 @@ func _tick_beam(delta: float) -> void:
 	_beam.tick(delta, _ship_pos, _flight.up)
 	if not _beam.wants_beast:
 		return
-	var beast: Dictionary = _work.nearest_beast(_flight.up, _beam.is_taken)
+	var beast: Dictionary = _work.nearest_beast(_flight.up, _beam.is_taken, _beam.wanted_sort)
 	if beast.is_empty() or _bio_samples >= MOST_SAMPLES:
 		_beam.wants_beast = false
 	elif (beast["at"] as Transform3D).origin.angle_to(_flight.up) <= LifeBeam.REACH * 0.6:
@@ -5608,7 +5656,7 @@ func _update_hud() -> void:
 
 	if _life_board != null:
 		var chosen: Dictionary = SpaceCatalogScript.get_tool(_selected_tool_id)
-		_life_board.show_planet(p, raw_t, stab_t, _bio_samples, chosen.get("shift", Vector2.ZERO))
+		_life_board.show_planet(p, raw_t, stab_t, LifeHold.fit(_bio_hold, _bio_samples), chosen.get("shift", Vector2.ZERO))
 
 	if _mission_lbl != null:
 		if _active_mission.is_empty():

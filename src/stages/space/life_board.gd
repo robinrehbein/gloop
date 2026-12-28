@@ -9,9 +9,13 @@ const ANIMALS: Array[String] = ["herbivore_1", "herbivore_2", "carnivore"]
 ## How far from the middle of the target a climate still carries three, two or one step of life.
 const RINGS: Array[float] = [0.25, 0.52, 0.85]
 const REACH: float = 1.16 # The rim of the target, in the same measure.
-const SIZE: Vector2 = Vector2(286.0, 82.0)
+const SIZE: Vector2 = Vector2(300.0, 82.0)
 const DISK: float = 40.0
 const CELL: Vector2 = Vector2(19.0, 19.0)
+## The hold: twelve places in rows of four.
+const BAY: Vector2 = Vector2(15.5, 14.5)
+const BAY_ROW: int = 4
+const BAY_PLACES: int = 12
 const HOT: Color = Color(1.0, 0.56, 0.24)
 const COLD: Color = Color(0.42, 0.78, 1.0)
 const GOOD: Color = Color(0.40, 0.90, 0.46)
@@ -31,7 +35,8 @@ var _web: Array[int] = [0, 0, 0, 0, 0, 0]
 var _carries: int = 0
 var _alive: int = 0
 var _homes: Vector2i = Vector2i.ZERO
-var _samples: int = 0
+var _hold: String = ""
+var _want: String = ""
 var _hint: String = ""
 var _sign: int = 0
 var _who: String = ""
@@ -73,7 +78,7 @@ static func advice(p: Dictionary, carries: int) -> String:
 	return "Ein Paradies!" if carries == 3 else wrong
 
 
-func show_planet(p: Dictionary, carries: int, alive: int, samples: int, push: Vector2) -> void:
+func show_planet(p: Dictionary, carries: int, alive: int, hold: String, push: Vector2) -> void:
 	var web: Array[int] = []
 	for kind: String in PLANTS:
 		web.append(int((p["flora"] as Dictionary).get(kind, 0)))
@@ -82,7 +87,7 @@ func show_planet(p: Dictionary, carries: int, alive: int, samples: int, push: Ve
 	var climate: Vector2 = Vector2(float(p["temp"]), float(p["atmo"]))
 	var homes: Vector2i = Vector2i(int(p.get("colony_level", 0)), 1 + alive)
 	var hint: String = advice(p, carries)
-	var now: int = [climate, web, carries, alive, samples, push, homes, hint, p.get("name")].hash()
+	var now: int = [climate, web, carries, alive, hold, push, homes, hint, p.get("name")].hash()
 	if now == _sign:
 		return
 	_sign = now
@@ -94,7 +99,8 @@ func show_planet(p: Dictionary, carries: int, alive: int, samples: int, push: Ve
 	_web = web
 	_carries = carries
 	_alive = alive
-	_samples = samples
+	_hold = hold
+	_want = LifeHold.wanted(next_slot(p, carries))
 	_push = push
 	_homes = homes
 	_hint = hint
@@ -128,8 +134,32 @@ func _draw() -> void:
 	for step: int in range(3):
 		_draw_step(Vector2(left, 21.0 + float(step) * (CELL.y + 1.5)), 2 - step)
 	var right: float = left + 17.0 + CELL.x * 6.0 + 9.0
-	_draw_count(font, Vector2(right, 27.0), "city", "%d/%d" % [_homes.x, _homes.y])
-	_draw_count(font, Vector2(right, 55.0), "dna", str(_samples))
+	_draw_count(font, Vector2(right, 14.0), "city", "%d/%d" % [_homes.x, _homes.y])
+	_draw_hold(Vector2(right - 2.0, SIZE.y - 1.0 - BAY.y * 3.0))
+
+
+## Everything that is aboard. A ring marks the one that would be set down here next.
+func _draw_hold(at: Vector2) -> void:
+	draw_style_box(_row_look(true, false), Rect2(at, Vector2(BAY.x * BAY_ROW, BAY.y * 3.0)))
+	var next: int = LifeHold.pick(_hold, _want) if not _want.is_empty() else -1
+	for i: int in range(BAY_PLACES):
+		var mid: Vector2 = at + Vector2((float(i % BAY_ROW) + 0.5) * BAY.x, (float(i / BAY_ROW) + 0.5) * BAY.y)
+		if i >= _hold.length():
+			draw_circle(mid, 1.4, Color(0.80, 0.94, 1.0, 0.30), true, -1.0, true)
+			continue
+		if i == next:
+			draw_arc(mid, 7.2, 0.0, TAU, 24, Color.WHITE, 1.2, true)
+		draw_set_transform(mid * big, 0.0, Vector2.ONE * big * 0.80)
+		match _hold[i]:
+			LifeHold.SEEDLING:
+				_draw_being(Vector2.ZERO, 1, PLANT_TONES[1])
+			LifeHold.DROP:
+				draw_colored_polygon(PackedVector2Array([Vector2(-3.4, 0.4), Vector2(0.0, -6.4), Vector2(3.4, 0.4)]), LifeBeam.LIFE)
+				draw_circle(Vector2(0.0, 1.8), 3.9, LifeBeam.LIFE, true, -1.0, true)
+				draw_circle(Vector2(-1.2, 1.2), 1.0, Color(1.0, 1.0, 1.0, 0.9), true, -1.0, true)
+			var sort:
+				_draw_being(Vector2.ZERO, 3 + int(sort), ANIMAL_TONES[int(sort)])
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * big)
 
 
 func _draw_count(font: Font, at: Vector2, icon: String, text: String) -> void:

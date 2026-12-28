@@ -42,39 +42,44 @@ func _run_all() -> void:
 	var lm: Node = root.get_node("LayoutManager")
 	var ti: Node = root.get_node("TouchInput")
 
-	_test_part_catalog()
-	_test_creature_dna_and_stats()
-	_test_spine_mesh_and_actors()
-	_test_tiefenausbau_1_editor_and_cell()
-	_test_tiefenausbau_2_creature()
-	_test_tiefenausbau_3_tribal()
-	_test_tiefenausbau_4_civ()
-	_test_tiefenausbau_5_space()
-	_test_spore_menus_and_story(gs)
-	_test_all_ten_archetypes(gs)
-	_test_save_load_roundtrip(gs, sm)
-	_test_gameplay_math()
-	_test_scene_smoke_loads()
-	await _test_mobile_ui_kit_and_layout(lm, ti, gs)
-	_test_assets_shaders_and_icons()
-	await _test_helium_wave_2_3()
-	_test_goal_core_loop_pollen_and_icon(gs)
-	_test_cell_ecology(gs)
-	_test_tribal_rules()
-	_test_civ_rules()
-	_test_space_rules()
-	_test_cell_world_and_graphics(gs)
-	_test_species_maker()
-	await _test_planet_looks()
-	_test_goals_and_kept_progress(gs, sm)
-	await _test_responsive_bounds_portrait_and_tablet(lm, gs)
-	test_round42_adversarial_regressions()
-	test_round43_shared_world_multiplayer()
-	test_async_multiplayer_inbox()
-	test_resume_stage()
-	test_creature_flight()
-	test_mesh_fuse()
-	test_round44_ui_and_retry_ramp()
+	# "-- a" and "-- b" run one half each, so that both can go side by side. Each needs its own XDG_DATA_HOME.
+	var half: String = "".join(OS.get_cmdline_user_args())
+	if half != "b":
+		_test_part_catalog()
+		_test_creature_dna_and_stats()
+		_test_spine_mesh_and_actors()
+		_test_tiefenausbau_1_editor_and_cell()
+		_test_tiefenausbau_2_creature()
+		_test_tiefenausbau_3_tribal()
+		_test_tiefenausbau_4_civ()
+		_test_tiefenausbau_5_space()
+		_test_spore_menus_and_story(gs)
+		_test_all_ten_archetypes(gs)
+		_test_save_load_roundtrip(gs, sm)
+		_test_gameplay_math()
+		_test_scene_smoke_loads()
+		await _test_mobile_ui_kit_and_layout(lm, ti, gs)
+		_test_assets_shaders_and_icons()
+		await _test_helium_wave_2_3()
+		_test_goal_core_loop_pollen_and_icon(gs)
+		_test_cell_ecology(gs)
+		_test_tribal_rules()
+		_test_civ_rules()
+		_test_space_rules()
+		_test_cell_world_and_graphics(gs)
+		_test_species_maker()
+		await _test_planet_looks()
+		_test_goals_and_kept_progress(gs, sm)
+		await _test_responsive_bounds_portrait_and_tablet(lm, gs)
+		test_round42_adversarial_regressions()
+		test_round43_shared_world_multiplayer()
+		test_async_multiplayer_inbox()
+		test_resume_stage()
+		test_creature_flight()
+		test_mesh_fuse()
+		test_round44_ui_and_retry_ramp()
+	if half != "a":
+		await _test_later_rounds()
 
 	# Flush queued frees and clear static resource caches so 0 ObjectDB instances leak at exit
 	await process_frame
@@ -8192,6 +8197,10 @@ func _test_planet_looks() -> void:
 		for k: int in range(i):
 			pack_ok = pack_ok and pack_at.distance_to(pack_code.pack_place(k)) > 1.4
 	_assert(pack_ok, "R196: Das Rudel läuft neben dem Spieler und verdeckt nicht die Sicht")
+
+
+## Everything that came later, a run of its own: about half of the time.
+func _test_later_rounds() -> void:
 	_test_gas_giants()
 	_test_view_tools()
 	_test_village_visit()
@@ -8230,6 +8239,9 @@ func _test_planet_looks() -> void:
 	await _test_find_race()
 	await _test_beast_song()
 	_test_home_works()
+	_test_life_hold()
+	await _test_ride_visit()
+	_test_race_show()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -9694,7 +9706,7 @@ func _test_life_board() -> void:
 	_assert(sown[4] == 0 and sown[5] == 1 and sown[11] == 2 and sown[17] == 3, "R259: Life is sown one step after the other")
 	_assert(board.call("next_slot", blank, 3) == [] and board.call("advice", blank, 3) == "Ein Paradies!", "R259: A planet full of life is a paradise")
 	var one: Control = board.new()
-	one.call("show_planet", {"name": "Alt", "temp": 0.4, "atmo": 0.0, "flora": {}, "fauna": {}}, 2, 0, 0, Vector2.ZERO)
+	one.call("show_planet", {"name": "Alt", "temp": 0.4, "atmo": 0.0, "flora": {}, "fauna": {}}, 2, 0, "", Vector2.ZERO)
 	_assert(str(one.call("words")).begins_with("Es fehlen Pflanzen"), "R259: Planets of old saves without entries can be shown")
 	one.free()
 
@@ -10646,8 +10658,9 @@ func _test_beast_song() -> void:
 	for k: int in range(8):
 		for i: int in range(60):
 			friend.tick(1.0 / 30.0, Vector3(sin(TAU * k / 8.0), 0.0, cos(TAU * k / 8.0)))
-			dry = dry and not ground.is_water(friend.beast.position.x, friend.beast.position.z)
-	_assert(dry, "R274: The stick never leads it into the water")
+			# It may wade through the brook, but the sea has no other bank.
+			dry = dry and (not friend.is_wading() or range(48).any(func(way: int) -> bool: return friend._leads_ashore(friend.beast.position, Vector3.BACK.rotated(Vector3.UP, TAU * way / 48.0))))
+	_assert(dry and Vector2(friend.beast.position.x, friend.beast.position.z).length() < 39.0, "R274: The stick never leads it into the sea")
 	friend.tap()
 	_assert(not friend.is_ridden() and str(rider["role"]) == "idle", "R274: The next tap gets off")
 	friend.tap()
@@ -10752,3 +10765,145 @@ func _test_home_works() -> void:
 	gs.call("set_stage_run", gs.Stage.SPACE, kept)
 	var odd: Dictionary = rules.call("clean_home", {"id": "p9", "planet": {"flora": [1, 1, 1], "fauna": [1, 1, 1], "land": "x", "marks": {"lake": [1, "a", 3, 4, 0, 100, 0, 9], "volcano": 7}}, "news": "bomb"})
 	_assert(odd["planet"]["marks"] == {"lake": [0, 100, 0, 2]} and (odd["planet"]["land"] as Array).is_empty() and odd["news"] == "", "R275: Broken marks are left out, older homes still open")
+
+
+func _test_life_hold() -> void:
+	# R276: the hold knows which animals are aboard, and a tap on a herd chooses the sort.
+	var bay: GDScript = load("res://src/stages/space/life_hold.gd")
+	_assert(bay.fit("", 3) == "ddd" and bay.fit("01xp", 5) == "01pdd" and bay.fit("0122", 2) == "01" and bay.fit("01", 0) == "", "R276: Old saves with a bare number get drops")
+	_assert(bay.wanted(["fauna", "carnivore"]) == "2" and bay.wanted(["flora", "large"]) == "p" and bay.pick("0dp2", "2") == 3 and bay.pick("0dp", "2") == 1 and bay.pick("00", "2") == 1 and bay.pick("", "2") == -1, "R276: The right sort goes first, then a drop, then the last")
+	var gs: Node = root.get_node("GameState")
+	var kept: Dictionary = (gs.get_stage_run(gs.Stage.SPACE) as Dictionary).duplicate(true)
+	gs.set_stage_run(gs.Stage.SPACE, {})
+	var script: GDScript = load("res://src/stages/space/space_stage.gd")
+	var stage: Node3D = script.new()
+	root.add_child(stage)
+	stage.set_process(false)
+	stage._enter_planet(0)
+	var all_chosen: bool = true
+	for sort: int in [2, 0, 1]:
+		var beast: Dictionary = stage._work.nearest_beast(stage._flight.up, Callable(), sort)
+		var at: Vector3 = beast["at"].origin
+		stage._cam.look_at_from_position(at.normalized() * 14.0, Vector3.ZERO, Vector3.RIGHT)
+		stage._on_world_tap(stage._cam.unproject_position(at))
+		all_chosen = all_chosen and stage._beam.wants_beast and stage._beam.wanted_sort == sort
+		for i: int in range(260):
+			stage._flight.fly(Vector2.ZERO, 1.0, 1.0 / 30.0)
+			stage._flight.place_ship(stage._ship, 0.0)
+			stage._ship_pos = stage._ship.position
+			stage._work.tick(1.0 / 30.0)
+			stage._tick_beam(1.0 / 30.0)
+	_assert(all_chosen and stage._bio_hold == "ddd220011" and stage._bio_samples == 9, "R276: Two animals of the herd that was tapped come aboard (%s)" % stage._bio_hold)
+	var xp: int = stage._captain_xp
+	stage._spend_sample(["fauna", "herbivore_2"])
+	var fits: int = stage._captain_xp - xp
+	stage._spend_sample(["flora", "small"])
+	_assert(stage._bio_hold == "dd22001" and fits > 0 and stage._captain_xp - xp == fits, "R276: The fitting one is set down and pays off, a drop becomes anything")
+	stage.store_run()
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(gs.get_stage_run(gs.Stage.SPACE)))
+	stage.free()
+	gs.set_stage_run(gs.Stage.SPACE, saved)
+	stage = script.new()
+	root.add_child(stage)
+	_assert(stage._bio_hold == "dd22001" and stage._bio_samples == 7, "R276: The hold survives a reload")
+	stage.free()
+	gs.set_stage_run(gs.Stage.SPACE, kept)
+
+
+func _test_ride_visit() -> void:
+	# R277: riding into a village, a child climbs up, gallops along and makes friends.
+	var gs: Node = root.get_node("GameState")
+	var runs_before: Dictionary = gs.get_stage_run(gs.Stage.TRIBAL).duplicate(true)
+	gs.set_stage_run(gs.Stage.TRIBAL, {"friend": true})
+	var stage: Node = load("res://src/stages/tribal/tribal_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	stage.set_process(false)
+	stage._raid_cooldown = 9999.0
+	var visit: Node3D = stage._ride_visit
+	var friend: Node3D = stage._hunt.friend
+	var run_until: Callable = func(done: Callable, most: int) -> bool:
+		for i: int in range(most):
+			if done.call():
+				return true
+			stage._process(1.0 / 30.0)
+		return done.call()
+	var reached: Array[int] = []
+	friend.tap()
+	var tour: bool = true
+	for ri: int in range(5):
+		var home: Vector3 = stage._rivals[ri]["pos"]
+		friend.ride_to(visit._door(stage._rivals[ri]))
+		if run_until.call(func() -> bool: return visit.step == visit.Step.ABOARD, 700) and visit.village == ri:
+			reached.append(ri)
+		else:
+			print("not reached ", ri, " ", friend.beast.position, " ", home, " ", visit.step)
+		if ri == 0:
+			break
+	_assert(reached == ([0] as Array[int]), "R277: A child of the village climbs up")
+	var r: Dictionary = stage._rivals[0]
+	var before: float = r["relation"]
+	run_until.call(func() -> bool: return false, 90)
+	_assert(visit.joy < 0.5 and not (r["workers"] as Array).any(func(w: Dictionary) -> bool: return w.has("marvels")), "R277: Standing still fills no heart, the others go back to work")
+	var gallop: Callable = func() -> bool:
+		if friend._way.is_empty():
+			friend.ride_to(Vector3(8.0, 0.0, -8.0) if friend.beast.position.x > 12.0 else visit._door(r) + Vector3(-1.0, 0.0, 1.0))
+		return visit.joy >= visit.HEARTS
+	_assert(run_until.call(gallop, 1500) and is_equal_approx(r["relation"], before), "R277: Galloping fills the hearts")
+	friend.ride_to(visit._door(r))
+	_assert(run_until.call(func() -> bool: return visit.step == visit.Step.THANKS, 900) and r["relation"] == 30.0 and visit.child != null, "R277: Brought home, the village is friendly")
+	var purse: int = gs.food_points
+	friend.tap()
+	run_until.call(func() -> bool: return false, 10)
+	run_until.call(func() -> bool: return visit._homing.is_empty(), 900)
+	_assert(visit.step == visit.Step.ALONE and visit.child == null and visit._homing.is_empty() and (r["chief"] as Node3D).position.distance_to(r["chief_home"][0]) < 0.1 and gs.food_points == purse, "R277: Afterwards everybody is back in place")
+	stage.store_run()
+	stage.free()
+	stage = load("res://src/stages/tribal/tribal_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	_assert(stage._rivals[0]["relation"] == 30.0, "R277: The friendship survives a reload")
+	stage.free()
+	gs.set_stage_run(gs.Stage.TRIBAL, runs_before)
+
+
+func _test_race_show() -> void:
+	# R278: both lanes of a race, the ride along with the own unit and the way back to orbit.
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.CIV).duplicate(true)
+	var purse: int = gs.sporebucks
+	gs.set_stage_run(gs.Stage.CIV, {})
+	var stage: Node3D = load("res://src/stages/civ/civ_stage.gd").new()
+	root.add_child(stage)
+	stage.set_process(false)
+	stage._process(0.05)
+	var race: RefCounted = stage._race
+	_assert(race.show == null, "R278: Without a race nothing is drawn")
+	race.start()
+	var spot: int = race.find
+	for i: int in range(20):
+		stage._process(0.05)
+	var body: Node3D = (race.unit["node"] as Node3D).get_node("UnitBody")
+	_assert(race.show.lanes.keys() == ["rival"] and body.scale.x > float(body.get_meta("size")) * 1.5, "R278: The rival has a lane and is big enough to be seen")
+	gs.sporebucks = 5000
+	stage._choose_find(spot)
+	stage._process(0.05)
+	stage._select_domain("air")
+	var orbit: float = stage._cam.global_position.length()
+	stage._launch_vehicle("economic")
+	for i: int in range(25):
+		stage._process(0.05)
+	var own: Dictionary = race.own_unit()
+	_assert(race.is_filming() and race.show.lanes.size() == 2 and not stage._orders.visible and stage._cam.global_position.distance_to((own["node"] as Node3D).global_position) < 9.0, "R278: The camera rides along with the own unit")
+	_assert(stage._signs.blockers.size() < 15 and stage._signs.flag("find_%d" % spot).title.begins_with("Du ") and stage._next_goal().contains("gleich zuerst da"), "R278: The clock names both times")
+	stage._on_world_tap(Vector2(10.0, 10.0))
+	for i: int in range(20):
+		stage._process(0.05)
+	_assert(not race.is_filming() and race.is_on() and is_equal_approx(stage._cam.global_position.length(), orbit), "R278: A tap leads back to orbit, the race goes on")
+	for i: int in range(200):
+		stage._process(0.05)
+	_assert(str(stage._finds.places[spot]["owner"]) == "player" and race.show.lanes.is_empty(), "R278: The lanes go with the race")
+	root.remove_child(stage)
+	stage.free()
+	gs.sporebucks = purse
+	gs.set_stage_run(gs.Stage.CIV, run)

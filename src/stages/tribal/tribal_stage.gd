@@ -56,6 +56,7 @@ var _guest_wait: float = -1.0 # Until the next guest lands.
 var _jumping_fish: Array[Dictionary] = []
 var _work: TribeWork = null
 var _hunt: TribeHunt = null
+var _ride_visit: RideVisit = null
 var _dock_splash_rings: Array[Dictionary] = []
 var _ephemeral_fx: Array[Dictionary] = []
 var _player_tribe_color: Color = Color(0.22, 0.74, 0.98)
@@ -212,6 +213,9 @@ func _ready() -> void:
 	_hunt = TribeHunt.new()
 	_hunt.setup(self, _nav)
 	add_child(_hunt)
+	_ride_visit = RideVisit.new()
+	_ride_visit.setup(self, _nav, _hunt.friend)
+	add_child(_ride_visit)
 	_build_ui()
 	_restore_run()
 	add_to_group("stage_run")
@@ -1025,6 +1029,7 @@ func _process(delta: float) -> void:
 	_work.tick(safe_delta)
 	_hunt.tick(safe_delta)
 	_update_members(safe_delta)
+	_ride_visit.tick(safe_delta)
 	_update_travel_boat(safe_delta)
 	_update_guest(safe_delta)
 	_update_wild_fauna_and_eggs(safe_delta)
@@ -1405,7 +1410,7 @@ func _update_rivals_and_raiders(delta: float) -> void:
 		for wv: Variant in workers:
 			var w: Dictionary = wv as Dictionary
 			var wn: Node3D = w["node"] as Node3D
-			if not is_instance_valid(wn):
+			if not is_instance_valid(wn) or w.has("marvels"):
 				continue
 			var wanim: ProceduralAnimator = wn.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
 			var wt: Vector3 = w["target"] as Vector3
@@ -3890,7 +3895,7 @@ func _next_goal() -> String:
 	if _hunt.step == TribeHunt.Step.LISTENING:
 		return "Hör gut zu, dann sing dieselben Töne nach. Drei Lieder, und es ist euer Freund."
 	if _hunt.friend.is_ridden():
-		return "Lenk mit dem Stick oder tipp, wohin es laufen soll. Ein Tipp aufs %s, und ihr steigt ab." % TribeHunt.TITLE
+		return _ride_visit.words()
 	var united: int = _united_count()
 	if united >= _rivals.size():
 		if GameState.food_points < TribalRules.HALL_COST:

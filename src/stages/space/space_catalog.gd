@@ -275,7 +275,7 @@ const SPACE_TOOLS: Array[Dictionary] = [
 		"cost": 0,
 		"min_rank": 1,
 		"cooldown": 0.8,
-		"desc": "Holt Tiere und Pflanzen an Bord und setzt sie auf jungen Welten ab.",
+		"desc": "Holt Leben an Bord und setzt es auf jungen Welten ab. Tipp eine Herde an, um sie zu holen.",
 	},
 	{
 		"id": "scanner",

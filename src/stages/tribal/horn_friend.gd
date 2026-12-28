@@ -10,6 +10,7 @@ const MeshFuse: Script = preload("res://src/visual/mesh_fuse.gd")
 const HOME: Vector3 = Vector3(5.0, 0.0, 8.5)
 const RIDE_PACE: float = 8.5
 const WALK_PACE: float = 2.0
+const DEEP: float = 0.55
 const SEAT: Vector3 = Vector3(0.0, 3.05, 0.35)
 
 var beast: Node3D = null
@@ -33,6 +34,10 @@ func setup(host: Node3D, nav: RefCounted) -> void:
 
 func is_here() -> bool:
 	return beast != null
+
+
+func pace() -> float:
+	return _pace
 
 
 func is_ridden() -> bool:
@@ -172,21 +177,45 @@ func tick(delta: float, steer: Vector3) -> void:
 		_step(wish.normalized(), _pace * delta)
 	if _anim != null:
 		_anim.move_speed = _pace
-	beast.position = _on_ground(beast.position)
+	# In the brook the legs are under water.
+	var bed: float = clampf(TribalTerrain.get_height(beast.position.x, beast.position.z), -DEEP, 100.0)
+	beast.position.y = lerpf(beast.position.y, bed, 1.0 - exp(-14.0 * delta))
 	_tread(delta)
 
 
-## Walks on, slides along the shore and around huts.
+## Walks on, wades through the brook, slides along the sea and around huts.
 func _step(dir: Vector3, far: float) -> void:
+	if is_wading():
+		far *= 0.65
 	var way: Vector3 = _nav.steer_around_obstacles(beast.position, dir, 1.1)
+	if not _way.is_empty():
+		# The paths of the valley know where one can cross.
+		way = _nav.steer_around_obstacles(beast.position, dir, 0.55)
+		way.y = 0.0
+		beast.position += way.normalized() * far
+		return
 	for turn: float in [0.0, 0.6, -0.6, 1.2, -1.2]:
-		var to: Vector3 = beast.position + way.rotated(Vector3.UP, turn).normalized() * far
-		var nose: Vector3 = beast.position + way.rotated(Vector3.UP, turn).normalized() * 1.2
-		if not TribalTerrain.is_water(to.x, to.z) and not TribalTerrain.is_water(nose.x, nose.z) and Vector2(to.x, to.z).length() < 40.0:
-			beast.position = to
+		var ahead: Vector3 = way.rotated(Vector3.UP, turn).normalized()
+		if _leads_ashore(beast.position, ahead):
+			beast.position += ahead * far
 			return
 	_pace = 0.0
 	_way = PackedVector3Array()
+
+
+## Water is no hindrance as long as the other bank is close.
+static func _leads_ashore(from: Vector3, dir: Vector3) -> bool:
+	for reach: float in [1.2, 2.5, 4.0, 5.5, 7.0]:
+		var at: Vector3 = from + dir * reach
+		if Vector2(at.x, at.z).length() > 38.0:
+			return false
+		if not TribalTerrain.is_water(at.x, at.z):
+			return true
+	return false
+
+
+func is_wading() -> bool:
+	return TribalTerrain.is_water(beast.position.x, beast.position.z)
 
 
 ## Every few steps of a gallop shake the ground.
@@ -197,6 +226,8 @@ func _tread(delta: float) -> void:
 	_thud += delta
 	if _thud >= 0.36:
 		_thud = 0.0
+		if is_wading():
+			AudioSynth.play_splash()
 		_host.call("_spawn_splash_ring", beast.position + Vector3.UP * 0.12, 2.6)
 		TouchInput.vibrate(6)
 
