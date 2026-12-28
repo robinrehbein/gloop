@@ -7712,6 +7712,7 @@ func _test_later_rounds() -> void:
 	_test_cell_feast()
 	_test_rival_work()
 	_test_travel_sound()
+	_test_cell_rise()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -10531,3 +10532,44 @@ func _test_travel_sound() -> void:
 	audio._travel_kind = ""
 	friend.beast.free()
 	friend.free()
+
+
+func _test_cell_rise() -> void:
+	# R282: a new water layer is entered by growing, not by a jump cut.
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.CELL).duplicate(true)
+	var dna: int = gs.dna_points
+	gs.set_stage_run(gs.Stage.CELL, {"growth": 0.45})
+	var stage: Node3D = load("res://src/stages/cell/cell_stage.gd").new()
+	root.add_child(stage)
+	stage.set_process(false)
+	stage._intro_active = false
+	stage._growth_progress = 0.45
+	stage._apply_growth_scale(false)
+	var rise: Node3D = stage._rise
+	_assert(not rise.is_running() and is_equal_approx(rise.swell(), 1.0), "R282: Loading a run does not play the rise")
+	var before: float = stage._player.scale.x
+	var small: Array = stage._ai_cells.filter(func(ai: Dictionary) -> bool: return int(ai["tier"]) < 4)
+	for ai: Dictionary in small:
+		(ai["node"] as Node3D).position = stage._player.position + Vector3(6.0, 0.0, 3.0)
+	stage._growth_progress = 0.601
+	stage._guardians_beaten = 3
+	stage._apply_growth_scale(true)
+	_assert(absf(stage._player.scale.x - before) < 0.02 and stage._player_base_scale > before * 1.2, "R282: The body grows from the size it had")
+	_assert(small.size() > 0 and rise._leaving.size() == small.size() and small.all(func(ai: Dictionary) -> bool: return is_instance_valid(ai["node"]) and not stage._ai_cells.has(ai)), "R282: Small cells are out of the game but still seen")
+	var giants: Array = rise._coming.map(func(one: Dictionary) -> Node3D: return one["node"])
+	_assert(giants.size() == 2 and giants.all(func(node: Node3D) -> bool: return node.position.y < -5.0), "R282: Two giants come from the deep")
+	var hp: float = stage._player_hp
+	var smallest: float = INF
+	for i: int in range(80):
+		stage._safe_timer = maxf(0.0, stage._safe_timer - 0.05)
+		stage._update_player(0.05)
+		stage._update_ai_cells(0.05)
+		rise.tick(0.05)
+		smallest = minf(smallest, stage._player.scale.x)
+	_assert(is_equal_approx(rise.swell(), 1.0) and absf(stage._player.scale.x - stage._player_base_scale) < 0.2 and smallest > before * 0.8, "R282: It ends at the new size")
+	_assert(rise._leaving.is_empty() and rise._coming.is_empty() and rise._streaks.is_empty() and giants.all(func(node: Node3D) -> bool: return absf(node.position.y) < 0.01 and node.visible), "R282: Afterwards the giants swim with the others and nothing is left over")
+	_assert(stage._player_hp >= hp, "R282: Nobody is hurt during the rise")
+	stage.free()
+	gs.set_stage_run(gs.Stage.CELL, run)
+	gs.dna_points = dna

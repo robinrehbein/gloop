@@ -103,6 +103,7 @@ var _player_bite_fx_cd: float = 0.0
 var _thorns_fx_cd: float = 0.0
 var _player_base_scale: float = 0.82
 var _eat_pop: float = 0.0
+var _rise: CellRise
 var _feast: CellFeast = null
 var _food_plant_mat: StandardMaterial3D = null
 var _food_meat_mat: StandardMaterial3D = null
@@ -177,6 +178,8 @@ func _ready() -> void:
 	add_child(_vfx)
 	_feast = CellFeast.new()
 	add_child(_feast)
+	_rise = CellRise.new()
+	add_child(_rise)
 
 	_build_environment()
 	_spawn_player()
@@ -833,7 +836,7 @@ func _check_cell_milestone() -> void:
 
 
 func _compute_player_scale_vec() -> Vector3:
-	var s: float = _player_base_scale
+	var s: float = _player_base_scale * _rise.swell()
 	if _eat_pop <= 0.0005:
 		return Vector3.ONE * s
 	# Subtle elastic squash-and-stretch peaking at 1.12x then settling smoothly to 1.0x
@@ -851,9 +854,12 @@ func _trigger_eat_pop(strength: float = 1.0) -> void:
 
 func _apply_growth_scale(celebrate: bool = true) -> void:
 	var prev_lvl: int = _growth_level
+	var prev_size: float = _player_base_scale
 	var lvl: int = CellEcology.level_for(_growth_progress)
 	_growth_level = lvl
 	_player_base_scale = CellEcology.player_scale(lvl)
+	if celebrate and lvl > prev_lvl and _player != null:
+		_rise.start(_player.position, prev_size / _player_base_scale, CellEcology.reach(lvl))
 	if _player != null:
 		_player.scale = _compute_player_scale_vec()
 	if celebrate and lvl > prev_lvl and _player != null:
@@ -872,11 +878,11 @@ func _gain_growth(points: float) -> void:
 	_growth_progress = CellEcology.grow(_growth_progress, points, _guardians_beaten)
 
 
-## A new water layer: small fry stays behind, new giants arrive out of sight.
+## A new water layer: small fry stays behind, the biggest giants rise in plain view, the rest arrives unseen.
 func _enter_layer() -> void:
 	_alpha_spawn_timer = 2.5
 	_player_hp = _player_max_hp
-	_safe_timer = maxf(_safe_timer, 2.0)
+	_safe_timer = maxf(_safe_timer, CellRise.SAFE)
 	if _layers != null:
 		_layers.set_level(_growth_level, true)
 	var stay: Array[Dictionary] = []
@@ -896,6 +902,8 @@ func _enter_layer() -> void:
 			counts[rank] = int(counts[rank]) - 1
 		else:
 			_spawn_ai_cell(_rng, rank, _far_spot(_rng))
+			if rank > _growth_level + 1:
+				_send_up(_ai_cells[-1])
 	_spawn_layer_pods(_rng)
 
 
@@ -906,8 +914,26 @@ func _discard_cell(ai: Dictionary) -> void:
 	ai["label"] = null
 	ai["gone"] = true
 	var node: Node3D = ai.get("node", null) as Node3D
-	if node != null and is_instance_valid(node):
+	if node == null or not is_instance_valid(node):
+		return
+	var ring: Node3D = ai.get("ring", null) as Node3D
+	if ring != null and is_instance_valid(ring):
+		ring.visible = false
+	if float(ai["hp"]) > 0.0 and node.position.distance_to(_player.position) < _box * 1.5:
+		_rise.leave(node, _player.position)
+	else:
 		node.queue_free()
+
+
+## Left and right of the player, near the rim of the picture, heading away.
+func _send_up(ai: Dictionary) -> void:
+	var side: float = -1.0 if _rise.is_any_coming() else 1.0
+	var view: Vector2 = get_viewport().get_visible_rect().size if is_inside_tree() else Vector2(16.0, 9.0)
+	var high: float = CellEcology.camera_height(_growth_level)
+	# Upright phones show more above and below than beside.
+	var off: Vector3 = Vector3(0.82, 0.0, -0.22) * high if view.x > view.y else Vector3(0.16, 0.0, 0.46) * high
+	_rise.arrive(ai["node"], _player.position + off * side, 0.7 if side > 0.0 else 1.1)
+	ai["vel"] = off.normalized() * side
 
 
 ## A random spot the camera does not show.
@@ -1422,6 +1448,7 @@ func _process(delta: float) -> void:
 	_update_egg_clusters(delta)
 	_update_ai_cells(delta)
 	_feast.tick(delta)
+	_rise.tick(delta)
 	_update_camera(delta)
 	_update_ai_labels()
 	_radar_refresh_accum += delta
@@ -1559,7 +1586,7 @@ func _update_player(delta: float) -> void:
 		if cell_ring != null and is_instance_valid(cell_ring):
 			cell_ring.rotation.y += delta * 0.65
 
-	if _eat_pop > 0.0:
+	if _eat_pop > 0.0 or _rise.is_running():
 		_eat_pop = maxf(0.0, _eat_pop - delta * 3.1)
 		_player.scale = _compute_player_scale_vec()
 
@@ -1757,7 +1784,7 @@ func _update_ai_cells(delta: float) -> void:
 
 		var ring: Node3D = ai.get("ring", null) as Node3D
 		if ring != null and is_instance_valid(ring):
-			ring.visible = tier > _growth_level
+			ring.visible = tier > _growth_level and node.position.y > -0.5
 
 		# Check poison cloud damage & slow
 		var slow_mult: float = 1.0
@@ -2218,10 +2245,11 @@ func _update_camera(delta: float) -> void:
 	var portrait_fov_boost: float = 3.0 if portrait_view else 0.0
 	var sense_mult: float = float(_ur_bonuses.get("sense_mult", 1.0))
 	var target_h: float = CellEcology.camera_height(_growth_level) + float(_vision_tier) * 0.65 + (sense_mult - 1.0) * 5.0 + portrait_h_boost
-	_cam_height = lerpf(_cam_height, target_h * _pinch, 1.0 - exp(-delta * 2.5))
+	if not _rise.is_holding():
+		_cam_height = lerpf(_cam_height, target_h * _pinch, 1.0 - exp(-delta * 2.5))
 	var target_fov: float = clampf(68.0 + float(_vision_tier) * 2.2 + (sense_mult - 1.0) * 14.0 + portrait_fov_boost, 68.0, 84.0)
 	_cam_fov = lerpf(_cam_fov, target_fov, delta * 2.5)
-	_cam_zoom = lerpf(_cam_zoom, _feast.closeness(), 1.0 - exp(-delta * (5.0 if _feast.is_held() else 2.6)))
+	_cam_zoom = lerpf(_cam_zoom, _feast.closeness() * _rise.closeness(), 1.0 - exp(-delta * (5.0 if _feast.is_held() or _rise.is_running() else 2.6)))
 	_cam.fov = minf(92.0, _cam_fov * _cam_zoom)
 	# Look ahead in the direction of travel, so there is more to see where the cell is going.
 	var ahead: Vector3 = (_player_vel * 0.34).limit_length(_cam_height * 0.24)
