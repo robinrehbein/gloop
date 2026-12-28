@@ -811,7 +811,6 @@ static func build_effect_ring(color: Color, inner_r: float = 0.45, outer_r: floa
 	mat.albedo_color = safe_col
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.emission_enabled = safe_emit_energy > 0.0
 	mat.emission = Color(safe_col.r, safe_col.g, safe_col.b)
 	mat.emission_energy_multiplier = safe_emit_energy
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED

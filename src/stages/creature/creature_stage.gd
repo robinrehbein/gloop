@@ -881,7 +881,6 @@ func _spawn_ecosystem() -> void:
 	else:
 		var sm_beam: StandardMaterial3D = StandardMaterial3D.new()
 		sm_beam.albedo_color = Color(1.0, 0.86, 0.30, 0.34)
-		sm_beam.emission_enabled = true
 		sm_beam.emission = Color(1.0, 0.84, 0.28)
 		sm_beam.emission_energy_multiplier = 1.15
 		sm_beam.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -2937,7 +2936,6 @@ func _spawn_splash_ring(pos: Vector3) -> void:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	var base_col: Color = Color(0.84, 0.96, 1.0, 0.78)
 	mat.albedo_color = base_col
-	mat.emission_enabled = true
 	mat.emission = Color(0.55, 0.88, 1.0)
 	mat.emission_energy_multiplier = 0.8
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

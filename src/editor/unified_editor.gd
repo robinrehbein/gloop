@@ -254,7 +254,6 @@ static func _diet_display_name(diet_raw: String) -> String:
 func _build_shared_materials() -> void:
 	_trash_ghost_mat = StandardMaterial3D.new()
 	_trash_ghost_mat.albedo_color = Color(1.0, 0.22, 0.26, 0.48)
-	_trash_ghost_mat.emission_enabled = true
 	_trash_ghost_mat.emission = Color(1.0, 0.16, 0.20)
 	_trash_ghost_mat.emission_energy_multiplier = 1.4
 	_trash_ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -263,7 +262,6 @@ func _build_shared_materials() -> void:
 
 	_socket_ring_mat = StandardMaterial3D.new()
 	_socket_ring_mat.albedo_color = Color(0.24, 0.96, 1.0, 0.92)
-	_socket_ring_mat.emission_enabled = true
 	_socket_ring_mat.emission = Color(0.18, 0.95, 1.0)
 	_socket_ring_mat.emission_energy_multiplier = 2.2
 	_socket_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA

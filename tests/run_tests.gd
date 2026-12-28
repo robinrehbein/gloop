@@ -7691,6 +7691,7 @@ func _test_planet_looks() -> void:
 	await _test_island_finds()
 	await _test_travel_crate()
 	await _test_planet_work()
+	await _test_shader_book()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -9555,3 +9556,45 @@ func _test_planet_work() -> void:
 	again.free()
 	gs.sporebucks = purse
 	gs.set_stage_run(gs.Stage.SPACE, run)
+
+
+## R266: Nothing new has to be translated while playing: the book of materials is complete.
+func _test_shader_book() -> void:
+	print("\n--- R266: Shader book ---")
+	var Book: GDScript = load("res://src/visual/shader_book.gd")
+	var book: Resource = load(Book.PATH)
+	var known: Dictionary = {}
+	for look: Material in book.looks:
+		known[Book.key_of(look)] = true
+	_assert(known.size() == book.looks.size() and known.size() > 100, "R266: Every kind of material is listed once (%d)" % known.size())
+	var absent: Array = Array(DirAccess.get_files_at("res://src/shaders")).filter(func(file: String) -> bool: return file.ends_with(".gdshader") and not known.has("res://src/shaders/" + file))
+	_assert(absent.is_empty(), "R266: Every shader file is in the book, else run tools/shader_book/collect.gd %s" % [absent])
+	var odd: int = 0
+	for place: String in book.uses:
+		var list: PackedInt64Array = book.uses[place]
+		for i: int in range(0, list.size(), 3):
+			if list[i] >= book.looks.size() or (Book.triangle(list[i + 1]) as ArrayMesh).surface_get_format(0) != list[i + 1]:
+				odd += 1
+	_assert(odd == 0, "R266: Samples have the same vertex format as the real thing (%d differ)" % odd)
+	var gs: Node = root.get_node("GameState")
+	for slug: String in ["cell", "tribal", "space"]:
+		var stage: Node = load("res://src/stages/%s/%s_stage.gd" % [slug, slug]).new()
+		root.add_child(stage)
+		await process_frame
+		var strange: Dictionary = {}
+		for node: Node in stage.find_children("*", "", true, false):
+			for mat: Material in Book.of(node):
+				if not known.has(Book.key_of(mat)):
+					strange[Book.key_of(mat)] = true
+		_assert(strange.is_empty(), "R266: The phase %s only uses known materials, else run tools/shader_book/collect.gd %s" % [slug, strange.keys()])
+		root.remove_child(stage)
+		stage.free()
+	var Warmth: GDScript = load("res://src/visual/shader_warmth.gd")
+	var menu: Array = Warmth.plan(book, gs.Stage.MAIN_MENU, gs.Stage.SPACE, {})
+	var plain: Array = Warmth.plan(book, gs.Stage.MAIN_MENU, -1, {})
+	_assert(menu.size() > plain.size() and plain.size() > 10, "R266: The menu also gets the saved phase ready")
+	var done: Dictionary = {}
+	for one: PackedInt64Array in menu:
+		done[str(one)] = null
+	_assert(done.size() == menu.size() and Warmth.plan(book, gs.Stage.MAIN_MENU, gs.Stage.SPACE, done).is_empty(), "R266: Nothing is made ready twice")
+	_assert(Warmth.plan(book, 99, 99, {}).is_empty(), "R266: An unknown phase asks for nothing")

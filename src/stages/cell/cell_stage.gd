@@ -544,7 +544,7 @@ func _make_translucent_mat(albedo: Color, emission: Color, emission_energy: floa
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	mat.albedo_color = albedo
 	mat.roughness = roughness
-	mat.emission_enabled = true
+	mat.emission_enabled = not additive
 	mat.emission = emission
 	mat.emission_energy_multiplier = emission_energy
 	if additive:

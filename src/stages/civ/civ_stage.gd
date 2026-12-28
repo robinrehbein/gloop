@@ -736,7 +736,6 @@ func _make_city_faction_mat(col: Color) -> StandardMaterial3D:
 	var mat: StandardMaterial3D = PartMeshFactory.make_solid_material(col, 0.42, 0.12, col)
 	mat.rim_enabled = true
 	mat.rim = 0.35
-	mat.emission_enabled = true
 	mat.emission = col
 	mat.emission_energy_multiplier = 0.18
 	return mat

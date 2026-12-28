@@ -615,7 +615,6 @@ static func spawn_social_symbol_3d(
 	for i: int in range(count):
 		var mat: StandardMaterial3D = StandardMaterial3D.new()
 		mat.albedo_color = base_col
-		mat.emission_enabled = true
 		mat.emission = base_col
 		mat.emission_energy_multiplier = 1.65 if is_perfect else 1.15
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

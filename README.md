@@ -54,6 +54,14 @@ Jedes Gerät meldet sich beim ersten Kontakt selbst an und bekommt ein geheimes 
 
 ## Tests ausführen
 
+### Exportieren
+Der Export übersetzt die Shader vorab, damit das Handy es beim ersten Start nicht tun muss. Das geht nur mit einem Bildschirm, also im Editor oder auf einem Server über `xvfb-run -a godot --editor --path . --export-release Android gloop.apk`; mit `--headless` fehlen die Shader im Paket.
+
+Neue Materialarten meldet der Test R266. Dann das Shader-Buch neu erzeugen:
+```bash
+godot --headless --path . -s res://tools/shader_book/collect.gd
+```
+
 ### Godot Headless Tests
 
 ```bash

@@ -101,6 +101,9 @@ func apply() -> void:
 		var view: Viewport = get_viewport()
 		view.scaling_3d_scale = clampf(float(Gfx.now["scale"]), SCALE_LOW, 1.0)
 		view.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][clampi(int(Gfx.now["aa"]), 0, 2)]
+		# The engine gets materials ready ahead of time for the smoothing named here, not for the one of the
+		# viewport. If the two differ, it builds everything twice, the second time while drawing.
+		ProjectSettings.set_setting("rendering/anti_aliasing/quality/msaa_3d", view.msaa_3d)
 		var s: int = int(Gfx.now["shadows"])
 		RenderingServer.directional_shadow_atlas_set_size([512, 2048, 4096][clampi(s, 0, 2)], true)
 		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM if s >= 2 else RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW)
