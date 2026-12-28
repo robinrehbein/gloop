@@ -7695,6 +7695,7 @@ func _test_planet_looks() -> void:
 	await _test_stage_stock()
 	await _test_tribe_hunt()
 	await _test_find_race()
+	await _test_beast_song()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -9928,7 +9929,9 @@ func _test_tribe_hunt() -> void:
 	run_until.call(func() -> bool: return false, 60)
 	_assert(stage._members.all(func(m: Dictionary) -> bool: return is_equal_approx(m["hp"], m["max_hp"])), "R272: Left alone it harms nobody")
 	stage._tap_beast()
-	_assert(hunt.hunters().size() == 4 and str(stage._members[0]["tool_id"]) == "spear", "R272: A tap sends the tribe out with spears")
+	_assert(hunt.hunters().is_empty() and hunt.song.turn == hunt.song.Turn.ASK, "R272: A tap asks whether to hunt or to sing")
+	hunt.song._asks[0].pressed.emit()
+	_assert(hunt.hunters().size() == 4 and str(stage._members[0]["tool_id"]) == "spear", "R272: The answer sends the tribe out with spears")
 	_assert(run_until.call(func() -> bool: return hunt.step == Hunt.Step.REARING, 1200) and hunt.life < hunt.full_life, "R272: They surround and hurt it, then it rears up")
 	stage._tap_beast()
 	run_until.call(func() -> bool: return hunt.step != Hunt.Step.REARING, 90)
@@ -10044,3 +10047,103 @@ func _test_find_race() -> void:
 	stage.free()
 	gs.sporebucks = purse
 	gs.set_stage_run(gs.Stage.CIV, run)
+
+
+## R274: Who sings with the big animal instead of hunting it gets as much food, and a friend to ride on.
+func _test_beast_song() -> void:
+	print("\n--- R274: Singing with the big animal ---")
+	var Hunt: GDScript = load("res://src/stages/tribal/tribe_hunt.gd")
+	var ground: GDScript = load("res://src/stages/tribal/tribal_terrain.gd")
+	var gs: Node = root.get_node("GameState")
+	var food_before: int = gs.food_points
+	var runs_before: Dictionary = gs.get_stage_run(gs.Stage.TRIBAL).duplicate(true)
+	gs.set_stage_run(gs.Stage.TRIBAL, {})
+	var stage: Node = load("res://src/stages/tribal/tribal_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	stage.set_process(false)
+	stage._raid_cooldown = 9999.0
+	var hunt: Node3D = stage._hunt
+	var song: Control = hunt.song
+	var run_until: Callable = func(done: Callable, most: int) -> bool:
+		for i: int in range(most):
+			if done.call():
+				return true
+			stage._process(1.0 / 30.0)
+		return done.call()
+	hunt.appear()
+	stage._tap_beast()
+	song._asks[1].pressed.emit()
+	_assert(hunt.singers().size() == 4 and hunt.hunters().is_empty(), "R274: The tribe goes there to sing")
+	_assert(run_until.call(func() -> bool: return hunt.step == Hunt.Step.LISTENING, 1200) and song.melody.size() == 3, "R274: Once they are there it hums a melody of three tones")
+	song.press(0)
+	_assert(song.turn == song.Turn.HUM and song.faults == 0, "R274: While it hums nobody can answer")
+	var answers: Callable = func() -> bool: return song.turn == song.Turn.ANSWER
+	run_until.call(answers, 300)
+	song.press((song.melody[0] + 1) % 3)
+	_assert(song.faults == 1 and song.turn == song.Turn.HUM and hunt.step == Hunt.Step.LISTENING, "R274: After a wrong tone it hums the same melody again")
+	run_until.call(answers, 300)
+	_assert(run_until.call(func() -> bool: return song.turn == song.Turn.HUM, 240) and song.faults == 1, "R274: Whoever takes long hears it again, without a penalty")
+	var lengths: Array[int] = []
+	for verse: int in range(3):
+		run_until.call(answers, 400)
+		lengths.append(song.melody.size())
+		for tone: int in song.melody.duplicate():
+			song.press(tone)
+	_assert(lengths == ([3, 4, 5] as Array[int]) and hunt.step == Hunt.Step.DIGGING, "R274: Three melodies, each one tone longer")
+	var had: int = gs.food_points
+	_assert(run_until.call(func() -> bool: return hunt.step == Hunt.Step.SPOILS, 150) and hunt.friend.is_here() and hunt.hunts == 0, "R274: It digs up food and stays as a friend")
+	run_until.call(func() -> bool: return hunt.step == Hunt.Step.AWAY, 3000)
+	_assert(gs.food_points - had == Hunt.PIECES * Hunt.food_per_piece(0), "R274: Singing feeds as well as hunting (%d)" % (gs.food_points - had))
+
+	var friend: Node3D = hunt.friend
+	run_until.call(func() -> bool: return false, 300)
+	stage._send_selected("gather", stage._food_nodes[0]["pos"], 0)
+	friend.tap()
+	var rider: Dictionary = friend.rider
+	_assert(friend.is_ridden() and str(rider["role"]) == "ride" and not bool(rider["carrying"]), "R274: A tap and one of them climbs up")
+	run_until.call(func() -> bool: return false, 30)
+	_assert((rider["node"] as Node3D).position.distance_to(friend.beast.position) < 3.6, "R274: The rider sits on its back")
+	var from: Vector3 = friend.beast.position
+	friend.ride_to(Vector3(13.0, 0.0, 3.0))
+	run_until.call(func() -> bool: return false, 90)
+	_assert(friend.beast.position.distance_to(from) > 5.0, "R274: It runs where it is led")
+	var dry: bool = true
+	for k: int in range(8):
+		for i: int in range(60):
+			friend.tick(1.0 / 30.0, Vector3(sin(TAU * k / 8.0), 0.0, cos(TAU * k / 8.0)))
+			dry = dry and not ground.is_water(friend.beast.position.x, friend.beast.position.z)
+	_assert(dry, "R274: The stick never leads it into the water")
+	friend.tap()
+	_assert(not friend.is_ridden() and str(rider["role"]) == "idle", "R274: The next tap gets off")
+	friend.tap()
+	rider = friend.rider
+	stage._selected_indices.assign([stage._members.find(rider)])
+	stage._send_selected("gather", stage._food_nodes[0]["pos"], 0)
+	stage._update_members(0.03)
+	_assert(not friend.is_ridden() and str(rider["role"]) == "gather", "R274: Work calls the rider down")
+
+	stage._selected_indices.assign([0, 1, 2, 3])
+	hunt.appear()
+	hunt.step = Hunt.Step.GRAZING
+	stage._sing_to_beast()
+	run_until.call(func() -> bool: return hunt.step == Hunt.Step.LISTENING, 1200)
+	for i: int in range(4):
+		run_until.call(answers, 400)
+		song.press((song.melody[0] + 1) % 3)
+	_assert(hunt.step == Hunt.Step.GRAZING and hunt.singers().is_empty() and song.turn == song.Turn.OFF, "R274: Too many wrong tones and it trots away, unharmed")
+	stage.store_run()
+	stage.free()
+	stage = load("res://src/stages/tribal/tribal_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	_assert(stage._hunt.friend.is_here() and stage._hunt.friend.beast.has_node("Garland"), "R274: The friend is still there after loading")
+	stage.free()
+	gs.set_stage_run(gs.Stage.TRIBAL, {"hunts": 1, "friend": "x"})
+	stage = load("res://src/stages/tribal/tribal_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	_assert(not stage._hunt.friend.is_here() and stage._hunt.hunts == 1, "R274: Older or odd saves simply have no friend yet")
+	stage.free()
+	gs.food_points = food_before
+	gs.set_stage_run(gs.Stage.TRIBAL, runs_before)

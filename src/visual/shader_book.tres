@@ -61,7 +61,7 @@
 [ext_resource type="Shader" path="res://src/shaders/world_sky.gdshader" id="58_64l2d"]
 [ext_resource type="Script" path="res://src/visual/shader_book.gd" id="59_f7r2d"]
 
-[sub_resource type="Shader" id="Shader_r4cii"]
+[sub_resource type="Shader" id="Shader_m74em"]
 code = "shader_type spatial;
 render_mode blend_add, depth_draw_never, unshaded, cull_disabled;
 uniform vec4 crimson_color : source_color = vec4(0.86, 0.12, 0.16, 1.0);
@@ -84,14 +84,14 @@ void fragment() {
 }
 "
 
-[sub_resource type="ShaderMaterial" id="ShaderMaterial_16age"]
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_r4cii"]
 render_priority = 0
-shader = SubResource("Shader_r4cii")
+shader = SubResource("Shader_m74em")
 shader_parameter/crimson_color = null
 shader_parameter/amber_color = null
 shader_parameter/pulse_strength = null
 
-[sub_resource type="Shader" id="Shader_b5v45"]
+[sub_resource type="Shader" id="Shader_16age"]
 code = "shader_type spatial;
 render_mode blend_add, depth_draw_never, unshaded, cull_back;
 
@@ -125,15 +125,15 @@ void fragment() {
 }
 "
 
-[sub_resource type="ShaderMaterial" id="ShaderMaterial_cfisp"]
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_b5v45"]
 render_priority = 0
-shader = SubResource("Shader_b5v45")
+shader = SubResource("Shader_16age")
 shader_parameter/color_head = null
 shader_parameter/color_tip = null
 shader_parameter/peak_alpha = null
 shader_parameter/cone_height = null
 
-[sub_resource type="Shader" id="Shader_tny03"]
+[sub_resource type="Shader" id="Shader_cfisp"]
 code = "shader_type spatial;
 render_mode blend_add, depth_draw_never, unshaded, cull_disabled;
 uniform vec4 cyan_color : source_color = vec4(0.28, 0.88, 1.0, 1.0);
@@ -155,14 +155,14 @@ void fragment() {
 }
 "
 
-[sub_resource type="ShaderMaterial" id="ShaderMaterial_3oj3e"]
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_tny03"]
 render_priority = 0
-shader = SubResource("Shader_tny03")
+shader = SubResource("Shader_cfisp")
 shader_parameter/cyan_color = null
 shader_parameter/violet_color = null
 shader_parameter/accent_color = null
 
-[sub_resource type="Shader" id="Shader_8uptq"]
+[sub_resource type="Shader" id="Shader_3oj3e"]
 code = "shader_type spatial;
 render_mode blend_add, depth_draw_never, unshaded, cull_front;
 uniform vec4 core_color : source_color = vec4(1.0, 0.90, 0.56, 1.0);
@@ -177,15 +177,15 @@ void fragment() {
 }
 "
 
-[sub_resource type="ShaderMaterial" id="ShaderMaterial_u2kgg"]
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_8uptq"]
 render_priority = 0
-shader = SubResource("Shader_8uptq")
+shader = SubResource("Shader_3oj3e")
 shader_parameter/core_color = null
 shader_parameter/rim_color = null
 shader_parameter/power = null
 shader_parameter/intensity = null
 
-[sub_resource type="Shader" id="Shader_eqbly"]
+[sub_resource type="Shader" id="Shader_u2kgg"]
 code = "shader_type canvas_item;
 uniform float radius_px = 12.0;
 uniform vec2 rect_size = vec2(180.0, 176.0);
@@ -205,12 +205,12 @@ void fragment() {
 }
 "
 
-[sub_resource type="ShaderMaterial" id="ShaderMaterial_cujke"]
-shader = SubResource("Shader_eqbly")
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_eqbly"]
+shader = SubResource("Shader_u2kgg")
 shader_parameter/radius_px = null
 shader_parameter/rect_size = null
 
-[sub_resource type="Shader" id="Shader_x8v2j"]
+[sub_resource type="Shader" id="Shader_cujke"]
 code = "shader_type canvas_item;
 uniform float radius_px = 12.0;
 uniform vec2 rect_size = vec2(252.0, 148.0);
@@ -230,34 +230,41 @@ void fragment() {
 }
 "
 
-[sub_resource type="ShaderMaterial" id="ShaderMaterial_w1iw5"]
-shader = SubResource("Shader_x8v2j")
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_x8v2j"]
+shader = SubResource("Shader_cujke")
 shader_parameter/radius_px = null
 shader_parameter/rect_size = null
 
-[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_ybeb7"]
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_w1iw5"]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ybeb7"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_0ao5g"]
+clearcoat_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_l22wa"]
-clearcoat_enabled = true
+cull_mode = 2
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_a6njn"]
 cull_mode = 2
+emission_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_p17q7"]
 cull_mode = 2
 emission_enabled = true
+emission_operator = 1
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_k1xo7"]
 cull_mode = 2
 emission_enabled = true
-emission_operator = 1
+rim_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ii0u4"]
 cull_mode = 2
+metallic_texture_channel = 2
+roughness_texture_channel = 1
 emission_enabled = true
-rim_enabled = true
+normal_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_naryu"]
 cull_mode = 2
@@ -265,91 +272,91 @@ metallic_texture_channel = 2
 roughness_texture_channel = 1
 emission_enabled = true
 normal_enabled = true
+rim_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_b2lla"]
 cull_mode = 2
 metallic_texture_channel = 2
 roughness_texture_channel = 1
-emission_enabled = true
 normal_enabled = true
-rim_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_k2er2"]
 cull_mode = 2
 metallic_texture_channel = 2
 roughness_texture_channel = 1
 normal_enabled = true
+rim_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ud42i"]
 cull_mode = 2
-metallic_texture_channel = 2
-roughness_texture_channel = 1
 normal_enabled = true
-rim_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_yh52h"]
 cull_mode = 2
 normal_enabled = true
+rim_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_tviup"]
 cull_mode = 2
-normal_enabled = true
 rim_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_5bpo1"]
-cull_mode = 2
-rim_enabled = true
+emission_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_kpj2m"]
 emission_enabled = true
+emission_operator = 1
+normal_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_3gir2"]
 emission_enabled = true
 emission_operator = 1
 normal_enabled = true
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_xuji6"]
-emission_enabled = true
-emission_operator = 1
-normal_enabled = true
 rim_enabled = true
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_6t0t4"]
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_xuji6"]
 emission_enabled = true
 emission_operator = 1
 uv1_triplanar = true
 uv1_world_triplanar = true
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ydlr5"]
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_6t0t4"]
 emission_enabled = true
 rim_enabled = true
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ydlr5"]
+metallic_texture_channel = 2
+roughness_texture_channel = 1
+normal_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_p426s"]
 metallic_texture_channel = 2
 roughness_texture_channel = 1
 normal_enabled = true
+rim_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_lt174"]
-metallic_texture_channel = 2
-roughness_texture_channel = 1
 normal_enabled = true
-rim_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_jbuco"]
 normal_enabled = true
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_85i1y"]
-normal_enabled = true
 uv1_triplanar = true
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_34wx3"]
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_85i1y"]
 rim_enabled = true
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_j6bbi"]
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_34wx3"]
 shading_mode = 0
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_j6bbi"]
+transparency = 1
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_tq0jc"]
 transparency = 1
+blend_mode = 1
+cull_mode = 2
+depth_draw_mode = 2
+shading_mode = 0
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_71236"]
 transparency = 1
@@ -357,19 +364,18 @@ blend_mode = 1
 cull_mode = 2
 depth_draw_mode = 2
 shading_mode = 0
+vertex_color_use_as_albedo = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_xalqk"]
 transparency = 1
 blend_mode = 1
 cull_mode = 2
-depth_draw_mode = 2
 shading_mode = 0
-vertex_color_use_as_albedo = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_54pjq"]
 transparency = 1
 blend_mode = 1
-cull_mode = 2
+depth_draw_mode = 2
 shading_mode = 0
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_nba61"]
@@ -377,6 +383,9 @@ transparency = 1
 blend_mode = 1
 depth_draw_mode = 2
 shading_mode = 0
+disable_fog = true
+billboard_mode = 1
+billboard_keep_scale = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_gfha0"]
 transparency = 1
@@ -386,16 +395,15 @@ shading_mode = 0
 disable_fog = true
 billboard_mode = 1
 billboard_keep_scale = true
+distance_fade_mode = 1
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_tebmp"]
 transparency = 1
 blend_mode = 1
 depth_draw_mode = 2
 shading_mode = 0
-disable_fog = true
+vertex_color_use_as_albedo = true
 billboard_mode = 1
-billboard_keep_scale = true
-distance_fade_mode = 1
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_0x222"]
 transparency = 1
@@ -404,17 +412,9 @@ depth_draw_mode = 2
 shading_mode = 0
 vertex_color_use_as_albedo = true
 billboard_mode = 1
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_dr5io"]
-transparency = 1
-blend_mode = 1
-depth_draw_mode = 2
-shading_mode = 0
-vertex_color_use_as_albedo = true
-billboard_mode = 1
 billboard_keep_scale = true
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_oun8g"]
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_dr5io"]
 transparency = 1
 blend_mode = 1
 depth_draw_mode = 2
@@ -424,48 +424,56 @@ emission_enabled = true
 rim_enabled = true
 disable_receive_shadows = true
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_w7qyh"]
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_oun8g"]
 transparency = 1
 blend_mode = 1
 no_depth_test = true
 shading_mode = 0
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_xvdev"]
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_w7qyh"]
 transparency = 1
 blend_mode = 1
+shading_mode = 0
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_xvdev"]
+transparency = 1
+cull_mode = 2
+depth_draw_mode = 2
 shading_mode = 0
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_g1h2p"]
 transparency = 1
 cull_mode = 2
-depth_draw_mode = 2
-shading_mode = 0
+emission_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_3wtd8"]
 transparency = 1
 cull_mode = 2
-emission_enabled = true
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_p8j53"]
-transparency = 1
-cull_mode = 2
 shading_mode = 0
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_uwrgc"]
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_p8j53"]
 transparency = 1
 depth_draw_mode = 2
 emission_enabled = true
 rim_enabled = true
 
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_uwrgc"]
+transparency = 1
+depth_draw_mode = 2
+shading_mode = 0
+
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_8uqfh"]
 transparency = 1
 depth_draw_mode = 2
 shading_mode = 0
+billboard_mode = 1
+billboard_keep_scale = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_8461l"]
 transparency = 1
 depth_draw_mode = 2
 shading_mode = 0
+vertex_color_use_as_albedo = true
 billboard_mode = 1
 billboard_keep_scale = true
 
@@ -474,17 +482,9 @@ transparency = 1
 depth_draw_mode = 2
 shading_mode = 0
 vertex_color_use_as_albedo = true
-billboard_mode = 1
-billboard_keep_scale = true
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_f7r2d"]
-transparency = 1
-depth_draw_mode = 2
-shading_mode = 0
-vertex_color_use_as_albedo = true
 vertex_color_is_srgb = true
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_n04j3"]
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_f7r2d"]
 transparency = 1
 depth_draw_mode = 2
 specular_mode = 2
@@ -493,63 +493,69 @@ emission_enabled = true
 rim_enabled = true
 disable_receive_shadows = true
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_uq0oj"]
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_n04j3"]
 transparency = 1
 emission_enabled = true
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_dbd42"]
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_uq0oj"]
 transparency = 1
 emission_enabled = true
 rim_enabled = true
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_2ec6f"]
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_dbd42"]
 transparency = 1
 shading_mode = 0
 
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ooje5"]
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_2ec6f"]
 transparency = 1
 shading_mode = 0
 billboard_mode = 1
 billboard_keep_scale = true
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ooje5"]
+transparency = 4
+cull_mode = 2
+depth_draw_mode = 2
+emission_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_um3qt"]
 transparency = 4
 cull_mode = 2
 depth_draw_mode = 2
 emission_enabled = true
+rim_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_mqn2l"]
 transparency = 4
 cull_mode = 2
-depth_draw_mode = 2
 emission_enabled = true
-rim_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_h8sr8"]
-transparency = 4
-cull_mode = 2
-emission_enabled = true
+vertex_color_use_as_albedo = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_vbac0"]
 vertex_color_use_as_albedo = true
+emission_enabled = true
+rim_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_qlt6v"]
 vertex_color_use_as_albedo = true
-emission_enabled = true
 rim_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_4pa3d"]
 vertex_color_use_as_albedo = true
-rim_enabled = true
+vertex_color_is_srgb = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_keenx"]
 vertex_color_use_as_albedo = true
 vertex_color_is_srgb = true
+rim_enabled = true
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ga3fq"]
 vertex_color_use_as_albedo = true
 vertex_color_is_srgb = true
 rim_enabled = true
+distance_fade_mode = 2
 
 [sub_resource type="Shader" id="Shader_whxs2"]
 code = "shader_type spatial;
@@ -1153,14 +1159,14 @@ shader_parameter/cloud_speed = null
 
 [resource]
 script = ExtResource("59_f7r2d")
-looks = Array[Material]([SubResource("ShaderMaterial_16age"), SubResource("ShaderMaterial_cfisp"), SubResource("ShaderMaterial_3oj3e"), SubResource("ShaderMaterial_u2kgg"), SubResource("ShaderMaterial_cujke"), SubResource("ShaderMaterial_w1iw5"), SubResource("ProceduralSkyMaterial_ybeb7"), SubResource("StandardMaterial3D_0ao5g"), SubResource("StandardMaterial3D_l22wa"), SubResource("StandardMaterial3D_a6njn"), SubResource("StandardMaterial3D_p17q7"), SubResource("StandardMaterial3D_k1xo7"), SubResource("StandardMaterial3D_ii0u4"), SubResource("StandardMaterial3D_naryu"), SubResource("StandardMaterial3D_b2lla"), SubResource("StandardMaterial3D_k2er2"), SubResource("StandardMaterial3D_ud42i"), SubResource("StandardMaterial3D_yh52h"), SubResource("StandardMaterial3D_tviup"), SubResource("StandardMaterial3D_5bpo1"), SubResource("StandardMaterial3D_kpj2m"), SubResource("StandardMaterial3D_3gir2"), SubResource("StandardMaterial3D_xuji6"), SubResource("StandardMaterial3D_6t0t4"), SubResource("StandardMaterial3D_ydlr5"), SubResource("StandardMaterial3D_p426s"), SubResource("StandardMaterial3D_lt174"), SubResource("StandardMaterial3D_jbuco"), SubResource("StandardMaterial3D_85i1y"), SubResource("StandardMaterial3D_34wx3"), SubResource("StandardMaterial3D_j6bbi"), SubResource("StandardMaterial3D_tq0jc"), SubResource("StandardMaterial3D_71236"), SubResource("StandardMaterial3D_xalqk"), SubResource("StandardMaterial3D_54pjq"), SubResource("StandardMaterial3D_nba61"), SubResource("StandardMaterial3D_gfha0"), SubResource("StandardMaterial3D_tebmp"), SubResource("StandardMaterial3D_0x222"), SubResource("StandardMaterial3D_dr5io"), SubResource("StandardMaterial3D_oun8g"), SubResource("StandardMaterial3D_w7qyh"), SubResource("StandardMaterial3D_xvdev"), SubResource("StandardMaterial3D_g1h2p"), SubResource("StandardMaterial3D_3wtd8"), SubResource("StandardMaterial3D_p8j53"), SubResource("StandardMaterial3D_uwrgc"), SubResource("StandardMaterial3D_8uqfh"), SubResource("StandardMaterial3D_8461l"), SubResource("StandardMaterial3D_64l2d"), SubResource("StandardMaterial3D_f7r2d"), SubResource("StandardMaterial3D_n04j3"), SubResource("StandardMaterial3D_uq0oj"), SubResource("StandardMaterial3D_dbd42"), SubResource("StandardMaterial3D_2ec6f"), SubResource("StandardMaterial3D_ooje5"), SubResource("StandardMaterial3D_um3qt"), SubResource("StandardMaterial3D_mqn2l"), SubResource("StandardMaterial3D_h8sr8"), SubResource("StandardMaterial3D_vbac0"), SubResource("StandardMaterial3D_qlt6v"), SubResource("StandardMaterial3D_4pa3d"), SubResource("StandardMaterial3D_keenx"), SubResource("StandardMaterial3D_ga3fq"), SubResource("ShaderMaterial_hk2t6"), SubResource("ShaderMaterial_h1nnr"), SubResource("ShaderMaterial_v4em1"), SubResource("ShaderMaterial_7w006"), SubResource("ShaderMaterial_nod8t"), SubResource("ShaderMaterial_1dgo3"), SubResource("ShaderMaterial_1i0b3"), SubResource("ShaderMaterial_3mwnv"), SubResource("ShaderMaterial_jn5fb"), SubResource("ShaderMaterial_evvwy"), SubResource("ShaderMaterial_eioht"), SubResource("ShaderMaterial_42daj"), SubResource("ShaderMaterial_3fdvj"), SubResource("ShaderMaterial_4btfa"), SubResource("ShaderMaterial_bo4pq"), SubResource("ShaderMaterial_x1b35"), SubResource("ShaderMaterial_22wk4"), SubResource("ShaderMaterial_sjxg0"), SubResource("ShaderMaterial_v6mx6"), SubResource("ShaderMaterial_lvydy"), SubResource("ShaderMaterial_vliq2"), SubResource("ShaderMaterial_ghhmj"), SubResource("ShaderMaterial_me8mb"), SubResource("ShaderMaterial_auabs"), SubResource("ShaderMaterial_71hcu"), SubResource("ShaderMaterial_2cu5n"), SubResource("ShaderMaterial_w4qix"), SubResource("ShaderMaterial_adt88"), SubResource("ShaderMaterial_g6hc6"), SubResource("ShaderMaterial_li7d3"), SubResource("ShaderMaterial_in4oy"), SubResource("ShaderMaterial_crqu3"), SubResource("ShaderMaterial_cr7ol"), SubResource("ShaderMaterial_pjkpr"), SubResource("ShaderMaterial_13uw6"), SubResource("ShaderMaterial_vf01b"), SubResource("ShaderMaterial_mc121"), SubResource("ShaderMaterial_efyme"), SubResource("ShaderMaterial_wdt8t"), SubResource("ShaderMaterial_hug76"), SubResource("ShaderMaterial_13vm4"), SubResource("ShaderMaterial_ykwdd"), SubResource("ShaderMaterial_qjsof"), SubResource("ShaderMaterial_cj6ld"), SubResource("ShaderMaterial_5ss61"), SubResource("ShaderMaterial_kowbw"), SubResource("ShaderMaterial_thxy3"), SubResource("ShaderMaterial_gx8ch"), SubResource("ShaderMaterial_3h6ca"), SubResource("ShaderMaterial_4xyqa"), SubResource("ShaderMaterial_7f2p4"), SubResource("ShaderMaterial_graiv"), SubResource("ShaderMaterial_ytjgk"), SubResource("ShaderMaterial_xobj6"), SubResource("ShaderMaterial_e7j6j"), SubResource("ShaderMaterial_xudbc"), SubResource("ShaderMaterial_xq1jp"), SubResource("ShaderMaterial_3pe2g"), SubResource("ShaderMaterial_2f50q"), SubResource("ShaderMaterial_pdkra")])
+looks = Array[Material]([SubResource("ShaderMaterial_r4cii"), SubResource("ShaderMaterial_b5v45"), SubResource("ShaderMaterial_tny03"), SubResource("ShaderMaterial_8uptq"), SubResource("ShaderMaterial_eqbly"), SubResource("ShaderMaterial_x8v2j"), SubResource("ProceduralSkyMaterial_w1iw5"), SubResource("StandardMaterial3D_ybeb7"), SubResource("StandardMaterial3D_0ao5g"), SubResource("StandardMaterial3D_l22wa"), SubResource("StandardMaterial3D_a6njn"), SubResource("StandardMaterial3D_p17q7"), SubResource("StandardMaterial3D_k1xo7"), SubResource("StandardMaterial3D_ii0u4"), SubResource("StandardMaterial3D_naryu"), SubResource("StandardMaterial3D_b2lla"), SubResource("StandardMaterial3D_k2er2"), SubResource("StandardMaterial3D_ud42i"), SubResource("StandardMaterial3D_yh52h"), SubResource("StandardMaterial3D_tviup"), SubResource("StandardMaterial3D_5bpo1"), SubResource("StandardMaterial3D_kpj2m"), SubResource("StandardMaterial3D_3gir2"), SubResource("StandardMaterial3D_xuji6"), SubResource("StandardMaterial3D_6t0t4"), SubResource("StandardMaterial3D_ydlr5"), SubResource("StandardMaterial3D_p426s"), SubResource("StandardMaterial3D_lt174"), SubResource("StandardMaterial3D_jbuco"), SubResource("StandardMaterial3D_85i1y"), SubResource("StandardMaterial3D_34wx3"), SubResource("StandardMaterial3D_j6bbi"), SubResource("StandardMaterial3D_tq0jc"), SubResource("StandardMaterial3D_71236"), SubResource("StandardMaterial3D_xalqk"), SubResource("StandardMaterial3D_54pjq"), SubResource("StandardMaterial3D_nba61"), SubResource("StandardMaterial3D_gfha0"), SubResource("StandardMaterial3D_tebmp"), SubResource("StandardMaterial3D_0x222"), SubResource("StandardMaterial3D_dr5io"), SubResource("StandardMaterial3D_oun8g"), SubResource("StandardMaterial3D_w7qyh"), SubResource("StandardMaterial3D_xvdev"), SubResource("StandardMaterial3D_g1h2p"), SubResource("StandardMaterial3D_3wtd8"), SubResource("StandardMaterial3D_p8j53"), SubResource("StandardMaterial3D_uwrgc"), SubResource("StandardMaterial3D_8uqfh"), SubResource("StandardMaterial3D_8461l"), SubResource("StandardMaterial3D_64l2d"), SubResource("StandardMaterial3D_f7r2d"), SubResource("StandardMaterial3D_n04j3"), SubResource("StandardMaterial3D_uq0oj"), SubResource("StandardMaterial3D_dbd42"), SubResource("StandardMaterial3D_2ec6f"), SubResource("StandardMaterial3D_ooje5"), SubResource("StandardMaterial3D_um3qt"), SubResource("StandardMaterial3D_mqn2l"), SubResource("StandardMaterial3D_h8sr8"), SubResource("StandardMaterial3D_vbac0"), SubResource("StandardMaterial3D_qlt6v"), SubResource("StandardMaterial3D_4pa3d"), SubResource("StandardMaterial3D_keenx"), SubResource("StandardMaterial3D_ga3fq"), SubResource("ShaderMaterial_hk2t6"), SubResource("ShaderMaterial_h1nnr"), SubResource("ShaderMaterial_v4em1"), SubResource("ShaderMaterial_7w006"), SubResource("ShaderMaterial_nod8t"), SubResource("ShaderMaterial_1dgo3"), SubResource("ShaderMaterial_1i0b3"), SubResource("ShaderMaterial_3mwnv"), SubResource("ShaderMaterial_jn5fb"), SubResource("ShaderMaterial_evvwy"), SubResource("ShaderMaterial_eioht"), SubResource("ShaderMaterial_42daj"), SubResource("ShaderMaterial_3fdvj"), SubResource("ShaderMaterial_4btfa"), SubResource("ShaderMaterial_bo4pq"), SubResource("ShaderMaterial_x1b35"), SubResource("ShaderMaterial_22wk4"), SubResource("ShaderMaterial_sjxg0"), SubResource("ShaderMaterial_v6mx6"), SubResource("ShaderMaterial_lvydy"), SubResource("ShaderMaterial_vliq2"), SubResource("ShaderMaterial_ghhmj"), SubResource("ShaderMaterial_me8mb"), SubResource("ShaderMaterial_auabs"), SubResource("ShaderMaterial_71hcu"), SubResource("ShaderMaterial_2cu5n"), SubResource("ShaderMaterial_w4qix"), SubResource("ShaderMaterial_adt88"), SubResource("ShaderMaterial_g6hc6"), SubResource("ShaderMaterial_li7d3"), SubResource("ShaderMaterial_in4oy"), SubResource("ShaderMaterial_crqu3"), SubResource("ShaderMaterial_cr7ol"), SubResource("ShaderMaterial_pjkpr"), SubResource("ShaderMaterial_13uw6"), SubResource("ShaderMaterial_vf01b"), SubResource("ShaderMaterial_mc121"), SubResource("ShaderMaterial_efyme"), SubResource("ShaderMaterial_wdt8t"), SubResource("ShaderMaterial_hug76"), SubResource("ShaderMaterial_13vm4"), SubResource("ShaderMaterial_ykwdd"), SubResource("ShaderMaterial_qjsof"), SubResource("ShaderMaterial_cj6ld"), SubResource("ShaderMaterial_5ss61"), SubResource("ShaderMaterial_kowbw"), SubResource("ShaderMaterial_thxy3"), SubResource("ShaderMaterial_gx8ch"), SubResource("ShaderMaterial_3h6ca"), SubResource("ShaderMaterial_4xyqa"), SubResource("ShaderMaterial_7f2p4"), SubResource("ShaderMaterial_graiv"), SubResource("ShaderMaterial_ytjgk"), SubResource("ShaderMaterial_xobj6"), SubResource("ShaderMaterial_e7j6j"), SubResource("ShaderMaterial_xudbc"), SubResource("ShaderMaterial_xq1jp"), SubResource("ShaderMaterial_3pe2g"), SubResource("ShaderMaterial_2f50q"), SubResource("ShaderMaterial_pdkra")])
 uses = Dictionary[String, PackedInt64Array]({
-"cell": PackedInt64Array(24, 34359742487, 0, 24, 34359742503, 0, 20, 34359742487, 0, 29, 34359742503, 0, 32, 34359742487, 0, 43, 34359742487, 0, 44, 34359742487, 0, 46, 34359742487, 0, 52, 34359742487, 0, 54, 34359742487, 0, 57, 34359742487, 0, 56, 34359742487, 0, 58, 34359742487, 0, 60, 34359742527, 0, 65, 34359742487, 0, 66, 34359742487, 1, 67, 34359742487, 0, 69, 34359738391, 0, 69, 34359742487, 0, 70, 34359742527, 1, 71, 34359742487, 0, 80, 34359742487, 0, 88, 34359742487, 0, 106, 34359742503, 0),
-"civ": PackedInt64Array(12, 34359742487, 0, 15, 34359742487, 0, 19, 34359742487, 0, 9, 34359742487, 0, 24, 34359742471, 0, 24, 34359742487, 0, 24, 34359742527, 0, 20, 34359742487, 0, 20, 34896613383, 0, 25, 34359742487, 0, 29, 34359742471, 0, 29, 34359742487, 0, 32, 34359742487, 0, 40, 34359742487, 0, 47, 34359742487, 1, 51, 34359742487, 0, 53, 34359742471, 0, 53, 34359742487, 0, 52, 34359742487, 0, 55, 34359742487, 0, 54, 34359742465, 0, 54, 34359742487, 0, 7, 34359742471, 0, 7, 34896613383, 0, 72, 34359738391, 0, 72, 34359742471, 0, 77, 34359742527, 0, 78, 34359742527, 0, 79, 34359742527, 0, 84, 34359738383, 0, 91, 34359742479, 1, 93, 34359742487, 0, 101, 34359742479, 1, 106, 34359742503, 0, 107, 34359742487, 0, 108, 34359742487, 0, 113, 34359742487, 0),
-"creature": PackedInt64Array(11, 34359742487, 0, 10, 34896613383, 0, 9, 34359742471, 0, 9, 34896613383, 0, 23, 34359742487, 0, 24, 34359742487, 0, 24, 34359742503, 0, 20, 34359742487, 0, 29, 34359742487, 0, 29, 34359742503, 0, 30, 34359742487, 0, 32, 34359742487, 0, 36, 34359742487, 0, 35, 34359742487, 0, 50, 34359742487, 1, 53, 34359742487, 0, 52, 34359742487, 0, 54, 34359742487, 0, 31, 34359742487, 0, 62, 34359742527, 1, 72, 34359738391, 0, 72, 34359742487, 0, 72, 34359742495, 0, 80, 34359742487, 0, 81, 34359742527, 0, 81, 34359742527, 1, 85, 34359742487, 0, 86, 34359742471, 0, 87, 34359742527, 1, 92, 34359742527, 0, 92, 34359742527, 1, 99, 34359742481, 0, 100, 34359742471, 0, 102, 34359742487, 0, 106, 34359742503, 0, 117, 34359742471, 0, 122, 34359742487, 0, 123, 34359742487, 0),
-"editor": PackedInt64Array(8, 34359738391, 0, 12, 34896613399, 0, 14, 34896613399, 0, 15, 34896613399, 0, 24, 34359742471, 0, 24, 34359742487, 0, 24, 34359742527, 0, 20, 34359742471, 0, 20, 34359742487, 0, 28, 34359742487, 0, 27, 34359742487, 0, 29, 34359742471, 0, 29, 34359742487, 0, 29, 34359742495, 0, 30, 34359742487, 0, 32, 34359742487, 0, 41, 34359742487, 0, 43, 34359742487, 0, 47, 34359742487, 0, 47, 34359742487, 1, 53, 34359742471, 0, 53, 34359742487, 0, 52, 34359742471, 0, 52, 34359742487, 0, 52, 34896613399, 0, 7, 34359742471, 0, 7, 34359742487, 0, 69, 34359738391, 0, 69, 34359742487, 0, 72, 34359738391, 0, 72, 34359742471, 0, 72, 34359742487, 0, 72, 34359742495, 0, 80, 34359742487, 0, 81, 34359742527, 0, 92, 34359742527, 0, 93, 34359742487, 0, 123, 34359742487, 0),
-"menu": PackedInt64Array(88, 34359742487, 0, 89, 34359742487, 0, 90, 34359742487, 0, 93, 34359742487, 0),
-"raid": PackedInt64Array(12, 34359742487, 0, 16, 34359742487, 0, 18, 34359742487, 0, 19, 34359742487, 0, 22, 34359742487, 0, 21, 34359742487, 0, 24, 34359742487, 0, 24, 34359742503, 0, 26, 34359742487, 0, 29, 34359742487, 0, 29, 34359742503, 0, 45, 34359738369, 0, 48, 34359742487, 0, 47, 34359742487, 0, 53, 34359742487, 0, 61, 34359742487, 1, 72, 34359738391, 0, 72, 34359742487, 0, 72, 34359742495, 0, 80, 34359742487, 0, 81, 34359742527, 0, 81, 34359742527, 1, 86, 34359742471, 0, 87, 34359742527, 1, 92, 34359742527, 0, 100, 34359742479, 0, 106, 34359742503, 0, 117, 34359742471, 0, 123, 34359742487, 0),
-"space": PackedInt64Array(24, 34359742471, 0, 24, 34359742487, 0, 24, 34896613383, 0, 20, 34359742487, 0, 20, 34359742487, 1, 29, 34359742471, 0, 29, 34359742487, 0, 29, 34896613383, 0, 33, 34359742487, 1, 34, 34359742487, 0, 35, 34359742487, 0, 35, 34359742487, 1, 42, 34359742487, 0, 47, 34359742487, 0, 53, 34359742471, 0, 53, 34359742487, 0, 52, 34359742471, 0, 52, 34359742487, 0, 54, 34359742487, 0, 62, 34359742487, 1, 7, 34359742471, 0, 72, 34359738391, 0, 72, 34359742471, 0, 72, 34359742487, 0, 72, 34359742495, 0, 74, 34359742465, 0, 75, 34359742487, 0, 78, 34359742527, 0, 80, 34359742487, 0, 82, 34359742487, 0, 85, 34359742487, 0, 93, 34359742487, 0, 101, 34359742479, 1, 103, 34359742487, 0, 105, 34359742487, 0, 107, 34359742487, 0, 108, 34359742487, 0, 109, 34359738383, 1, 110, 34359742479, 0, 111, 34359742487, 0, 112, 34359742487, 1, 112, 34359742495, 0, 114, 34359742487, 0, 115, 34359742487, 0, 118, 34359742487, 0, 119, 34359738383, 1),
-"tribal": PackedInt64Array(12, 34359742487, 0, 12, 34896613399, 0, 16, 34359742487, 0, 18, 34359742487, 0, 19, 34359742487, 0, 19, 34896613399, 0, 22, 34359742487, 0, 21, 34359742487, 0, 24, 34359742487, 0, 20, 34359742487, 0, 26, 34359742487, 0, 26, 34896613399, 0, 29, 34359742487, 0, 29, 34359742503, 0, 32, 34359742487, 0, 43, 34359738375, 0, 45, 34359738375, 1, 48, 34359742487, 0, 47, 34359742487, 0, 53, 34359742487, 0, 54, 34359742487, 0, 61, 34359742487, 1, 63, 34359738383, 0, 63, 34359742479, 0, 63, 34359742479, 1, 59, 34359742487, 1, 72, 34359738391, 0, 72, 34359742487, 0, 72, 34359742495, 0, 80, 34359742487, 0, 81, 34359742527, 0, 81, 34359742527, 1, 86, 34359742471, 0, 87, 34359742527, 1, 92, 34359742527, 0, 100, 34359738383, 0, 106, 34359742503, 0, 117, 34359742471, 0, 123, 34359742487, 0)
+"cell": PackedInt64Array(24, 34359742487, 0, 24, 34359742503, 0, 20, 34359742487, 0, 29, 34359742503, 0, 32, 34359742487, 0, 43, 34359742487, 0, 44, 34359742487, 0, 46, 34359742487, 0, 52, 34359742487, 0, 54, 34359742487, 0, 57, 34359742487, 0, 56, 34359742487, 0, 58, 34359742487, 0, 60, 34359742527, 0, 66, 34359742487, 0, 67, 34359742487, 1, 68, 34359742487, 0, 70, 34359738391, 0, 70, 34359742487, 0, 71, 34359742527, 1, 72, 34359742487, 0, 81, 34359742487, 0, 89, 34359742487, 0, 107, 34359742503, 0),
+"civ": PackedInt64Array(12, 34359742487, 0, 15, 34359742487, 0, 19, 34359742487, 0, 9, 34359742487, 0, 24, 34359742471, 0, 24, 34359742487, 0, 24, 34359742527, 0, 20, 34359742487, 0, 20, 34896613383, 0, 25, 34359742487, 0, 29, 34359742471, 0, 29, 34359742487, 0, 32, 34359742487, 0, 40, 34359742487, 0, 47, 34359742487, 1, 51, 34359742487, 0, 53, 34359742471, 0, 53, 34359742487, 0, 52, 34359742487, 0, 55, 34359742487, 0, 54, 34359742465, 0, 54, 34359742487, 0, 7, 34359742471, 0, 7, 34896613383, 0, 73, 34359738391, 0, 73, 34359742471, 0, 78, 34359742527, 0, 79, 34359742527, 0, 80, 34359742527, 0, 85, 34359738383, 0, 92, 34359742479, 1, 94, 34359742487, 0, 102, 34359742479, 1, 107, 34359742503, 0, 108, 34359742487, 0, 109, 34359742487, 0, 114, 34359742487, 0),
+"creature": PackedInt64Array(11, 34359742487, 0, 10, 34896613383, 0, 9, 34359742471, 0, 9, 34896613383, 0, 23, 34359742487, 0, 24, 34359742487, 0, 24, 34359742503, 0, 20, 34359742487, 0, 29, 34359742487, 0, 29, 34359742503, 0, 30, 34359742487, 0, 32, 34359742487, 0, 36, 34359742487, 0, 35, 34359742487, 0, 50, 34359742487, 1, 53, 34359742487, 0, 52, 34359742487, 0, 54, 34359742487, 0, 31, 34359742487, 0, 62, 34359742527, 1, 73, 34359738391, 0, 73, 34359742487, 0, 73, 34359742495, 0, 81, 34359742487, 0, 82, 34359742527, 0, 82, 34359742527, 1, 86, 34359742487, 0, 87, 34359742471, 0, 88, 34359742527, 1, 93, 34359742527, 0, 93, 34359742527, 1, 100, 34359742481, 0, 101, 34359742471, 0, 103, 34359742487, 0, 107, 34359742503, 0, 118, 34359742471, 0, 123, 34359742487, 0, 124, 34359742487, 0),
+"editor": PackedInt64Array(8, 34359738391, 0, 12, 34896613399, 0, 14, 34896613399, 0, 15, 34896613399, 0, 24, 34359742471, 0, 24, 34359742487, 0, 24, 34359742527, 0, 20, 34359742471, 0, 20, 34359742487, 0, 28, 34359742487, 0, 27, 34359742487, 0, 29, 34359742471, 0, 29, 34359742487, 0, 29, 34359742495, 0, 30, 34359742487, 0, 32, 34359742487, 0, 41, 34359742487, 0, 43, 34359742487, 0, 47, 34359742487, 0, 47, 34359742487, 1, 53, 34359742471, 0, 53, 34359742487, 0, 52, 34359742471, 0, 52, 34359742487, 0, 52, 34896613399, 0, 7, 34359742471, 0, 7, 34359742487, 0, 70, 34359738391, 0, 70, 34359742487, 0, 73, 34359738391, 0, 73, 34359742471, 0, 73, 34359742487, 0, 73, 34359742495, 0, 81, 34359742487, 0, 82, 34359742527, 0, 93, 34359742527, 0, 94, 34359742487, 0, 124, 34359742487, 0),
+"menu": PackedInt64Array(89, 34359742487, 0, 90, 34359742487, 0, 91, 34359742487, 0, 94, 34359742487, 0),
+"raid": PackedInt64Array(12, 34359742487, 0, 16, 34359742487, 0, 18, 34359742487, 0, 19, 34359742487, 0, 22, 34359742487, 0, 21, 34359742487, 0, 24, 34359742487, 0, 24, 34359742503, 0, 26, 34359742487, 0, 29, 34359742487, 0, 29, 34359742503, 0, 45, 34359738369, 0, 48, 34359742487, 0, 47, 34359742487, 0, 53, 34359742487, 0, 61, 34359742487, 1, 73, 34359738391, 0, 73, 34359742487, 0, 73, 34359742495, 0, 81, 34359742487, 0, 82, 34359742527, 0, 82, 34359742527, 1, 87, 34359742471, 0, 88, 34359742527, 1, 93, 34359742527, 0, 101, 34359742479, 0, 107, 34359742503, 0, 118, 34359742471, 0, 124, 34359742487, 0),
+"space": PackedInt64Array(24, 34359742471, 0, 24, 34359742487, 0, 24, 34896613383, 0, 20, 34359742487, 0, 20, 34359742487, 1, 29, 34359742471, 0, 29, 34359742487, 0, 29, 34896613383, 0, 33, 34359742487, 1, 34, 34359742487, 0, 35, 34359742487, 0, 35, 34359742487, 1, 42, 34359742487, 0, 47, 34359742487, 0, 53, 34359742471, 0, 53, 34359742487, 0, 52, 34359742471, 0, 52, 34359742487, 0, 54, 34359742487, 0, 62, 34359742487, 1, 7, 34359742471, 0, 73, 34359738391, 0, 73, 34359742471, 0, 73, 34359742487, 0, 73, 34359742495, 0, 75, 34359742465, 0, 76, 34359742487, 0, 79, 34359742527, 0, 81, 34359742487, 0, 83, 34359742487, 0, 86, 34359742487, 0, 94, 34359742487, 0, 102, 34359742479, 1, 104, 34359742487, 0, 106, 34359742487, 0, 108, 34359742487, 0, 109, 34359742487, 0, 110, 34359738383, 1, 111, 34359742479, 0, 112, 34359742487, 0, 113, 34359742487, 1, 113, 34359742495, 0, 115, 34359742487, 0, 116, 34359742487, 0, 119, 34359742487, 0, 120, 34359738383, 1),
+"tribal": PackedInt64Array(12, 34359742487, 0, 12, 34896613399, 0, 16, 34359742487, 0, 18, 34359742487, 0, 19, 34359742487, 0, 19, 34896613399, 0, 22, 34359742487, 0, 21, 34359742487, 0, 24, 34359742487, 0, 20, 34359742487, 0, 26, 34359742487, 0, 26, 34896613399, 0, 29, 34359742471, 0, 29, 34359742487, 0, 29, 34359742503, 0, 32, 34359742487, 0, 43, 34359738375, 0, 45, 34359738375, 1, 48, 34359742487, 0, 47, 34359742487, 0, 53, 34359742487, 0, 54, 34359742487, 0, 61, 34359742487, 1, 64, 34359742479, 1, 63, 34359738383, 0, 63, 34359742479, 0, 59, 34359742487, 1, 73, 34359738391, 0, 73, 34359742487, 0, 73, 34359742495, 0, 81, 34359742487, 0, 82, 34359742527, 0, 82, 34359742527, 1, 87, 34359742471, 0, 88, 34359742527, 1, 93, 34359742527, 0, 101, 34359738383, 0, 107, 34359742503, 0, 118, 34359742471, 0, 124, 34359742487, 0)
 })

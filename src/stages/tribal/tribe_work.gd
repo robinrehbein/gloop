@@ -351,7 +351,12 @@ static func _swarm(mesh: Mesh, parent: Node3D, fruit: bool) -> MultiMesh:
 	node.multimesh = many
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if fruit:
-		node.material_override = _paint(Color.WHITE)
+		var skin: StandardMaterial3D = _paint(Color.WHITE)
+		# Right in front of the camera they step aside like the leaves around them.
+		skin.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_DITHER
+		skin.distance_fade_min_distance = 6.5
+		skin.distance_fade_max_distance = 9.0
+		node.material_override = skin
 	else:
 		var dark: StandardMaterial3D = StandardMaterial3D.new()
 		dark.albedo_color = Color(0.01, 0.13, 0.24, 0.55)

@@ -4,8 +4,9 @@ extends Node3D
 ## until the tribe comes for it. Then it rears up again and again, and a tap in that moment makes all
 ## jump back: The blow hits nothing and the animal stands there dazed. Afterwards everyone carries
 ## something home, and a pair of horns stays at the way to the fire.
+## The other way is to sing with it (TribeSong): It digs up just as much food and becomes a friend.
 
-enum Step { AWAY, GRAZING, REARING, DAZED, FALLING, SPOILS }
+enum Step { AWAY, GRAZING, REARING, DAZED, FALLING, SPOILS, LISTENING, DIGGING }
 
 const TribalTerrain: Script = preload("res://src/stages/tribal/tribal_terrain.gd")
 const TribalProps: Script = preload("res://src/stages/tribal/tribal_props.gd")
@@ -28,6 +29,7 @@ const REST: Vector2 = Vector2(3.2, 4.6) # Between two blows.
 const REAR_TIME: float = 1.35
 const DAZE_TIME: float = 2.8
 const HIT_TIME: float = 1.0
+const DIG_TIME: float = 2.4
 const PIECES: int = 10
 const TROPHIES: int = 4
 
@@ -42,6 +44,10 @@ var full_life: float = 1.0
 var hunts: int = 0
 var pieces: int = 0
 
+var friend: HornFriend = null
+var song: TribeSong = null
+
+var _goods: String = "meat" # What lies on the heap.
 var _host: Node3D
 var _nav: RefCounted
 var _left: float = FIRST_WAIT # Of the current step.
@@ -63,6 +69,17 @@ func setup(host: Node3D, nav: RefCounted) -> void:
 	_warn.mesh = null
 	_warn.visible = false
 	add_child(_warn)
+	friend = HornFriend.new()
+	friend.setup(host, nav)
+	add_child(friend)
+	song = TribeSong.new()
+	song.hunt_chosen.connect(func() -> void: _host.call("_hunt_beast"))
+	song.song_chosen.connect(func() -> void: _host.call("_sing_to_beast"))
+	song.hummed.connect(_on_hummed)
+	song.sung.connect(_on_sung)
+	song.verse_done.connect(_on_verse_done)
+	song.won.connect(_on_won)
+	song.lost.connect(_on_lost)
 
 
 static func life_for(united: int) -> float:
@@ -120,7 +137,7 @@ func spot() -> Vector3:
 
 
 func is_hit(cam: Camera3D, screen: Vector2, ground: Vector3) -> bool:
-	if not can_be_hunted() and step != Step.SPOILS:
+	if not can_be_hunted() and step != Step.SPOILS and step != Step.LISTENING:
 		return false
 	var at: Vector3 = spot()
 	# While it rears up there is no time to aim.
@@ -135,9 +152,17 @@ func is_hit(cam: Camera3D, screen: Vector2, ground: Vector3) -> bool:
 
 
 func hunters() -> Array[Dictionary]:
+	return _with_role("hunt")
+
+
+func singers() -> Array[Dictionary]:
+	return _with_role("serenade")
+
+
+func _with_role(role: String) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for m: Dictionary in _host.get("_members"):
-		if str(m["role"]) == "hunt" and is_instance_valid(m["node"]):
+		if str(m["role"]) == role and is_instance_valid(m["node"]):
 			out.append(m)
 	return out
 
@@ -162,6 +187,8 @@ func jump_back() -> bool:
 
 ## Moves whoever is in the air. True as long as walking and hitting have to wait.
 func holds(m: Dictionary, delta: float) -> bool:
+	if friend.holds(m, delta):
+		return true
 	if not m.has("jump"):
 		return false
 	var jump: Dictionary = m["jump"]
@@ -200,6 +227,18 @@ func strike(m: Dictionary) -> void:
 	wound(harm)
 
 
+## One of the singers in place: looks at the animal and sways along.
+func sway(m: Dictionary) -> void:
+	if step != Step.GRAZING and step != Step.LISTENING:
+		if step != Step.DIGGING:
+			m["role"] = "idle"
+			_host.call("_refresh_member_tool", m)
+		return
+	var node: Node3D = m["node"]
+	var to: Vector3 = beast.position - node.position
+	node.rotation.y = lerp_angle(node.rotation.y, atan2(to.x, to.z), 0.2)
+
+
 func wound(harm: float) -> void:
 	if not can_be_hunted() or not is_finite(harm) or harm <= 0.0:
 		return
@@ -216,7 +255,7 @@ func haul(m: Dictionary) -> void:
 		_host.call("_set_carry_bundle", m, "")
 		var food: int = food_per_piece(int(_host.call("_united_count")))
 		GameState.add_food(food)
-		AudioSynth.play_eat(true)
+		AudioSynth.play_eat(_goods == "meat")
 		_host.call("_spawn_world_text", (m["node"] as Node3D).position + Vector3.UP * 2.0, "+%d Nahrung" % food, UITheme.ACCENT_AMBER, 17)
 		if pieces > 0:
 			_send(m, _heap_at)
@@ -232,7 +271,7 @@ func haul(m: Dictionary) -> void:
 	_show_pieces()
 	m["piece"] = true
 	m["timer"] = 0.0
-	_host.call("_set_carry_bundle", m, "meat")
+	_host.call("_set_carry_bundle", m, _goods)
 	_send(m, _host.get("FOOD_PILE_POS"))
 
 
@@ -240,6 +279,8 @@ func haul(m: Dictionary) -> void:
 
 func tick(delta: float) -> void:
 	_left -= delta
+	if song.turn == TribeSong.Turn.ASK:
+		song.tick(delta)
 	match step:
 		Step.AWAY:
 			if _left <= 0.0:
@@ -262,6 +303,10 @@ func tick(delta: float) -> void:
 				_lay_out()
 		Step.SPOILS:
 			_look_after_pieces()
+		Step.LISTENING:
+			_listen(delta)
+		Step.DIGGING:
+			_dig()
 
 
 ## Comes up on the pasture farthest from where the player is looking.
@@ -281,7 +326,7 @@ func appear() -> void:
 	_graze_on()
 	beast.scale = Vector3.ONE * 0.05
 	beast.create_tween().tween_property(beast, "scale", Vector3.ONE, 0.7).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	_host.call("_set_status", "Ein %s grast im Tal. Allein ist es zu stark, gemeinsam schafft ihr es!" % TITLE)
+	_host.call("_set_status", "Ein %s grast im Tal. Allein ist es zu stark, gemeinsam könnt ihr es jagen oder mit ihm singen!" % TITLE)
 
 
 func _graze_on() -> void:
@@ -310,6 +355,15 @@ func _graze(delta: float) -> void:
 			_dodged = false
 			_way = PackedVector3Array()
 			GameFeel.sound(["play_alpha_warning"])
+		return
+	if not singers().is_empty():
+		_place_hunters()
+		_stand_still()
+		_left = maxf(_left, 3.0)
+		if _close_ones(singers()).size() * 2 >= singers().size():
+			step = Step.LISTENING
+			song.begin()
+			_host.call("_set_status", "Hör gut zu, dann sing dieselben Töne nach. Drei Lieder, und es ist euer Freund.")
 		return
 	_place_hunters()
 	life = minf(full_life, life + full_life * 0.03 * delta)
@@ -398,20 +452,34 @@ func _fall() -> void:
 
 ## The animal turns into what the tribe can carry.
 func _lay_out() -> void:
-	step = Step.SPOILS
-	_heap_at = _on_ground(beast.position)
-	for k: int in range(3):
-		_host.call("_spawn_concert_wave", _heap_at + Vector3.UP * 0.4 * float(k))
+	_heap_up(beast.position, "meat")
 	beast.queue_free()
 	beast = null
 	_anim = null
 	hunts += 1
+	for side: float in [-1.0, 1.0]:
+		var horn: MeshInstance3D = build_horn()
+		horn.position = Vector3(side * 1.7, 0.1, 0.5)
+		horn.rotation = Vector3(PI * 0.5, side * 0.5, 0.0)
+		_heap.add_child(horn)
+	put_up_trophies()
+	_host.call("_set_status", "Geschafft! Alle tragen die Beute heim, und die Hörner schmücken euren Weg.")
+	_fetch(hunters())
+
+
+## Ten loads in a pile, ready to be carried home.
+func _heap_up(at: Vector3, goods: String) -> void:
+	step = Step.SPOILS
+	_goods = goods
+	_heap_at = _on_ground(at)
+	for k: int in range(3):
+		_host.call("_spawn_concert_wave", _heap_at + Vector3.UP * 0.4 * float(k))
 	pieces = PIECES
 	_heap = Node3D.new()
 	add_child(_heap)
 	_heap.position = _heap_at
 	for i: int in range(PIECES):
-		var piece: Node3D = TribalProps.build_food_bundle("meat")
+		var piece: Node3D = TribalProps.build_food_bundle(goods)
 		_heap.add_child(piece)
 		# Six around, three on them, one on top.
 		var tier: int = 0 if i < 6 else (1 if i < 9 else 2)
@@ -420,15 +488,11 @@ func _lay_out() -> void:
 		piece.position = Vector3(cos(turn) * wide, 0.36 + 0.42 * float(tier), sin(turn) * wide)
 		piece.rotation = Vector3(0.0, -turn, 0.25)
 		piece.scale = Vector3.ONE * 1.9
-	for side: float in [-1.0, 1.0]:
-		var horn: MeshInstance3D = build_horn()
-		horn.position = Vector3(side * 1.7, 0.1, 0.5)
-		horn.rotation = Vector3(PI * 0.5, side * 0.5, 0.0)
-		_heap.add_child(horn)
 	AudioSynth.play_milestone()
-	put_up_trophies()
-	_host.call("_set_status", "Geschafft! Alle tragen die Beute heim, und die Hörner schmücken euren Weg.")
-	for m: Dictionary in hunters():
+
+
+func _fetch(some: Array[Dictionary]) -> void:
+	for m: Dictionary in some:
 		m["role"] = "haul"
 		m["timer"] = 0.0
 		_host.call("_refresh_member_tool", m)
@@ -480,11 +544,116 @@ func put_up_trophies() -> void:
 				horn.create_tween().tween_property(horn, "scale", horn.scale, 0.8).from(horn.scale * 0.05).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
+# --- Singing ----------------------------------------------------------------------------------------
+
+func _listen(delta: float) -> void:
+	if singers().is_empty():
+		song.close()
+		beast.rotation.z = 0.0
+		_graze_on()
+		return
+	_place_hunters()
+	var yaw: float = float(_host.get("_cam_yaw")) + 0.45
+	_turn_to(beast.position + Vector3(sin(yaw), 0.0, cos(yaw)) * 4.0, delta * 2.2)
+	beast.rotation.z = lerpf(beast.rotation.z, sin(song.clock * TAU / (TribeSong.BEAT * 4.0)) * 0.035 * float(1 + song.verses), minf(1.0, delta * 6.0))
+	song.tick(delta)
+
+
+func _on_hummed(tone: int) -> void:
+	var kind: Dictionary = TribeSong.TONES[tone]
+	AudioSynth.play_sing(float(kind["pitch"]))
+	if _anim != null:
+		_anim.trigger_emote("sing", TribeSong.BEAT)
+	_host.call("_spawn_tone_wave", beast.position + Vector3.UP * (1.0 + 0.7 * float(tone)), kind["tone"], 5.2)
+
+
+func _on_sung(tone: int, right: bool) -> void:
+	var kind: Dictionary = TribeSong.TONES[tone]
+	var all: Array[Dictionary] = _close_ones(singers())
+	if right:
+		AudioSynth.play_sing(float(kind["pitch"]))
+		for m: Dictionary in all:
+			_emote(m, "sing")
+			_host.call("_spawn_tone_wave", (m["node"] as Node3D).position + Vector3.UP * 1.2, kind["tone"], 2.6)
+		return
+	AudioSynth.play_undo()
+	if _anim != null:
+		_anim.trigger_emote("strike", 0.5)
+	_host.call("_spawn_world_text", beast.position + Vector3.UP * 3.6, "Schief! Noch einmal", UITheme.ACCENT_RED, 19)
+
+
+func _on_verse_done(verses: int) -> void:
+	AudioSynth.play_vocal("happy")
+	if _anim != null:
+		_anim.trigger_emote("celebrate", 1.0)
+	for m: Dictionary in _close_ones(singers()):
+		_emote(m, "dance")
+	_host.call("_spawn_world_text", beast.position + Vector3.UP * 3.8, ["Es spitzt die Ohren!", "Es wiegt sich mit!", "Freunde!"][clampi(verses - 1, 0, 2)], UITheme.ACCENT_GREEN, 21)
+
+
+func _on_won() -> void:
+	step = Step.DIGGING
+	_left = DIG_TIME
+	beast.rotation.z = 0.0
+
+
+## Too many wrong tones: It leaves in a huff, but harms nobody and can be asked again.
+func _on_lost() -> void:
+	beast.rotation.z = 0.0
+	for m: Dictionary in singers():
+		m["role"] = "idle"
+		_host.call("_refresh_member_tool", m)
+	_graze_on()
+	_pasture = (_pasture + 1) % PASTURES.size()
+	_way = _nav.find_path(beast.position, _on_ground(PASTURES[_pasture]))
+	_host.call("_set_status", "Das klang zu schief, das %s trottet davon. Versucht es später noch einmal." % TITLE)
+
+
+## Four stamps with its feet, and roots and fruit come out of the ground.
+func _dig() -> void:
+	var t: float = clampf(1.0 - _left / DIG_TIME, 0.0, 1.0) * 4.0
+	var before: int = int(beast.get_meta("stamps", 0))
+	beast.position = _on_ground(beast.position) + Vector3.UP * absf(sin(t * PI)) * 0.55
+	beast.rotation.x = -0.16 * absf(sin(t * PI))
+	if int(t) > before:
+		beast.set_meta("stamps", int(t))
+		_host.call("_spawn_splash_ring", _on_ground(beast.position) + Vector3.UP * 0.15, 6.0)
+		GameFeel.sound(["play_build"])
+		_host.set("_shake", maxf(float(_host.get("_shake")), 0.14))
+	if _left > 0.0:
+		return
+	var ahead: Vector3 = beast.position + Vector3(sin(beast.rotation.y), 0.0, cos(beast.rotation.y)) * 3.4
+	_heap_up(ahead if not TribalTerrain.is_water(ahead.x, ahead.z) else beast.position, "berry")
+	beast.position = _on_ground(beast.position)
+	beast.rotation.x = 0.0
+	if friend.is_here():
+		var gone: Node3D = beast
+		gone.create_tween().tween_property(gone, "scale", Vector3.ONE * 0.05, 0.8).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_IN)
+		gone.get_tree().create_timer(0.85).timeout.connect(gone.queue_free)
+		_host.call("_set_status", "Es bedankt sich mit Wurzeln und Früchten. Alle tragen sie heim.")
+	else:
+		friend.move_in(beast)
+		_host.call("_set_status", "Das %s gräbt euch Futter aus und zieht mit ins Dorf. Tipp es dort an und reite!" % TITLE)
+	beast = null
+	_anim = null
+	_fetch(singers())
+
+
+func _emote(m: Dictionary, what: String) -> void:
+	var anim: ProceduralAnimator = (m["node"] as Node3D).get_node_or_null("ProceduralAnimator") as ProceduralAnimator
+	if anim != null:
+		anim.trigger_emote(what)
+
+
 # --- Small helpers --------------------------------------------------------------------------------
 
 ## Hunters who have come up to it.
 func _close() -> Array[Dictionary]:
-	return hunters().filter(func(m: Dictionary) -> bool: return _flat(m) < SAFE + 0.6)
+	return _close_ones(hunters())
+
+
+func _close_ones(some: Array[Dictionary]) -> Array[Dictionary]:
+	return some.filter(func(m: Dictionary) -> bool: return _flat(m) < SAFE + 0.6)
 
 
 func _flat(m: Dictionary) -> float:
@@ -494,10 +663,11 @@ func _flat(m: Dictionary) -> float:
 
 ## Everybody gets the free place around it that is nearest, so that they surround it.
 func _place_hunters() -> void:
-	var all: Array[Dictionary] = hunters()
-	if all.is_empty():
+	var turns: Array[Dictionary] = hunters()
+	if turns.is_empty():
+		turns = singers()
+	if turns.is_empty():
 		return
-	var turns: Array[Dictionary] = all.duplicate()
 	turns.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return _turn_of(a) < _turn_of(b))
 	var first: float = _turn_of(turns[0])
 	for i: int in range(turns.size()):
