@@ -164,6 +164,8 @@ func _film(delta: float) -> void:
 	if near <= 0.0 and not filming:
 		return
 	near = move_toward(near, 1.0 if filming else 0.0, delta * 1.5)
+	if filming and float(_filmed.get("t", 1.0)) < 1.0:
+		AudioSynth.travel(str(_filmed["domain"]), near)
 	_stage._update_camera()
 	if near <= 0.0:
 		return

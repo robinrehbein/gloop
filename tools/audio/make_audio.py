@@ -251,6 +251,24 @@ def sfx_player_down(o, r, v):
     at(o, 0.36, pad(hz(47), 0.44, SR, r, 0.6, 0.3, 0.6), 0.3)
 
 
+def sfx_hoof(o, r, v):  # Grosses, freundliches Tier: dumpfer Tritt, heller Hufrand, etwas Erde
+    at(o, 0, drum(150 + 9 * v, 0.14, SR, r, 0.08, 1.0), 0.7)
+    at(o, 0.004, damped(400 + 30 * v, [(1, 1, 0.075), (2.2, 0.45, 0.04)], 0.09, SR), 1.25)
+    at(o, 0.012, noise(0.08, SR, r, 900 - 70 * v, 420, 0.8), 0.45)
+
+
+def sfx_knock(o, r, v):  # Beil auf Stein: Klack und zwei wegspringende Splitter
+    at(o, 0, damped(760 + 70 * v, [(1, 1, 0.07), (1.83, 0.55, 0.045), (3.1, 0.25, 0.02)], 0.1, SR))
+    at(o, 0, noise(0.02, SR, r, 2300, 1300, 0.8, attack=0.002), 0.5)
+    for k in range(2):
+        at(o, 0.09 + 0.05 * k + 0.02 * r.random(), damped(1050 + 160 * r.random(), [(1, 1, 0.03)], 0.04, SR), 0.28)
+
+
+def sfx_dig(o, r, v):  # Ruebe aus der Erde: Rascheln, dann ein Plopp
+    at(o, 0, noise(0.16, SR, r, 620 + 60 * v, 1200, 0.9, attack=0.05, power=1.0), 0.6)
+    at(o, 0.13, drop(hz(step(1 + v)), 0.16, SR, -0.45, 0.025, 0.25), 1.0)
+
+
 def sfx_tone(o, r, v):
     at(o, 0, kalimba(293.66, 0.9, SR, 0.7))
     at(o, 0, pad(293.66, 0.8, SR, r, 0.4, 0.05, 0.8), 0.35)
@@ -270,6 +288,7 @@ SFX = {
     "voice_charm": (sfx_voice_charm, 3, -19), "voice_celebrate": (sfx_voice_celebrate, 3, -18),
     "voice_angry": (sfx_voice_angry, 3, -18), "voice_sing": (sfx_voice_sing, 4, -19), "tone": (sfx_tone, 1, -20),
     "hurt": (sfx_hurt, 4, -21), "player_down": (sfx_player_down, 1, -17),
+    "hoof": (sfx_hoof, 4, -23), "knock": (sfx_knock, 3, -24), "dig": (sfx_dig, 3, -24),
 }
 
 
@@ -580,12 +599,53 @@ def make_ambience():
     finish_loop(t, 0.3, 1.5, -26.0, os.path.join(ROOT, "music", "ambience_water.wav"))
 
 
+def ride_land(t):  # Rundlaufender kleiner Motor, darunter Rollen
+    beats = 60
+    for i in range(beats):
+        b = i * 8.0 / beats
+        t.hit(b, 104 if i % 4 else 117, 0.10, 0.62 if i % 2 else 0.8, 0.06)
+        t.put(b, damped(208 if i % 4 else 234, [(1, 1, 0.09), (2.0, 0.6, 0.06), (3.0, 0.25, 0.04)], 0.1, t.sr), 0.42)
+    t.water(0.30, 380, 620, 4)
+
+
+def ride_sea(t):  # Bugwelle: Rauschen im Takt der Duenung, Tropfen am Rumpf
+    t.water(0.75, 280, 760, 4)
+    t.water(0.35, 200, 420, 2)
+    for i in range(22):
+        t.drops(t.r.uniform(0, 8), t.r.uniform(66, 82), 0.13, 0.12)
+
+
+def ride_air(t):  # Propeller: weicher Quintklang, vom Blattschlag geformt, dazu Fahrtwind
+    n = len(t.buf)
+    turns = 44
+    for ratio, gain in ((1, 0.34), (2, 0.26), (3, 0.16), (4, 0.07)):
+        cycles = round(146.83 * ratio * n / t.sr)
+        t.buf = [x + gain * math.sin(2 * math.pi * cycles * i / n) * (0.55 + 0.45 * math.cos(2 * math.pi * turns * i / n)) for i, x in enumerate(t.buf)]
+    t.water(0.42, 350, 900, 3)
+
+
+def ride_wind(t):  # Wind um die Ohren, mit zwei ungleich langen Boeen
+    t.water(0.8, 210, 560, 3)
+    t.water(0.35, 380, 820, 2)
+
+
+RIDES = {"ride_land": ride_land, "ride_sea": ride_sea, "ride_air": ride_air, "ride_wind": ride_wind}
+
+
+def make_ride(name):
+    t = Track(name, 120, 4, 2)  # 4 Sekunden
+    RIDES[name](t)
+    finish_loop(t, 0.12, 0.8, -26.0, os.path.join(ROOT, "music", name + ".wav"))
+
+
 def run(job):
     kind, name, arg = job
     if kind == "sfx":
         make_sfx(name, arg)
     elif kind == "song":
         make_song(name, arg)
+    elif kind == "ride":
+        make_ride(name)
     else:
         make_ambience()
     return "%s %s" % (name, arg)
@@ -593,6 +653,7 @@ def run(job):
 
 def main():
     jobs = [("song", n, layer) for n in SONGS for layer in "ab"] + [("ambience", "ambience", "")]
+    jobs += [("ride", n, "") for n in RIDES]
     jobs += [("sfx", n, v) for n, spec in SFX.items() for v in range(spec[1])]
     if len(sys.argv) > 1:
         jobs = [j for j in jobs if j[1].startswith(tuple(sys.argv[1:]))]

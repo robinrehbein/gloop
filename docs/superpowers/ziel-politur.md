@@ -102,7 +102,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Zivilisation: Rivalen wetteifern um Fundstücke. Nach dem ersten Fund oder der zweiten Stadt schickt alle zwei Minuten eine Stadt eine Expedition los, das rote Schild zählt 28 Sekunden herunter. Wer schneller ist, bekommt Fund und Preis; sonst liegt der Schatz in der fremden Stadt und gehört dem, der sie gewinnt (`find_race.gd`)
 - [x] Zivilisation: Den Wettlauf sieht man. Beide Seiten haben eine Bahn aus Pfeilen, die hinter dem Gefährt verlischt, die Gefährte sind größer, und sobald die eigene Expedition startet, fährt die Kamera mit. Die Uhr nennt beide Zeiten, ein Tipp führt zurück in die Umlaufbahn (`race_show.gd`)
 - [x] Zivilisation: Nach dem Schließen der Befehle blieben ihre Flächen für Finger und Schilder gesperrt
-- [ ] Zivilisation: Beim Mitfahren fehlt noch Fahrtwind oder Motorklang; angehört hat es niemand
+- [x] Klang: Fahrten hört man. Beim Mitfahren in der Zivilisation tuckert der Motor, rauscht die Bugwelle oder brummt der Propeller, auf dem Grummhorn hört man Hufe und Wind, in den Nachbardörfern Steinschlag und Graben (`AudioSynth.travel()`, alles aus `tools/audio/make_audio.py`)
+- [ ] Klang: Gleiten in der Kreaturphase und Fliegen im Weltraum sind noch stumm, `AudioSynth.travel("wind", …)` passt dafür
 - [x] Stamm: Nach einem Überfall auf das eigene Dorf wartet ein Bote des Angreifers am Boot, zwei Tipps führen direkt zum Film und von dort zur Rache. Ohne Netz schlägt höchstens einmal am Tag ein selbst überfallenes Bot-Dorf zurück, und jeder abgewehrte Stern bringt einmal 4 DNA
 - [x] Stamm: Freundliche Besuche sieht man im eigenen Dorf: Der Gast legt mit dem Boot an, singt und tanzt am Feuer, wird mit einem Tipp begrüßt, stellt seinen Korb ab, und das Boot fährt zum Gegenbesuch; offline kommt der Häuptling eines Bot-Dorfs nach einem Fest (`village_guest.gd`, `village_guests.gd`, Route `/v1/raid/visit`)
 - [x] Stamm: Sammeln sieht man. Früchte hängen so viele am Baum, wie es Ladungen gibt, werden heruntergeschüttelt und aufgelesen; gefischt wird mit dem Speer auf dem Steg, Fischschatten ziehen darum herum. Wer weiter tippt, hilft mit (`tribe_work.gd`), Erträge bleiben gleich
@@ -115,7 +116,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [ ] Stamm: Anhören, ob die drei Töne des Grummhorns am Handy gut zu unterscheiden sind
 - [ ] Stamm: Steht das Tier dicht am Dorffeuer, verdecken Hütte und Tier einen Teil der staunenden Nachbarn
 - [ ] Stamm: Ob 1,35 Sekunden zum Zurückspringen am Handy passen, muss jemand mit dem Finger ausprobieren
-- [ ] Stamm: Rivalen sammeln noch ohne sichtbare Arbeit
+- [x] Stamm: Jedes Nachbardorf hat ein sichtbares Handwerk. Es pflückt Obst, fischt mit dem Speer, zieht Rüben aus dem Beet oder bricht Steine, trägt alles heim und stapelt es; ist der Stapel voll, wird gefeiert. Vorher standen die Sammler in vier von fünf Dörfern dauerhaft vor einem Baumstamm fest (`rival_work.gd`, nur Optik)
+- [ ] Stamm: Der Häuptling eines Nachbardorfs steht noch meist still am Feuer
 - [ ] Stamm: Hochkant liegt der Steg des Gasts links außerhalb des Bildes, nur das Herz am Rand weist hin
 - [ ] Bündnisse und Ranglisten auch außerhalb des Weltraums, falls sie zu einer Phase passen
 - [x] Live-Anzeige anderer Spieler (Position in Echtzeit) durch asynchrone Spuren ersetzt, die Route `/v1/live` gibt es nicht mehr
@@ -131,7 +133,7 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [x] Zelle: Wettschwimmen gegen gespeicherte Bahnen anderer, Bestzeiten je Gewässer, offline gegen Stammgäste
 - [x] Zelle: Das Wasser ist ruhig mit Lichtschächten statt fleckig, Pflanzen und Steine zeigen Farbe und Form, die eigene Zelle hebt sich in jedem Gebiet ab
 - [x] Zelle: Fressen sieht man. Passendes Futter wird vor dem Maul eingesogen und in drei Bissen verschluckt, Beute zerfällt in Brocken ihrer Farbe und zwei Augen, auch zwischen fremden Zellen. Wer gefressen wird, verschwindet im Maul und schlüpft aus einem Ei; die Riesen wechseln dabei unsichtbar den Ort (`cell_feast.gd`)
-- [ ] Zelle: Beim Aufstieg in die nächste Wasserschicht verschwinden kleine Zellen noch von einem Bild aufs andere
+- [x] Zelle: Der Aufstieg in die nächste Wasserschicht ist ein Ereignis. Die Kamera hält kurz den Atem an, die Zelle wächst in drei Schüben, Wasser rauscht vorbei, die Kleinen sinken in die Tiefe, und zwei Schatten steigen als neue Riesen auf (`cell_rise.gd`); solange tut niemand der Zelle weh
 - [ ] Wettschwimmen: mit dem Finger auf einem Handy testen, ob Tempo und Torgröße stimmen; bisher nur mit gelenkter Testzelle geschwommen
 - [ ] Wettschwimmen: Bestzeiten überstehen ohne Netz keinen neuen Spielstand
 - [x] Kreatur: Zweikampf in Runden mit jeder Kreatur am Nest, der andere sieht ihn später an seinem eigenen Nest als Wiederholung

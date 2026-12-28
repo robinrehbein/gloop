@@ -37,6 +37,9 @@ func _ready() -> void:
 				s.loop_mode == AudioStreamWAV.LOOP_FORWARD and s.loop_begin == 5120 and s.loop_end == frames - 256 and s.format == AudioStreamWAV.FORMAT_QOA,
 				"%s_%s Schleife 5120..%d von %d, QOA" % [track, layer, s.loop_end, frames]
 			)
+	for kind: String in a._TRAVEL:
+		var ride: AudioStreamWAV = load("res://assets/audio/music/ride_%s.wav" % kind)
+		_check(ride.loop_mode == AudioStreamWAV.LOOP_FORWARD and ride.loop_begin == 5120 and ride.format == AudioStreamWAV.FORMAT_QOA, "ride_%s Schleife, QOA" % kind)
 	for key: String in a._SFX:
 		_check(a._streams[key].size() == int(a._SFX[key][0]), "Varianten %s" % key)
 
@@ -62,7 +65,7 @@ func _ready() -> void:
 	_check(high - low > 3.5, "Ebene B allein: ruhig %.1f dB, voll %.1f dB" % [low, high])
 	solo.set_sync_stream_volume(0, 0.0)
 
-	for n: String in ["click", "undo", "eat", "dodge", "snap", "delete_whoosh", "alpha_warning", "milestone", "idle_claim", "dna", "sing", "bite", "build", "laser", "electric", "poison", "splash", "evolve", "superpower", "vocal", "hurt", "player_down"]:
+	for n: String in ["click", "undo", "eat", "dodge", "snap", "delete_whoosh", "alpha_warning", "milestone", "idle_claim", "dna", "sing", "bite", "build", "laser", "electric", "poison", "splash", "evolve", "superpower", "vocal", "hurt", "player_down", "hoof", "knock", "dig"]:
 		a._last_reward_time = -10.0
 		a.call("play_" + n)
 		_check(a._active_count > 0, "play_%s klingt" % n)
@@ -87,6 +90,13 @@ func _ready() -> void:
 	await _peak(1.0)
 	_check(a._ambience.playing, "Wasserbett läuft")
 	a.set_ambient_drone(false)
+	for kind: String in a._TRAVEL:
+		for i: int in range(90):
+			a.travel(kind, 1.0)
+			await get_tree().process_frame
+		_check(a._travel.playing and a._travel_kind == kind and a._travel_gain > 0.5, "Fahrt %s klingt" % kind)
+	await _peak(1.2)
+	_check(not a._travel.playing, "Fahrt klingt von selbst aus")
 
 	await _peak(1.5)
 	a.play_milestone()

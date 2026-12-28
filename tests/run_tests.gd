@@ -9481,6 +9481,9 @@ func _test_later_rounds() -> void:
 	await _test_ride_visit()
 	_test_race_show()
 	_test_cell_feast()
+	_test_rival_work()
+	_test_travel_sound()
+	_test_cell_rise()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -12209,3 +12212,135 @@ func _test_cell_feast() -> void:
 	stage.free()
 	gs.dna_points = dna
 	gs.set_stage_run(gs.Stage.CELL, run)
+
+
+func _test_rival_work() -> void:
+	# R280: every neighbouring village has a trade that gets done; before, most of them stood at a tree for good.
+	var stage: Node3D = load("res://src/stages/tribal/tribal_stage.gd").new()
+	root.add_child(stage)
+	stage.set_process(false)
+	var trade: Node3D = stage._rival_work
+	var names: Dictionary = {}
+	var dry: bool = true
+	var brought: Array[int] = [0, 0, 0, 0, 0]
+	for ri: int in range(5):
+		names[trade.trade(ri)] = true
+	var food: int = root.get_node("GameState").food_points
+	var before: Array[int] = [0, 0, 0, 0, 0]
+	for step: int in range(900):
+		for ri: int in range(5):
+			before[ri] = trade.stock(ri)
+			trade.work(ri, stage._rivals[ri], 0.05)
+			brought[ri] += maxi(0, trade.stock(ri) - before[ri])
+			for w: Dictionary in stage._rivals[ri]["workers"]:
+				var at: Vector3 = (w["node"] as Node3D).position
+				# Shallow water at the ford is fine, the open sea is not.
+				dry = dry and load("res://src/stages/tribal/tribal_terrain.gd").get_height(at.x, at.z) > -0.6
+		trade.tick(0.05)
+	_assert(names.size() == 4, "R280: Neighbours pick fruit, fish, dig and break stone")
+	_assert(brought.min() >= 4, "R280: Every village brings its goods home again and again (%s)" % str(brought))
+	_assert(dry, "R280: Nobody ends up in the sea")
+	_assert(range(5).all(func(ri: int) -> bool: return trade.stock(ri) <= 11) and root.get_node("GameState").food_points == food, "R280: Full stacks are eaten up, the own food stays as it is")
+	var r: Dictionary = stage._rivals[2]
+	var w0: Dictionary = r["workers"][0]
+	w0["marvels"] = true
+	var stood: Vector3 = (w0["node"] as Node3D).position
+	for step: int in range(40):
+		trade.work(2, r, 0.05)
+	var waited: bool = (w0["node"] as Node3D).position.is_equal_approx(stood)
+	w0.erase("marvels")
+	for step: int in range(200):
+		trade.work(2, r, 0.05)
+	_assert(waited and not (w0["node"] as Node3D).position.is_equal_approx(stood), "R280: Whoever marvels leaves the work alone and takes it up again")
+	r["status"] = "conquered"
+	trade.work(2, r, 0.05)
+	stood = (w0["node"] as Node3D).position
+	for step: int in range(60):
+		trade.work(2, r, 0.05)
+	_assert((w0["node"] as Node3D).position.is_equal_approx(stood), "R280: A conquered village rests")
+	root.remove_child(stage)
+	stage.free()
+
+
+func _test_travel_sound() -> void:
+	# R281: rides are heard as long as they last, and change over without a jump.
+	var audio: Node = root.get_node("AudioSynth")
+	for kind: String in audio._TRAVEL:
+		var loop: AudioStreamWAV = load("res://assets/audio/music/ride_%s.wav" % kind)
+		_assert(loop != null and loop.loop_mode == AudioStreamWAV.LOOP_FORWARD, "R281: The %s ride runs in a loop" % kind)
+	for i: int in range(20):
+		audio.travel("land", 1.0)
+		audio._mix_travel(0.05)
+	var rolling: bool = audio._travel_kind == "land" and is_equal_approx(audio._travel_gain, 1.0)
+	audio.travel("sea", 1.0)
+	audio._mix_travel(0.05)
+	var fading: bool = audio._travel_kind == "land" and audio._travel_gain < 1.0
+	for i: int in range(20):
+		audio.travel("sea", 0.5)
+		audio._mix_travel(0.05)
+	_assert(rolling and fading and audio._travel_kind == "sea" and is_equal_approx(audio._travel_gain, 0.5), "R281: One ride fades out before the next begins")
+	for i: int in range(20):
+		audio._mix_travel(0.05)
+	_assert(audio._travel_gain == 0.0 and not audio._travel.playing, "R281: Without a ride it falls silent by itself")
+	audio.travel("rocket", 1.0)
+	audio.travel("air", NAN)
+	audio._mix_travel(0.05)
+	_assert(audio._travel_wish == "air" and audio._travel_gain == 0.0, "R281: Unknown rides and broken numbers do no harm")
+	audio._travel_hold = 0.0
+
+	# Who rides, hears it; whoever stands or walks alone, does not.
+	var friend: Node3D = load("res://src/stages/tribal/horn_friend.gd").new()
+	friend.beast = Node3D.new()
+	friend._pace = friend.RIDE_PACE
+	audio._travel_wish = ""
+	friend._tread(0.0)
+	var alone: bool = audio._travel_wish == ""
+	friend.rider = {"node": null}
+	friend._tread(0.0)
+	_assert(alone and audio._travel_wish == "wind", "R281: Wind blows only around riders")
+	audio._travel_hold = 0.0
+	audio._travel_wish = ""
+	audio._travel_kind = ""
+	friend.beast.free()
+	friend.free()
+
+
+func _test_cell_rise() -> void:
+	# R282: a new water layer is entered by growing, not by a jump cut.
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.CELL).duplicate(true)
+	var dna: int = gs.dna_points
+	gs.set_stage_run(gs.Stage.CELL, {"growth": 0.45})
+	var stage: Node3D = load("res://src/stages/cell/cell_stage.gd").new()
+	root.add_child(stage)
+	stage.set_process(false)
+	stage._intro_active = false
+	stage._growth_progress = 0.45
+	stage._apply_growth_scale(false)
+	var rise: Node3D = stage._rise
+	_assert(not rise.is_running() and is_equal_approx(rise.swell(), 1.0), "R282: Loading a run does not play the rise")
+	var before: float = stage._player.scale.x
+	var small: Array = stage._ai_cells.filter(func(ai: Dictionary) -> bool: return int(ai["tier"]) < 4)
+	for ai: Dictionary in small:
+		(ai["node"] as Node3D).position = stage._player.position + Vector3(6.0, 0.0, 3.0)
+	stage._growth_progress = 0.601
+	stage._guardians_beaten = 3
+	stage._apply_growth_scale(true)
+	_assert(absf(stage._player.scale.x - before) < 0.02 and stage._player_base_scale > before * 1.2, "R282: The body grows from the size it had")
+	_assert(small.size() > 0 and rise._leaving.size() == small.size() and small.all(func(ai: Dictionary) -> bool: return is_instance_valid(ai["node"]) and not stage._ai_cells.has(ai)), "R282: Small cells are out of the game but still seen")
+	var giants: Array = rise._coming.map(func(one: Dictionary) -> Node3D: return one["node"])
+	_assert(giants.size() == 2 and giants.all(func(node: Node3D) -> bool: return node.position.y < -5.0), "R282: Two giants come from the deep")
+	var hp: float = stage._player_hp
+	var smallest: float = INF
+	for i: int in range(80):
+		stage._safe_timer = maxf(0.0, stage._safe_timer - 0.05)
+		stage._update_player(0.05)
+		stage._update_ai_cells(0.05)
+		rise.tick(0.05)
+		smallest = minf(smallest, stage._player.scale.x)
+	_assert(is_equal_approx(rise.swell(), 1.0) and absf(stage._player.scale.x - stage._player_base_scale) < 0.2 and smallest > before * 0.8, "R282: It ends at the new size")
+	_assert(rise._leaving.is_empty() and rise._coming.is_empty() and rise._streaks.is_empty() and giants.all(func(node: Node3D) -> bool: return absf(node.position.y) < 0.01 and node.visible), "R282: Afterwards the giants swim with the others and nothing is left over")
+	_assert(stage._player_hp >= hp, "R282: Nobody is hurt during the rise")
+	stage.free()
+	gs.set_stage_run(gs.Stage.CELL, run)
+	gs.dna_points = dna
