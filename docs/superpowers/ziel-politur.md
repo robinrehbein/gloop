@@ -103,7 +103,10 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Stamm: Nach einem Überfall auf das eigene Dorf wartet ein Bote des Angreifers am Boot, zwei Tipps führen direkt zum Film und von dort zur Rache. Ohne Netz schlägt höchstens einmal am Tag ein selbst überfallenes Bot-Dorf zurück, und jeder abgewehrte Stern bringt einmal 4 DNA
 - [x] Stamm: Freundliche Besuche sieht man im eigenen Dorf: Der Gast legt mit dem Boot an, singt und tanzt am Feuer, wird mit einem Tipp begrüßt, stellt seinen Korb ab, und das Boot fährt zum Gegenbesuch; offline kommt der Häuptling eines Bot-Dorfs nach einem Fest (`village_guest.gd`, `village_guests.gd`, Route `/v1/raid/visit`)
 - [x] Stamm: Sammeln sieht man. Früchte hängen so viele am Baum, wie es Ladungen gibt, werden heruntergeschüttelt und aufgelesen; gefischt wird mit dem Speer auf dem Steg, Fischschatten ziehen darum herum. Wer weiter tippt, hilft mit (`tribe_work.gd`), Erträge bleiben gleich
-- [ ] Stamm: Gemeinsam ein großes Tier jagen
+- [x] Stamm: Gemeinsam ein großes Tier jagen: Das Grummhorn grast im Tal und tut keinem etwas. Tippt man es an, umzingelt der Stamm es; bäumt es sich auf, springen auf einen Tipp alle zurück, der Schlag geht ins Leere und es ist benommen. Danach tragen alle die Beute heim, und ein Hörnertor schmückt den Weg (bis zu vier, bleibt im Spielstand; `tribe_hunt.gd`)
+- [x] Zeitlupe nach schweren Treffern blieb nach einem Ruckler für immer an (alle Phasen, `game_feel.gd`)
+- [ ] Stamm: Ein friedlicher Weg zum Grummhorn fehlt noch, etwa es mit Musik zu besänftigen und auf ihm zu reiten
+- [ ] Stamm: Ob 1,35 Sekunden zum Zurückspringen am Handy passen, muss jemand mit dem Finger ausprobieren
 - [ ] Stamm: Rivalen sammeln noch ohne sichtbare Arbeit
 - [ ] Stamm: Hochkant liegt der Steg des Gasts links außerhalb des Bildes, nur das Herz am Rand weist hin
 - [ ] Bündnisse und Ranglisten auch außerhalb des Weltraums, falls sie zu einer Phase passen
