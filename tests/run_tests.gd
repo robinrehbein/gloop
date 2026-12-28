@@ -7682,6 +7682,7 @@ func _test_planet_looks() -> void:
 	_test_toy_land()
 	await _test_friend_help()
 	await _test_strikes()
+	await _test_city_signs()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -8947,3 +8948,56 @@ func _test_strikes() -> void:
 	root.remove_child(stage)
 	stage.free()
 	gs.set_stage_run(gs.Stage.CREATURE, run)
+
+
+func _test_city_signs() -> void:
+	print("--- R255: every city in sight has a flag that can be read and tapped ---")
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.CIV).duplicate(true)
+	gs.set_stage_run(gs.Stage.CIV, {})
+	var stage: Node = load("res://src/stages/civ/civ_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	var signs: Control = stage._signs
+	stage._cities[1]["trade"] = 40.0
+	stage._cities[1]["diplomacy_status"] = "war"
+	stage._cities[1]["owner_handle"] = "@Mia"
+	var seen: Dictionary = {}
+	var clear: bool = true
+	for step: int in range(12):
+		stage._orbit_yaw = TAU * float(step) / 12.0
+		stage._orbit_pitch = 0.5 if step % 2 == 0 else -0.5
+		stage._orbit_dist = 20.5
+		stage._update_camera()
+		for i: int in range(40):
+			stage._update_signs(0.05)
+		var boxes: Array[Rect2] = []
+		for ci: int in range(signs.flags.size()):
+			var one: RefCounted = signs.flags[ci]
+			clear = clear and (one.fade < 0.01 or one.facing > 0.1)
+			if one.fade < 0.99:
+				continue
+			seen[ci] = true
+			for other: Rect2 in boxes + signs.blockers + signs.passing:
+				clear = clear and not one.box.intersects(other)
+			boxes.append(one.box)
+			clear = clear and signs.hit(one.box.get_center()) == ci
+	_assert(clear, "R255: Flags cover neither each other nor buttons, and none shines through the planet")
+	_assert(seen.size() == stage._cities.size(), "R255: Every city shows its flag from some side (%d)" % seen.size())
+	var foe: RefCounted = signs.flags[1]
+	_assert(foe.title == str(stage._cities[1]["name"]) and foe.guest == "@Mia" and is_equal_approx(foe.part, 0.4) and foe.tone == UITheme.ACCENT_RED and foe.icon != null and signs.flags[0].icon != null, "R255: A flag tells name, player, mood and progress")
+	var n: Vector3 = stage._cities[1]["normal"]
+	stage._orbit_yaw = atan2(n.x, n.z)
+	stage._orbit_pitch = asin(n.y)
+	stage._update_camera()
+	for i: int in range(40):
+		stage._update_signs(0.05)
+	stage._on_world_tap(foe.box.get_center())
+	_assert(stage._selected_city_idx == 1 and stage._orders.visible, "R255: A tap on the flag opens the orders for its city")
+	stage._orders.close()
+	stage._choose_city(0)
+	stage._update_signs(0.05)
+	_assert(not signs.visible and signs.hit(foe.box.get_center()) == -1, "R255: While building, the flags step aside")
+	root.remove_child(stage)
+	stage.free()
+	gs.set_stage_run(gs.Stage.CIV, run)
