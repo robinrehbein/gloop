@@ -1622,6 +1622,9 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 	var won: int = _won_cities()
 	var open_mult: float = CivRules.openness(str(c.get("style", "")), kind)
 	var open_note: String = " (besonders offen)" if open_mult > 1.05 else (" (wenig beeindruckt)" if open_mult < 0.95 else "")
+	var c_slots: Array = c.get("slots", []) as Array if c.get("slots") is Array else []
+	var guard_text: String = TownRules.guard_note(c_slots, kind)
+	var guard_suffix: String = " · %s" % guard_text if not guard_text.is_empty() else ""
 	var c_n: Vector3 = c["normal"] as Vector3
 	var c_top: Vector3 = c_n * (CivGlobeNav.surface_radius_at(c_n) + 1.45)
 
@@ -1642,10 +1645,10 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 		if new_hp <= 0.0:
 			_capture_city(idx, "military")
 		else:
-			_set_status("Treffer auf %s! Verbleibende HP: %d%s" % [str(c.get("name", "Stadt")), int(round(new_hp)), open_note])
+			_set_status("Treffer auf %s! Verbleibende HP: %d%s%s" % [str(c.get("name", "Stadt")), int(round(new_hp)), open_note, guard_suffix])
 	elif kind == "economic":
 		var markets_mult: float = 1.20 if _has_law("markets") else 1.0
-		var gain: float = CivRules.trade_gain(won) * s_mult * open_mult * markets_mult
+		var gain: float = CivRules.trade_gain(won) * s_mult * open_mult * markets_mult * TownRules.guard_mult(c_slots, "economic")
 		var new_trade: float = clampf(_sanitize_finite(c.get("trade", 0.0), 0.0) + gain, 0.0, 100.0)
 		c["trade"] = new_trade
 		c["relation"] = clampf(_sanitize_finite(c.get("relation", 0.0), 0.0) + 10.0, -100.0, 100.0)
@@ -1658,10 +1661,10 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 		if new_trade >= 100.0:
 			_capture_city(idx, "economic")
 		else:
-			_set_status("Handelskonvoi in %s (+%d LM, Handel %d%%)%s" % [str(c.get("name", "Stadt")), CivRules.CONVOY_PAY, int(round(new_trade)), open_note])
+			_set_status("Handelskonvoi in %s (+%d LM, Handel %d%%)%s%s" % [str(c.get("name", "Stadt")), CivRules.CONVOY_PAY, int(round(new_trade)), open_note, guard_suffix])
 	elif kind == "religious":
 		var markets_mult: float = 1.20 if _has_law("markets") else 1.0
-		var conv: float = CivRules.faith_gain(won) * s_mult * open_mult * markets_mult * _finds.spend("religious")
+		var conv: float = CivRules.faith_gain(won) * s_mult * open_mult * markets_mult * TownRules.guard_mult(c_slots, "religious") * _finds.spend("religious")
 		var new_conv: float = clampf(_sanitize_finite(c.get("convert", 0.0), 0.0) + conv, 0.0, 100.0)
 		c["convert"] = new_conv
 		if is_instance_valid(_globe_root):
@@ -1671,7 +1674,7 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 		if new_conv >= 100.0:
 			_capture_city(idx, "religious")
 		else:
-			_set_status("Bekehrungswelle in %s (Bekehrung %d%%)%s" % [str(c.get("name", "Stadt")), int(round(new_conv)), open_note])
+			_set_status("Bekehrungswelle in %s (Bekehrung %d%%)%s%s" % [str(c.get("name", "Stadt")), int(round(new_conv)), open_note, guard_suffix])
 
 	if _diplo_overlay != null and is_instance_valid(_diplo_overlay) and _diplo_overlay.visible:
 		_refresh_diplomacy_list()
@@ -2154,7 +2157,9 @@ func _launch_vehicle(kind: String) -> void:
 	if target_type == "find":
 		_set_status("Die Expedition von %s ist unterwegs: %s." % [origin_name, target_name])
 		return
-	_set_status("%s-%s von %s unterwegs nach %s!" % [_domain_label(_selected_domain), CivDiplomacy.style_label(kind), origin_name, target_name])
+	var launch_guard: String = TownRules.guard_note(_cities[target_idx].get("slots", []) as Array if _cities[target_idx].get("slots") is Array else [], kind) if target_type == "city" else ""
+	var guard_tail: String = " · %s" % launch_guard if not launch_guard.is_empty() else ""
+	_set_status("%s-%s von %s unterwegs nach %s!%s" % [_domain_label(_selected_domain), CivDiplomacy.style_label(kind), origin_name, target_name, guard_tail])
 
 
 func _build_vehicle_mesh(domain: String, kind: String, is_rival: bool, look: Dictionary = {}) -> Node3D:
@@ -2315,7 +2320,8 @@ func _trigger_superweapon(path: String) -> void:
 			if str(c.get("owner", "")) == "player":
 				continue
 			rival_norms.append(c["normal"] as Vector3)
-			var new_trade: float = clampf(_sanitize_finite(c.get("trade", 0.0), 0.0) + CivRules.POWER_TRADE, 0.0, 100.0)
+			var e_slots: Array = c.get("slots", []) as Array if c.get("slots") is Array else []
+			var new_trade: float = clampf(_sanitize_finite(c.get("trade", 0.0), 0.0) + CivRules.POWER_TRADE * TownRules.guard_mult(e_slots, "economic"), 0.0, 100.0)
 			c["trade"] = new_trade
 			_note_step(c, "economic", "power")
 			if new_trade >= 100.0:
@@ -2339,7 +2345,8 @@ func _trigger_superweapon(path: String) -> void:
 			var c: Dictionary = _cities[i]
 			if str(c.get("owner", "")) == "player":
 				continue
-			var new_conv: float = clampf(_sanitize_finite(c.get("convert", 0.0), 0.0) + CivRules.POWER_FAITH, 0.0, 100.0)
+			var r_slots: Array = c.get("slots", []) as Array if c.get("slots") is Array else []
+			var new_conv: float = clampf(_sanitize_finite(c.get("convert", 0.0), 0.0) + CivRules.POWER_FAITH * TownRules.guard_mult(r_slots, "religious"), 0.0, 100.0)
 			c["convert"] = new_conv
 			_note_step(c, "religious", "power")
 			if new_conv >= 100.0:

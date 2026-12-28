@@ -329,6 +329,17 @@ class TestGloopWorldServer(unittest.TestCase):
         courses = sync("ben")[1]["courses"]
         self.assertEqual([(c["by"], c["steps"], c["look"]["name"]) for c in courses], [("@anna", steps, "anna")])
         self.assertEqual(sync("anna")[1]["courses"], [])
+        all_factories = ["factory"] * 8
+        all_parks = ["entertainment"] * 8
+        slow_trade = [["economic", "land", 20], ["economic", "land", 40], ["economic", "land", 60], ["economic", "land", 80], ["economic", "land", 100]]
+        slow_faith = [["religious", "air", 20], ["religious", "air", 40], ["religious", "air", 60], ["religious", "air", 80], ["religious", "air", 100]]
+        self.assertEqual(sync("ben", all_factories)[0], 200)
+        self.assertEqual(sync("anna")[1]["towns"][0]["slots"], all_factories)
+        self.assertEqual(sync("ben", all_parks)[0], 200)
+        self.assertEqual(sync("anna")[1]["towns"][0]["slots"], all_parks)
+        self.assertTrue(report("ben", "anna", slow_trade)[1]["counted"])
+        self.assertEqual(sync("anna")[1]["courses"][0]["steps"], slow_trade)
+        self.assertEqual(report("ben", "anna", slow_faith)[0], 200)
         for bad in (None, [], [["economic", "land", 40]], [["love", "land", 100]], [["economic", "tunnel", 100]], [["economic", "land", 101]], [["economic", "land"]], [[["x"], "land", 100]], steps * 9):
             self.assertEqual(report("ben", "anna", bad)[0], 400, bad)
         for bad in (None, plan[:7], plan[:7] + ["bomb"], plan[:7] + [["x"]]):

@@ -73,10 +73,14 @@ static func build_ground(village: Dictionary) -> Node3D:
 	land.mesh = st.commit()
 	land.material_override = LookKit.make_terrain_material(WATER_LEVEL, SAND_TOP, maps)
 	root.add_child(land)
+	await StageBreath.pause()
 	# Short grass, so that the fighters stay in sight.
 	ShoreKit.build_meadow(land, maps, 28.0, SAND_TOP, 0.45)
+	await StageBreath.pause()
 	root.add_child(ShoreKit.build_sea(maps, 28.0))
+	await StageBreath.pause()
 	ShoreKit.build_islets(root, WATER_LEVEL)
+	await StageBreath.pause()
 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = int(village.get("looks", 1))
@@ -102,6 +106,7 @@ static func build_ground(village: Dictionary) -> Node3D:
 		plant.position = Vector3(at.x, height(at.x, at.y) - 0.05, at.y)
 		plant.rotation.y = rng.randf() * TAU
 		root.add_child(plant)
+		await StageBreath.pause()
 	return root
 
 

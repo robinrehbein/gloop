@@ -40,9 +40,18 @@ func setup(cam: Camera3D, env: Environment, floor_mat: ShaderMaterial) -> void:
 	_env.fog_depth_curve = 1.0
 	_env.fog_sun_scatter = 0.0
 	_floor.set_shader_parameter("cloud", _cloud())
+	await StageBreath.pause()
+	if not is_inside_tree():
+		return
 	_build_drift()
-	_build_giants()
+	await StageBreath.pause()
+	if not is_inside_tree():
+		return
+	await _build_giants()
+	if not is_inside_tree():
+		return
 	_build_lens()
+	await StageBreath.pause()
 
 
 static func _cloud() -> NoiseTexture2D:
@@ -119,6 +128,9 @@ func _build_giants() -> void:
 			"yaw": _rng.randf_range(0.0, TAU), "depth": -5.5 - float(i % 3) * 2.2,
 			"size": _rng.randf_range(4.6, 7.4), "speed": _rng.randf_range(0.7, 1.3), "phase": float(i) * 1.7,
 		})
+		await StageBreath.pause()
+		if not is_inside_tree():
+			return
 
 
 func _build_lens() -> void:

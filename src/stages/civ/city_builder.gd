@@ -89,11 +89,13 @@ func _build_tray() -> void:
 	for kind: String in KINDS:
 		var card: Button = Button.new()
 		card.name = "Card_" + kind
+		card.tooltip_text = TownRules.guard_hint(kind)
 		UITheme._set_bare_styles(card, 2.0, 2.0)
 		UITheme.set_gel(card, Planner.BUILDING_COLORS[kind], 0.42, 18.0)
 		card.pressed.connect(_on_card.bind(kind))
 		card.gui_input.connect(_on_drag_input.bind(card, -1, kind))
 		row.add_child(card)
+		var guard_target: String = str(TownRules.GUARD_TARGETS.get(kind, ""))
 		var photo: TextureRect = TextureRect.new()
 		photo.texture = _photograph(kind)
 		photo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -101,8 +103,33 @@ func _build_tray() -> void:
 		photo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		photo.set_anchors_preset(Control.PRESET_FULL_RECT)
 		photo.offset_bottom = -34.0
-		photo.offset_top = 2.0
+		photo.offset_top = 15.0 if not guard_target.is_empty() else 2.0
 		card.add_child(photo)
+		if not guard_target.is_empty():
+			var badge: HBoxContainer = HBoxContainer.new()
+			badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			badge.alignment = BoxContainer.ALIGNMENT_CENTER
+			badge.add_theme_constant_override("separation", 2)
+			badge.set_anchors_preset(Control.PRESET_TOP_WIDE)
+			badge.offset_top = 3.0
+			badge.offset_bottom = 17.0
+			var shield: TextureRect = TextureRect.new()
+			shield.texture = AssetLib.icon("shield", 24)
+			shield.custom_minimum_size = Vector2(11.0, 11.0)
+			shield.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			shield.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			shield.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			badge.add_child(shield)
+			var g_lbl: Label = Label.new()
+			g_lbl.text = guard_target
+			g_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			g_lbl.add_theme_font_override("font", UITheme.get_ui_font(700))
+			g_lbl.add_theme_font_size_override("font_size", 10)
+			g_lbl.add_theme_color_override("font_color", Color(0.76, 0.94, 1.0))
+			g_lbl.add_theme_color_override("font_outline_color", UITheme.INK)
+			g_lbl.add_theme_constant_override("outline_size", 4)
+			badge.add_child(g_lbl)
+			card.add_child(badge)
 		var title: Label = _make_label(str(Planner.BUILDING_LABELS[kind]), 14, -37.0)
 		var cost: Label = _make_label("%d" % int(Planner.BUILDING_COSTS[kind]), 13, -20.0)
 		cost.add_theme_color_override("font_color", COIN)
@@ -453,7 +480,9 @@ func _on_card(kind: String) -> void:
 		refresh()
 	else:
 		_take(kind, -1)
-		_stage._set_status("%s: Tipp auf einen Platz. Die Zahlen zeigen, was es dort bringt." % Planner.BUILDING_LABELS[kind])
+		var guard: String = TownRules.guard_hint(kind)
+		var tail: String = " %s." % guard if not guard.is_empty() else ""
+		_stage._set_status("%s: Tipp auf einen Platz. Die Zahlen zeigen, was es dort bringt.%s" % [Planner.BUILDING_LABELS[kind], tail])
 
 
 func _on_spot(i: int) -> void:
@@ -465,7 +494,10 @@ func _on_spot(i: int) -> void:
 	AudioSynth.play_click()
 	chosen = i if chosen != i and str(_slots()[i]) != "empty" else -1
 	if chosen >= 0:
-		_stage._set_status("%s: Zieh das Gebäude auf einen anderen Platz oder reiß es ab." % Planner.BUILDING_LABELS[_slots()[i]])
+		var kind: String = str(_slots()[i])
+		var guard: String = TownRules.guard_hint(kind)
+		var tail: String = " %s." % guard if not guard.is_empty() else ""
+		_stage._set_status("%s: Zieh das Gebäude auf einen anderen Platz oder reiß es ab.%s" % [Planner.BUILDING_LABELS[kind], tail])
 	elif str(_slots()[i]) == "empty":
 		_stage._set_status(HINT)
 	refresh()
@@ -675,6 +707,13 @@ func _draw() -> void:
 			lines.append(["%+d %% Glück" % change[1], JOY if change[1] > 0 else WARN])
 		if change[2] != 0:
 			lines.append(["%+d Abwehr" % change[2], Color(0.62, 0.90, 1.0) if change[2] > 0 else WARN])
+		var cur_slots: Array = _slots()
+		var next_slots: Array = _plan_with(i)
+		for path: String in ["economic", "religious"]:
+			var delta_g: int = TownRules.guard_count(next_slots, path) - TownRules.guard_count(cur_slots, path)
+			if delta_g != 0:
+				var target_lbl: String = str(TownRules.GUARD_TARGETS.get(TownRules.GUARDS[path], ""))
+				lines.append(["%sSchutz %s" % ["+" if delta_g > 0 else "-", target_lbl], Color(0.62, 0.90, 1.0) if delta_g > 0 else WARN])
 		if lines.is_empty():
 			lines.append(["bleibt gleich", Color(0.84, 0.94, 0.96)])
 		_draw_plate(i, lines, i == _hover)

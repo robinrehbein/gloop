@@ -146,7 +146,7 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [x] Zweikampf: Der Bericht wartet auf dem Gerät, bis der Server ihn hat
 - [x] Stamm: Dörfer besuchen, überfallen und rächen, mit dem Boot direkt aus der Stammesphase
 - [x] Zivilisation: Die Stadt anderer steht mit ihrem echten Bauplan und Rathaus auf dem eigenen Planeten und lässt sich durch Handel, Glaube oder Militär gewinnen; der andere sieht später den Verlauf an seiner Hauptstadt und behält sie
-- [ ] Zivilisation: Der eigene Stadtplan zählt nur in der Abwehr; Fabriken und Parks könnten Handel und Glauben der Besucher bremsen
+- [x] Zivilisation: Der Stadtplan schützt auf allen drei Wegen. Türme halten Angriffe aus, Fabriken bremsen Handel und Parks bremsen Glauben (acht davon: 1,5-mal so lange). Das gilt für jede Stadt; die Baukarten zeigen, wovor ein Gebäude schützt (`TownRules.guard_mult`)
 - [x] Zelle und Kreatur: Andere ziehen auf ihren gespeicherten Wegen durch die Welt, mit Pfotenabdrücken oder Ringen hinter sich. Singen, Tanzen oder Berühren wird erwidert, der andere bekommt Post. Offline spazieren Stammgäste. Im Stamm übernimmt das Boot diese Rolle
 - [x] Kreatur: Freunde vom Tanz kommen in harten Kämpfen zu Hilfe, werfen den Gegner um, lenken ihn ab und teilen danach Beeren; Angreifer bleiben vor ihrer Beute stehen statt in ihr
 - [x] Kreatur: Kämpfe sind lesbar. Gegner holen sichtbar aus, eine Gefahrenzone am Boden zeigt die Reichweite, wer hinausläuft, weicht aus; Name, Lebensbalken und Krone liegen nicht mehr übereinander
@@ -156,7 +156,8 @@ Heute tauchen Kreaturen, Stämme, Städte und Reiche anderer in den Phasen auf, 
 - [x] Stufenstart: Skript, Modelle, Bilder und Shader der nächsten Phase laden jetzt nebeneinander im Hintergrund, während sich das Ladebild bewegt und ein Balken wächst; bei Zwischenszenen schon während der Geschichte. Der Stillstand danach ist nur noch der Aufbau selbst (ohne Grafik gemessen: Weltraum 1140 → 285 ms, Zelle 1004 → 355, Zivilisation 1194 → 538, Kreatur und Stamm rund 1,8 → 0,9 s). Liste neu erzeugen, wenn Phasen neue Dateien brauchen: `python3 tools/stage_stock/collect.py` (`stage_stock.gd`)
 - [x] Stufenstart: Kreatur, Stamm und Zivilisation bauen sich hinter dem Ladebild in kleinen Portionen auf, Bild und Balken laufen weiter. Längster Stillstand beim Aufbau ohne Grafik gemessen: Kreatur 950 → 84 ms, Stamm 1090 → 78, Zivilisation 590 → 116 (`stage_breath.gd`; neue lange Schritte mit `await StageBreath.pause()` trennen)
 - [ ] Stufenstart: Der erste gezeichnete Frame einer Phase dauert im Software-Renderer bei kaltem Shader-Cache noch 6 bis 10 Sekunden; auf einem echten Handy messen, bevor daran gearbeitet wird
-- [ ] Stufenstart: Zelle, Weltraum und Überfall bauen noch am Stück (rund 0,3 s), dieselbe Lösung wäre möglich
+- [x] Stufenstart: Auch Zelle und Überfall bauen sich in kleinen Portionen auf, längster Stillstand ohne Grafik gemessen 102 → 25 ms und 99 → 39 ms
+- [ ] Stufenstart: Der Weltraum baut noch am Stück
 - [ ] Die APK wächst durch die übersetzten Shader von 108 auf 134 MB; x86_64 weglassen würde sie wieder kleiner machen
 - [x] Weltraum: Heimatplaneten anderer liegen in der eigenen Galaxie, man lässt ein Geschenk da, und der andere sieht im Film, wie es gebracht wird. Die Live-Positionen sind hier weg
 - [x] Weltraum: Bund mit bis zu fünf Reichen. Wer beschenkt hat, fragt an, der andere antwortet später; zusammen speist man ein Leuchtfeuer mit Glimmersalz, die hellsten der Woche stehen als Lichtsäulen nebeneinander. Offline machen Völker der Galaxie mit

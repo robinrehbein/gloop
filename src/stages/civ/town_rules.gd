@@ -17,6 +17,24 @@ const ICONS: Dictionary = {"military": "combat", "economic": "gold", "religious"
 const MEASURES: Dictionary = {"military": "Abwehr gebrochen", "economic": "Handel", "religious": "Glaube"}
 const WAYS: Dictionary = {"military": "mit der Flotte", "economic": "durch Handel", "religious": "durch Glauben"}
 const VISITORS: Dictionary = {"military": "Angriff", "economic": "Konvoi", "religious": "Prediger"}
+const GUARDS: Dictionary = {"military": "turret", "economic": "factory", "religious": "entertainment"}
+## Eight guarding buildings slow trade or faith by 50 % (gain / 1.5); turrets slow military via HP.
+const GUARD_STEP: float = 0.0625
+const GUARD_TEXT: Dictionary = {
+	"military": ["1 Turm bremst deinen Angriff", "%d Türme bremsen deinen Angriff"],
+	"economic": ["1 Fabrik bremst deinen Handel", "%d Fabriken bremsen deinen Handel"],
+	"religious": ["1 Park bremst deinen Glauben", "%d Parks bremsen deinen Glauben"],
+}
+const GUARD_HINTS: Dictionary = {
+	"turret": "Schützt gegen Angriff",
+	"factory": "Schützt gegen Handel",
+	"entertainment": "Schützt gegen Glauben",
+}
+const GUARD_TARGETS: Dictionary = {
+	"turret": "Angriff",
+	"factory": "Handel",
+	"entertainment": "Glauben",
+}
 
 
 static func clean_slots(raw: Variant) -> Array[String]:
@@ -97,3 +115,35 @@ static func shown(steps: Array) -> Array:
 	for i: int in range(SHOWN):
 		out.append(steps[roundi(float(i) * float(steps.size() - 1) / float(SHOWN - 1))])
 	return out
+
+
+static func guard_count(slots: Array, path: String) -> int:
+	var kind: String = str(GUARDS.get(path, ""))
+	if kind.is_empty():
+		return 0
+	var count: int = 0
+	for s: Variant in slots:
+		if str(s) == kind:
+			count += 1
+	return mini(count, 8)
+
+
+static func guard_mult(slots: Array, path: String) -> float:
+	if path != "economic" and path != "religious":
+		return 1.0
+	var count: int = guard_count(slots, path)
+	if count <= 0:
+		return 1.0
+	return 1.0 / (1.0 + float(count) * GUARD_STEP)
+
+
+static func guard_note(slots: Array, path: String) -> String:
+	var count: int = guard_count(slots, path)
+	if count <= 0 or not GUARD_TEXT.has(path):
+		return ""
+	var forms: Array = GUARD_TEXT[path]
+	return str(forms[0]) if count == 1 else str(forms[1]) % count
+
+
+static func guard_hint(kind: String) -> String:
+	return str(GUARD_HINTS.get(kind, ""))

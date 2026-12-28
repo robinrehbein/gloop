@@ -183,6 +183,8 @@ static func compute_city_stats(slots: Array, geysers_owned: int, trait_mult: flo
 		"income_per_sec": total_inc,
 		"synergy_income": synergy_income,
 		"max_hp": max_hp,
+		"trade_guard": TownRules.guard_mult(slots, "economic"),
+		"faith_guard": TownRules.guard_mult(slots, "religious"),
 		"he_pairs": he_pairs,
 		"fh_pairs": fh_pairs,
 		"synergy_text": " · ".join(notes),

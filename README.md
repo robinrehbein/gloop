@@ -70,6 +70,14 @@ godot --headless --path . --script res://tests/run_tests.gd
 for h in a b; do XDG_DATA_HOME=$(mktemp -d) godot --headless --path . --script res://tests/run_tests.gd -- $h & done; wait
 ```
 
+### Einzeltests
+
+`tests/checks/` enthält kleine eigenständige Tests je Thema, jeder endet mit einer Zusammenfassung:
+
+```bash
+for f in tests/checks/*.gd; do XDG_DATA_HOME=$(mktemp -d) godot --headless --path . --script res://$f; done
+```
+
 ### Python Shared-World-Server Tests
 
 ```bash

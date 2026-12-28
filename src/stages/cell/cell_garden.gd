@@ -38,6 +38,44 @@ func _init() -> void:
 	_whirl_mat.shader = load("res://src/shaders/cell_whirl.gdshader")
 
 
+## Builds every square in sight across frames while StageBreath is open.
+func fill(at: Vector3, reach: float) -> void:
+	var here: Vector2i = Vector2i(floori(at.x / SQUARE), floori(at.z / SQUARE))
+	var span: int = ceili(reach / SQUARE)
+	if here != _here or span != _span:
+		_here = here
+		_span = span
+		_prune(here, span)
+	for dz: int in range(-span, span + 1):
+		for dx: int in range(-span, span + 1):
+			var key: Vector2i = here + Vector2i(dx, dz)
+			if _squares.has(key):
+				continue
+			var data: Dictionary = _collect_square(key)
+			await StageBreath.pause()
+			if not is_inside_tree():
+				return
+			for slot: Vector2i in data["sorted"]:
+				mesh(slot.x, slot.y)
+				await StageBreath.pause()
+				if not is_inside_tree():
+					return
+			_place_square(key, data)
+			await StageBreath.pause()
+			if not is_inside_tree():
+				return
+	_collect_mouths()
+
+
+func _prune(here: Vector2i, span: int) -> void:
+	for key: Vector2i in _squares.keys():
+		if maxi(absi(key.x - here.x), absi(key.y - here.y)) > span + 1:
+			if _squares[key]["node"] != null:
+				(_squares[key]["node"] as Node).queue_free()
+			_squares.erase(key)
+	_collect_mouths()
+
+
 ## Reach is how far the picture shows, measured on the floor.
 func follow(at: Vector3, reach: float, all: bool = false) -> void:
 	var here: Vector2i = Vector2i(floori(at.x / SQUARE), floori(at.z / SQUARE))
@@ -45,12 +83,7 @@ func follow(at: Vector3, reach: float, all: bool = false) -> void:
 	if here != _here or span != _span:
 		_here = here
 		_span = span
-		for key: Vector2i in _squares.keys():
-			if maxi(absi(key.x - here.x), absi(key.y - here.y)) > span + 1:
-				if _squares[key]["node"] != null:
-					(_squares[key]["node"] as Node).queue_free()
-				_squares.erase(key)
-		_collect_mouths()
+		_prune(here, span)
 	# One square per frame, the nearest first, keeps the swimming smooth.
 	var best: Vector2i = Vector2i.ZERO
 	var best_d: float = INF
@@ -77,6 +110,10 @@ func _collect_mouths() -> void:
 
 
 func _grow(key: Vector2i) -> void:
+	_place_square(key, _collect_square(key))
+
+
+func _collect_square(key: Vector2i) -> Dictionary:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = hash(key) + 11
 	var sorted: Dictionary = {}
@@ -99,6 +136,11 @@ func _grow(key: Vector2i) -> void:
 				(sorted[slot] as Array).append(Transform3D(Basis(Vector3.UP, yaw).scaled(Vector3.ONE * size), Vector3(x, GROUND, z)))
 				if int(row[0]) == Plant.VENT:
 					open.append(Vector3(x, GROUND + 4.6 * size, z))
+	return {"sorted": sorted, "mouths": open}
+
+
+func _place_square(key: Vector2i, data: Dictionary) -> void:
+	var sorted: Dictionary = data["sorted"]
 	var root: Node3D = Node3D.new()
 	for slot: Vector2i in sorted:
 		var mm: MultiMesh = MultiMesh.new()
@@ -114,7 +156,7 @@ func _grow(key: Vector2i) -> void:
 		inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(inst)
 	add_child(root)
-	_squares[key] = {"node": root, "mouths": open}
+	_squares[key] = {"node": root, "mouths": data["mouths"]}
 
 
 ## A turning spiral marks a whirlpool.

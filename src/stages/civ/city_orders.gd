@@ -140,7 +140,8 @@ func refresh() -> void:
 		stop = "Es fehlen %d Lumen" % (cost - GameState.sporebucks)
 	var find: String = str(_stage._finds.places[int(plan["idx"])]["kind"]) if str(plan["type"]) == "find" else ""
 	var boost: Dictionary = _stage._finds.boost
-	var key: String = "%s|%d|%s|%s" % [plan["key"], cost, stop, boost]
+	var slots: Array = _stage._cities[int(plan["idx"])].get("slots", []) as Array if is_city and int(plan["idx"]) >= 0 and _stage._cities[int(plan["idx"])].get("slots") is Array else []
+	var key: String = "%s|%d|%s|%s|%s" % [plan["key"], cost, stop, boost, slots]
 	if key == _key:
 		return
 	_key = key
@@ -151,10 +152,12 @@ func refresh() -> void:
 			open_mult = [0.7, 1.0, 1.4][CivFinds.suits(find, id)]
 		_stage._set_orb_label_text(_orbs[id], str(NAMES[id] if find.is_empty() else FIND_NAMES[id]))
 		var hint: Label = _hints[id]
-		hint.text = "wirkt gut" if open_mult > 1.05 else ("wirkt schwach" if open_mult < 0.95 else "")
+		var effect: float = open_mult * (TownRules.guard_mult(slots, id) if is_city else 1.0)
+		hint.text = "wirkt gut" if effect > 1.05 else ("wirkt schwach" if effect < 0.95 else "")
 		if is_city and int(boost.get(id, 0)) > 0:
 			hint.text = "+60 %% · noch %d×" % int(boost[id])
-		hint.add_theme_color_override("font_color", Color(0.62, 1.0, 0.70) if open_mult > 1.05 else Color(1.0, 0.82, 0.70))
+		(_orbs[id] as Button).tooltip_text = TownRules.guard_note(slots, id) if is_city else ""
+		hint.add_theme_color_override("font_color", Color(0.62, 1.0, 0.70) if effect > 1.05 else Color(1.0, 0.82, 0.70))
 		(_orbs[id] as Button).modulate = Color.WHITE if stop.is_empty() else Color(0.62, 0.68, 0.70, 0.85)
 	_plate_title.text = str(plan["name"]).trim_prefix("Glimmersalz-")
 	_plate_text.text = stop if not stop.is_empty() else "%s · %d Lumen" % [WAY_NAMES[domain], cost]

@@ -155,6 +155,10 @@ static func _safe_norm(v: Vector3, fallback: Vector3 = Vector3.FORWARD) -> Vecto
 	return v.normalized()
 
 
+## Everything is in place; before that nothing may run, see StageBreath.
+var built: bool = false
+
+
 func _ready() -> void:
 	_rng.randomize()
 	GameState.current_stage = GameState.Stage.CELL
@@ -165,13 +169,6 @@ func _ready() -> void:
 	_growth_level = CellEcology.level_for(_growth_progress)
 	_guardians_beaten = maxi(_guardians_beaten, _growth_level - 1)
 	_cam_height = CellEcology.camera_height(_growth_level) + 1.8
-	add_to_group("stage_run")
-	GameState.start_micro_run("cell")
-	TouchInput.set_gameplay_capture(true)
-	TouchInput.pointer_steering = true
-	TouchInput.double_tap.connect(_boost)
-	TouchInput.pinch_zoom.connect(_on_pinch_zoom)
-	AudioSynth.set_ambient_drone(true, 86.0, 0.036)
 
 	_vfx = CellVFX.new()
 	_vfx.name = "CellVFX"
@@ -181,15 +178,32 @@ func _ready() -> void:
 	_rise = CellRise.new()
 	add_child(_rise)
 
-	_build_environment()
+	await _build_environment()
+	if not is_inside_tree():
+		return
 	_spawn_player()
-	_spawn_initial_soup()
+	await StageBreath.pause()
+	if not is_inside_tree():
+		return
+	await _spawn_initial_soup()
+	if not is_inside_tree():
+		return
 	if _resumed:
 		_intro_active = false
 		_apply_growth_scale(false)
 	else:
 		_start_drop_intro()
 	_build_ui()
+	await StageBreath.pause()
+	if not is_inside_tree():
+		return
+	add_to_group("stage_run")
+	GameState.start_micro_run("cell")
+	TouchInput.set_gameplay_capture(true)
+	TouchInput.pointer_steering = true
+	TouchInput.double_tap.connect(_boost)
+	TouchInput.pinch_zoom.connect(_on_pinch_zoom)
+	AudioSynth.set_ambient_drone(true, 86.0, 0.036)
 	LayoutManager.layout_changed.connect(_on_layout_changed)
 	_on_layout_changed(LayoutManager.get_layout_info())
 
@@ -201,11 +215,12 @@ func _ready() -> void:
 	_traces.greeted.connect(_on_trace_greeted)
 	add_child(_traces)
 	_ask_swim_news()
+	built = true
 
 
 ## Growth and eating habits survive a visit to the editor and a saved game.
 func store_run() -> void:
-	if _run_closed:
+	if not built or _run_closed:
 		return
 	GameState.set_stage_run(GameState.Stage.CELL, {
 		"growth": _growth_progress,
@@ -313,10 +328,14 @@ func _build_environment() -> void:
 
 	_water = CellWater.new()
 	add_child(_water)
-	_water.setup(_cam, env, cmat)
+	await _water.setup(_cam, env, cmat)
+	if not is_inside_tree():
+		return
 	_garden = CellGarden.new()
 	add_child(_garden)
-	_garden.follow(Vector3.ZERO, 52.0, true)
+	await _garden.fill(Vector3.ZERO, 52.0)
+	if not is_inside_tree():
+		return
 
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
 	rng.seed = 2008
@@ -349,6 +368,9 @@ func _build_environment() -> void:
 				"bob_phase": rng.randf_range(0.0, TAU),
 				"scale": mp_scale,
 			})
+			await StageBreath.pause()
+			if not is_inside_tree():
+				return
 
 	# Graceful Bioluminescent Deep-Sea Jellyfish — jewel-toned translucent layers below ACES threshold
 	var jelly_palettes: Array[Dictionary] = [
@@ -400,6 +422,9 @@ func _build_environment() -> void:
 			"phase": rng.randf_range(0.0, TAU),
 			"speed": rng.randf_range(0.55, 1.10),
 		})
+		await StageBreath.pause()
+		if not is_inside_tree():
+			return
 
 	# Graceful Translucent Deep-Sea Leviathans (+X forward) on staggered outer lanes framing edges cleanly outside hero center
 	var levi_lanes: Array[Dictionary] = [
@@ -427,6 +452,9 @@ func _build_environment() -> void:
 			"phase": rng.randf_range(0.0, TAU),
 			"scale_mult": scale_mult,
 		})
+		await StageBreath.pause()
+		if not is_inside_tree():
+			return
 
 
 func _polish_leviathan_materials(node: Node) -> void:
@@ -1033,18 +1061,31 @@ func _spawn_initial_soup() -> void:
 		var st_rad: float = float(st_item[1])
 		var st_kind: String = str(st_item[2])
 		_spawn_food(rng, st_kind, Vector3(cos(st_ang) * st_rad, 0.0, sin(st_ang) * st_rad))
+		await StageBreath.pause()
+		if not is_inside_tree():
+			return
 	for i: int in range(24):
 		_spawn_food(rng, "plant" if i % 3 != 0 else "meat")
+		await StageBreath.pause()
+		if not is_inside_tree():
+			return
 
 	for slot: int in range(CellEcology.RANK_OFFSETS.size()):
 		var rank: int = CellEcology.rank_for_slot(slot, _growth_level)
 		_spawn_ai_cell(rng, rank, _far_spot(rng) if rank > _growth_level else null)
+		await StageBreath.pause()
+		if not is_inside_tree():
+			return
 
 	# Floating glowing egg clusters
 	for k: int in range(6):
 		_spawn_egg_cluster(rng)
+		await StageBreath.pause()
+		if not is_inside_tree():
+			return
 
 	_spawn_layer_pods(rng)
+	await StageBreath.pause()
 
 
 func _ensure_food_visuals() -> void:

@@ -121,36 +121,62 @@ var _over_stars: HBoxContainer = null
 var _over_text: Label = null
 
 
+## Everything is in place; before that nothing may run, see StageBreath.
+var built: bool = false
+var _setup_id: int = 0
+
+
 func _ready() -> void:
 	GameState.current_stage = GameState.Stage.RAID
 	_by_boat = GameState.previous_stage == GameState.Stage.TRIBAL
 	_build_world()
+	await StageBreath.pause()
+	if not is_inside_tree():
+		return
 	_build_ui()
+	await StageBreath.pause()
+	if not is_inside_tree():
+		return
 	_book = RaidVillages.open_book()
-	_choose(int(_book["pick"]))
+	await _choose(int(_book["pick"]))
+	if not is_inside_tree():
+		return
 	var news: Array = VillageWatch.news(_book)
 	if _by_boat and news.is_empty() and _book.get("invite") is Dictionary:
 		_invited = VillageGuests.take_invite(_book)
 		RaidVillages.save_book(_book)
+	var should_ask: bool = false
 	if bool(_book["shared"]) and SharedWorldManager.online_enabled:
 		if _by_boat and not str(_invited.get("id", "")).is_empty():
 			_targets = [_invited]
-			_show_target()
-			_ask_villages()
+			await _show_target()
+			should_ask = true
 		elif _by_boat:
 			# Whoever came by boat wants to see other players first.
-			_switch_source()
+			await _switch_source()
+			should_ask = _targets.is_empty()
 		else:
-			_ask_villages()
-	LayoutManager.layout_changed.connect(_on_layout_changed)
-	_on_layout_changed({})
+			should_ask = true
+	if not is_inside_tree():
+		return
 	if not _invited.is_empty() and str(_invited["id"]).is_empty():
 		_source = "bot"
-		_set_up(_invited["village"] as Dictionary)
+		if not await _set_up(_invited["village"] as Dictionary):
+			return
 		_go("choose")
 	if _by_boat and not news.is_empty():
 		# The messenger at the boat brought the player here to see this.
-		_watch(news[0])
+		await _watch(news[0])
+		if not is_inside_tree():
+			return
+	await StageBreath.pause()
+	if not is_inside_tree():
+		return
+	LayoutManager.layout_changed.connect(_on_layout_changed)
+	_on_layout_changed({})
+	built = true
+	if should_ask:
+		_ask_villages()
 
 
 func _exit_tree() -> void:
@@ -191,11 +217,18 @@ func _build_world() -> void:
 
 
 ## Clears the field and puts up the village as it was before the fight.
-func _set_up(new_village: Dictionary) -> void:
+func _set_up(new_village: Dictionary) -> bool:
+	_setup_id += 1
+	var my_id: int = _setup_id
 	if new_village != village:
+		var new_land: Node3D = await RaidProps.build_ground(new_village)
+		if not is_inside_tree() or my_id != _setup_id:
+			if is_instance_valid(new_land):
+				new_land.free()
+			return false
 		if _land != null:
 			_land.queue_free()
-		_land = await RaidProps.build_ground(new_village)
+		_land = new_land
 		add_child(_land)
 	village = new_village
 	battle = RaidBattle.new(village)
@@ -213,8 +246,12 @@ func _set_up(new_village: Dictionary) -> void:
 	var color: Color = Color.from_string(str(village.get("color", "")), Color(0.9, 0.4, 0.3))
 	for b: Dictionary in battle.buildings:
 		_add_house(b, color, _guard_dna())
+		await StageBreath.pause()
+		if not is_inside_tree() or my_id != _setup_id:
+			return false
 	_make_border()
 	_put_up_pole()
+	return true
 
 
 func _guard_dna() -> Dictionary:
@@ -305,29 +342,31 @@ func _choose(pick: int) -> void:
 	# Every third village is one step easier, the others test the highest open level.
 	var level: int = maxi(1, int(_book["level"]) - maxi(int(pick % 3 == 2), RaidFame.ease(_book)))
 	_source = "bot"
-	_set_up(RaidVillages.make(pick, level))
+	if not await _set_up(RaidVillages.make(pick, level)):
+		return
 	_go("choose")
 
 
 ## Back to where the fight was started from.
 func _next() -> void:
 	if _source == "home":
-		_open_home()
+		await _open_home()
 	elif _source == "online":
-		_show_target()
+		await _show_target()
 	else:
-		_choose(int(_book["pick"]))
+		await _choose(int(_book["pick"]))
 
 
 func _on_go() -> void:
 	if _source == "online" and _target.is_empty():
 		_join()
 	else:
-		_attack()
+		await _attack()
 
 
 func _attack() -> void:
-	_set_up(village)
+	if not await _set_up(village):
+		return
 	_go("fight")
 
 
@@ -336,27 +375,28 @@ func _attack() -> void:
 func _show_target() -> void:
 	_source = "online"
 	_target = _targets[0] if not _targets.is_empty() and bool(_book["shared"]) and SharedWorldManager.online_enabled else {}
-	_set_up(_target["village"] if not _target.is_empty() else RaidHome.village(_book))
+	if not await _set_up(_target["village"] if not _target.is_empty() else RaidHome.village(_book)):
+		return
 	_go("choose")
 
 
 func _other_village() -> void:
 	if _source == "bot":
-		_choose(int(_book["pick"]) + 1)
+		await _choose(int(_book["pick"]) + 1)
 	elif _targets.size() > 1:
 		_targets.push_back(_targets.pop_front())
-		_show_target()
+		await _show_target()
 	else:
 		_ask_villages()
 
 
 func _switch_source() -> void:
 	if _source == "online":
-		_choose(int(_book["pick"]))
+		await _choose(int(_book["pick"]))
 		return
 	_online_note = ""
-	_show_target()
-	if bool(_book["shared"]) and SharedWorldManager.online_enabled and _targets.is_empty():
+	await _show_target()
+	if built and bool(_book["shared"]) and SharedWorldManager.online_enabled and _targets.is_empty():
 		_ask_villages()
 
 
@@ -412,7 +452,7 @@ func _ask_villages() -> void:
 	else:
 		_take_villages(answer)
 	if mode == "choose" and _source == "online":
-		_show_target()
+		await _show_target()
 	elif mode == "choose":
 		_fill_choose()
 
@@ -458,19 +498,21 @@ func _avenge(record: Dictionary) -> void:
 	_note_watched(record)
 	if record.get("back") is Dictionary:
 		_source = "bot"
-		_set_up(record["back"] as Dictionary)
+		if not await _set_up(record["back"] as Dictionary):
+			return
 		_go("choose")
 		return
 	var theirs: Dictionary = _revenge[str(record["from"])]
 	_targets = _targets.filter(func(t: Dictionary) -> bool: return t["id"] != theirs["id"])
 	_targets.push_front(theirs)
-	_show_target()
+	await _show_target()
 
 
 # --- As a guest --------------------------------------------------------------
 
 func _start_visit() -> void:
-	_set_up(village)
+	if not await _set_up(village):
+		return
 	_visit = RaidVisit.new()
 	add_child(_visit)
 	_visit.begin(battle, _guard_dna())
@@ -503,7 +545,7 @@ func _end_visit() -> void:
 	_visit.queue_free()
 	_visit = null
 	if _source == "online":
-		_show_target()
+		await _show_target()
 	else:
 		_go("choose")
 
@@ -585,14 +627,15 @@ func _visit_tap(screen: Vector2) -> void:
 func _open_home() -> void:
 	_source = "home"
 	_drawing = false
-	_set_up(RaidHome.village(_book))
+	if not await _set_up(RaidHome.village(_book)):
+		return
 	_go("home")
 
 
 func _close_home() -> void:
 	if bool(_book["shared"]) and SharedWorldManager.online_enabled:
 		_ask_villages()
-	_choose(int(_book["pick"]))
+	await _choose(int(_book["pick"]))
 
 
 func _keep_home() -> void:
@@ -603,7 +646,8 @@ func _keep_home() -> void:
 func _shuffle_home() -> void:
 	_book["home"] = RaidVillages.make(randi_range(1, 99999), int(_book["level"]))["items"]
 	RaidVillages.save_book(_book)
-	_set_up(RaidHome.village(_book))
+	if not await _set_up(RaidHome.village(_book)):
+		return
 	_refresh_home()
 	AudioSynth.play_build()
 
@@ -762,7 +806,8 @@ func _watch(record: Dictionary) -> void:
 	_held_dna = 0
 	_note_watched(record)
 	_record = record
-	_set_up(record["village"] as Dictionary)
+	if not await _set_up(record["village"] as Dictionary):
+		return
 	_go("replay")
 
 
