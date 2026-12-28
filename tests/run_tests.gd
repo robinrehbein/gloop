@@ -7694,6 +7694,7 @@ func _test_planet_looks() -> void:
 	await _test_shader_book()
 	await _test_stage_stock()
 	await _test_tribe_hunt()
+	await _test_find_race()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -9965,3 +9966,81 @@ func _test_tribe_hunt() -> void:
 		await process_frame
 	_assert(slow and Engine.time_scale == 1.0, "R272: Slow motion ends even if its timer rings too early")
 	Engine.time_scale = 1.0
+
+
+## R273: A rival sends an expedition to a find, and whoever is there first digs it out.
+func _test_find_race() -> void:
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.CIV).duplicate(true)
+	var purse: int = gs.sporebucks
+	gs.set_stage_run(gs.Stage.CIV, {})
+	var stage: Node3D = load("res://src/stages/civ/civ_stage.gd").new()
+	root.add_child(stage)
+	stage.set_process(false)
+	var race: RefCounted = stage._race
+	var finds: RefCounted = stage._finds
+	race.run(500.0)
+	_assert(not race.is_on(), "R273: No race before the player knows the finds or has a second city")
+	stage._dig_out(0, "economic", 0)
+	race.run(20.0)
+	var early: bool = race.is_on()
+	race.run(500.0)
+	_assert(not early and race.is_on() and stage._vehicles.size() == 1 and stage._player_vehicles_active() == 0, "R273: After the first find a rival sets out, using no place in the own fleet")
+	var spot: int = race.find
+	_assert(stage._next_goal().begins_with("Wettlauf"), "R273: The goal line tells of the race")
+	for i: int in range(30):
+		stage._update_signs(0.05)
+	var flag: RefCounted = stage._signs.flag("find_%d" % spot)
+	_assert(flag.note.contains(" s") and flag.fade > 0.9, "R273: The flag counts down, wherever the find lies (%s)" % flag.note)
+	var at: float = race.unit["t"]
+	stage._diplo_overlay.visible = true
+	stage._process(0.5)
+	var waited: bool = is_equal_approx(float(race.unit["t"]), at)
+	stage._diplo_overlay.visible = false
+	stage._process(0.5)
+	_assert(waited and float(race.unit["t"]) > at, "R273: The rival waits while a window is open")
+
+	gs.sporebucks = 0
+	stage._dig_out(spot, "military", 0)
+	_assert(gs.sporebucks == 400 and not race.is_on() and finds.dug() == 2 and str(stage._vehicles[0]["target_type"]) == "home", "R273: Who is faster gets a prize and the rival turns back")
+	for i: int in range(40):
+		stage._process(0.5)
+	_assert(stage._vehicles.is_empty() and finds.dug() == 2, "R273: The beaten unit goes home and is gone")
+
+	race.start()
+	spot = race.find
+	var city: int = race.city
+	stage._choose_find(spot)
+	race.unit["t"] = 0.9999
+	stage._process(0.05)
+	_assert(finds.places[spot]["owner"] == "rival" and finds.dug() == 2 and stage._selected_find_idx == -1 and finds.loot_of(city) == ([spot] as Array[int]), "R273: Who is too slow finds the treasure in the rival city")
+	var before: int = gs.sporebucks
+	stage._dig_out(spot, "economic", 550)
+	_assert(gs.sporebucks == before + 550 and finds.dug() == 2, "R273: A unit that comes too late is paid back")
+	var kept: Dictionary = finds.store()
+	stage.store_run()
+	root.remove_child(stage)
+	stage.free()
+
+	stage = load("res://src/stages/civ/civ_stage.gd").new()
+	root.add_child(stage)
+	stage.set_process(false)
+	finds = stage._finds
+	_assert(finds.store() == kept and finds.loot_of(city).size() == 1, "R273: The treasure is still there after loading")
+	before = gs.sporebucks
+	stage._capture_city(city, "economic")
+	_assert(finds.dug() == 3 and finds.loot_of(city).is_empty() and gs.sporebucks >= before + 1050, "R273: With the city the treasure is won")
+	race = stage._race
+	race.start()
+	stage._cities[race.city]["owner"] = "player"
+	race.run(0.1)
+	_assert(not race.is_on() and finds.dug() == 3, "R273: Once its city is won, an expedition is called off")
+	for junk: Variant in [{"dug": [], "taken": "x"}, {"taken": [99, -1, null, "a", 0.0]}]:
+		var other: RefCounted = load("res://src/stages/civ/civ_finds.gd").new()
+		other.build(stage._globe_root)
+		other.restore(junk, {1: Color.RED})
+		_assert(other.places.all(func(one: Dictionary) -> bool: return one["owner"] == ""), "R273: Odd values in a save leave the finds untouched")
+	root.remove_child(stage)
+	stage.free()
+	gs.sporebucks = purse
+	gs.set_stage_run(gs.Stage.CIV, run)

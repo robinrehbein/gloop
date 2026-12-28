@@ -57,6 +57,7 @@ var _selection_ring_base_scale: float = 1.0
 var _selected_city_idx: int = 0
 var _selected_geyser_idx: int = -1
 var _finds: CivFinds = CivFinds.new()
+var _race: FindRace = FindRace.new(self)
 var _selected_find_idx: int = -1
 var _crates: CrateBeach = null
 var _selected_domain: String = "land"
@@ -335,7 +336,11 @@ func _restore_run() -> void:
 				if str((gv as Dictionary).get("owner", "")) == "player":
 					g["owner"] = "player"
 					_paint_geyser(g)
-	_finds.restore(run.get("finds"))
+	var tones: Dictionary = {}
+	for ci: int in range(1, _cities.size()):
+		if str(_cities[ci]["owner"]) != "player":
+			tones[ci] = _faction_color(false, str(_cities[ci]["style"]))
+	_finds.restore(run.get("finds"), tones)
 	_crates.restore(run.get("crate"))
 	var scores: Variant = run.get("scores", [])
 	if scores is Array and (scores as Array).size() == 3:
@@ -1287,6 +1292,7 @@ func _process(delta: float) -> void:
 		_replay.run(delta)
 		return
 	_crates.run(delta)
+	_race.run(delta)
 	_update_signs(delta)
 
 	# Rotate globe with virtual joystick / move vector
@@ -1377,6 +1383,8 @@ func _process(delta: float) -> void:
 		var speed: float = maxf(0.0, _sanitize_finite(DOMAIN_SPEEDS.get(domain, 0.11), 0.11))
 		if str(v.get("faction", "")) == "player" and _has_law("roads"):
 			speed *= 1.25
+		if v.has("pace"): # An expedition in a race waits while the player plans.
+			speed = 0.0 if _is_modal_open() else float(v["pace"])
 		var t: float = clampf(_sanitize_finite(v.get("t", 0.0), 0.0) + delta * speed, 0.0, 1.0)
 		v["t"] = t
 		var st: Dictionary = CivGlobeNav.sample_path_state(path, t, domain)
@@ -1540,6 +1548,8 @@ func _resolve_vehicle_arrival(v: Dictionary) -> void:
 	var idx: int = int(v.get("target_idx", -1))
 
 	if faction == "rival":
+		if tt == "find":
+			_race.arrive()
 		if tt == "city" and idx >= 0 and idx < _cities.size():
 			var pc: Dictionary = _cities[idx]
 			if str(pc.get("owner", "")) != "player":
@@ -1653,10 +1663,8 @@ func _dig_out(i: int, order: String, paid: int) -> void:
 	var kind: String = one["kind"]
 	var won: int = _won_cities()
 	var lumen: int = _finds.take(i, order, won)
-	if _selected_find_idx == i:
-		_selected_find_idx = -1
-		_orders.close()
-		_update_selection_ring()
+	_drop_find(i)
+	var prize: int = _race.beaten(i)
 	var n: Vector3 = one["normal"]
 	var tone: Color = UITheme.ACCENT_RED if order == "military" else (UITheme.ACCENT_AMBER if order == "economic" else UITheme.ACCENT_GREEN)
 	_vfx.spawn_capture_burst(_globe_root, n, tone)
@@ -1669,7 +1677,32 @@ func _dig_out(i: int, order: String, paid: int) -> void:
 	_spawn_world_floating_text(n * (CivGlobeNav.surface_radius_at(n) + 1.2), gain if lumen > 0 else ("Neue Waffen!" if order == "military" else "Ehrfurcht!"), tone.lightened(0.3), 21, true)
 	AudioSynth.play_milestone()
 	TouchInput.vibrate(18)
+	if prize > 0:
+		GameState.add_sporebucks(prize)
+		_set_status("Wettlauf gewonnen, +%d Lumen extra! %s. Fund %d von %d." % [prize, gain, _finds.dug(), _finds.places.size()])
+		return
 	_set_status("%s %s. Fund %d von %d." % [CivFinds.KINDS[kind]["told"], gain, _finds.dug(), _finds.places.size()])
+
+
+## Nothing is left to order there.
+func _drop_find(i: int) -> void:
+	if _selected_find_idx == i:
+		_selected_find_idx = -1
+		_orders.close()
+		_update_selection_ring()
+
+
+## With a city comes everything it has dug out. The way it was won decides what the finds bring.
+func _take_loot(ci: int, order: String) -> String:
+	var names: PackedStringArray = []
+	var lumen: int = 0
+	for i: int in _finds.loot_of(ci):
+		lumen += _finds.take(i, order, _won_cities())
+		names.append(str(_finds.places[i]["name"]))
+	if names.is_empty():
+		return ""
+	GameState.add_sporebucks(lumen)
+	return " Beute: %s (%s)." % [", ".join(names), "+%d Lumen" % lumen if lumen > 0 else "stärkere %s" % ("Angriffe" if order == "military" else "Predigten")]
 
 
 func _resolve_geyser_battle(gi: int, kind: String) -> void:
@@ -1893,6 +1926,16 @@ func _update_signs(delta: float) -> void:
 		mark.spot = _globe_root.to_global(at * CivGlobeNav.surface_radius_at(at))
 		mark.facing = at.dot(eye)
 		mark.reach = 0.75
+		mark.note = ""
+		mark.part = 0.0
+		mark.points = _race.find == i
+		if mark.points:
+			_race.mark(mark)
+			# On the far side the flag waits at the rim, where the planet has to be turned.
+			if mark.facing < 0.3:
+				var rim: Vector3 = (at - eye * (mark.facing - 0.12)).normalized()
+				mark.spot = _globe_root.to_global(rim * CivGlobeNav.surface_radius_at(rim))
+				mark.facing = 0.3
 	if _crates.is_there():
 		var words: Array[String] = _crates.sign_text()
 		var raft: PlaceSigns.Flag = _signs.flag("crate")
@@ -1945,6 +1988,7 @@ func _capture_city(ci: int, path_used: String) -> void:
 	var c: Dictionary = _cities[ci]
 	if str(c.get("owner", "")) == "player":
 		return
+	var loot: String = _take_loot(ci, path_used if path_used in ["military", "religious"] else "economic")
 	c["owner"] = "player"
 	if not str(c["player_id"]).is_empty():
 		SharedWorldManager.report_encounter(str(c["player_id"]), "defeated" if path_used == "military" else "befriended")
@@ -1977,7 +2021,7 @@ func _capture_city(ci: int, path_used: String) -> void:
 	var unlock_note: String = " · Superkräfte freigeschaltet!" if owned == SUPERWEAPON_UNLOCK_CITIES else ""
 	if not str(c["player_id"]).is_empty():
 		unlock_note += " %s behält die Stadt zu Hause und sieht, wie du es gemacht hast." % c["owner_handle"]
-	_set_status("Stadt %s übernommen (%s)!%s" % [str(c.get("name", "Stadt")), CivDiplomacy.style_label(path_used), unlock_note])
+	_set_status("Stadt %s übernommen (%s)!%s" % [str(c.get("name", "Stadt")), CivDiplomacy.style_label(path_used), loot + unlock_note])
 	if _diplo_overlay != null and is_instance_valid(_diplo_overlay) and _diplo_overlay.visible:
 		_refresh_diplomacy_list()
 
@@ -2398,6 +2442,9 @@ func _choose_city(ci: int) -> void:
 		_open_city_planner(ci)
 	else:
 		_open_orders()
+		var loot: Array[int] = _finds.loot_of(ci)
+		if not loot.is_empty():
+			_set_status("In %s liegt der Schatz „%s“. Wer die Stadt gewinnt, bekommt ihn." % [_cities[ci]["name"], _finds.places[loot[0]]["name"]])
 
 
 func _update_selection_ring() -> void:
@@ -3935,6 +3982,9 @@ func _refresh_goal() -> void:
 func _next_goal() -> String:
 	if _builder != null and _builder.visible:
 		return CityBuilder.HINT
+	var race: String = _race.goal()
+	if not race.is_empty():
+		return race
 	var owned: int = _count_player_cities()
 	if owned >= _cities.size():
 		if GameState.sporebucks < CivRules.LAUNCH_COST:

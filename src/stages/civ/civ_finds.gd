@@ -213,8 +213,9 @@ func twinkle(time: float, up: Vector3, chosen: int = -1) -> void:
 			glow.global_position = (one["node"] as Node3D).to_global(Vector3.UP * 0.45) + up * 0.62
 
 
+## What the player has dug out, finds taken by rivals do not count.
 func dug() -> int:
-	return places.filter(func(one: Dictionary) -> bool: return one["owner"] != "").size()
+	return places.filter(func(one: Dictionary) -> bool: return one["owner"] == "player").size()
 
 
 ## 0 weak, 1 normal, 2 suits well.
@@ -232,9 +233,24 @@ static func gain_text(kind: String, order: String, won: int) -> String:
 	return "+%d" % lumen(kind, won) if order == "economic" else "%d× +60 %%" % USES[suits(kind, order)]
 
 
+## A rival was there first. What it took lies in its city from now on.
+func claim(i: int, city: int, tone: Color) -> void:
+	_mark_dug(i, "rival", tone)
+	places[i]["by"] = city
+
+
+## Numbers of the finds that lie in a rival city.
+func loot_of(city: int) -> Array[int]:
+	var out: Array[int] = []
+	for one: Dictionary in places:
+		if one["owner"] == "rival" and int(one["by"]) == city:
+			out.append(int(one["index"]))
+	return out
+
+
 ## Digs the find out and returns the Lumen it brings.
 func take(i: int, order: String, won: int) -> int:
-	_mark_dug(i)
+	_mark_dug(i, "player", UITheme.ACCENT_CYAN)
 	var kind: String = places[i]["kind"]
 	if order == "economic":
 		return lumen(kind, won)
@@ -242,21 +258,23 @@ func take(i: int, order: String, won: int) -> int:
 	return 0
 
 
-func _mark_dug(i: int) -> void:
+## The flag of whoever dug it out stays behind. With its city a find changes hands, and so does the flag.
+func _mark_dug(i: int, owner: String, tone: Color) -> void:
 	var one: Dictionary = places[i]
-	if one["owner"] != "":
+	if one["owner"] == "player" or one["owner"] == owner:
 		return
-	one["owner"] = "player"
+	one["owner"] = owner
 	one["seen"] = true
 	(one["glow"] as Node3D).visible = false
-	# A flag in the own colour stays behind.
+	if one.has("flag"):
+		(one["flag"] as Node3D).free()
 	var pole: MeshInstance3D = _shape(CylinderMesh.new(), PartMeshFactory.make_solid_material(Color(0.90, 0.88, 0.80), 0.7, 0.0))
 	(pole.mesh as CylinderMesh).top_radius = 0.012
 	(pole.mesh as CylinderMesh).bottom_radius = 0.016
 	(pole.mesh as CylinderMesh).height = 0.66
 	(pole.mesh as CylinderMesh).radial_segments = 6
 	pole.position = Vector3(0.32, 0.30, 0.10)
-	var cloth: StandardMaterial3D = PartMeshFactory.make_solid_material(UITheme.ACCENT_CYAN, 0.6, 0.0, UITheme.ACCENT_CYAN * 0.4)
+	var cloth: StandardMaterial3D = PartMeshFactory.make_solid_material(tone, 0.6, 0.0, tone * 0.4)
 	cloth.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var flag: MeshInstance3D = _shape(PrismMesh.new(), cloth)
 	(flag.mesh as PrismMesh).size = Vector3(0.20, 0.28, 0.012)
@@ -264,6 +282,7 @@ func _mark_dug(i: int) -> void:
 	flag.rotation.z = -PI * 0.5
 	pole.add_child(flag)
 	(one["node"] as Node3D).add_child(pole)
+	one["flag"] = pole
 
 
 ## How much harder the arriving unit works. Uses up one of the strengthened ones.
@@ -275,17 +294,27 @@ func spend(order: String) -> float:
 
 
 func store() -> Dictionary:
-	return {"dug": places.map(func(one: Dictionary) -> bool: return one["owner"] != ""), "boost": boost.duplicate()}
+	return {
+		"dug": places.map(func(one: Dictionary) -> bool: return one["owner"] == "player"),
+		"taken": places.map(func(one: Dictionary) -> int: return int(one["by"]) if one["owner"] == "rival" else 0),
+		"boost": boost.duplicate(),
+	}
 
 
-func restore(raw: Variant) -> void:
+## `tones` are the colours of the rival cities by their number, own cities are left out.
+func restore(raw: Variant, tones: Dictionary = {}) -> void:
 	if not (raw is Dictionary):
 		return
 	var was: Variant = (raw as Dictionary).get("dug", [])
 	if was is Array:
 		for i: int in range(mini((was as Array).size(), places.size())):
 			if was[i] is bool and was[i]:
-				_mark_dug(i)
+				_mark_dug(i, "player", UITheme.ACCENT_CYAN)
+	var taken: Variant = (raw as Dictionary).get("taken", [])
+	if taken is Array:
+		for i: int in range(mini((taken as Array).size(), places.size())):
+			if (taken[i] is int or taken[i] is float) and tones.has(int(taken[i])):
+				claim(i, int(taken[i]), tones[int(taken[i])])
 	var kept: Variant = (raw as Dictionary).get("boost", {})
 	if kept is Dictionary:
 		for order: String in boost:
