@@ -7679,6 +7679,7 @@ func _test_planet_looks() -> void:
 	_test_city_orders()
 	_test_traces()
 	await _test_city_builder()
+	await _test_star_bond()
 	await _test_planet_flight()
 	_test_raids()
 	_test_own_village()
@@ -8531,4 +8532,81 @@ func _test_planet_flight() -> void:
 	_assert(is_equal_approx(stage._ship.scale.x, 0.75) and stage._ship.basis.y.normalized().is_equal_approx(Vector3.UP) and not stage._moon.visible, "R247: In the system the ship is level again")
 	root.remove_child(stage)
 	stage.free()
+	gs.set_stage_run(gs.Stage.SPACE, run)
+
+
+func _test_star_bond() -> void:
+	var rules: GDScript = load("res://src/stages/space/bond_rules.gd")
+	_assert(rules.clean(null).is_empty() and rules.clean({"ok": false}).is_empty(), "R248: No answer is no state")
+	var odd: Dictionary = rules.clean({"ok": true, "done": 1, "week": "x", "bond": {"name": 5, "light": -3, "members": [7, {"id": "a", "by": "@A", "light": 900}]}, "asks": "?", "asked": [3], "best": [null, {"name": "B", "light": 5}]})
+	_assert(not odd["done"] and odd["bond"]["light"] == 0 and odd["bond"]["members"].size() == 1 and odd["bond"]["members"][0]["light"] <= 60 and odd["asks"].is_empty() and odd["best"].size() == 1, "R248: A strange answer does no harm")
+	_assert(rules.level(39) == 0 and rules.level(40) == 1 and rules.level(500) == 3, "R248: The beacon has three steps")
+	# A Monday at noon and the Sunday after it are one week.
+	var monday: int = 4 * 86400 + 43200
+	var home: Dictionary = rules.fresh_home()
+	_assert(not rules.home_deed(home, "feed", {"amount": 5}, monday), "R248: No beacon without a bond")
+	for i: int in range(5):
+		_assert(rules.home_deed(home, "ask", {"target_id": "volk%d" % i}, monday) == (i < 4), "R248: Five are enough (%d)" % i)
+	_assert(rules.home_deed(home, "feed", {"amount": 60}, monday) and not rules.home_deed(home, "feed", {"amount": 1}, monday + 6 * 86400), "R248: Sixty a week")
+	_assert(rules.home_deed(home, "feed", {"amount": 1}, monday + 7 * 86400) and home["given"] == 1, "R248: Monday starts anew")
+	var early: Dictionary = rules.home_state(home, ["A", "B", "C", "D"], "ich", monday)
+	var late: Dictionary = rules.home_state(home, ["A", "B", "C", "D"], "ich", monday + 5 * 86400)
+	_assert(early["week"] == late["week"] and late["bond"]["light"] > early["bond"]["light"] and late["best"].size() == 5, "R248: The peoples feed it during the week")
+	_assert(rules.clean_home({"members": [2, 2, 99, "x", -1], "given": 400}, 10) == {"members": [2], "week": 0, "given": 60}, "R248: Saved bonds are checked")
+
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.SPACE).duplicate(true)
+	gs.set_stage_run(gs.Stage.SPACE, {})
+	var shared: Node = root.get_node("SharedWorldManager")
+	var kept: Dictionary = shared._device_settings.duplicate(true)
+	shared._device_settings.erase("bond_thanked")
+	var path: String = shared.identity_path
+	var loaded: bool = shared._identity_loaded
+	shared.identity_path = "user://test_bond_identity.json"
+	shared._identity_loaded = true
+	var stage: Node3D = load("res://src/stages/space/space_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	var bond: Node3D = stage._bond
+	bond.tick(0.1)
+	bond._wait = 0.0
+	bond.tick(0.1)
+	_assert(not bond.state.is_empty() and bond._light == null, "R248: Without a bond there is no beacon")
+	var idx: int = -1
+	for i: int in range(stage._systems.size()):
+		if i != stage._home_sys_idx and not bool(stage._systems[i]["hostile"]) and str(stage._systems[i]["owner"]) != "Unbesiedelt":
+			idx = i
+			break
+	stage._jump_to_system(idx)
+	stage._current_planet_idx = 0
+	stage._set_zoom_tier(stage.ZoomTier.PLANET)
+	_assert(not bond.can_offer(), "R248: First a gift, then a bond")
+	stage._visits.give("tree", Vector3(0.3, 0.8, 0.5))
+	_assert(bond.can_offer(), "R248: Who got a gift can be asked")
+	await bond._offer()
+	_assert(not bond.can_offer() and bond.home["members"] == [idx] and bond._light != null and bond._marks.get_child_count() == 2, "R248: A beacon and a lane stand in the galaxy")
+	stage._spice_cargo = 7
+	bond._open({})
+	_assert(bond.is_open() and not stage._hud_canvas.visible and bond.portion() == 7, "R248: The card shows alone and takes what is on board")
+	var lumen: int = gs.sporebucks
+	bond.home["given"] = 50
+	await bond._on_yes()
+	_assert(bond.home["given"] == 57 and stage._spice_cargo == 0 and gs.sporebucks >= lumen + rules.THANKS, "R248: Salt becomes light, and a step thanks everyone")
+	lumen = gs.sporebucks
+	await bond._do("look")
+	_assert(gs.sporebucks == lumen, "R248: Each step thanks once a week")
+	bond.close()
+	_assert(stage._hud_canvas.visible, "R248: The displays come back")
+	stage.store_run()
+	var saved: Dictionary = JSON.parse_string(JSON.stringify(gs.get_stage_run(gs.Stage.SPACE)["bond"]))
+	bond.restore(saved)
+	_assert(bond.home["members"] == [idx] and bond.home["given"] == 57, "R248: The bond is in the save")
+	bond.restore(null)
+	_assert(bond.home == rules.fresh_home(), "R248: Older saves have none")
+	root.remove_child(stage)
+	stage.free()
+	DirAccess.remove_absolute(shared.identity_path)
+	shared.identity_path = path
+	shared._identity_loaded = loaded
+	shared._device_settings = kept
 	gs.set_stage_run(gs.Stage.SPACE, run)

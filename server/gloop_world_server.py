@@ -85,6 +85,17 @@ HOME_GIFTS: tuple[str, ...] = ("tree", "stone", "animal")
 MAX_HOMES: int = 5
 MAX_HOME_GIFTS_KEPT: int = 8
 MAX_GARDEN_SHOWN: int = 4
+# A bond of players feeds one beacon together. It burns down every Monday (UTC).
+BOND_DEEDS: tuple[str, ...] = ("look", "ask", "yes", "no", "feed", "leave")
+BOND_SIZE: int = 5
+MAX_LIGHT_A_WEEK: int = 60
+MAX_BOND_ASKS: int = 6
+MAX_BONDS_SHOWN: int = 5
+BOND_ASK_AGE_SEC: float = 30.0 * 86400.0
+WEEK_SEC: int = 7 * 86400
+# The server picks the names, so nobody can write something to strangers with them.
+BOND_FIRST: tuple[str, ...] = ("Stern", "Licht", "Nebel", "Sonnen", "Mond", "Glut", "Morgen", "Schweif")
+BOND_LAST: tuple[str, ...] = ("funken", "wanderer", "hüter", "segler", "gärtner", "weber", "lotsen", "finder")
 # The way of a player through a phase: tenths, one place every half second.
 TRACE_STAGES: tuple[str, ...] = ("cell", "creature")
 TRACE_PLACES: tuple[int, int] = (30, 120)
@@ -844,6 +855,23 @@ CREATE TABLE IF NOT EXISTS traces (
     calls TEXT NOT NULL,
     PRIMARY KEY (player_id, stage)
 );
+CREATE TABLE IF NOT EXISTS bonds (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS bond_members (player_id TEXT PRIMARY KEY, bond_id INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS bond_members_bond ON bond_members (bond_id);
+CREATE TABLE IF NOT EXISTS bond_asks (
+    asker TEXT NOT NULL,
+    target TEXT NOT NULL,
+    created REAL NOT NULL,
+    PRIMARY KEY (asker, target)
+);
+CREATE INDEX IF NOT EXISTS bond_asks_target ON bond_asks (target);
+CREATE TABLE IF NOT EXISTS bond_light (
+    week INTEGER NOT NULL,
+    bond_id INTEGER NOT NULL,
+    player_id TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    PRIMARY KEY (week, bond_id, player_id)
+);
 CREATE TABLE IF NOT EXISTS gifts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     target TEXT NOT NULL,
@@ -952,6 +980,16 @@ class WorldStore:
         self._db.execute("DELETE FROM courses WHERE created < ? OR target NOT IN (SELECT player_id FROM players)", (cutoff,))
         self._db.execute("DELETE FROM homes WHERE player_id NOT IN (SELECT player_id FROM players)")
         self._db.execute("DELETE FROM traces WHERE player_id NOT IN (SELECT player_id FROM players)")
+        for (gone,) in self._db.execute(
+            "SELECT player_id FROM bond_members WHERE player_id NOT IN (SELECT player_id FROM players)"
+        ).fetchall():
+            self._leave_bond_locked(gone)
+        self._db.execute(
+            "DELETE FROM bond_asks WHERE created < ? OR asker NOT IN (SELECT player_id FROM players)"
+            " OR target NOT IN (SELECT player_id FROM players)",
+            (now - BOND_ASK_AGE_SEC,),
+        )
+        self._db.execute("DELETE FROM bond_light WHERE week < ?", (self._week(now) - 1,))
         # Gifts stand for good, as long as the planet does.
         self._db.execute("DELETE FROM gifts WHERE target NOT IN (SELECT player_id FROM players)")
 
@@ -1165,6 +1203,8 @@ class WorldStore:
             self._db.execute("DELETE FROM homes WHERE player_id = ?", (player_id,))
             self._db.execute("DELETE FROM traces WHERE player_id = ?", (player_id,))
             self._db.execute("DELETE FROM gifts WHERE target = ? OR giver = ?", (player_id, player_id))
+            self._leave_bond_locked(player_id)
+            self._db.execute("DELETE FROM bond_asks WHERE asker = ? OR target = ?", (player_id, player_id))
             self._db.execute("DELETE FROM players WHERE player_id = ?", (player_id,))
             self._peers.pop(player_id, None)
             self._events = [event for event in self._events if event["player_id"] != player_id]
@@ -1388,12 +1428,14 @@ class WorldStore:
         with self._lock:
             self._authorize_locked(player_id, token)
             self._db.execute("INSERT OR REPLACE INTO homes (player_id, planet) VALUES (?, ?)", (player_id, json.dumps(planet)))
-            # Planets without a gift from this player come first.
+            # Friends of the same bond come first, then planets without a gift from this player.
             rows = self._db.execute(
                 "SELECT h.player_id, h.planet, p.profile FROM homes h JOIN players p ON p.player_id = h.player_id"
                 " WHERE h.player_id != ? AND p.profile != ''"
-                " ORDER BY h.player_id IN (SELECT target FROM gifts WHERE giver = ?), RANDOM() LIMIT ?",
-                (player_id, player_id, MAX_HOMES),
+                " ORDER BY h.player_id NOT IN (SELECT player_id FROM bond_members WHERE bond_id ="
+                " (SELECT bond_id FROM bond_members WHERE player_id = ?)),"
+                " h.player_id IN (SELECT target FROM gifts WHERE giver = ?), RANDOM() LIMIT ?",
+                (player_id, player_id, player_id, MAX_HOMES),
             ).fetchall()
             homes = []
             for row in rows:
@@ -1454,6 +1496,134 @@ class WorldStore:
                 (target, now - DAY_SEC, target, MAX_HOME_GIFTS_KEPT),
             )
         return {"ok": True, "counted": True}
+
+    @staticmethod
+    def _week(now: float) -> int:
+        """Weeks since 1970, counted from Monday to Sunday."""
+        return int(now + 3 * DAY_SEC) // WEEK_SEC
+
+    def _bond_of_locked(self, player_id: str) -> int:
+        row = self._db.execute("SELECT bond_id FROM bond_members WHERE player_id = ?", (player_id,)).fetchone()
+        return int(row[0]) if row else 0
+
+    def _bond_size_locked(self, bond: int) -> int:
+        return int(self._db.execute("SELECT COUNT(*) FROM bond_members WHERE bond_id = ?", (bond,)).fetchone()[0])
+
+    def _leave_bond_locked(self, player_id: str) -> None:
+        """What somebody gave goes with them. A bond of one is none, so it ends."""
+        bond = self._bond_of_locked(player_id)
+        if not bond:
+            return
+        self._db.execute("DELETE FROM bond_members WHERE player_id = ?", (player_id,))
+        self._db.execute("DELETE FROM bond_light WHERE player_id = ?", (player_id,))
+        if self._bond_size_locked(bond) < 2:
+            for table, key in (("bond_members", "bond_id"), ("bond_light", "bond_id"), ("bonds", "id")):
+                self._db.execute(f"DELETE FROM {table} WHERE {key} = ?", (bond,))
+
+    def _new_bond_locked(self) -> int:
+        taken = {row[0] for row in self._db.execute("SELECT name FROM bonds")}
+        names = [f"Bund der {a}{b}" for a in BOND_FIRST for b in BOND_LAST]
+        free = [name for name in names if name not in taken]
+        name = secrets.choice(free) if free else f"{secrets.choice(names)} {len(taken) + 1}"
+        return int(self._db.execute("INSERT INTO bonds (name) VALUES (?)", (name,)).lastrowid or 0)
+
+    def _bond_deed_locked(self, deed: str, player_id: str, other: str, amount: int, now: float) -> bool:
+        own = self._bond_of_locked(player_id)
+        if deed == "leave":
+            self._leave_bond_locked(player_id)
+            return own > 0
+        if deed == "feed":
+            week = self._week(now)
+            row = self._db.execute("SELECT amount FROM bond_light WHERE week = ? AND player_id = ?", (week, player_id)).fetchone()
+            if not own or (int(row[0]) if row else 0) + amount > MAX_LIGHT_A_WEEK:
+                return False
+            self._db.execute(
+                "INSERT INTO bond_light (week, bond_id, player_id, amount) VALUES (?, ?, ?, ?)"
+                " ON CONFLICT (week, bond_id, player_id) DO UPDATE SET amount = amount + excluded.amount",
+                (week, own, player_id, amount),
+            )
+            return True
+        theirs = self._bond_of_locked(other)
+        fits = not (own and theirs) and self._bond_size_locked(own or theirs) < BOND_SIZE
+        if deed == "ask":
+            def count(where: str, *args: Any) -> int:
+                return int(self._db.execute(f"SELECT COUNT(*) FROM bond_asks WHERE {where}", args).fetchone()[0])
+
+            known = self._db.execute("SELECT 1 FROM homes WHERE player_id = ?", (other,)).fetchone()
+            if known is None or not fits or count("asker = ? AND target = ?", player_id, other) or count("target = ?", other) >= MAX_BOND_ASKS \
+                    or count("asker = ?", player_id) >= MAX_SENT_PER_DAY:
+                return False
+            self._db.execute("INSERT INTO bond_asks (asker, target, created) VALUES (?, ?, ?)", (player_id, other, now))
+            return True
+        # Yes or no: the question is answered in any case.
+        asked = self._db.execute("DELETE FROM bond_asks WHERE asker = ? AND target = ?", (other, player_id)).rowcount > 0
+        if deed == "no" or not asked or not fits:
+            return deed == "no" and asked
+        self._db.execute("DELETE FROM bond_asks WHERE asker = ? AND target = ?", (player_id, other))
+        bond = own or theirs or self._new_bond_locked()
+        for member in (player_id, other):
+            self._db.execute("INSERT OR IGNORE INTO bond_members (player_id, bond_id) VALUES (?, ?)", (member, bond))
+        return True
+
+    def bond(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Do one thing in the bond of a player and return how everything stands afterwards."""
+        player_id = sanitize_player_id(payload.get("player_id"))
+        other = sanitize_player_id(payload.get("target_id"))
+        deed = payload.get("deed")
+        amount = payload.get("amount", 0)
+        if not player_id or not isinstance(deed, str) or deed not in BOND_DEEDS:
+            raise ValueError("Unknown deed")
+        if deed in ("ask", "yes", "no") and (not other or other == player_id):
+            raise ValueError("Invalid 'target_id'")
+        if deed == "feed":
+            if isinstance(amount, bool) or not isinstance(amount, (int, float)) or amount != int(amount) or not 1 <= amount <= MAX_LIGHT_A_WEEK:
+                raise ValueError("Invalid 'amount'")
+            amount = int(amount)
+        now = time.time()
+        with self._lock:
+            self._authorize_locked(player_id, token)
+            done = deed == "look" or self._bond_deed_locked(deed, player_id, other, amount, now)
+            return {"ok": True, "done": done, **self._bond_state_locked(player_id, now)}
+
+    def _bond_state_locked(self, player_id: str, now: float) -> dict[str, Any]:
+        week = self._week(now)
+
+        def who(pid: str) -> dict[str, Any]:
+            profile = self._stored_profile_locked(pid) or {}
+            return {"id": pid, "by": str(profile.get("handle", "@Gloop")), "species": str(profile.get("species_name", "Gloop"))}
+
+        own = self._bond_of_locked(player_id)
+        totals = self._db.execute(
+            "SELECT b.id, b.name, SUM(l.amount) AS light FROM bond_light l JOIN bonds b ON b.id = l.bond_id"
+            " WHERE l.week = ? GROUP BY b.id ORDER BY light DESC, b.id",
+            (week,),
+        ).fetchall()
+        bond = None
+        if own:
+            light = next((int(row[2]) for row in totals if row[0] == own), 0)
+            bond = {
+                "name": self._db.execute("SELECT name FROM bonds WHERE id = ?", (own,)).fetchone()[0],
+                "light": light,
+                "place": 1 + sum(1 for row in totals if int(row[2]) > light),
+                "members": [
+                    {**who(row[0]), "light": int(row[1])}
+                    for row in self._db.execute(
+                        "SELECT m.player_id, COALESCE(l.amount, 0) FROM bond_members m LEFT JOIN bond_light l"
+                        " ON l.player_id = m.player_id AND l.bond_id = m.bond_id AND l.week = ?"
+                        " WHERE m.bond_id = ? ORDER BY m.rowid", (week, own),
+                    ).fetchall()
+                ],
+            }
+        asks = self._db.execute("SELECT asker FROM bond_asks WHERE target = ? ORDER BY created", (player_id,)).fetchall()
+        asked = self._db.execute("SELECT target FROM bond_asks WHERE asker = ?", (player_id,)).fetchall()
+        return {
+            "week": week,
+            "left": WEEK_SEC - int(now + 3 * DAY_SEC) % WEEK_SEC,
+            "bond": bond,
+            "asks": [who(row[0]) for row in asks],
+            "asked": [row[0] for row in asked],
+            "best": [{"name": row[1], "light": int(row[2]), "own": row[0] == own} for row in totals[:MAX_BONDS_SHOWN]],
+        }
 
     def raid_sync(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
         """Store the own village, return villages to attack and what happened to the own one."""
@@ -1895,7 +2065,7 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
-        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/trace/sync", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/duel/report", "/v1/duel/list", "/v1/swim/sync", "/v1/swim/news", "/v1/town/sync", "/v1/town/report", "/v1/home/sync", "/v1/home/gift"):
+        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/trace/sync", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/duel/report", "/v1/duel/list", "/v1/swim/sync", "/v1/swim/news", "/v1/town/sync", "/v1/town/report", "/v1/home/sync", "/v1/home/gift", "/v1/bond"):
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
             return
 
@@ -1938,6 +2108,8 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
                 return store.sync_home(payload, token)
             if route == "/v1/home/gift":
                 return store.report_gift(payload, token)
+            if route == "/v1/bond":
+                return store.bond(payload, token)
             if route == "/v1/swim/news":
                 return store.swim_news(payload, token)
             return store.announce_event(payload, token)

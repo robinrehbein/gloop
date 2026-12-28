@@ -242,6 +242,51 @@ class TestGloopWorldServer(unittest.TestCase):
         left = sync("ben")[1]
         self.assertEqual(([g["by"] for g in left["gifts"]], [h["id"] for h in left["homes"]]), (["@cleo"], ["cleo"]))
 
+    def test_bonds_feed_a_beacon_together(self) -> None:
+        planet = {"temp": 0, "atmo": 0, "flora": [1, 1, 1], "fauna": [1, 1, 1], "colonies": 1}
+
+        def bond(player: str, deed: str, other: str = "", **extra: Any) -> dict[str, Any]:
+            status, answer = self._post_json("/v1/bond", {"player_id": player, "deed": deed, "target_id": other, **extra})
+            self.assertEqual(status, 200)
+            return answer
+
+        people = ["anna", "ben", "cleo", "dora", "emil", "fritz", "gina"]
+        for player in people:
+            self._post_json("/v1/presence/sync", {"player_id": player, "handle": "@" + player, "species_name": "S" + player, "stage": "space"})
+            self._post_json("/v1/home/sync", {"player_id": player, "planet": planet})
+        self.assertFalse(bond("anna", "feed", amount=5)["done"], "no beacon without a bond")
+        self.assertFalse(bond("ben", "yes", "anna")["done"], "nobody has asked")
+        self.assertEqual((bond("anna", "ask", "ben")["asked"], bond("anna", "ask", "ben")["done"], bond("anna", "ask", "niemand")["done"]), (["ben"], False, False))
+        self.assertEqual(bond("ben", "look")["asks"], [{"id": "anna", "by": "@anna", "species": "Sanna"}])
+        joined = bond("ben", "yes", "anna")
+        self.assertEqual((joined["done"], joined["asks"], sorted(m["id"] for m in joined["bond"]["members"])), (True, [], ["anna", "ben"]))
+        self.assertTrue(joined["bond"]["name"].startswith("Bund der "))
+        self.assertTrue(bond("cleo", "ask", "ben")["done"])
+        self.assertTrue(bond("ben", "no", "cleo")["done"])
+        self.assertIsNone(bond("cleo", "look")["bond"])
+        for player in ("cleo", "dora", "emil"):
+            bond(player, "ask", "ben")
+            self.assertTrue(bond("ben", "yes", player)["done"])
+        self.assertFalse(bond("fritz", "ask", "ben")["done"], "five are enough")
+        bond("fritz", "ask", "gina")
+        bond("gina", "yes", "fritz")
+        self.assertFalse(bond("gina", "ask", "anna")["done"], "both have a bond")
+        self.assertTrue(bond("anna", "feed", amount=40)["done"])
+        self.assertFalse(bond("anna", "feed", amount=21)["done"], "sixty a week")
+        self.assertTrue(bond("anna", "feed", amount=20)["done"])
+        bond("gina", "feed", amount=50)
+        seen = bond("ben", "feed", amount=10)
+        self.assertEqual((seen["bond"]["light"], seen["bond"]["place"], [(b["light"], b["own"]) for b in seen["best"]]), (70, 1, [(70, True), (50, False)]))
+        self.assertEqual({h["id"] for h in self._post_json("/v1/home/sync", {"player_id": "ben", "planet": planet})[1]["homes"][:4]}, {"anna", "cleo", "dora", "emil"})
+        self._post_json("/v1/forget", {"player_id": "anna"})
+        left = bond("ben", "look")
+        self.assertEqual((left["bond"]["light"], left["bond"]["place"], len(left["bond"]["members"])), (10, 2, 4), "what somebody gave goes with them")
+        self.assertTrue(bond("gina", "leave")["done"])
+        self.assertEqual((bond("fritz", "look")["bond"], len(bond("fritz", "look")["best"])), (None, 1), "a bond of one ends")
+        for bad in ({"deed": "burn"}, {"deed": ["ask"]}, {"deed": "ask"}, {"deed": "ask", "target_id": "ben"}, {"deed": "feed"}, {"deed": "feed", "amount": True},
+                    {"deed": "feed", "amount": 61}, {"deed": "feed", "amount": 1.5}, {"deed": "feed", "amount": -3}):
+            self.assertEqual(self._post_json("/v1/bond", {"player_id": "ben", **bad})[0], 400, bad)
+
     def test_swimmers_race_against_stored_tracks(self) -> None:
         def track(ms: int, step: int = 10) -> list[int]:
             return [v for i in range(-(-ms // 250) + 1) for v in (i * step, 0)]

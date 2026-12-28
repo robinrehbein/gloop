@@ -125,6 +125,7 @@ func take(raw_homes: Variant, raw_gifts: Variant) -> void:
 			if idx >= 0 and (idx != _stage._current_sys_idx or not homes.has(idx)):
 				_settle(idx, home)
 	_mark_galaxy()
+	_stage._bond.refresh()
 	if not news.is_empty():
 		_stage._set_status("%s war auf deinem Heimatplaneten! Tipp auf die Blase." % news[0]["by"])
 	elif homes.keys().any(func(i: int) -> bool: return not given.has(i)):
@@ -140,7 +141,7 @@ func _place_for(id: String) -> int:
 			return idx
 	if homes.size() >= HomeRules.MAX_HOMES:
 		for idx: int in homes:
-			if given.has(idx) and idx != _stage._current_sys_idx:
+			if given.has(idx) and idx != _stage._current_sys_idx and not _stage._bond.is_friend(homes[idx]["id"]):
 				given.erase(idx)
 				return idx
 		return -1
@@ -430,24 +431,28 @@ func _tick_news_mark(time: float) -> void:
 	elif not show_it and _news_mark != null:
 		_news_mark.queue_free()
 		_news_mark = null
-	if _news_mark == null:
-		return
+	if _news_mark != null:
+		place_mark(_news_mark, time)
+
+
+## A bubble over the own home, in whichever view the player is.
+func place_mark(mark: Node3D, time: float) -> void:
 	var at_home: bool = _stage._current_sys_idx == _stage._home_sys_idx
 	var sway: float = 0.12 * sin(time * 2.4)
-	_news_mark.scale = Vector3.ONE
+	mark.scale = Vector3.ONE
 	match _stage._zoom_tier:
 		_stage.ZoomTier.GALAXY:
-			_news_mark.visible = true
-			_news_mark.scale = Vector3.ONE * 1.8
-			_news_mark.position = (_stage._systems[_stage._home_sys_idx]["pos"] as Vector3) + Vector3(0.0, 3.0 + sway, -1.6)
+			mark.visible = true
+			mark.scale = Vector3.ONE * 1.8
+			mark.position = (_stage._systems[_stage._home_sys_idx]["pos"] as Vector3) + Vector3(0.0, 3.0 + sway, -1.6)
 		_stage.ZoomTier.SYSTEM:
-			_news_mark.visible = at_home
+			mark.visible = at_home
 			var node: Node3D = _stage._systems[_stage._home_sys_idx]["planets"][0].get("sys_node") as Node3D
 			if at_home and is_instance_valid(node):
-				_news_mark.position = node.position + Vector3(0.0, 3.3 + sway, 0.0)
+				mark.position = node.position + Vector3(0.0, 3.3 + sway, 0.0)
 		_:
-			_news_mark.visible = _is_own_home()
-			_news_mark.position = Vector3(0.0, 8.6 + sway, 0.0)
+			mark.visible = _is_own_home()
+			mark.position = Vector3(0.0, 8.6 + sway, 0.0)
 
 
 # ------------------------------------------------------------------------------
