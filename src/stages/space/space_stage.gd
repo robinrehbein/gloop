@@ -2240,6 +2240,12 @@ func _process(delta: float) -> void:
 		_ship.rotation.y = lerp_angle(_ship.rotation.y, atan2(step.x, step.z), delta * 8.0)
 	_ship_vel = (_ship_pos - moved_from).limit_length(40.0 * delta) / maxf(delta, 0.0001)
 
+	if _zoom_tier == ZoomTier.PLANET:
+		if is_moving:
+			AudioSynth.travel("hover", 0.3 + 0.7 * _flight.pace())
+	elif is_moving:
+		AudioSynth.travel("drive", 1.0 if _speed_boost_timer > 0.0 else 0.35 + 0.45 * minf(mv.length(), 1.0))
+
 	_warp_trail_timer -= delta
 	if is_moving and _warp_trail_timer <= 0.0:
 		_warp_trail_timer = 0.045
@@ -3235,7 +3241,7 @@ func _jump_to_system(target_idx: int) -> void:
 	_rebuild_system_view()
 	_refresh_planet_visuals()
 	_set_zoom_tier(ZoomTier.SYSTEM)
-	AudioSynth.play_evolve()
+	AudioSynth.play_warp()
 	if not _bulwark_fight:
 		_set_status("Willkommen in %s (%s)" % [str(_systems[target_idx]["name"]), str(_systems[target_idx]["owner"])])
 	if is_new_sys:

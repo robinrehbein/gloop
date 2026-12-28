@@ -63,6 +63,12 @@ RAID_BUILDINGS: dict[str, tuple[int, int]] = {
     "fire": (3, 1), "hut": (3, 8), "store": (2, 8), "tower": (2, 9), "sling": (2, 5), "drum": (2, 4), "fence": (1, 64),
 }
 MAX_RAID_LEVEL: int = 10
+# Fame, same numbers as in raid_fame.gd.
+FAME_NEEDS: tuple[int, ...] = (0, 30, 80, 150, 250, 380, 550)
+FAME_BY_STARS: tuple[int, ...] = (-6, 10, 18, 26)
+FAME_HELD: int = 2
+MAX_FAME: int = 99999
+MAX_FAME_SHOWN: int = 5
 MAX_RAID_TARGETS: int = 5
 MAX_RAIDS_KEPT: int = 10
 MAX_GUESTS_SHOWN: int = 4
@@ -805,6 +811,13 @@ class RateLimiter:
             raise RateLimited((1.0 - level) / self._rate)
 
 
+def raid_fame_gain(stars: int, own: int, theirs: int) -> int:
+    """Same as RaidFame.gain() in the game: strong villages are worth more, a rank is never lost."""
+    if stars == 0:
+        return max(FAME_BY_STARS[0], max(need for need in FAME_NEEDS if own >= need) - own)
+    return FAME_BY_STARS[stars] + max(-6, min(6, int((theirs - own) / 25)))
+
+
 def hash_token(token: str) -> str:
     """Tokens are long and random, so a plain hash is enough to store them safely."""
     return hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
@@ -838,6 +851,8 @@ CREATE TABLE IF NOT EXISTS villages (
     rev INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS villages_level ON villages (level);
+CREATE TABLE IF NOT EXISTS fame (player_id TEXT PRIMARY KEY, points INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS fame_points ON fame (points);
 CREATE TABLE IF NOT EXISTS raids (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     defender TEXT NOT NULL,
@@ -1056,6 +1071,7 @@ class WorldStore:
             (cutoff, now - DAY_SEC),
         )
         self._db.execute("DELETE FROM villages WHERE player_id NOT IN (SELECT player_id FROM players)")
+        self._db.execute("DELETE FROM fame WHERE player_id NOT IN (SELECT player_id FROM players)")
         self._db.execute("DELETE FROM raids WHERE created < ? OR defender NOT IN (SELECT player_id FROM players)", (cutoff,))
         self._db.execute("DELETE FROM visits WHERE created < ? OR host NOT IN (SELECT player_id FROM players)", (cutoff,))
         self._db.execute("DELETE FROM duels WHERE created < ? OR target NOT IN (SELECT player_id FROM players)", (cutoff,))
@@ -1283,6 +1299,7 @@ class WorldStore:
             # What others received still counts for their daily limit, but no longer says from whom.
             self._db.execute("UPDATE encounters SET sender = '', sender_handle = '@Gloop' WHERE sender = ?", (player_id,))
             self._db.execute("DELETE FROM villages WHERE player_id = ?", (player_id,))
+            self._db.execute("DELETE FROM fame WHERE player_id = ?", (player_id,))
             self._db.execute("DELETE FROM raids WHERE defender = ?", (player_id,))
             self._db.execute("UPDATE raids SET attacker = '', attacker_handle = '@Gloop', look = '' WHERE attacker = ?", (player_id,))
             self._db.execute("DELETE FROM visits WHERE host = ? OR guest = ?", (player_id, player_id))
@@ -1869,15 +1886,19 @@ class WorldStore:
                     "INSERT OR REPLACE INTO villages (player_id, village, level, rev) VALUES (?, ?, ?, ?)",
                     (player_id, plan, village["level"], rev),
                 )
+            own_fame = self._fame_locked(player_id)
+            # One level weighs as much as 40 fame. Close ones come in a different order every time.
             rows = self._db.execute(
-                "SELECT v.player_id, v.village, v.rev, p.profile FROM villages v JOIN players p ON p.player_id = v.player_id"
+                "SELECT v.player_id, v.village, v.rev, p.profile, COALESCE(f.points, 0) FROM villages v"
+                " JOIN players p ON p.player_id = v.player_id LEFT JOIN fame f ON f.player_id = v.player_id"
                 " WHERE v.player_id != ? AND v.player_id NOT IN (SELECT defender FROM raids WHERE attacker = ? AND created > ?)"
-                " ORDER BY ABS(v.level - ?), RANDOM() LIMIT ?",
-                (player_id, player_id, now - DAY_SEC, village["level"], MAX_RAID_TARGETS),
+                " ORDER BY (ABS(v.level - ?) * 40 + ABS(COALESCE(f.points, 0) - ?)) / 40, RANDOM() LIMIT ?",
+                (player_id, player_id, now - DAY_SEC, village["level"], own_fame, MAX_RAID_TARGETS),
             ).fetchall()
             # Whoever raided this village and was not raided back since then.
             back = self._db.execute(
-                "SELECT v.player_id, v.village, v.rev, p.profile FROM villages v JOIN players p ON p.player_id = v.player_id"
+                "SELECT v.player_id, v.village, v.rev, p.profile, COALESCE(f.points, 0) FROM villages v"
+                " JOIN players p ON p.player_id = v.player_id LEFT JOIN fame f ON f.player_id = v.player_id"
                 " JOIN (SELECT attacker, MAX(id) AS last FROM raids WHERE defender = ? AND attacker != '' GROUP BY attacker) r"
                 " ON r.attacker = v.player_id"
                 " WHERE r.last > COALESCE((SELECT MAX(id) FROM raids WHERE attacker = ? AND defender = v.player_id), 0)"
@@ -1895,6 +1916,7 @@ class WorldStore:
                 " WHERE g.host = ? ORDER BY g.id DESC LIMIT ?",
                 (player_id, MAX_GUESTS_SHOWN),
             ).fetchall()
+            league = self._league_locked(player_id, own_fame)
         visits = []
         for row in guests:
             visit = {"id": row[0], "by": row[1], "look": json.loads(row[2]) if row[2] else {}, "friends": row[3], "gift": bool(row[4]), "at": int(row[5])}
@@ -1911,11 +1933,41 @@ class WorldStore:
             }
             for row in log
         ]
-        return {"ok": True, "targets": [self._raid_target(row) for row in rows], "raids": raids, "revenge": revenge, "guests": visits}
+        return {"ok": True, "targets": [self._raid_target(row) for row in rows], "raids": raids, "revenge": revenge, "guests": visits, "fame": league}
+
+    def _fame_locked(self, player_id: str) -> int:
+        row = self._db.execute("SELECT points FROM fame WHERE player_id = ?", (player_id,)).fetchone()
+        return int(row[0]) if row else 0
+
+    def _add_fame_locked(self, player_id: str, more: int) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO fame (player_id, points) VALUES (?, ?)",
+            (player_id, max(0, min(MAX_FAME, self._fame_locked(player_id) + more))),
+        )
+
+    def _league_locked(self, player_id: str, own: int) -> dict[str, Any]:
+        """Own place and the best. Whoever has no fame yet stands behind everybody who has."""
+        best = self._db.execute(
+            "SELECT f.player_id, f.points, p.profile FROM fame f JOIN players p ON p.player_id = f.player_id"
+            " JOIN villages v ON v.player_id = f.player_id WHERE f.points > 0 ORDER BY f.points DESC, f.player_id = ? DESC LIMIT ?",
+            (player_id, MAX_FAME_SHOWN),
+        ).fetchall()
+        ahead = self._db.execute(
+            "SELECT COUNT(*) FROM fame f JOIN villages v ON v.player_id = f.player_id WHERE f.points > ?", (own,)
+        ).fetchone()[0]
+        return {
+            "points": own,
+            "place": 1 + int(ahead),
+            "of": int(self._db.execute("SELECT COUNT(*) FROM villages").fetchone()[0]),
+            "best": [
+                {"handle": str((json.loads(row[2]) if row[2] else {}).get("handle", "@Gloop")), "points": int(row[1]), "own": row[0] == player_id}
+                for row in best
+            ],
+        }
 
     @classmethod
     def _raid_target(cls, row: tuple[Any, ...]) -> dict[str, Any]:
-        target_id, plan, rev, profile_text = row
+        target_id, plan, rev, profile_text = row[:4]
         profile = json.loads(profile_text) if profile_text else {}
         return {
             "id": target_id,
@@ -1923,6 +1975,7 @@ class WorldStore:
             "handle": str(profile.get("handle", "@Gloop")),
             "look": cls._raid_look(profile),
             "village": json.loads(plan),
+            "fame": int(row[4]) if len(row) > 4 else 0,
         }
 
     @staticmethod
@@ -1954,7 +2007,7 @@ class WorldStore:
             repeated = today[1] > 0 and last[0] > last[1]
             # A village that was rebuilt in the meantime would show another fight.
             if row is None or row[1] != payload.get("rev") or repeated or today[0] >= MAX_SENT_PER_DAY:
-                return {"ok": True, "counted": False}
+                return {"ok": True, "counted": False, "fame": 0}
             profile = self._stored_profile_locked(attacker) or {}
             look = self._raid_look(profile)
             self._db.execute(
@@ -1965,13 +2018,20 @@ class WorldStore:
                     row[0], json.dumps(orders), _safe_int(payload.get("stars"), 0, 0, 3), _safe_int(payload.get("percent"), 0, 0, 100), now,
                 ),
             )
+            # Striking back and forth all day is fine, but only the first raid a day on a village makes famous.
+            more = 0
+            if today[1] == 0:
+                stars = _safe_int(payload.get("stars"), 0, 0, 3)
+                more = raid_fame_gain(stars, self._fame_locked(attacker), self._fame_locked(defender))
+                self._add_fame_locked(attacker, more)
+                self._add_fame_locked(defender, (3 - stars) * FAME_HELD)
             # Raids of the last day stay longer, because the daily limits count them.
             self._db.execute(
                 "DELETE FROM raids WHERE defender = ? AND created < ? AND id NOT IN"
                 " (SELECT id FROM raids WHERE defender = ? ORDER BY id DESC LIMIT ?)",
                 (defender, now - DAY_SEC, defender, MAX_RAIDS_KEPT),
             )
-        return {"ok": True, "counted": True}
+        return {"ok": True, "counted": True, "fame": more}
 
     def report_visit(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
         """Write a friendly visit down, so the guest shows up at the fire of the host."""

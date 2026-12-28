@@ -58,6 +58,7 @@ var _work: TribeWork = null
 var _rival_work: RivalWork = null
 var _hunt: TribeHunt = null
 var _ride_visit: RideVisit = null
+var _rival_chiefs: RivalChief = null
 var _dock_splash_rings: Array[Dictionary] = []
 var _ephemeral_fx: Array[Dictionary] = []
 var _player_tribe_color: Color = Color(0.22, 0.74, 0.98)
@@ -220,6 +221,9 @@ func _ready() -> void:
 	_ride_visit = RideVisit.new()
 	_ride_visit.setup(self, _nav, _hunt.friend)
 	add_child(_ride_visit)
+	_rival_chiefs = RivalChief.new()
+	add_child(_rival_chiefs)
+	_rival_chiefs.setup(self, _nav)
 	_build_ui()
 	_restore_run()
 	add_to_group("stage_run")
@@ -860,15 +864,16 @@ func _spawn_rivals_and_food() -> void:
 
 		var ang: float = float(r) * TAU / 5.0 - 0.5
 		var pos: Vector3 = Vector3(cos(ang) * 28.0, 0.0, sin(ang) * 28.0)
+		pos = RivalWork.dry_place(pos)
 		pos.y = TribalTerrain.get_surface_height(pos.x, pos.z)
-		var inward: Vector3 = _safe_norm(Vector3(-pos.x, 0.0, -pos.z), Vector3.FORWARD)
+		var inward: Vector3 = RivalWork.facing(pos)
 		var side_vec: Vector3 = Vector3(-inward.z, 0.0, inward.x)
 
 		# Beaten-earth rival village clearing
 
 		var hut: Node3D = TribalProps.build_hut(rival_col, 2.05, "rival")
 		hut.position = pos
-		hut.rotation.y = atan2(-pos.x, -pos.z)
+		hut.rotation.y = atan2(inward.x, inward.z)
 		add_child(hut)
 		_nav.add_obstacle(pos, 2.0)
 
@@ -1033,6 +1038,7 @@ func _process(delta: float) -> void:
 	_hunt.tick(safe_delta)
 	_update_members(safe_delta)
 	_ride_visit.tick(safe_delta)
+	_rival_chiefs.tick(safe_delta)
 	_update_travel_boat(safe_delta)
 	_update_guest(safe_delta)
 	_update_wild_fauna_and_eggs(safe_delta)

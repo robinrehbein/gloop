@@ -83,7 +83,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Überfall auf gespeicherte Dörfer mit genauer Wiederholung, offline gegen Bot-Dörfer in 10 Stufen (`src/stages/raid`)
 - [x] Eigenes Dorf aufstellen und auf dem Server ablegen, Dörfer anderer angreifen, Angriffe auf das eigene als Wiederholung ansehen (`raid_home.gd`, `/v1/raid/sync`, `/v1/raid/report`)
 - [x] Überfall: Rache-Taste nach einem Angriff auf das eigene Dorf, je Angriff einmal, +5 DNA (braucht die neue Serverversion)
-- [ ] Überfall: Gegner suchen sich nur nach der Stufe. Später auch nach Erfolg
+- [x] Überfall: Dörfer werden berühmt. Sterne und gehaltene Angriffe bringen Ruhm, sieben Ränge stapeln sich als bemalte Köpfe zum Ruhmespfahl neben dem Dorf, und eine Rangliste zeigt den eigenen Platz. Der Server sucht Gegner nach Stufe und Ruhm, offline gibt es eine Bot-Liga, und nach zwei Niederlagen kommt ein leichteres Dorf. Wer überfallen wird, verliert nichts (`raid_fame.gd`, braucht die neue Serverversion)
+- [ ] Überfall: Der Server glaubt dem Gerät die Sterne. Für eine ehrliche Rangliste müsste er den Kampf aus den Befehlen nachrechnen
 - [x] Überfall: Eingang aus der Stammesphase, ein Boot am eigenen Ufer bringt den Häuptling zu fremden Dörfern und wieder heim (mehr Truppenarten sind zurückgestellt)
 - [x] Stamm: Jedes Dorf trägt ein Schild mit dem Gesicht seines Häuptlings und seiner Stimmung statt der Textleiste oben; was außer Sicht ist, zeigt ein Pfeil am Rand. Erst schauen, zweiter Tipp schickt den Stamm los
 - [x] Zivilisation: Städte sind aus der Ferne lesbar: heller Platz, Stadtmauer mit Türmen, alle Dächer in der Farbe des Besitzers, Rathaus als höchster Bau
@@ -103,7 +104,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Zivilisation: Den Wettlauf sieht man. Beide Seiten haben eine Bahn aus Pfeilen, die hinter dem Gefährt verlischt, die Gefährte sind größer, und sobald die eigene Expedition startet, fährt die Kamera mit. Die Uhr nennt beide Zeiten, ein Tipp führt zurück in die Umlaufbahn (`race_show.gd`)
 - [x] Zivilisation: Nach dem Schließen der Befehle blieben ihre Flächen für Finger und Schilder gesperrt
 - [x] Klang: Fahrten hört man. Beim Mitfahren in der Zivilisation tuckert der Motor, rauscht die Bugwelle oder brummt der Propeller, auf dem Grummhorn hört man Hufe und Wind, in den Nachbardörfern Steinschlag und Graben (`AudioSynth.travel()`, alles aus `tools/audio/make_audio.py`)
-- [ ] Klang: Gleiten in der Kreaturphase und Fliegen im Weltraum sind noch stumm, `AudioSynth.travel("wind", …)` passt dafür
+- [x] Klang: Was fliegt, hört man. Kreatur: Absprung, Flügelschlag, Gleitwind und Landung (vorher klang ein Hüpfer wie ein Knopf). Weltraum: Antrieb zwischen den Sternen, gedrosselter Flug über Planeten, eigener Sternensprung
+- [ ] Klang: Schritte der Kreatur und das Waten im flachen Wasser sind noch stumm
 - [x] Stamm: Nach einem Überfall auf das eigene Dorf wartet ein Bote des Angreifers am Boot, zwei Tipps führen direkt zum Film und von dort zur Rache. Ohne Netz schlägt höchstens einmal am Tag ein selbst überfallenes Bot-Dorf zurück, und jeder abgewehrte Stern bringt einmal 4 DNA
 - [x] Stamm: Freundliche Besuche sieht man im eigenen Dorf: Der Gast legt mit dem Boot an, singt und tanzt am Feuer, wird mit einem Tipp begrüßt, stellt seinen Korb ab, und das Boot fährt zum Gegenbesuch; offline kommt der Häuptling eines Bot-Dorfs nach einem Fest (`village_guest.gd`, `village_guests.gd`, Route `/v1/raid/visit`)
 - [x] Stamm: Sammeln sieht man. Früchte hängen so viele am Baum, wie es Ladungen gibt, werden heruntergeschüttelt und aufgelesen; gefischt wird mit dem Speer auf dem Steg, Fischschatten ziehen darum herum. Wer weiter tippt, hilft mit (`tribe_work.gd`), Erträge bleiben gleich
@@ -117,7 +119,8 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [ ] Stamm: Steht das Tier dicht am Dorffeuer, verdecken Hütte und Tier einen Teil der staunenden Nachbarn
 - [ ] Stamm: Ob 1,35 Sekunden zum Zurückspringen am Handy passen, muss jemand mit dem Finger ausprobieren
 - [x] Stamm: Jedes Nachbardorf hat ein sichtbares Handwerk. Es pflückt Obst, fischt mit dem Speer, zieht Rüben aus dem Beet oder bricht Steine, trägt alles heim und stapelt es; ist der Stapel voll, wird gefeiert. Vorher standen die Sammler in vier von fünf Dörfern dauerhaft vor einem Baumstamm fest (`rival_work.gd`, nur Optik)
-- [ ] Stamm: Der Häuptling eines Nachbardorfs steht noch meist still am Feuer
+- [x] Stamm: Die Häuptlinge der Nachbardörfer leben. Mit Federstab rühren sie im Kessel, prüfen den Vorrat und schauen bei der Arbeit zu. Deinem Stamm gehen sie entgegen, je nach Stimmung freundlich oder drohend, zu Musik tanzen sie immer wilder, und im Überfall kommen die Gegenschläge sichtbar von ihnen (`rival_chief.gd`, nur Optik)
+- [x] Stamm: Ein Nachbardorf stand mit Feuer, Banner und Hütte im Bach, Dörfer suchen sich jetzt trockenen Boden
 - [ ] Stamm: Hochkant liegt der Steg des Gasts links außerhalb des Bildes, nur das Herz am Rand weist hin
 - [ ] Bündnisse und Ranglisten auch außerhalb des Weltraums, falls sie zu einer Phase passen
 - [x] Live-Anzeige anderer Spieler (Position in Echtzeit) durch asynchrone Spuren ersetzt, die Route `/v1/live` gibt es nicht mehr
