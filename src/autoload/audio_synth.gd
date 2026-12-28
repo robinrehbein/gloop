@@ -45,6 +45,10 @@ const _SFX: Dictionary = {
 	"hoof": [4, 0.05, 0],
 	"knock": [3, 0.06, 0],
 	"dig": [3, 0.05, 0],
+	"flap": [4, 0.05, 0],
+	"hop": [3, 0.05, 0],
+	"land": [3, 0.05, 0],
+	"warp": [2, 0.0, 2],
 }
 
 ## Belohnungsklänge, die oft im selben Moment ausgelöst werden: nur der größte klingt.
@@ -69,7 +73,8 @@ const _MUSIC: Dictionary = {
 }
 const _CROSSFADE_SEC: float = 2.2
 const _MUTE_FADE_SEC: float = 0.12
-const _TRAVEL: Array[String] = ["land", "sea", "air", "wind"]
+const _TRAVEL: Array[String] = ["land", "sea", "air", "wind", "drive", "hover"]
+const _TRAVEL_SUNG: Array[String] = ["air", "drive", "hover"]
 const _TRAVEL_HOLD: float = 0.2
 const _HEAT_HOLD_SEC: float = 3.0
 const _HEAT_FADE_SEC: float = 6.0
@@ -377,7 +382,11 @@ func _mix_travel(dt: float) -> void:
 		if _travel.stream == null:
 			return
 		_travel.play()
-	_travel.pitch_scale = 0.82 + 0.33 * _travel_gain
+	if _travel_kind in _TRAVEL_SUNG:
+		# These hold notes. Sliding would rub against the music, so they rest on theirs and go up a whole tone at full speed.
+		_travel.pitch_scale = lerpf(0.89, 1.0, smoothstep(0.0, 0.3, _travel_gain)) * lerpf(1.0, 1.1225, smoothstep(0.88, 1.0, _travel_gain))
+	else:
+		_travel.pitch_scale = 0.82 + 0.33 * _travel_gain
 	_travel.volume_db = _to_db(sin(_travel_gain * PI * 0.5) * _master_gain)
 
 
@@ -599,6 +608,24 @@ func play_knock() -> void:
 
 func play_dig() -> void:
 	_play("dig")
+
+
+func play_flap() -> void:
+	_play("flap")
+
+
+func play_hop() -> void:
+	_play("hop")
+
+
+## `weight` 0 to 1: a small hop or a fall from high up.
+func play_land(weight: float) -> void:
+	var hard: float = clampf(_safe_finite(weight), 0.0, 1.0)
+	_play("land", 1.12 - 0.2 * hard, lerpf(-7.0, 1.0, hard))
+
+
+func play_warp() -> void:
+	_play_reward("warp", -7.0, 1.4)
 
 
 func play_splash() -> void:

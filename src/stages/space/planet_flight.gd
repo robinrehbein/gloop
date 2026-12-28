@@ -60,6 +60,11 @@ func is_flying_to() -> bool:
 	return _goal != Vector3.ZERO
 
 
+## How fast the ship goes, 0 to 1.
+func pace() -> float:
+	return clampf(_speed.length() / TURN_SPEED, 0.0, 1.0)
+
+
 func fly(stick: Vector2, haste: float, delta: float) -> void:
 	var wish: Vector2 = Vector2.ZERO
 	if stick.length() > 0.05:

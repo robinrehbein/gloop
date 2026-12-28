@@ -42,6 +42,8 @@ var _jump_buffer: float = 0.0
 var _obstacles: Array[Vector4] = []
 
 # The wide world
+## Falls slower than this end without a sound, like stepping off a stone.
+const LAND_HEARD: float = -3.0
 ## How deep a swimming creature lies in the water.
 const SWIM_DRAFT: float = 0.62
 const TRACE_DNA: int = 3
@@ -1230,6 +1232,11 @@ func _update_player(delta: float) -> void:
 	_player.position.y += _player_vy * delta
 	if not is_finite(_player.position.y) or _player.position.y <= ground_y:
 		_player.position.y = ground_y
+		if not _is_grounded and _player_vy < LAND_HEARD:
+			if ground_raw < IslandBuilder.WATER_LEVEL + 0.08:
+				AudioSynth.play_splash()
+			else:
+				AudioSynth.play_land((LAND_HEARD - _player_vy) / 12.0)
 		_player_vy = 0.0
 		_is_grounded = true
 		_is_gliding = false
@@ -1238,6 +1245,9 @@ func _update_player(delta: float) -> void:
 	else:
 		_is_grounded = false
 	_jump_buffer = maxf(0.0, _jump_buffer - delta)
+
+	if _is_gliding:
+		AudioSynth.travel("wind", clampf(0.25 + Vector3(_player_vel.x, _player_vy, _player_vel.z).length() * 0.042, 0.0, 1.0))
 
 	# Ground-Contact IK & Terrain Slope Alignment
 	_apply_terrain_ik(_player, delta, _is_grounded, _player_vy, _is_gliding)
@@ -1786,7 +1796,7 @@ func _on_jump_pressed() -> void:
 		var below: float = maxf(IslandBuilder.WATER_LEVEL, island_height(_player.position.x, _player.position.z))
 		_player_vy = _flight.flap(_player_vy, _player.position.y - below)
 		if _flight.energy < before:
-			AudioSynth.play_dodge()
+			AudioSynth.play_flap()
 			TouchInput.vibrate(10)
 			_spawn_dust_puff(_player.position + Vector3(0.0, 0.2, 0.0))
 	else:
@@ -1806,10 +1816,7 @@ func _jump() -> void:
 	_player_vy = (JUMP_IMPULSE + leg_bonus) * jump_mult
 	_is_grounded = false
 	_coyote_timer = 0.0
-	if _player_vel.length() > 4.2:
-		AudioSynth.play_dodge()
-	else:
-		AudioSynth.play_click()
+	AudioSynth.play_hop()
 	TouchInput.vibrate(14)
 	if _flight.capacity > 0.0 and not _flight_hint_shown:
 		_flight_hint_shown = true

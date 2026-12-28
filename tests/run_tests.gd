@@ -9485,6 +9485,7 @@ func _test_later_rounds() -> void:
 	_test_travel_sound()
 	_test_cell_rise()
 	_test_raid_fame()
+	_test_flight_sound()
 	await _test_editor_view()
 	await _test_life_beam()
 	await _test_own_town()
@@ -12378,3 +12379,21 @@ func _test_raid_fame() -> void:
 	pole.free()
 	DirAccess.remove_absolute("user://test_fame.json")
 	villages.book_path = path_before
+
+
+func _test_flight_sound() -> void:
+	# R284: whatever flies is heard, and only while it flies.
+	var audio: Node = root.get_node("AudioSynth")
+	for key: String in ["flap", "hop", "land", "warp"]:
+		var takes: int = 0
+		while ResourceLoader.exists("res://assets/audio/sfx/%s_%d.wav" % [key, takes + 1]):
+			takes += 1
+		_assert(takes > 0 and takes == int(audio._SFX[key][0]), "R284: %s has all its takes" % key)
+	audio.play_land(NAN)
+	audio.play_land(9.0)
+	var flight: RefCounted = load("res://src/stages/space/planet_flight.gd").new()
+	flight.arrive()
+	var still: float = flight.pace()
+	for i: int in range(40):
+		flight.fly(Vector2(1.0, 0.0), 1.0, 0.05)
+	_assert(still == 0.0 and flight.pace() > 0.9 and flight.pace() <= 1.0, "R284: The hum over a planet follows the speed of the ship")

@@ -269,6 +269,35 @@ def sfx_dig(o, r, v):  # Ruebe aus der Erde: Rascheln, dann ein Plopp
     at(o, 0.13, drop(hz(step(1 + v)), 0.16, SR, -0.45, 0.025, 0.25), 1.0)
 
 
+def sfx_flap(o, r, v):  # Fluegelschlag: Luft wird nach unten gedrueckt, dann schnappt die Haut nach
+    at(o, 0, noise(0.20, SR, r, 780 + 60 * v, 330, 1.0, attack=0.05, power=1.3), 1.0)
+    at(o, 0.01, drum(185 + 12 * v, 0.16, SR, r, 0.0, 0.9), 0.55)
+    at(o, 0.17, noise(0.13, SR, r, 420, 980 + 80 * v, 1.2, attack=0.04, power=1.4), 0.38)
+
+
+def sfx_hop(o, r, v):  # Absprung: kleine Feder, etwas Gras
+    at(o, 0, chirp(235 + 18 * v, 520 + 30 * v, 0.15, SR, 0.12), 0.8)
+    at(o, 0, noise(0.12, SR, r, 620, 1150, 0.9, attack=0.02, power=1.6), 0.4)
+
+
+def sfx_land(o, r, v):  # Landung: weicher Koerper, dann Gras
+    at(o, 0, drum(165 + 10 * v, 0.17, SR, r, 0.05, 1.0), 0.9)
+    at(o, 0.004, damped(330 + 22 * v, [(1, 1, 0.06), (2.1, 0.4, 0.03)], 0.08, SR), 0.7)
+    at(o, 0.015, noise(0.15, SR, r, 850 - 60 * v, 420, 0.8, attack=0.01, power=1.8), 0.5)
+
+
+def sfx_warp(o, r, v):  # Sternensprung: Anlauf, Riss, dann Glas in der Ferne
+    at(o, 0, chirp(146.83, 587.33, 0.62, SR, 0.4, curve=2.0), 0.42)
+    at(o, 0, noise(0.66, SR, r, 260, 1500, 1.2, attack=0.55, power=0.6), 0.32)
+    at(o, 0.60, drum(130, 0.5, SR, r, 0.2), 0.75)
+    at(o, 0.60, noise(0.7, SR, r, 1300, 280, 1.0, attack=0.01, power=1.8), 0.40)
+    for i, s in enumerate((3, 5, 7, 10) if v == 0 else (2, 5, 8, 9)):
+        at(o, 0.68 + 0.09 * i, glass(hz(step(s)), 1.1, SR, 0.5), 0.24)
+    for m in (50, 57, 62):
+        at(o, 0.60, pad(hz(m), 1.5, SR, r, 0.5, 0.05, 0.9), 0.18)
+    return 0.45
+
+
 def sfx_tone(o, r, v):
     at(o, 0, kalimba(293.66, 0.9, SR, 0.7))
     at(o, 0, pad(293.66, 0.8, SR, r, 0.4, 0.05, 0.8), 0.35)
@@ -289,6 +318,7 @@ SFX = {
     "voice_angry": (sfx_voice_angry, 3, -18), "voice_sing": (sfx_voice_sing, 4, -19), "tone": (sfx_tone, 1, -20),
     "hurt": (sfx_hurt, 4, -21), "player_down": (sfx_player_down, 1, -17),
     "hoof": (sfx_hoof, 4, -23), "knock": (sfx_knock, 3, -24), "dig": (sfx_dig, 3, -24),
+    "flap": (sfx_flap, 4, -22), "hop": (sfx_hop, 3, -24), "land": (sfx_land, 3, -23), "warp": (sfx_warp, 2, -17),
 }
 
 
@@ -629,7 +659,27 @@ def ride_wind(t):  # Wind um die Ohren, mit zwei ungleich langen Boeen
     t.water(0.35, 380, 820, 2)
 
 
-RIDES = {"ride_land": ride_land, "ride_sea": ride_sea, "ride_air": ride_air, "ride_wind": ride_wind}
+def hum(t, parts, sway):
+    """Stehende Toene mit ganzen Schwingungen je Schleife. sway: wie oft jeder Ton in der Schleife atmet."""
+    n = len(t.buf)
+    for k, (f, gain) in enumerate(parts):
+        cycles = round(f * n / t.sr)
+        breath = sway + k % 3
+        t.buf = [x + gain * math.sin(2 * math.pi * cycles * i / n) * (0.72 + 0.28 * math.cos(2 * math.pi * (breath * i / n + k * 0.31)))
+                 for i, x in enumerate(t.buf)]
+
+
+def ride_drive(t):  # Raumantrieb: warmer Quintklang aus dem Tonvorrat, leise schwebend, darueber Sternenstaub
+    hum(t, ((146.83, 0.20), (220.0, 0.24), (293.66, 0.22), (295.2, 0.16), (440.0, 0.13), (587.33, 0.07), (880.0, 0.03)), 3)
+    t.water(0.20, 420, 1000, 2)
+
+
+def ride_hover(t):  # Ueber einem Planeten: derselbe Antrieb gedrosselt, Luft an der Huelle
+    hum(t, ((220.0, 0.15), (293.66, 0.17), (295.2, 0.11), (440.0, 0.10), (587.33, 0.05)), 5)
+    t.water(0.55, 260, 720, 3)
+
+
+RIDES = {"ride_drive": ride_drive, "ride_hover": ride_hover, "ride_land": ride_land, "ride_sea": ride_sea, "ride_air": ride_air, "ride_wind": ride_wind}
 
 
 def make_ride(name):
