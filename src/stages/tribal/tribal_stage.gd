@@ -55,6 +55,7 @@ var _guest: VillageGuest = null
 var _guest_wait: float = -1.0 # Until the next guest lands.
 var _jumping_fish: Array[Dictionary] = []
 var _work: TribeWork = null
+var _rival_work: RivalWork = null
 var _hunt: TribeHunt = null
 var _ride_visit: RideVisit = null
 var _dock_splash_rings: Array[Dictionary] = []
@@ -210,6 +211,9 @@ func _ready() -> void:
 	_spawn_rivals_and_food()
 	_work = TribeWork.new()
 	_work.setup(self, _food_nodes)
+	_rival_work = RivalWork.new()
+	add_child(_rival_work)
+	_rival_work.setup(self, _nav)
 	_hunt = TribeHunt.new()
 	_hunt.setup(self, _nav)
 	add_child(_hunt)
@@ -953,9 +957,8 @@ func _spawn_rivals_and_food() -> void:
 				"node": wnode,
 				"carry_socket": wcarry,
 				"carry_kind": "",
-				"state": "to_food",
-				"target": wp,
-				"timer": float(wi) * 1.5,
+				"state": "out",
+				"timer": 0.0,
 			})
 
 		var init_hp: float = TribalRules.village_hp(0) * GameState.get_difficulty_health_mult()
@@ -977,7 +980,6 @@ func _spawn_rivals_and_food() -> void:
 			"cheer": 0.0,
 			"relation": init_relations[r],
 			"gifts": 0,
-			"food_stock": 20,
 			"status": "neutral", # neutral, allied, conquered
 		})
 
@@ -1027,6 +1029,7 @@ func _process(delta: float) -> void:
 
 	_update_food_nodes(safe_delta)
 	_work.tick(safe_delta)
+	_rival_work.tick(safe_delta)
 	_hunt.tick(safe_delta)
 	_update_members(safe_delta)
 	_ride_visit.tick(safe_delta)
@@ -1397,6 +1400,7 @@ func _update_rivals_and_raiders(delta: float) -> void:
 		var rv: Dictionary = _rivals[ri]
 		var rpos: Vector3 = rv["pos"] as Vector3
 		if str(rv["status"]) == "conquered":
+			_rival_work.work(ri, rv, delta)
 			continue
 		if str(rv["status"]) == "neutral":
 			_defend_village(ri, delta)
@@ -1406,44 +1410,7 @@ func _update_rivals_and_raiders(delta: float) -> void:
 		var bar_free: bool = str(rv["status"]) == "neutral" and _signs.signs[ri].grow < 0.5
 		GameFeel.update_hp_bar(hut_node, hp_left if bar_free else 0.0, 4.4, 3.2)
 
-		var workers: Array = rv["workers"] as Array
-		for wv: Variant in workers:
-			var w: Dictionary = wv as Dictionary
-			var wn: Node3D = w["node"] as Node3D
-			if not is_instance_valid(wn) or w.has("marvels"):
-				continue
-			var wanim: ProceduralAnimator = wn.get_node_or_null("ProceduralAnimator") as ProceduralAnimator
-			var wt: Vector3 = w["target"] as Vector3
-			var wdiff: Vector3 = wt - wn.position
-			wdiff.y = 0.0
-			if wdiff.is_finite() and wdiff.length() > 1.1:
-				var wdir_in: Vector3 = _safe_norm(wdiff, Vector3.ZERO)
-				var wdir: Vector3 = _nav.steer_around_obstacles(wn.position, wdir_in, 0.55) if wdir_in.length_squared() > 0.000001 else Vector3.ZERO
-				wdir = _safe_norm(Vector3(wdir.x, 0.0, wdir.z), Vector3.ZERO)
-				if wdir.length_squared() > 0.000001:
-					wn.position.x += wdir.x * delta * 3.6
-					wn.position.z += wdir.z * delta * 3.6
-					wn.position.y = TribalTerrain.get_surface_height(wn.position.x, wn.position.z)
-					wn.rotation.y = lerp_angle(wn.rotation.y, atan2(wdir.x, wdir.z), delta * 6.0)
-					if wanim != null:
-						wanim.move_speed = 3.6
-				elif wanim != null:
-					wanim.move_speed = 0.0
-			else:
-				if wanim != null:
-					wanim.move_speed = 0.0
-				w["timer"] = float(w["timer"]) + delta
-				if float(w["timer"]) >= 2.4:
-					w["timer"] = 0.0
-					if str(w["state"]) == "to_food":
-						w["state"] = "to_home"
-						w["target"] = rpos + Vector3(randf_range(-2.6, 2.6), 0.0, randf_range(-2.6, 2.6))
-						_set_carry_bundle(w, "berry" if (ri % 2 == 0) else "fish")
-					else:
-						w["state"] = "to_food"
-						rv["food_stock"] = maxi(0, int(rv["food_stock"]) + 4)
-						w["target"] = _find_nearest_food_pos(rpos)
-						_set_carry_bundle(w, "")
+		_rival_work.work(ri, rv, delta)
 
 	# Periodic rival food-raiding parties
 	_raid_cooldown -= delta
@@ -1630,20 +1597,6 @@ func _damage_raider(r_idx: int, dmg: float) -> void:
 			_spawn_world_text(rnode.position + Vector3(0.0, 2.0, 0.0), "+6 Nahrung", UITheme.ACCENT_AMBER, 17)
 		GameState.add_food(6)
 		_set_status("Plünderer abgewehrt! (+6 Nahrung erbeutet)")
-
-
-func _find_nearest_food_pos(pos: Vector3) -> Vector3:
-	if _food_nodes.is_empty():
-		return pos
-	var best_p: Vector3 = _food_nodes[0]["pos"] as Vector3
-	var best_d: float = pos.distance_to(best_p)
-	for f: Dictionary in _food_nodes:
-		var fp: Vector3 = f["pos"] as Vector3
-		var d: float = pos.distance_to(fp)
-		if d < best_d:
-			best_d = d
-			best_p = fp
-	return best_p
 
 
 func _layout_beat_track() -> void:

@@ -620,15 +620,7 @@ func _ensure_gathering(stage: Node3D) -> void:
 	var food_v: Variant = stage.get("_food_nodes")
 	if not (food_v is Array) or (food_v as Array).is_empty():
 		return
-	var food_pt: Vector3 = Vector3.ZERO
-	if stage.has_method("_find_nearest_food_pos"):
-		var pt_v: Variant = stage.call("_find_nearest_food_pos", Vector3.ZERO)
-		if pt_v is Vector3:
-			food_pt = pt_v as Vector3
-		else:
-			food_pt = _nearest_food_pos_fallback(food_v as Array, Vector3.ZERO)
-	else:
-		food_pt = _nearest_food_pos_fallback(food_v as Array, Vector3.ZERO)
+	var food_pt: Vector3 = _nearest_food_pos_fallback(food_v as Array, Vector3.ZERO)
 	_call_send_selected(stage, "gather", food_pt, -1)
 
 
