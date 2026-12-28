@@ -7679,6 +7679,7 @@ func _test_planet_looks() -> void:
 	_test_city_orders()
 	_test_traces()
 	await _test_city_builder()
+	await _test_space_aim()
 	await _test_space_fire()
 	await _test_star_bond()
 	await _test_planet_flight()
@@ -8670,6 +8671,56 @@ func _test_space_fire() -> void:
 		stage._spawn_projectile(stage._ship_pos + side.x * 0.5, -side.x, false, 9.0, 18.0, Color.RED)
 	stage._tick_combat(0.01)
 	_assert(stage._zoom_tier == stage.ZoomTier.SYSTEM and stage._projectiles.is_empty(), "R249: Another view starts without old shots")
+	root.remove_child(stage)
+	stage.free()
+	gs.set_stage_run(gs.Stage.SPACE, run)
+
+
+func _test_space_aim() -> void:
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.SPACE).duplicate(true)
+	gs.set_stage_run(gs.Stage.SPACE, {})
+	var stage: Node3D = load("res://src/stages/space/space_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	stage._event_timer = 999.0
+	stage._process(0.02)
+	var aim: Control = stage._aim
+	stage._select_tool_category("explore")
+	stage._spawn_enemy_wave(3, false)
+	var spots: Array = [Vector3(5.0, 0.0, 1.0), Vector3(-5.0, 0.0, 1.0), Vector3(400.0, 0.0, 0.0)]
+	for i: int in range(3):
+		stage._enemies[i]["node"].position = stage._ship_pos + spots[i]
+		stage._enemies[i]["fire_cd"] = 999.0
+	stage._enemies[0]["node"].position.x -= 1.0
+	_assert(not aim.spot_of(stage._enemies[1])[1] and aim.spot_of(stage._enemies[2])[1], "R250: Who is out of the picture gets an arrow")
+	_assert(not aim.is_locked() and not aim.tap(Vector2(-300.0, -300.0)), "R250: A tap beside them picks nobody")
+	var second: Dictionary = stage._enemies[1]
+	stage._on_world_tap(aim.spot_of(second)[0])
+	_assert(is_same(aim.target, second) and stage._active_tool_cat == "weapon", "R250: A tap locks the ship, though another is nearer, and opens the weapons")
+	stage._enemies[2]["node"].position = stage._ship_pos + Vector3(0.0, 0.0, 6.0)
+	var full: float = stage._enemies[0]["hp"]
+	for i: int in range(200):
+		stage._tick_combat(1.0 / 60.0)
+		if not stage._enemies.any(func(e: Dictionary) -> bool: return is_same(e, second)):
+			break
+	_assert(stage._enemies.size() == 2 and is_equal_approx(stage._enemies[0]["hp"], full), "R250: The laser keeps firing at the locked ship")
+	for i: int in range(900):
+		stage._tick_combat(1.0 / 60.0)
+		if stage._enemies.is_empty():
+			break
+	stage._tick_combat(0.02)
+	_assert(stage._enemies.is_empty() and not aim.is_locked() and stage._active_tool_cat == "explore", "R250: It goes on to the others, then the old tools are back")
+	stage._spawn_enemy_wave(2, false)
+	stage._fire_player_weapon(1.0, 28.0, Color.CYAN, false, 0.0)
+	_assert(is_same(aim.target, stage._nearest_foe(stage._ship_pos)), "R250: A weapon without a target takes the nearest")
+	stage._clear_combat_entities()
+	_assert(not aim.is_locked(), "R250: No enemies, no target")
+	stage._set_zoom_tier(stage.ZoomTier.PLANET)
+	stage._spawn_enemy_wave(1, false)
+	stage._enemies[0]["node"].position = -stage._ship_pos
+	aim.lock(stage._enemies[0])
+	_assert(stage._flight.is_flying_to(), "R250: The ship flies to a target beyond its reach")
 	root.remove_child(stage)
 	stage.free()
 	gs.set_stage_run(gs.Stage.SPACE, run)
