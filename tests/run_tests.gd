@@ -7686,6 +7686,7 @@ func _test_planet_looks() -> void:
 	_test_village_watch()
 	_test_life_board()
 	_test_village_guests()
+	_test_city_seas()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -9220,3 +9221,43 @@ func _test_village_guests() -> void:
 	manager.online_enabled = online_before
 	DirAccess.remove_absolute("user://test_guests.json")
 	villages.book_path = path_before
+
+
+func _test_city_seas() -> void:
+	var nav_script: GDScript = load("res://src/stages/civ/civ_globe_nav.gd")
+	var nav: RefCounted = nav_script.new()
+	var home: Vector3 = Vector3(0.0, 0.16, 1.0).normalized()
+	var towns: Array[Vector3] = [home, Vector3(0.54, 0.24, 0.80), Vector3(-0.56, 0.18, 0.80), Vector3(0.45, -0.34, -0.82), Vector3(-0.32, -0.28, -0.90), Vector3(0.06, 0.92, -0.38), Vector3(-0.18, -0.92, 0.34)]
+	var by_land: Array[int] = []
+	var by_sea: Array[int] = []
+	for i: int in range(1, towns.size()):
+		if nav.can_reach(home, towns[i].normalized(), "land"):
+			by_land.append(i)
+		if nav.can_reach(home, towns[i].normalized(), "sea"):
+			by_sea.append(i)
+	_assert(by_land == [1, 2] and by_sea.size() == 6, "R261: Islands build no bridges: wagons reach the same two cities, ships reach all")
+	var dry: int = 0
+	var clear: bool = true
+	for one: Vector4 in nav_script.ISLES:
+		var mid: Vector3 = Vector3(one.x, one.y, one.z).normalized()
+		dry += int(nav_script.is_land(nav_script.find_nearest_land_point(mid)))
+		for town: Vector3 in towns:
+			clear = clear and mid.angle_to(town.normalized()) > 0.42
+	_assert(dry == nav_script.ISLES.size() and clear, "R261: Every island rises from the sea and keeps away from the cities")
+	var crossed: int = 0
+	for i: int in range(1, towns.size()):
+		var way: Array[Vector3] = nav.compute_domain_path(home, towns[i].normalized(), "sea")
+		for k: int in range(3, way.size() - 3):
+			crossed += int(nav_script._is_isle(way[k]) and nav_script.is_land(way[k]))
+	_assert(crossed == 0, "R261: Ships sail around the islands (%d on land)" % crossed)
+	# Wide open sea on no side any more.
+	var empty: int = 0
+	for i: int in range(120):
+		var eye: Vector3 = nav_script._spiral_dir(i, 120)
+		var land: int = 0
+		for k: int in range(700):
+			var at: Vector3 = nav_script._spiral_dir(k, 700)
+			if at.dot(eye) > 0.80 and nav_script.is_land(at):
+				land += 1
+		empty += int(land < 2)
+	_assert(empty == 0, "R261: From every side there is land in sight (%d empty)" % empty)

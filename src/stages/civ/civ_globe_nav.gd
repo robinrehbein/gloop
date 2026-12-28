@@ -21,6 +21,31 @@ const CONTINENT_LOBES: Array = [
 	{"dir": Vector3(-0.18, -0.92, 0.34), "rad": 0.44, "peak": 0.88},
 ]
 
+## Uninhabited islands in the wide seas: direction and reach in radians. A negative reach is an atoll.
+## Only for the eye: no road leads there, and ships sail around them.
+const ISLES: Array[Vector4] = [
+	# East
+	Vector4(0.98, -0.02, 0.10, 0.27), Vector4(0.93, 0.32, 0.02, 0.17), Vector4(0.90, 0.05, -0.36, 0.15), Vector4(0.78, 0.56, 0.18, 0.15),
+	Vector4(0.92, -0.34, 0.24, -0.20), Vector4(0.72, -0.62, 0.30, 0.18), Vector4(0.76, 0.42, -0.46, -0.21),
+	# West
+	Vector4(-0.97, -0.16, -0.10, 0.28), Vector4(-0.88, -0.44, 0.10, 0.16), Vector4(-0.90, 0.28, -0.30, 0.17), Vector4(-0.72, 0.62, -0.14, 0.19),
+	Vector4(-0.72, -0.62, -0.20, -0.21), Vector4(-0.78, 0.22, -0.60, 0.14),
+	# Behind
+	Vector4(-0.08, 0.30, -0.95, 0.24), Vector4(0.24, 0.24, -0.94, 0.15), Vector4(-0.38, 0.36, -0.85, 0.14), Vector4(0.50, 0.16, -0.85, 0.16),
+	Vector4(-0.50, 0.66, -0.56, -0.20),
+	# Around the south
+	Vector4(0.36, -0.86, -0.32, 0.24), Vector4(0.10, -0.84, -0.54, 0.14), Vector4(0.60, -0.78, -0.10, 0.14), Vector4(-0.44, -0.80, -0.38, 0.15),
+	# In front
+	Vector4(0.30, -0.50, 0.81, 0.17), Vector4(0.10, -0.62, 0.78, 0.13), Vector4(0.50, -0.60, 0.62, -0.18), Vector4(0.18, 0.74, 0.64, 0.17),
+	Vector4(0.42, 0.72, 0.52, 0.13), Vector4(-0.36, 0.76, 0.52, -0.18),
+]
+const SEA_BED: float = -0.34
+
+static var _lobe_dirs: PackedVector3Array = PackedVector3Array()
+## Depth of the sea, written along with the land.
+static var _sea_bed: ImageTexture = null
+static var _isle_dirs: PackedVector3Array = PackedVector3Array()
+
 var _nodes: Array[Vector3] = []
 var _node_is_land: Array[bool] = []
 var _neighbors: Array = []
@@ -84,10 +109,13 @@ static func sample_height(dir_raw: Vector3) -> float:
 		sin(n.y * 4.7 + n.z * 2.1 + 1.3) * 0.13 + sin(n.z * 11.3 - n.y * 6.1) * 0.055,
 		sin(n.z * 5.3 - n.x * 3.4 + 0.6) * 0.15 + sin(n.x * 12.7 + n.z * 5.2) * 0.060,
 		sin(n.x * 4.9 + n.y * 2.8 + 2.9) * 0.13 + sin(n.y * 10.9 - n.x * 7.3) * 0.055), n)
-	var h: float = -0.34
-	for lobe_v: Variant in CONTINENT_LOBES:
-		var lobe: Dictionary = lobe_v as Dictionary
-		var c: Vector3 = _safe_unit_dir(lobe["dir"] as Vector3, Vector3.UP)
+	if _lobe_dirs.is_empty():
+		for one: Dictionary in CONTINENT_LOBES:
+			_lobe_dirs.append((one["dir"] as Vector3).normalized())
+	var h: float = SEA_BED
+	for i: int in range(_lobe_dirs.size()):
+		var lobe: Dictionary = CONTINENT_LOBES[i]
+		var c: Vector3 = _lobe_dirs[i]
 		var rad: float = float(lobe["rad"])
 		var peak: float = float(lobe["peak"])
 		if not is_finite(rad) or rad <= 0.0 or not is_finite(peak):
@@ -100,12 +128,45 @@ static func sample_height(dir_raw: Vector3) -> float:
 			# Where two lobes meet, a soft fillet instead of a sharp notch in the coast.
 			var gap: float = maxf(0.0, 0.16 - absf(h - lift)) / 0.16
 			h = maxf(h, lift) + gap * gap * 0.04 * smoothstep(0.0, 0.2, smooth_f)
+	h = maxf(h, _isle_height(n + (bent - n) * 0.3 + _isle_bend(n)))
 	# Deterministic multi-frequency coastline detail
 	var n1: float = sin(n.x * 5.2 + n.z * 4.1) * cos(n.y * 5.7 - n.x * 2.3) * 0.10
 	var n2: float = sin(n.z * 10.3 - n.y * 8.4) * 0.045
 	var n3: float = sin(n.x * 21.0 + n.y * 13.0) * sin(n.z * 19.0 - n.y * 15.0) * 0.040
 	var total: float = h + n1 + n2 + n3
 	return total if is_finite(total) else -0.34
+
+
+## Small waves in the lookup give every island its own bays and capes.
+static func _isle_bend(n: Vector3) -> Vector3:
+	return Vector3(
+		sin(n.y * 17.0 + n.z * 9.0) * 0.045 + sin(n.z * 31.0 - n.y * 23.0) * 0.018,
+		sin(n.z * 15.0 - n.x * 12.0 + 1.7) * 0.045 + sin(n.x * 29.0 + n.z * 25.0) * 0.018,
+		sin(n.x * 18.0 + n.y * 11.0 + 0.8) * 0.045 + sin(n.y * 33.0 - n.x * 21.0) * 0.018)
+
+
+## How far the islands lift the sea bed here, SEA_BED where there are none.
+static func _isle_height(at: Vector3) -> float:
+	if _isle_dirs.is_empty():
+		for one: Vector4 in ISLES:
+			_isle_dirs.append(Vector3(one.x, one.y, one.z).normalized())
+	var top: float = SEA_BED
+	for i: int in range(_isle_dirs.size()):
+		var away: float = at.distance_squared_to(_isle_dirs[i])
+		if away > 0.21:
+			continue
+		var reach: float = ISLES[i].w
+		var part: float = sqrt(away) / absf(reach)
+		if part >= 1.6:
+			continue
+		# Shallow water all around, wider than the island itself.
+		top = maxf(top, SEA_BED + smoothstep(1.6, 0.7, part) * 0.20)
+		if reach > 0.0:
+			top = maxf(top, SEA_BED + smoothstep(1.0, 0.0, part) * (0.42 + reach * 1.9))
+		else:
+			# A ring of sand, broken by the noise of the coast, around a shallow lagoon.
+			top = maxf(top, SEA_BED + maxf(smoothstep(0.34, 0.0, absf(part - 0.62)) * 0.46, smoothstep(0.9, 0.5, part) * 0.27))
+	return top
 
 
 static func is_land(dir_raw: Vector3) -> bool:
@@ -180,6 +241,8 @@ func _build_sphere_graph(count: int) -> void:
 	_neighbors.clear()
 	if count <= 0:
 		return
+	# Nodes at an island have no neighbours, so it is no bridge for wagons and no way for ships.
+	var wild: Array[bool] = []
 	var golden: float = PI * (3.0 - sqrt(5.0))
 	var denom: float = maxf(1.0, float(count - 1))
 	for i: int in range(count):
@@ -190,6 +253,7 @@ func _build_sphere_graph(count: int) -> void:
 		_nodes.append(pt)
 		_node_is_land.append(is_land(pt))
 		_neighbors.append([])
+		wild.append(_isle_height(pt + _isle_bend(pt)) > -0.10)
 
 	# Connect each node to nearby neighbors on the sphere
 	var max_chord: float = 0.34
@@ -197,10 +261,14 @@ func _build_sphere_graph(count: int) -> void:
 		var ni: Vector3 = _nodes[i]
 		var nb_list: Array = _neighbors[i]
 		for j: int in range(i + 1, count):
-			if ni.distance_to(_nodes[j]) <= max_chord:
+			if not wild[i] and not wild[j] and ni.distance_to(_nodes[j]) <= max_chord and not _is_isle((ni + _nodes[j]).normalized()):
 				nb_list.append(j)
 				var nb_j: Array = _neighbors[j]
 				nb_j.append(i)
+
+
+static func _is_isle(n: Vector3) -> bool:
+	return _isle_height(n + _isle_bend(n)) > -0.05
 
 
 func _nearest_graph_node(dir_n: Vector3, want_land: bool) -> int:
@@ -208,7 +276,7 @@ func _nearest_graph_node(dir_n: Vector3, want_land: bool) -> int:
 	var best_idx: int = -1
 	var best_dot: float = -2.0
 	for i: int in range(_nodes.size()):
-		if _node_is_land[i] != want_land:
+		if _node_is_land[i] != want_land or (_neighbors[i] as Array).is_empty():
 			continue
 		var d: float = _nodes[i].dot(target)
 		if is_finite(d) and d > best_dot:
@@ -446,6 +514,9 @@ static func build_planet_visuals(globe_root: Node3D) -> void:
 	terrain_mi.mesh = terrain_mesh
 	terrain_mi.material_override = LookKit.make_globe_material(GLOBE_RADIUS, LAND_HEIGHT_SCALE)
 	globe_root.add_child(terrain_mi)
+	if ocean_mat is ShaderMaterial:
+		(ocean_mat as ShaderMaterial).set_shader_parameter("sea_bed", _sea_bed)
+		(ocean_mat as ShaderMaterial).set_shader_parameter("has_bed", 1.0)
 
 	# 2b. Soft Translucent Planet Cloud Layer
 	var clouds: MeshInstance3D = MeshInstance3D.new()
@@ -485,6 +556,7 @@ static func _build_displaced_terrain_mesh(lon_segs: int, lat_segs: int) -> Array
 	var st: SurfaceTool = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
+	var bed: PackedFloat32Array = PackedFloat32Array()
 	var grid_pos: Array = []
 	var grid_col: Array = []
 	for lat: int in range(safe_lat + 1):
@@ -502,6 +574,9 @@ static func _build_displaced_terrain_mesh(lon_segs: int, lat_segs: int) -> Array
 			# Land slopes continuously below the sea, so the waterline is a clean cut.
 			var r: float = GLOBE_RADIUS + clampf(h, -0.25, 0.95) * LAND_HEIGHT_SCALE
 			var col: Color = Color.WHITE
+			if lon < safe_lon:
+				# 0 is the deep sea, 0.8 the waterline.
+				bed.append(clampf((h + 0.40) * 2.0, 0.0, 1.0))
 			row_p.append(dir * r)
 			row_c.append(col)
 		grid_pos.append(row_p)
@@ -539,8 +614,25 @@ static func _build_displaced_terrain_mesh(lon_segs: int, lat_segs: int) -> Array
 			st.set_color(col11)
 			st.add_vertex(p11)
 
+	_sea_bed = _paint_sea_bed(bed, safe_lon)
 	st.generate_normals()
 	return st.commit()
+
+
+## Red is the height of the sea bed, green how steep it is: waves break on a slope, not on a sandbank.
+static func _paint_sea_bed(bed: PackedFloat32Array, wide: int) -> ImageTexture:
+	var tall: int = bed.size() / wide
+	var image: Image = Image.create_empty(wide, tall, false, Image.FORMAT_RGH)
+	for y: int in range(tall):
+		var up: int = maxi(0, y - 1)
+		var down: int = mini(tall - 1, y + 1)
+		var step_down: float = PI / float(tall - 1) * float(down - up)
+		var step_right: float = 2.0 * TAU / float(wide) * maxf(0.1, sin(PI * float(y) / float(tall - 1)))
+		for x: int in range(wide):
+			var south: float = (bed[down * wide + x] - bed[up * wide + x]) / step_down
+			var east: float = (bed[y * wide + (x + 1) % wide] - bed[y * wide + posmod(x - 1, wide)]) / step_right
+			image.set_pixel(x, y, Color(bed[y * wide + x], smoothstep(0.8, 2.4, sqrt(south * south + east * east)), 0.0))
+	return ImageTexture.create_from_image(image)
 
 
 ## Mountain chains on the high ground and groves on the green, one draw call each.
@@ -590,7 +682,7 @@ static func place_nature(avoid_normals: Array[Vector3]) -> Dictionary:
 	for i: int in range(count):
 		var dir: Vector3 = _spiral_dir((i * 7 + 13) % count, count)
 		var h: float = sample_height(dir)
-		if hearts.size() >= 90 or h < 0.12 or h > 0.46 or _is_too_close_to_list(dir, avoid_normals, 0.21) or _is_too_close_to_list(dir, hearts, 0.10):
+		if hearts.size() >= 110 or h < 0.12 or h > 0.46 or _is_too_close_to_list(dir, avoid_normals, 0.21) or _is_too_close_to_list(dir, hearts, 0.10):
 			continue
 		hearts.append(dir)
 		var leaf: Color = Color(0.20, 0.52, 0.20).lerp(Color(0.46, 0.68, 0.22), dice.randf())

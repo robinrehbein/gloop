@@ -7,6 +7,13 @@ uniform vec4 foam_color : source_color = vec4(0.80, 0.95, 1.0, 0.92);
 uniform float wave_speed : hint_range(0.1, 4.0) = 0.85;
 uniform float ripple_scale : hint_range(2.0, 32.0) = 14.0;
 
+// Depth below the surface, painted from the same heights as the land: 0 deep, 0.8 waterline.
+// Green is how steep the bed is, that is where waves break.
+uniform sampler2D sea_bed : filter_linear, repeat_enable, hint_default_black;
+uniform float has_bed = 0.0;
+uniform vec3 lagoon_color : source_color = vec3(0.16, 0.80, 0.74);
+uniform vec3 reef_color : source_color = vec3(0.05, 0.40, 0.42);
+
 varying vec3 v_obj_dir;
 
 // Artifact-free 3D hash (Dave Hoskins) — clean on mobile & desktop GPUs
@@ -27,6 +34,28 @@ float vnoise3(vec3 x) {
 			mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
 		f.z
 	);
+}
+
+// The same noise in w together with its slope in xyz, for the price of one lookup.
+vec4 vnoise3_slope(vec3 x) {
+	vec3 i = floor(x);
+	vec3 f = fract(x);
+	vec3 u = f * f * (3.0 - 2.0 * f);
+	vec3 du = 6.0 * f * (1.0 - f);
+	float a = hash3(i);
+	float b = hash3(i + vec3(1.0, 0.0, 0.0));
+	float c = hash3(i + vec3(0.0, 1.0, 0.0));
+	float e = hash3(i + vec3(1.0, 1.0, 0.0));
+	float a2 = hash3(i + vec3(0.0, 0.0, 1.0));
+	float b2 = hash3(i + vec3(1.0, 0.0, 1.0));
+	float c2 = hash3(i + vec3(0.0, 1.0, 1.0));
+	float e2 = hash3(i + vec3(1.0, 1.0, 1.0));
+	vec4 row = mix(vec4(a, c, a2, c2), vec4(b, e, b2, e2), u.x);
+	vec4 dx = vec4(b, e, b2, e2) - vec4(a, c, a2, c2);
+	vec2 col = mix(row.xz, row.yw, u.y);
+	vec2 dx2 = mix(dx.xz, dx.yw, u.y);
+	vec2 dy2 = row.yw - row.xz;
+	return vec4(du * vec3(mix(dx2.x, dx2.y, u.z), mix(dy2.x, dy2.y, u.z), col.y - col.x), mix(col.x, col.y, u.z));
 }
 
 void vertex() {
@@ -57,16 +86,13 @@ void fragment() {
 	float fine_scale_b = ripple_scale * 5.8;
 	vec3 pa = d * fine_scale_a + vec3(t * 0.28, t * 0.14, -t * 0.22);
 	vec3 pb = d * fine_scale_b + vec3(-t * 0.22, t * 0.26, t * 0.19);
-	float na = vnoise3(pa);
+	vec4 swell = vnoise3_slope(pa);
+	float na = swell.w;
 	float nb = vnoise3(pb);
 	float micro_wave = na * 0.55 + nb * 0.45;
 
 	// Subtle 3D tangent-projected micro-normal perturbation (zero polar UV pinching)
-	float eps = 0.08;
-	float gx = vnoise3(pa + vec3(eps, 0.0, 0.0)) - na;
-	float gy = vnoise3(pa + vec3(0.0, eps, 0.0)) - na;
-	float gz = vnoise3(pa + vec3(0.0, 0.0, eps)) - na;
-	vec3 grad_obj = vec3(gx, gy, gz);
+	vec3 grad_obj = swell.xyz * 0.08;
 	vec3 grad_view = (VIEW_MATRIX * (MODEL_MATRIX * vec4(grad_obj, 0.0))).xyz;
 	vec3 n_base = normalize(NORMAL);
 	vec3 tang_grad = grad_view - dot(grad_view, n_base) * n_base;
@@ -86,6 +112,26 @@ void fragment() {
 	vec3 water_rgb = mix(abyss_sapphire, mid_cerulean, depth_mix);
 	// Softly weave animated latitude current ribbons (subtle, never spotted)
 	water_rgb = mix(water_rgb, shallow_color.rgb, current_band * (0.11 + coastal_shelf * 0.06));
+
+	// The sea bed shines through where it is shallow: shelf, lagoon, dark reefs, surf at the beach.
+	if (has_bed > 0.0) {
+		float lat = acos(clamp(d.y, -1.0, 1.0)) / PI;
+		vec2 at = vec2(atan(d.z, d.x) / TAU + 0.5 / 216.0, (lat * 120.0 + 0.5) / 121.0);
+		vec2 ground = textureLod(sea_bed, at, 0.0).rg;
+		float bed = ground.r;
+		// Most of the sea is deep, there the pattern of the shallows is not worked out at all.
+		if (bed > 0.18) {
+			float patchy = vnoise3(d * 15.0);
+			float rise = bed + (patchy - 0.5) * 0.10;
+			water_rgb = mix(water_rgb, mix(shallow_color.rgb, lagoon_color, 0.25), smoothstep(0.24, 0.52, rise) * 0.75);
+			water_rgb = mix(water_rgb, lagoon_color, smoothstep(0.50, 0.74, rise) * 0.85);
+			float reef = smoothstep(0.52, 0.70, vnoise3(d.yzx * 30.0 + sin(d.zxy * 41.0 + patchy * 4.0) * 1.3)) * smoothstep(0.40, 0.55, rise) * (1.0 - smoothstep(0.68, 0.76, rise));
+			water_rgb = mix(water_rgb, reef_color, reef * 0.55);
+			float roll = 0.5 + 0.5 * sin(bed * 60.0 - t * 1.6 + patchy * 5.0);
+			float surf = smoothstep(0.66, 0.78, bed) * smoothstep(0.55, 0.95, roll) * ground.g;
+			water_rgb = mix(water_rgb, vec3(0.92, 0.98, 1.0), surf * 0.7);
+		}
+	}
 
 	// Delicate pearlescent coastal shimmer (soft opal-aqua <-> whisper of pearl-lilac, ACES-safe)
 	float pearl_phase = ndotv * 4.2 + micro_wave * 1.4 + current_band * 0.9 - t * 0.12;
