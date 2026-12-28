@@ -3,6 +3,8 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 
 // Planet surface shaded from its own height, so coasts and biomes stay smooth.
 uniform sampler2D grass_tex : source_color, filter_linear_mipmap, repeat_enable;
+// Painted from what stands on the land: red = shade under trees, green = scree around rocks.
+uniform sampler2D ground_map : filter_linear, repeat_enable, hint_default_black;
 uniform float globe_radius = 10.5;
 uniform float height_scale = 0.62;
 uniform vec3 sand_color : source_color = vec3(0.86, 0.74, 0.52);
@@ -60,7 +62,10 @@ void fragment() {
 	col = mix(col, rock_color, smoothstep(0.52, 0.66, hn));
 	col = mix(col, snow_color, smoothstep(0.72, 0.84, hn));
 	col = mix(col, snow_color, smoothstep(0.80, 0.90, abs(dir.y) + (mid - 0.5) * 0.12));
+	vec2 ground = textureLod(ground_map, vec2(atan(dir.z, dir.x) / TAU + 0.5, acos(clamp(dir.y, -1.0, 1.0)) / PI), 0.0).rg;
+	col = mix(col, rock_color, smoothstep(0.25, 0.75, ground.g + (fine - 0.5) * 0.5));
 	col *= detail * mix(0.86, 1.10, fine);
+	col *= mix(vec3(1.0), vec3(0.30, 0.42, 0.40), ground.r);
 
 	float vein = 1.0 - smoothstep(0.0, 0.022, abs(noise3(v_obj * 1.15 + 90.0) - 0.5));
 	float green = smoothstep(0.12, 0.20, hn) * (1.0 - smoothstep(0.46, 0.56, hn));

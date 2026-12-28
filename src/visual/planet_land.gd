@@ -7,6 +7,7 @@ extends RefCounted
 const HIGH_SEA: float = 0.50
 
 static var _tree: ArrayMesh = null
+static var _fir: ArrayMesh = null
 static var _peak: ArrayMesh = null
 
 
@@ -94,78 +95,129 @@ static func crowd(title: String, mesh: Mesh, spots: Array[Transform3D], tints: A
 	return node
 
 
-## A craggy toy peak, one unit tall: ribs run down from the tip, snow on top, grass at the foot.
+## A toy mountain, one unit tall: ridges run down from the summit and flatten out, so neighbours grow into a range.
+## Vertex colour: r = how far out of the hollows, g = height.
 static func peak_mesh() -> ArrayMesh:
 	if _peak != null:
 		return _peak
 	var tool: SurfaceTool = SurfaceTool.new()
 	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	const SIDES: int = 14
-	const RINGS: int = 7
+	const SIDES: int = 40
+	const RINGS: int = 11
 	for ring: int in range(RINGS):
 		for side: int in range(SIDES):
 			for corner: Vector2i in [Vector2i(0, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1)]:
-				var p: Vector3 = _peak_point((side + corner.x) % SIDES, SIDES, float(ring + corner.y) / float(RINGS))
-				var rib: float = 0.5 + 0.5 * cos(float((side + corner.x) % SIDES) * PI)
-				var tone: Color = Color(0.33, 0.29, 0.27).lerp(Color(0.47, 0.41, 0.36), rib)
-				tone = tone.lerp(Color(0.30, 0.46, 0.20), 1.0 - smoothstep(0.04, 0.30, p.y + rib * 0.06))
-				tone = tone.lerp(Color(0.90, 0.94, 0.97), smoothstep(0.66, 0.78, p.y + rib * 0.10))
-				tool.set_color(tone)
+				if ring == RINGS - 1 and corner == Vector2i(1, 1):
+					corner = Vector2i(0, 1)
+				var turn: float = float((side + corner.x) % SIDES) / float(SIDES) * TAU
+				var out: float = pow(1.0 - float(ring + corner.y) / float(RINGS), 1.25)
+				var info: Vector2 = _peak_height(turn, out)
+				tool.set_color(Color(info.y, clampf(info.x, 0.0, 1.0), 0.0))
 				tool.set_smooth_group(0)
-				tool.add_vertex(p)
+				tool.add_vertex(Vector3(cos(turn) * out, info.x, sin(turn) * out))
 	tool.index()
 	tool.generate_normals()
-	tool.set_material(_toy_material())
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = load("res://src/shaders/gloop_peak.gdshader") as Shader
+	tool.set_material(mat)
 	_peak = tool.commit()
 	return _peak
 
 
-static func _peak_point(side: int, sides: int, up: float) -> Vector3:
-	var turn: float = float(side) / float(sides) * TAU
-	var rib: float = 1.0 if side % 2 == 0 else 0.80
-	# A lower shoulder beside the summit keeps it from looking like a tent.
-	var shoulder: float = maxf(0.0, cos(turn - 0.9)) * smoothstep(0.75, 0.35, up) * 0.24
-	var wide: float = 0.60 * (pow(1.0 - up, 0.85) * lerpf(rib, 1.0, up * up) + shoulder) + 0.035 * (1.0 - up)
-	wide *= 1.0 + 0.10 * sin(turn * 3.0 + up * 9.0) * (1.0 - up)
-	return Vector3(cos(turn) * wide, up + 0.05 * sin(turn * 5.0) * sin(up * PI), sin(turn) * wide)
+## Height at a place on the foot (out = 0 summit, 1 rim) and how far it lies out of the hollows.
+static func _peak_height(turn: float, out: float) -> Vector2:
+	var at: Vector3 = Vector3(cos(turn), 0.0, sin(turn)) * out
+	var bend: float = (_noise(at * 2.6 + Vector3.ONE * 9.0) - 0.5) * 2.2
+	# Five main ridges that wind on their way down, smaller ones between them.
+	var ridge: float = 1.0 - absf(sin(turn * 2.5 + bend * out * 1.6))
+	var small: float = 1.0 - absf(_noise(at * 7.0 + Vector3.ONE * 31.0) * 2.0 - 1.0)
+	var crest: float = clampf(ridge * 0.62 + small * 0.38, 0.0, 1.0)
+	# Ridges reach further out than hollows, so the foot is ragged and not a disc.
+	var cone: float = pow(maxf(0.0, 1.0 - out * lerpf(1.42, 0.98, crest)), 1.35)
+	var rise: float = cone + (crest - 0.5) * 0.62 * out * (1.0 - out)
+	# A second, lower summit beside the first.
+	rise += 0.22 * exp(-at.distance_squared_to(Vector3(0.30, 0.0, 0.14)) * 32.0)
+	return Vector2(rise - 0.42 * smoothstep(0.50, 1.0, out), lerpf(0.75, crest, smoothstep(0.0, 0.2, out)))
 
 
-## A round toy tree, one unit tall: trunk and three leaf balls, light on top and dark below.
+## A round toy tree, one unit tall: trunk and a crown of a few lumps, light on top and dark below.
 static func tree_mesh() -> ArrayMesh:
-	if _tree != null:
-		return _tree
-	var tool: SurfaceTool = SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var balls: Array = [
-		[Vector3(0.0, 0.22, 0.0), Vector3(0.07, 0.26, 0.07), Color(0.62, 0.42, 0.30)],
-		[Vector3(0.16, 0.52, 0.06), Vector3(0.25, 0.21, 0.25), Color(0.72, 0.72, 0.72)],
-		[Vector3(-0.15, 0.56, -0.06), Vector3(0.26, 0.23, 0.26), Color(0.84, 0.84, 0.84)],
-		[Vector3(0.0, 0.76, 0.02), Vector3(0.24, 0.24, 0.24), Color.WHITE],
-	]
-	var ball: SphereMesh = SphereMesh.new()
-	ball.radius = 1.0
-	ball.height = 2.0
-	ball.radial_segments = 8
-	ball.rings = 4
-	var shape: Array = ball.get_mesh_arrays()
-	for info: Array in balls:
-		for i: int in shape[Mesh.ARRAY_INDEX]:
-			var p: Vector3 = shape[Mesh.ARRAY_VERTEX][i]
-			tool.set_color((info[2] as Color) * lerpf(0.62, 1.0, p.y * 0.5 + 0.5))
-			tool.set_normal((p / (info[1] as Vector3)).normalized())
-			tool.add_vertex((info[0] as Vector3) + p * (info[1] as Vector3))
-	tool.index()
-	tool.set_material(_toy_material())
-	_tree = tool.commit()
+	if _tree == null:
+		_tree = _grow([
+			[Vector3(0.0, 0.62, 0.0), Vector3(0.37, 0.36, 0.37), 9, 6, Color.WHITE],
+		], 0.20)
 	return _tree
 
 
-static func _toy_material() -> StandardMaterial3D:
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.vertex_color_use_as_albedo = true
-	mat.vertex_color_is_srgb = true
-	mat.roughness = 0.85
-	return mat
+## A slender tree with three skirts, for cold and high ground.
+static func fir_mesh() -> ArrayMesh:
+	if _fir == null:
+		_fir = _grow([
+			[Vector3(0.0, 0.36, 0.0), Vector3(0.32, 0.22, 0.32), 8, 0, Color(0.72, 0.76, 0.78)],
+			[Vector3(0.0, 0.58, 0.0), Vector3(0.25, 0.21, 0.25), 8, 0, Color(0.86, 0.88, 0.88)],
+			[Vector3(0.0, 0.80, 0.0), Vector3(0.17, 0.24, 0.17), 7, 0, Color.WHITE],
+		], 0.0)
+	return _fir
+
+
+## Builds a tree from parts: middle, half size, sides, rings (0 = cone), tone. `lumps` dents the round ones.
+static func _grow(parts: Array, lumps: float) -> ArrayMesh:
+	var tool: SurfaceTool = SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	parts.push_front([Vector3(0.0, 0.18, 0.0), Vector3(0.06, 0.24, 0.06), 5, 0, Color(0.62, 0.40, 0.28)])
+	for part: Array in parts:
+		var sides: int = part[2]
+		var rows: int = part[3] if part[3] > 0 else 2
+		for row: int in range(rows):
+			for side: int in range(sides):
+				for corner: Vector2i in [Vector2i(0, 0), Vector2i(0, 1), Vector2i(1, 0), Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1)]:
+					var turn: float = float((side + corner.x) % sides) / float(sides) * TAU
+					var step: int = row + corner.y
+					var p: Vector3
+					if part[3] > 0:
+						var down: float = float(step) / float(rows) * PI
+						p = Vector3(cos(turn) * sin(down), cos(down), sin(turn) * sin(down))
+						p *= 1.0 + lumps * (_noise(p * 2.4 + Vector3.ONE * 17.0) - 0.5) * 2.0
+					else:
+						# Tip, rim, and the underside drawn in again.
+						p = [Vector3.UP, Vector3(cos(turn), -0.80, sin(turn)), Vector3(cos(turn) * 0.2, -0.95, sin(turn) * 0.2)][step]
+					tool.set_color((part[4] as Color) * lerpf(0.42 if part[3] > 0 else 0.52, 1.0, clampf(p.y * 0.5 + 0.5, 0.0, 1.0)))
+					# The underside of a skirt keeps its own normals, or the rim turns dark.
+					tool.set_smooth_group(0 if part[3] > 0 else row)
+					tool.add_vertex((part[0] as Vector3) + p * (part[1] as Vector3))
+	tool.index()
+	tool.generate_normals()
+	var mat: ShaderMaterial = ShaderMaterial.new()
+	mat.shader = load("res://src/shaders/gloop_toy_tree.gdshader") as Shader
+	tool.set_material(mat)
+	return tool.commit()
+
+
+## Paints soft spots onto a map of the ball: red darkens the ground, green turns it to scree.
+## Each spot: direction, reach in radians, red, green. Read it with the angle and height of a direction.
+static func ground_map(spots: Array, wide: int = 1024) -> ImageTexture:
+	var tall: int = wide / 2
+	var data: PackedByteArray = PackedByteArray()
+	data.resize(wide * tall * 2)
+	for spot: Array in spots:
+		var dir: Vector3 = (spot[0] as Vector3).normalized()
+		var reach: float = spot[1]
+		var mid: Vector2 = Vector2(atan2(dir.z, dir.x) / TAU + 0.5, acos(clampf(dir.y, -1.0, 1.0)) / PI) * Vector2(wide, tall)
+		var up: int = ceili(reach / PI * tall)
+		var across: int = mini(ceili(reach / PI * tall / maxf(0.05, sqrt(1.0 - dir.y * dir.y))) + 1, wide / 2)
+		for y: int in range(maxi(0, int(mid.y) - up), mini(tall, int(mid.y) + up + 1)):
+			var lat: float = (float(y) + 0.5) / float(tall) * PI
+			for x: int in range(int(mid.x) - across, int(mid.x) + across + 1):
+				var lon: float = ((float(x) + 0.5) / float(wide) - 0.5) * TAU
+				var here: Vector3 = Vector3(sin(lat) * cos(lon), cos(lat), sin(lat) * sin(lon))
+				var near: float = 1.0 - here.distance_to(dir) / reach
+				if near <= 0.0:
+					continue
+				near = minf(1.0, near * 1.8)
+				var cell: int = (y * wide + posmod(x, wide)) * 2
+				data[cell] = maxi(data[cell], int(255.0 * near * float(spot[2])))
+				data[cell + 1] = maxi(data[cell + 1], int(255.0 * near * float(spot[3])))
+	return ImageTexture.create_from_image(Image.create_from_data(wide, tall, false, Image.FORMAT_RG8, data))
 
 
 static func _hash31(p: Vector3) -> float:

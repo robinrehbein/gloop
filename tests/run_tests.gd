@@ -7679,6 +7679,7 @@ func _test_planet_looks() -> void:
 	_test_city_orders()
 	_test_traces()
 	await _test_city_builder()
+	_test_toy_land()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -8817,3 +8818,27 @@ func _test_nest_visit() -> void:
 	var fresh: Array = swm.call("fresh_dances", [{"at": 30.0, "by": "@B", "look": look, "rounds": good}, {"at": 20.0, "by": "@A", "look": look, "rounds": good}, {"at": 40.0, "by": "@C", "look": {}, "rounds": good}, 7])
 	swm.set("_device_settings", settings)
 	_assert(fresh.map(func(d: Dictionary) -> String: return d["by"]) == ["@B"], "R251: Dances from the network are shown once")
+
+
+func _test_toy_land() -> void:
+	print("--- R252: mountains, trees and the painted ground of the city planet ---")
+	var peak: ArrayMesh = PlanetLand.peak_mesh()
+	var box: AABB = peak.get_aabb()
+	_assert(box.end.y > 0.9 and box.end.y < 1.2 and box.position.y < -0.25, "R252: a mountain is about one unit tall and its foot sinks into the ground")
+	for mesh: ArrayMesh in [PlanetLand.tree_mesh(), PlanetLand.fir_mesh()]:
+		var tris: int = mesh.surface_get_array_index_len(0) / 3
+		_assert(tris > 40 and tris < 200, "R252: a toy tree stays cheap (%d triangles)" % tris)
+		_assert(mesh.get_aabb().end.y > 0.9 and mesh.get_aabb().end.y < 1.15, "R252: a toy tree is one unit tall")
+	# Read the map the way the shader does, also where the angle wraps around and near a pole.
+	for dir: Vector3 in [Vector3(-1.0, 0.05, 0.001).normalized(), Vector3(-1.0, 0.05, -0.001).normalized(), Vector3(0.1, 0.95, 0.1).normalized(), Vector3(0.3, -0.4, 0.8).normalized()]:
+		var img: Image = PlanetLand.ground_map([[dir, 0.05, 1.0, 0.5]], 512).get_image()
+		var read: Callable = func(d: Vector3) -> Color:
+			return img.get_pixel(clampi(int((atan2(d.z, d.x) / TAU + 0.5) * 512.0), 0, 511), clampi(int(acos(d.y) / PI * 256.0), 0, 255))
+		var here: Color = read.call(dir)
+		_assert(here.r > 0.9 and absf(here.g - 0.5) < 0.06, "R252: a spot is painted where it was asked for %s" % dir)
+		_assert((read.call(-dir) as Color).r == 0.0 and (read.call((dir + Vector3(0.0, 0.0, 0.14)).normalized()) as Color).r == 0.0, "R252: and nowhere else")
+	var nature: Dictionary = load("res://src/stages/civ/civ_globe_nav.gd").place_nature([] as Array[Vector3])
+	_assert(nature["firs"].size() == nature["fir_tints"].size() and nature["firs"].size() > 40 and nature["trees"].size() > nature["firs"].size() / 2, "R252: both kinds of trees grow (%d round, %d firs, %d peaks)" % [nature["trees"].size(), nature["firs"].size(), nature["rocks"].size()])
+	var from: int = Time.get_ticks_msec()
+	PlanetLand.ground_map(nature["ground"])
+	print("ground map ms ", Time.get_ticks_msec() - from)

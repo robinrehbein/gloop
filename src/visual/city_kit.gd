@@ -24,7 +24,7 @@ const GROUND_TOP: float = 0.13
 ## Where the wall stands, as a share of the way to the rim.
 const WALL_AT: float = 0.90
 ## Mouth of the tallest chimney, where steam starts.
-const VENT_MOUTH: Vector3 = Vector3(0.0, 0.74, 0.15)
+const VENT_MOUTH: Vector3 = Vector3(0.0, 0.64, 0.08)
 
 # Profiles run from the foot upwards as (radius, height), both relative.
 const PROFILE_TOWER: Array[Vector2] = [
@@ -42,6 +42,12 @@ const PROFILE_CHIMNEY: Array[Vector2] = [
 const PROFILE_THROAT: Array[Vector2] = [Vector2(0.38, 0.98), Vector2(0.30, 0.90), Vector2(0.0, 0.84)]
 const PROFILE_BASIN: Array[Vector2] = [
 	Vector2(1.0, 0.0), Vector2(1.0, 0.70), Vector2(0.92, 1.0), Vector2(0.80, 0.90), Vector2(0.0, 0.80),
+]
+
+const PROFILE_POOL: Array[Vector2] = [Vector2(0.84, 0.92), Vector2(0.0, 0.96)]
+const PROFILE_MOUND: Array[Vector2] = [
+	Vector2(1.0, 0.0), Vector2(0.95, 0.22), Vector2(0.80, 0.30), Vector2(0.76, 0.52),
+	Vector2(0.60, 0.60), Vector2(0.55, 0.82), Vector2(0.36, 0.92), Vector2(0.0, 1.0),
 ]
 
 static var _mesh_cache: Dictionary = {}
@@ -271,17 +277,22 @@ static func _build_vent_mesh() -> ArrayMesh:
 	var b: Builder = Builder.new()
 	# Position, radius and height of each chimney; the first one carries the steam.
 	var stacks: Array[Array] = [
-		[Vector3(0.0, -0.08, 0.0), 0.34, 0.86, Vector2(0.0, 0.18)],
-		[Vector3(-0.27, -0.08, 0.09), 0.24, 0.56, Vector2(-0.18, 0.18)],
-		[Vector3(0.26, -0.08, 0.04), 0.22, 0.66, Vector2(0.16, 0.16)],
-		[Vector3(0.06, -0.08, -0.27), 0.21, 0.38, Vector2(0.06, 0.0)],
+		[Vector3(0.0, 0.10, -0.04), 0.25, 0.55, Vector2(0.0, 0.22)],
+		[Vector3(-0.20, 0.08, 0.02), 0.17, 0.34, Vector2(-0.22, 0.16)],
+		[Vector3(0.18, 0.08, 0.01), 0.16, 0.42, Vector2(0.20, 0.16)],
+		[Vector3(0.05, 0.08, -0.21), 0.15, 0.26, Vector2(0.06, -0.10)],
 	]
+	# Sinter terraces around the chimneys, each holding a pool of glowing brine.
+	b.revolve(PROFILE_MOUND, Vector3(0.0, -0.06, 0.0), 0.53, 0.26, Vector2.ZERO, Color.WHITE, 0.0, false, Vector2(6.0, 7.0), 26)
+	for i: int in range(6):
+		var way: Vector2 = Vector2.from_angle(float(i) * TAU / 6.0 + 0.35 * sin(float(i) * 2.3))
+		var far: float = 0.35 + 0.04 * float(i % 2)
+		var pool: Vector3 = Vector3(way.x * far, 0.08 - 0.02 * float(i % 2), way.y * far)
+		b.revolve(PROFILE_BASIN, pool, 0.078 + 0.020 * float(i % 3), 0.07, Vector2.ZERO, Color.WHITE, 1.0, false, Vector2(6.0, 7.0), 12)
+		b.revolve(PROFILE_POOL, pool, 0.078 + 0.020 * float(i % 3), 0.07, Vector2.ZERO, Color.WHITE, 1.0, true, Vector2.ONE, 12)
 	for s: Array in stacks:
 		b.revolve(PROFILE_CHIMNEY, s[0], s[1], s[2], s[3], Color.WHITE)
 		b.revolve(PROFILE_THROAT, s[0], s[1], s[2], s[3], Color.WHITE, 0.0, true)
-	for i: int in range(5):
-		var d: Vector2 = Vector2.from_angle(float(i) * TAU / 5.0 + 0.9)
-		b.revolve(PROFILE_TOWER, Vector3(d.x * 0.42, -0.06, d.y * 0.42), 0.05, 0.20 + 0.06 * float(i % 3), d * 0.5, Color.WHITE, 0.0, true, Vector2.ONE, 6)
 	return b.commit()
 
 
