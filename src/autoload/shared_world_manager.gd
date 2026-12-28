@@ -340,6 +340,18 @@ func mark_gift_seen(at: int) -> void:
 	_store_device_setting("gift_seen", maxi(at, gift_seen()))
 
 
+## How many stamps of the own travelling crate have been told here. The one of its owner is no news.
+func crate_told(id: int) -> int:
+	var both: Variant = _device_settings.get("crate_told")
+	if both is Array and (both as Array).size() == 2 and _clamp_number(both[0], 9007199254740991) == id:
+		return maxi(1, _clamp_number(both[1], CrateRules.FULL))
+	return 1
+
+
+func mark_crate_told(id: int, count: int) -> void:
+	_store_device_setting("crate_told", [id, count])
+
+
 ## The bond the player has been told of, empty without one.
 func bond_known() -> String:
 	return str(_device_settings.get("bond_known", ""))

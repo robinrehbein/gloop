@@ -903,6 +903,73 @@ class TestAsyncMultiplayer(unittest.TestCase):
         _, body = self.request("/v1/trace/sync", {"player_id": "tom", **ask}, TOKEN_B)
         self.assertNotIn("@mia", [t["by"] for t in body["traces"]])
 
+    def crate(self, pid: str, token: str, **payload: Any) -> dict[str, Any]:
+        status, body = self.request("/v1/crate", {"player_id": pid, **payload}, token)
+        self.assertEqual(status, 200, body)
+        return body
+
+    def test_a_crate_travels_and_collects_stamps(self) -> None:
+        self.sync("mia", TOKEN_A)
+        self.sync("tom", TOKEN_B)
+        self.assertEqual((self.crate("mia", TOKEN_A)["mine"], self.crate("mia", TOKEN_A)["found"]), (None, None))
+        sent = self.crate("mia", TOKEN_A, deed="send", icon="star")
+        self.assertTrue(sent["counted"])
+        self.assertIsNone(sent["found"], "Nobody finds the own crate")
+        self.assertFalse(self.crate("mia", TOKEN_A, deed="send", icon="leaf")["counted"], "Only one is afloat")
+        found = self.crate("tom", TOKEN_B)["found"]
+        self.assertEqual(found["stamps"], [{"by": "@mia", "icon": "star"}])
+        self.assertNotIn("mia", json.dumps(found).replace("@mia", ""), "Player ids stay on the server")
+        self.assertFalse(self.crate("mia", TOKEN_A, deed="stamp", icon="leaf", crate=found["id"])["counted"])
+        after = self.crate("tom", TOKEN_B, deed="stamp", icon="heart", crate=found["id"])
+        self.assertTrue(after["counted"])
+        self.assertIsNone(after["found"])
+        self.assertFalse(self.crate("tom", TOKEN_B, deed="stamp", icon="star", crate=found["id"])["counted"], "One stamp each")
+        self.restart()
+        self.assertEqual(
+            self.crate("mia", TOKEN_A)["mine"]["stamps"], [{"by": "@mia", "icon": "star"}, {"by": "@tom", "icon": "heart"}]
+        )
+
+    def test_a_full_crate_makes_room_for_the_next(self) -> None:
+        self.sync("mia", TOKEN_A)
+        first = self.crate("mia", TOKEN_A, deed="send", icon="star")["mine"]["id"]
+        for i in range(gws.MAX_CRATE_STAMPS):
+            pid = "gast%d" % i
+            self.sync(pid)
+            answer = self.crate(pid, "token of " + pid, deed="stamp", icon="leaf", crate=first)
+            self.assertEqual(answer["counted"], i < gws.MAX_CRATE_STAMPS - 1)
+            self.assertIsNone(answer["found"])
+        fresh = self.crate("mia", TOKEN_A, deed="send", icon="heart")
+        self.assertTrue(fresh["counted"])
+        self.assertEqual((fresh["mine"]["id"] > first, len(fresh["mine"]["stamps"])), (True, 1))
+
+    def test_crates_are_limited_and_forgotten(self) -> None:
+        self.sync("mia", TOKEN_A)
+        for i in range(gws.MAX_CRATES_PER_DAY + 1):
+            pid = "gast%d" % i
+            self.sync(pid)
+            self.crate(pid, "token of " + pid, deed="send", icon="leaf")
+        for i in range(gws.MAX_CRATES_PER_DAY):
+            found = self.crate("mia", TOKEN_A)["found"]
+            self.assertEqual(found["stamps"][0]["by"], "@gast%d" % i, "The one waiting longest comes first")
+            self.assertTrue(self.crate("mia", TOKEN_A, deed="stamp", icon="sing", crate=found["id"])["counted"])
+        self.assertIsNone(self.crate("mia", TOKEN_A)["found"])
+        self.assertEqual(self.request("/v1/forget", {"player_id": "mia"}, TOKEN_A)[0], 200)
+        self.assertEqual(len(self.crate("gast0", "token of gast0")["mine"]["stamps"]), 1)
+        self.assertEqual(self.request("/v1/forget", {"player_id": "gast0"}, "token of gast0")[0], 200)
+        with self.server.store._lock:
+            left = self.server.store._db.execute("SELECT COUNT(*) FROM crate_stamps").fetchone()[0]
+        self.assertEqual(left, gws.MAX_CRATES_PER_DAY)
+
+    def test_odd_crates_are_refused(self) -> None:
+        self.sync("mia", TOKEN_A)
+        for payload in (
+            {"deed": "sink"}, {"deed": "send"}, {"deed": "send", "icon": "Hallo"}, {"deed": "send", "icon": ["star"]},
+            {"deed": "stamp", "icon": "star", "crate": "1"}, {"deed": "stamp", "icon": "star", "crate": True},
+            {"deed": "stamp", "icon": "star", "crate": -1}, {"deed": ["send"], "icon": "star"},
+        ):
+            self.assertEqual(self.request("/v1/crate", {"player_id": "mia", **payload}, TOKEN_A)[0], 400, payload)
+        self.assertEqual(self.request("/v1/crate", {"player_id": "mia"}, TOKEN_B)[0], 401)
+
     def test_too_many_parallel_requests_are_dropped(self) -> None:
         with mock.patch.object(gws, "MAX_CONCURRENT_REQUESTS", 1):
             self.restart()
