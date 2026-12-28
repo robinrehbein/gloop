@@ -8,6 +8,7 @@ const TALL: float = 26.0
 const FONT_SIZE: int = 14
 const SMALL: int = 11
 const EDGE: float = 8.0
+const ARROW: float = 20.0 # Room for the arrow of a flag that shows the way.
 ## The sides a flag tries, as turns away from its favourite one.
 const TURNS: Array[float] = [0.0, 0.45, -0.45, 0.9, -0.9, 1.5, -1.5, PI]
 ## A flag that had to give way goes back after its favourite side was free for so long.
@@ -30,6 +31,8 @@ class Flag:
 	var facing: float = 1.0
 	var reach: float = 1.25 # How far the place reaches from its middle, in world units.
 	var lean: Vector2 = Vector2.UP # Favourite side while it faces the camera.
+	var points: bool = false # Out of sight it waits at the edge of the screen and shows the way.
+	var way: Vector2 = Vector2.ZERO # Towards its place while it waits there.
 	var used: bool = false
 	var turn: float = 0.0
 	var free_for: float = 0.0
@@ -100,9 +103,13 @@ func arrange(cam: Camera3D, mid: Vector3, delta: float) -> void:
 			var mid_at: Vector2 = cam.unproject_position(one.spot)
 			var wide: float = mid_at.distance_to(cam.unproject_position(one.spot + cam.global_basis.x * one.reach)) * 0.8
 			bodies.append(Rect2(mid_at, Vector2.ZERO).grow(wide))
+	var away: Array[Flag] = []
 	for i: int in order:
 		var one: Flag = flags[i]
 		one.used = false
+		if one.points and (cam.is_position_behind(one.spot) or not view.has_point(cam.unproject_position(one.spot))):
+			away.append(one)
+			continue
 		if cam.is_position_behind(one.spot):
 			one.fade = 0.0
 			continue
@@ -128,6 +135,10 @@ func arrange(cam: Camera3D, mid: Vector3, delta: float) -> void:
 				one.turn = sides[k % sides.size()]
 				fits = true
 				break
+		if one.points and not fits:
+			away.append(one)
+			continue
+		one.way = Vector2.ZERO
 		one.fade = move_toward(one.fade, seen if fits else 0.0, delta * 5.0)
 		if not fits:
 			continue
@@ -137,7 +148,55 @@ func arrange(cam: Camera3D, mid: Vector3, delta: float) -> void:
 		one.shift = one.shift.lerp(goal, 1.0 - exp(-16.0 * delta)) if one.shift.is_finite() and one.fade > 0.05 else goal
 		one.box = Rect2(at + one.shift - size_f * 0.5, size_f)
 		one.foot = at + (one.box.get_center() - at).normalized() * reach * 0.62
+	for one: Flag in away:
+		_wait_at_edge(one, cam, view, taken, bodies, delta)
 	queue_redraw()
+
+
+## Slides along the edge, then inwards, until neither buttons nor other flags are in the way.
+func _wait_at_edge(one: Flag, cam: Camera3D, view: Rect2, taken: Array[Rect2], bodies: Array[Rect2], delta: float) -> void:
+	var mid: Vector2 = view.get_center()
+	var at: Vector2 = cam.unproject_position(one.spot)
+	if cam.is_position_behind(one.spot):
+		var there: Vector3 = cam.global_transform.affine_inverse() * one.spot
+		at = mid + Vector2(there.x, -there.y).normalized() * view.size.length()
+	var size_f: Vector2 = _size_of(one)
+	var room: Rect2 = view.grow(-ARROW)
+	room = Rect2(room.position + size_f * 0.5, room.size - size_f)
+	var start: Vector2 = at.clamp(room.position, room.end)
+	var sideways: bool = absf(at.x - start.x) >= absf(at.y - start.y)
+	var along: Vector2 = Vector2.DOWN if sideways else Vector2.RIGHT
+	var inward: Vector2 = Vector2(signf(mid.x - start.x), 0.0) if sideways else Vector2(0.0, signf(mid.y - start.y))
+	var goal: Vector2 = Vector2.INF
+	for around: Array[Rect2] in [bodies, [] as Array[Rect2]]:
+		for step: int in range(9 * 21):
+			var slide: float = float((step % 21 + 1) / 2) * 16.0 * (1.0 if step % 2 == 0 else -1.0)
+			var spot: Vector2 = (start + along * slide + inward * float(step / 21) * 32.0).clamp(room.position, room.end)
+			if _fits(_with_arrow(spot, at, size_f), view, taken, around):
+				goal = spot
+				break
+		if goal.is_finite():
+			break
+	one.fade = move_toward(one.fade, 1.0 if goal.is_finite() else 0.0, delta * 5.0)
+	if not goal.is_finite():
+		return
+	taken.append(_with_arrow(goal, at, size_f))
+	var from: Vector2 = one.box.get_center()
+	var here: Vector2 = from.lerp(goal, 1.0 - exp(-12.0 * delta)) if one.shift.is_finite() and one.fade > 0.25 else goal
+	one.shift = here - at
+	one.box = Rect2(here - size_f * 0.5, size_f)
+	one.way = (at - here).normalized()
+
+
+## Where the way out of the middle of a plate crosses its border.
+static func _rim(mid: Vector2, way: Vector2, size_f: Vector2) -> Vector2:
+	return mid + way * minf(size_f.x * 0.5 / maxf(absf(way.x), 0.001), size_f.y * 0.5 / maxf(absf(way.y), 0.001))
+
+
+## The room a plate at `mid` takes together with its arrow to `at`.
+static func _with_arrow(mid: Vector2, at: Vector2, size_f: Vector2) -> Rect2:
+	var way: Vector2 = (at - mid).normalized()
+	return Rect2(mid - size_f * 0.5, size_f).expand(_rim(mid, way, size_f) + way * (ARROW - 1.0))
 
 
 ## Pushed out until the box clears the place, whatever its shape.
@@ -170,10 +229,18 @@ func _draw_flag(one: Flag) -> void:
 	var a: float = one.fade
 	var font: Font = UITheme.get_ui_font(700)
 	var box: Rect2 = one.box
-	var near: Vector2 = one.foot.clamp(box.position, box.end)
-	if near.distance_to(one.foot) > 3.0:
-		draw_line(near, one.foot, Color(one.tone, 0.9 * a), 2.0, true)
-	draw_circle(one.foot, 3.0, Color(one.tone, a), true, -1.0, true)
+	if one.way == Vector2.ZERO:
+		var near: Vector2 = one.foot.clamp(box.position, box.end)
+		if near.distance_to(one.foot) > 3.0:
+			draw_line(near, one.foot, Color(one.tone, 0.9 * a), 2.0, true)
+		draw_circle(one.foot, 3.0, Color(one.tone, a), true, -1.0, true)
+	else:
+		# Far enough out that a slanted arrow is not cut off by the plate.
+		var mid: Vector2 = _rim(box.get_center(), one.way, box.size) + one.way * 11.0
+		for layer: Array in [[1.45, Color(0.02, 0.08, 0.11, 0.8 * a)], [1.0, Color(Color.WHITE if one.chosen else one.tone.lightened(0.3), a)]]:
+			var ahead: Vector2 = one.way * 9.0 * float(layer[0])
+			var side: Vector2 = one.way.orthogonal() * 6.5 * float(layer[0])
+			draw_colored_polygon(PackedVector2Array([mid + ahead, mid - ahead * 0.8 + side, mid - ahead * 0.35, mid - ahead * 0.8 - side]), layer[1])
 
 	var plate: StyleBoxFlat = StyleBoxFlat.new()
 	plate.bg_color = Color(0.024, 0.10, 0.13, 0.86 * a)

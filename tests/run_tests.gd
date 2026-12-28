@@ -7687,6 +7687,7 @@ func _test_planet_looks() -> void:
 	_test_life_board()
 	_test_village_guests()
 	_test_city_seas()
+	await _test_way_signs()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -9261,3 +9262,67 @@ func _test_city_seas() -> void:
 				land += 1
 		empty += int(land < 2)
 	_assert(empty == 0, "R261: From every side there is land in sight (%d empty)" % empty)
+
+
+## R262: Planets out of the picture wait as flags at the edge and show the way.
+func _test_way_signs() -> void:
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.SPACE).duplicate(true)
+	gs.set_stage_run(gs.Stage.SPACE, {})
+	var stage: Node3D = load("res://src/stages/space/space_stage.gd").new()
+	root.add_child(stage)
+	await process_frame
+	stage.set_process(false)
+	stage._event_timer = 999.0
+	stage._visits.homes.clear()
+	var signs: Control = stage._signs
+	var view: Rect2 = Rect2(Vector2.ZERO, signs.get_viewport_rect().size)
+	stage._ship_pos = Vector3(-60.0, 0.0, 6.0)
+	stage._process(0.016)
+	for i: int in range(30):
+		stage._tick_signs(0.05)
+	var count: int = (stage._systems[stage._current_sys_idx]["planets"] as Array).size()
+	var good: bool = true
+	for pi: int in range(count):
+		var one: RefCounted = signs.flag("planet_%d" % pi)
+		var to: Vector2 = (stage._cam.unproject_position(one.spot) - one.box.get_center()).normalized()
+		good = good and one.fade > 0.99 and view.encloses(one.box) and one.way.dot(to) > 0.99
+		for other: Rect2 in signs.blockers:
+			good = good and not other.intersects(one.box)
+	_assert(good and count >= 3, "R262: Every planet out of sight has a flag at the edge with an arrow towards it")
+	stage._ship_pos = Vector3(4.0, 0.0, 7.0)
+	stage._process(0.016)
+	for i: int in range(30):
+		stage._tick_signs(0.05)
+	_assert(signs.flag("planet_0").way == Vector2.ZERO, "R262: In sight the flag stands at its planet again")
+	stage._ship_pos = Vector3(-60.0, 0.0, 6.0)
+	stage._spawn_enemy_wave(3, false)
+	for e: Dictionary in stage._enemies:
+		e["node"].position = Vector3(300.0, 0.0, 6.0)
+	stage._process(0.0)
+	var spots: Array = stage._aim.spots()
+	var apart: float = INF
+	for i: int in range(spots.size()):
+		for k: int in range(i):
+			apart = minf(apart, (spots[i][1] as Vector2).distance_to(spots[k][1]))
+	_assert(spots.size() == 3 and spots.all(func(one: Array) -> bool: return one[2]) and apart > 38.0, "R262: Arrows to enemies stand side by side (%.0f)" % apart)
+	stage._aim.tap(spots[2][1])
+	_assert(is_same(stage._aim.target, spots[2][0]), "R262: A tap on an arrow picks the ship it belongs to")
+	stage._enemies.clear()
+	stage._aim.release()
+	stage._set_zoom_tier(stage.ZoomTier.SYSTEM)
+	for i: int in range(30):
+		stage._process(0.016)
+	stage._on_world_tap(signs.flag("planet_%d" % (count - 1)).box.get_center())
+	_assert(stage._zoom_tier == stage.ZoomTier.PLANET and stage._current_planet_idx == count - 1, "R262: A tap on the flag at the edge flies there")
+	stage._set_zoom_tier(stage.ZoomTier.GALAXY)
+	stage._ship_pos = (stage._systems[stage._home_sys_idx]["pos"] as Vector3) + Vector3(90.0, 0.0, 0.0)
+	stage._star_wait = 0.0
+	stage._process(0.016)
+	for i: int in range(30):
+		stage._tick_signs(0.05)
+	var home: RefCounted = signs.flag("star_%d" % stage._home_sys_idx)
+	_assert(home.fade > 0.99 and home.way.x < -0.5, "R262: In the galaxy an arrow always shows the way home")
+	root.remove_child(stage)
+	stage.free()
+	gs.set_stage_run(gs.Stage.SPACE, run)

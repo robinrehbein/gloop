@@ -88,7 +88,7 @@ Arbeitsziel für die Politur aller Phasen. Es gilt so lange, bis alle Punkte abg
 - [x] Zivilisation: Städte sind aus der Ferne lesbar: heller Platz, Stadtmauer mit Türmen, alle Dächer in der Farbe des Besitzers, Rathaus als höchster Bau
 - [x] Zivilisation: Jede sichtbare Stadt hat ein scharfes, antippbares Schild mit Name, Stimmung und Fortschritt, am Planetenrand steht es neben den Türmen
 - [x] Weltraum: Planeten, Handelsstation und Sterne tragen scharfe Schilder mit Art der Welt, Glimmersalz-Vorrat oder Name des Mitspielers. Sie verdecken weder Knöpfe noch einander, und ein Tipp darauf fliegt hin
-- [ ] Weltraum: Im Hochformat liegt der äußerste Planet oft außerhalb des Bildes, und nichts weist auf ihn hin
+- [x] Weltraum: Planeten, Handelsstation und in der Galaxie die Heimat warten als Schild mit Pfeil am Rand, wenn sie außerhalb des Bildes liegen; ein Tipp fliegt hin. Randpfeile zu Feinden stehen nebeneinander statt aufeinander
 - [x] Zivilisation: Befehle stehen erst nach dem Antippen direkt um die fremde Stadt oder den Schlot, ein Tipp schickt die Einheit; der günstigste Weg ist vorgewählt, Superkräfte erscheinen erst, wenn es sie gibt, und Orte hinter dem Planeten lassen sich nicht mehr treffen
 - [x] Zivilisation: Gebaut wird in der Stadt selbst. Die Kamera fliegt hin, Gebäude zieht man auf leuchtende Plätze oder von Platz zu Platz, Zahlen zeigen vorher die Wirkung, Lichtbögen verbinden gute Nachbarn
 - [ ] Zivilisation: Stadt drehen und bauen mit Finger und Controller am Gerät ausprobieren
