@@ -16,6 +16,10 @@ const MOODS: Array[String] = ["sing", "dance", "charm", "pose", "dance"]
 static var _dice: RandomNumberGenerator = RandomNumberGenerator.new()
 
 
+## A guest stands here, INF if there is none.
+static var kept_free: Vector3 = Vector3.INF
+
+
 static func place(index: int, fire: Vector3) -> Vector3:
 	var p: Vector2 = PLACES[posmod(index, PLACES.size())]
 	return fire + Vector3(sin(p.x) * p.y, 0.0, cos(p.x) * p.y)
@@ -68,7 +72,7 @@ static func _free_place(members: Array[Dictionary], fire: Vector3) -> Vector3:
 	var first: int = int(_dice.randi() % 1000) % PLACES.size()
 	for k: int in range(PLACES.size()):
 		var spot: Vector3 = place(first + k, fire)
-		var taken: bool = false
+		var taken: bool = kept_free.is_finite() and Vector2(kept_free.x - spot.x, kept_free.z - spot.z).length() < 2.8
 		for m: Dictionary in members:
 			var goal: Vector3 = m["target"] as Vector3
 			taken = taken or Vector2(goal.x - spot.x, goal.z - spot.z).length() < 2.8

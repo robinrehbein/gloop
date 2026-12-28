@@ -4703,7 +4703,7 @@ func test_round44_ui_and_retry_ramp() -> void:
 				arc_ok = false
 		if max_z - min_z <= 0.35:
 			arc_ok = false
-		var signs_ok: bool = (tri_r141.get("_signs").signs as Array).size() == 6
+		var signs_ok: bool = (tri_r141.get("_signs").signs as Array).size() == 7 # five villages, boat, guest
 		tri_ok_r141 = arc_ok and signs_ok
 		root.remove_child(tri_r141)
 		tri_r141.free()
@@ -7685,6 +7685,7 @@ func _test_planet_looks() -> void:
 	_test_space_signs()
 	_test_village_watch()
 	_test_life_board()
+	_test_village_guests()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -9148,3 +9149,74 @@ func _test_life_board() -> void:
 	one.call("show_planet", {"name": "Alt", "temp": 0.4, "atmo": 0.0, "flora": {}, "fauna": {}}, 2, 0, 0, Vector2.ZERO)
 	_assert(str(one.call("words")).begins_with("Es fehlen Pflanzen"), "R259: Planets of old saves without entries can be shown")
 	one.free()
+
+
+func _test_village_guests() -> void:
+	var guests: GDScript = load("res://src/stages/raid/village_guests.gd")
+	var villages: GDScript = load("res://src/stages/raid/raid_villages.gd")
+	var home: GDScript = load("res://src/stages/raid/raid_home.gd")
+	var terrain: GDScript = load("res://src/stages/tribal/tribal_terrain.gd")
+	var guest_script: GDScript = load("res://src/stages/tribal/village_guest.gd")
+	var gs: Node = root.get_node("GameState")
+	var manager: Node = root.get_node("SharedWorldManager")
+	var path_before: String = villages.book_path
+	var stage_before: int = int(gs.previous_stage)
+	var online_before: bool = manager.online_enabled
+	manager.online_enabled = false
+	villages.book_path = "user://test_guests.json"
+	var day: int = 86400
+	villages.save_book({"level": 3, "pick": 0, "raids": [], "defences": [], "shared": false})
+	var book: Dictionary = villages.open_book()
+	_assert(guests.waiting(book).is_empty() and not guests.bot_comes(book, day * 100), "R260: Without a feast nobody comes, old books stay readable")
+	var there: Dictionary = villages.make(2, 3)
+	guests.remember(book, there, day * 100)
+	var came: bool = guests.bot_comes(book, day * 101)
+	guests.remember(book, there, day * 101)
+	var again: bool = guests.bot_comes(book, day * 101 + 60)
+	villages.save_book(book)
+	book = villages.open_book()
+	_assert(came and not again and guests.waiting(book).size() == 1, "R260: After a feast the chief returns the visit, one a day, and the book keeps it")
+
+	var raw: Dictionary = {"id": 7, "by": "@Mira", "look": {}, "friends": 3, "gift": true, "at": 5, "back": {"id": "m", "rev": 2, "village": home.plan(home.village(book))}}
+	guests.take(book, [raw, 5, {"id": "x"}, {"id": NAN, "gift": 1}])
+	guests.take(book, [raw])
+	var mira: Dictionary = guests.waiting(book)[1]
+	_assert(guests.waiting(book).size() == 2 and mira["by"] == "@Mira" and mira["back"]["id"] == "m", "R260: A visit from the server is news once, junk is dropped")
+	guests.take(book, null)
+	_assert(guests.welcome(book, mira) and not guests.welcome(book, mira) and guests.waiting(book).size() == 1, "R260: Every basket is emptied once")
+	var chief: Dictionary = guests.waiting(book)[0]
+	guests.welcome(book, chief)
+	villages.save_book(book)
+
+	var afloat: bool = true
+	for i: int in range(21):
+		var at: Vector3 = guest_script.river(i / 20.0)
+		afloat = afloat and terrain.is_water(at.x, at.z)
+	var friend: Node3D = guest_script.new()
+	root.add_child(friend)
+	friend.setup(chief, null, Vector3(0.0, 0.72, 3.8))
+	var shows: Array = []
+	for i: int in range(500):
+		var shown: String = friend.advance(0.05)
+		if not shown.is_empty() and not shows.has(shown):
+			shows.append(shown)
+	_assert(afloat and friend.is_here() and shows == ["sing", "dance"], "R260: The guest comes over the river, walks to the fire, sings and dances there")
+	friend.say_hello(root)
+	for i: int in range(500):
+		friend.advance(0.05)
+	_assert(friend.step == guest_script.Step.GONE, "R260: Once welcomed the guest goes home again")
+	friend.free()
+	for left: Node in root.get_children():
+		if left is Node3D and left.scale.x > 1.4 and left.scale.x < 1.6:
+			left.free()
+
+	gs.previous_stage = gs.Stage.TRIBAL
+	var stage: Node = (load("res://src/stages/raid/raid_stage.gd") as GDScript).new()
+	root.add_child(stage)
+	_assert(stage.mode == "choose" and stage.village["name"] == there["name"] and not villages.open_book().has("invite"), "R260: The boat leads to the village of the guest, once")
+	root.remove_child(stage)
+	stage.free()
+	gs.previous_stage = stage_before
+	manager.online_enabled = online_before
+	DirAccess.remove_absolute("user://test_guests.json")
+	villages.book_path = path_before

@@ -65,6 +65,8 @@ RAID_BUILDINGS: dict[str, tuple[int, int]] = {
 MAX_RAID_LEVEL: int = 10
 MAX_RAID_TARGETS: int = 5
 MAX_RAIDS_KEPT: int = 10
+MAX_GUESTS_SHOWN: int = 4
+VILLAGE_HOSTS: int = 5  # Locals a guest can make friends with, see raid_visit.gd.
 DUEL_MOVES: tuple[str, ...] = ("bite", "strike", "spit", "charge")
 MAX_DUEL_ROUNDS: int = 8
 MAX_DUELS_KEPT: int = 5
@@ -824,6 +826,18 @@ CREATE TABLE IF NOT EXISTS raids (
 );
 CREATE INDEX IF NOT EXISTS raids_defender ON raids (defender, id);
 CREATE INDEX IF NOT EXISTS raids_attacker ON raids (attacker, created);
+CREATE TABLE IF NOT EXISTS visits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    host TEXT NOT NULL,
+    guest TEXT NOT NULL,
+    guest_handle TEXT NOT NULL,
+    look TEXT NOT NULL,
+    friends INTEGER NOT NULL,
+    gift INTEGER NOT NULL,
+    created REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS visits_host ON visits (host, id);
+CREATE INDEX IF NOT EXISTS visits_guest ON visits (guest, created);
 CREATE TABLE IF NOT EXISTS duels (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     target TEXT NOT NULL,
@@ -1003,6 +1017,7 @@ class WorldStore:
         )
         self._db.execute("DELETE FROM villages WHERE player_id NOT IN (SELECT player_id FROM players)")
         self._db.execute("DELETE FROM raids WHERE created < ? OR defender NOT IN (SELECT player_id FROM players)", (cutoff,))
+        self._db.execute("DELETE FROM visits WHERE created < ? OR host NOT IN (SELECT player_id FROM players)", (cutoff,))
         self._db.execute("DELETE FROM duels WHERE created < ? OR target NOT IN (SELECT player_id FROM players)", (cutoff,))
         self._db.execute("DELETE FROM dances WHERE created < ? OR target NOT IN (SELECT player_id FROM players)", (cutoff,))
         self._db.execute("DELETE FROM swims WHERE player_id NOT IN (SELECT player_id FROM players)")
@@ -1225,6 +1240,7 @@ class WorldStore:
             self._db.execute("DELETE FROM villages WHERE player_id = ?", (player_id,))
             self._db.execute("DELETE FROM raids WHERE defender = ?", (player_id,))
             self._db.execute("UPDATE raids SET attacker = '', attacker_handle = '@Gloop', look = '' WHERE attacker = ?", (player_id,))
+            self._db.execute("DELETE FROM visits WHERE host = ? OR guest = ?", (player_id, player_id))
             # A duel is nothing without the look of the challenger, so it goes on both sides.
             self._db.execute("DELETE FROM duels WHERE target = ? OR challenger = ?", (player_id, player_id))
             self._db.execute("DELETE FROM dances WHERE target = ? OR guest = ?", (player_id, player_id))
@@ -1740,6 +1756,18 @@ class WorldStore:
                 " WHERE defender = ? ORDER BY id DESC LIMIT ?",
                 (player_id, MAX_RAIDS_KEPT),
             ).fetchall()
+            guests = self._db.execute(
+                "SELECT g.id, g.guest_handle, g.look, g.friends, g.gift, g.created, g.guest, v.village, v.rev, p.profile"
+                " FROM visits g LEFT JOIN villages v ON v.player_id = g.guest LEFT JOIN players p ON p.player_id = g.guest"
+                " WHERE g.host = ? ORDER BY g.id DESC LIMIT ?",
+                (player_id, MAX_GUESTS_SHOWN),
+            ).fetchall()
+        visits = []
+        for row in guests:
+            visit = {"id": row[0], "by": row[1], "look": json.loads(row[2]) if row[2] else {}, "friends": row[3], "gift": bool(row[4]), "at": int(row[5])}
+            if row[7]:
+                visit["back"] = self._raid_target((row[6], row[7], row[8], row[9]))
+            visits.append(visit)
         revenge = [self._raid_target(row) for row in back]
         open_ids = {target["id"] for target in revenge}
         raids = [
@@ -1750,7 +1778,7 @@ class WorldStore:
             }
             for row in log
         ]
-        return {"ok": True, "targets": [self._raid_target(row) for row in rows], "raids": raids, "revenge": revenge}
+        return {"ok": True, "targets": [self._raid_target(row) for row in rows], "raids": raids, "revenge": revenge, "guests": visits}
 
     @classmethod
     def _raid_target(cls, row: tuple[Any, ...]) -> dict[str, Any]:
@@ -1809,6 +1837,38 @@ class WorldStore:
                 "DELETE FROM raids WHERE defender = ? AND created < ? AND id NOT IN"
                 " (SELECT id FROM raids WHERE defender = ? ORDER BY id DESC LIMIT ?)",
                 (defender, now - DAY_SEC, defender, MAX_RAIDS_KEPT),
+            )
+        return {"ok": True, "counted": True}
+
+    def report_visit(self, payload: dict[str, Any], token: str = "") -> dict[str, Any]:
+        """Write a friendly visit down, so the guest shows up at the fire of the host."""
+        guest = sanitize_player_id(payload.get("player_id"))
+        host = sanitize_player_id(payload.get("target_id"))
+        friends = _safe_int(payload.get("friends"), -1, -1, VILLAGE_HOSTS)
+        gift = payload.get("gift")
+        if not guest or not host or guest == host or friends < 0 or not isinstance(gift, bool) or (friends == 0 and not gift):
+            raise ValueError("Invalid visit")
+        now = time.time()
+        with self._lock:
+            self._authorize_locked(guest, token)
+            today = self._db.execute(
+                "SELECT COUNT(*), COALESCE(SUM(host = ?), 0) FROM visits WHERE guest = ? AND created > ?",
+                (host, guest, now - DAY_SEC),
+            ).fetchone()
+            known = self._db.execute("SELECT 1 FROM villages WHERE player_id = ?", (host,)).fetchone()
+            if known is None or today[1] > 0 or today[0] >= MAX_SENT_PER_DAY:
+                return {"ok": True, "counted": False}
+            profile = self._stored_profile_locked(guest) or {}
+            look = self._raid_look(profile)
+            self._db.execute(
+                "INSERT INTO visits (host, guest, guest_handle, look, friends, gift, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (host, guest, str(profile.get("handle", "@Gloop")), json.dumps(look, ensure_ascii=False) if look else "", friends, int(gift), now),
+            )
+            # Visits of the last day stay longer, because the daily limits count them.
+            self._db.execute(
+                "DELETE FROM visits WHERE host = ? AND created < ? AND id NOT IN"
+                " (SELECT id FROM visits WHERE host = ? ORDER BY id DESC LIMIT ?)",
+                (host, now - DAY_SEC, host, MAX_RAIDS_KEPT),
             )
         return {"ok": True, "counted": True}
 
@@ -2141,7 +2201,7 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         route = parsed.path.rstrip("/") or "/"
-        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/trace/sync", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/duel/report", "/v1/duel/list", "/v1/dance/report", "/v1/dance/list", "/v1/swim/sync", "/v1/swim/news", "/v1/town/sync", "/v1/town/report", "/v1/home/sync", "/v1/home/gift", "/v1/bond"):
+        if route not in ("/v1/presence/sync", "/v1/events/announce", "/v1/trace/sync", "/v1/encounters", "/v1/register", "/v1/forget", "/v1/raid/sync", "/v1/raid/report", "/v1/raid/visit", "/v1/duel/report", "/v1/duel/list", "/v1/dance/report", "/v1/dance/list", "/v1/swim/sync", "/v1/swim/news", "/v1/town/sync", "/v1/town/report", "/v1/home/sync", "/v1/home/gift", "/v1/bond"):
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Not found"})
             return
 
@@ -2170,6 +2230,8 @@ class GloopWorldRequestHandler(BaseHTTPRequestHandler):
                 return store.raid_sync(payload, token)
             if route == "/v1/raid/report":
                 return store.report_raid(payload, token)
+            if route == "/v1/raid/visit":
+                return store.report_visit(payload, token)
             if route == "/v1/duel/report":
                 return store.report_duel(payload, token)
             if route == "/v1/duel/list":

@@ -49,6 +49,8 @@ var _village_torches: Array[Dictionary] = []
 var _banners: Array[Dictionary] = []
 var _boats: Array[Dictionary] = []
 var _travel_boat: TravelBoat = null
+var _guest: VillageGuest = null
+var _guest_wait: float = -1.0 # Until the next guest lands.
 var _jumping_fish: Array[Dictionary] = []
 var _dock_splash_rings: Array[Dictionary] = []
 var _ephemeral_fx: Array[Dictionary] = []
@@ -215,6 +217,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	TribeLife.kept_free = Vector3.INF
 	GameFeel.set_view_line(Vector3.ZERO, Vector3.ZERO, 0.0)
 	var swm: Node = get_node_or_null("/root/SharedWorldManager")
 	if swm != null and swm.has_signal("world_event_received"):
@@ -987,6 +990,7 @@ func _process(delta: float) -> void:
 	_update_food_nodes(safe_delta)
 	_update_members(safe_delta)
 	_update_travel_boat(safe_delta)
+	_update_guest(safe_delta)
 	_update_wild_fauna_and_eggs(safe_delta)
 	_update_rivals_and_raiders(safe_delta)
 	_update_concert_minigame(safe_delta)
@@ -1075,10 +1079,7 @@ func _update_members(delta: float) -> void:
 			if role == "idle" and _raiders.is_empty():
 				var stroll: Vector3 = TribeLife.idle(m, _members.find(m), _members, CAMPFIRE_POS, delta)
 				if stroll.is_finite():
-					stroll.y = TribalTerrain.get_surface_height(stroll.x, stroll.z)
-					m["target"] = stroll
-					m["path"] = _nav.find_path(node.position, stroll)
-					m["path_idx"] = 0
+					_stroll(m, stroll)
 			elif role == "gather":
 				if bool(m["carrying"]):
 					_complete_gather_delivery(m, node.position)
@@ -1472,6 +1473,13 @@ func _defend_village(ri: int, delta: float) -> void:
 		_set_status("%s hat euren Überfall abgewehrt! Baut Waffenhütten oder kommt mit mehr Leuten." % str(rv["name"]))
 	else:
 		_set_status("Ein Stammesmitglied ist verletzt und erholt sich am Feuer.")
+
+
+func _stroll(m: Dictionary, to: Vector3) -> void:
+	to.y = TribalTerrain.get_surface_height(to.x, to.z)
+	m["target"] = to
+	m["path"] = _nav.find_path((m["node"] as Node3D).position, to)
+	m["path_idx"] = 0
 
 
 func _send_home(m: Dictionary) -> void:
@@ -1956,6 +1964,9 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 	if sign_idx >= 0:
 		_tap_sign(sign_idx)
 		return
+	if _guest != null and _guest.is_hit(_cam, screen_pos):
+		_greet_guest()
+		return
 	if _travel_boat.is_hit(_cam, screen_pos):
 		_board_travel_boat()
 		return
@@ -2005,6 +2016,12 @@ func _on_world_tap(screen_pos: Vector2) -> void:
 func _tap_sign(idx: int) -> void:
 	if idx < _rivals.size():
 		_tap_village(idx)
+		return
+	if idx > _rivals.size():
+		if _guest != null and _signs.signs[idx].way != Vector2.ZERO:
+			_glide = Vector3(_guest.actor.position.x, 0.72, _guest.actor.position.z)
+		else:
+			_greet_guest()
 		return
 	_glide = Vector3(TravelBoat.BERTH.x, 0.72, TravelBoat.BERTH.z)
 	_board_travel_boat()
@@ -2068,6 +2085,7 @@ func _look_after_village() -> void:
 			return
 		if answer.get("ok") == true:
 			VillageWatch.take(book, RaidHome.defences(answer.get("raids")))
+			VillageGuests.take(book, answer.get("guests"))
 			RaidVillages.save_book(book)
 	else:
 		var raid: Dictionary = VillageWatch.bot_strikes(book, int(Time.get_unix_time_from_system()))
@@ -2076,7 +2094,13 @@ func _look_after_village() -> void:
 			if not is_inside_tree() or _travel_boat.sailing >= 0.0:
 				return
 			RaidVillages.save_book(book)
+	if VillageGuests.bot_comes(book, int(Time.get_unix_time_from_system())):
+		RaidVillages.save_book(book)
 	_show_village_news(VillageWatch.news(book))
+	if not VillageGuests.waiting(book).is_empty():
+		_guest_wait = 1.5
+	if book.get("invite") is Dictionary:
+		_travel_boat.invite(str((book["invite"] as Dictionary).get("handle", "")))
 
 
 func _show_village_news(news: Array) -> void:
@@ -2093,6 +2117,88 @@ func _show_village_news(news: Array) -> void:
 	AudioSynth.play_vocal("angry")
 
 
+## One guest after the other lands, comes to the fire and stays until somebody says hello.
+func _update_guest(delta: float) -> void:
+	var mark: VillageSigns.Sign = _signs.signs[_rivals.size() + 1]
+	if _guest == null:
+		mark.hidden = true
+		if _guest_wait < 0.0 or _travel_boat.sailing >= 0.0:
+			return
+		_guest_wait -= delta
+		# Nobody comes to a party while the village is being plundered.
+		if _guest_wait < 0.0 and not _raiders.is_empty():
+			_guest_wait = 4.0
+		if _guest_wait < 0.0:
+			_land_guest()
+		return
+	var shown: String = _guest.advance(delta)
+	if _guest.step == VillageGuest.Step.GONE:
+		_guest.queue_free()
+		_guest = null
+		TribeLife.kept_free = Vector3.INF
+		_guest_wait = 3.0 if not VillageGuests.waiting(RaidVillages.open_book()).is_empty() else -1.0
+		return
+	if shown == "sing" and _guest.actor.position.distance_to(_cam_focus) < 16.0:
+		AudioSynth.play_sing(1.15)
+	if not shown.is_empty():
+		_spawn_concert_wave(_guest.actor.position + Vector3.UP * 0.1)
+	mark.spot = _guest.actor.global_position
+	mark.hidden = _guest.step > VillageGuest.Step.STAYING or (_guest.step == VillageGuest.Step.STAYING and not _guest.is_here())
+	mark.chosen = _guest.step == VillageGuest.Step.STAYING
+	mark.word = "Tippen: Begrüßen"
+
+
+func _land_guest() -> void:
+	var waiting: Array = VillageGuests.waiting(RaidVillages.open_book())
+	if waiting.is_empty():
+		return
+	var who: Dictionary = waiting[0]
+	_guest = VillageGuest.new()
+	_guest.setup(who, _nav, CAMPFIRE_POS)
+	TribeLife.kept_free = CAMPFIRE_POS + VillageGuest.PLACE
+	# Whoever sits there already moves over.
+	for m: Dictionary in _members:
+		if str(m["role"]) == "idle" and (m["target"] as Vector3).distance_to(TribeLife.kept_free) < 2.4:
+			var free: Vector3 = TribeLife._free_place(_members, CAMPFIRE_POS)
+			if free.is_finite():
+				m["stroll_time"] = 5.0
+				_stroll(m, free)
+	add_child(_guest)
+	var mark: VillageSigns.Sign = _signs.signs[_rivals.size() + 1]
+	mark.title = str(who["by"])
+	mark.at = Vector2.INF
+	_set_status(VillageGuests.words(who))
+	AudioSynth.play_vocal("happy")
+
+
+func _greet_guest() -> void:
+	if _guest == null or not _guest.is_here():
+		return
+	var who: Dictionary = _guest.guest
+	var book: Dictionary = RaidVillages.open_book()
+	var first: bool = VillageGuests.welcome(book, who)
+	RaidVillages.save_book(book)
+	var head: Vector3 = _guest.actor.position + Vector3.UP * 2.2
+	_guest.say_hello(self)
+	for m: Dictionary in _members:
+		var node: Node3D = m["node"] as Node3D
+		if is_instance_valid(node) and str(m["role"]) == "idle" and node.has_node("ProceduralAnimator"):
+			(node.get_node("ProceduralAnimator") as ProceduralAnimator).trigger_emote("dance", 3.0)
+	AudioSynth.play_milestone()
+	TouchInput.vibrate(18)
+	var after: String = ""
+	if first and who.get("gift") == true:
+		GameState.add_food(VillageGuests.BASKET_FOOD)
+		_spawn_world_text(head, "+%d Nahrung" % VillageGuests.BASKET_FOOD, UITheme.ACCENT_AMBER, 18)
+	else:
+		_spawn_world_text(head, "Willkommen!", UITheme.ACCENT_GREEN, 18)
+	if who.get("back") is Dictionary:
+		var home: String = str((who["back"] as Dictionary)["handle"])
+		_travel_boat.invite(home)
+		after = " Das Boot bringt dich zum Gegenbesuch."
+	_set_status("%s freut sich über den Empfang.%s" % [who["by"], after])
+
+
 func _board_travel_boat() -> void:
 	if not _raiders.is_empty():
 		_set_status("Erst die Plünderer vertreiben, dann legt das Boot ab.")
@@ -2101,6 +2207,9 @@ func _board_travel_boat() -> void:
 	if _travel_boat.tap():
 		_set_status("Leinen los!")
 	else:
+		if _travel_boat.news_by.is_empty() and not _travel_boat.invited_by.is_empty():
+			_set_status("Gegenbesuch bei %s? Tipp das Boot noch einmal an." % _travel_boat.invited_by)
+			return
 		_set_status("Zu fremden Dörfern fahren? Tipp das Boot noch einmal an." if _travel_boat.news_by.is_empty() else "Sehen, wie %s dein Dorf überfallen hat? Tipp noch einmal." % _travel_boat.news_by)
 
 
@@ -2670,6 +2779,12 @@ func _build_ui() -> void:
 	boat.only_away = true
 	boat.icon = AssetLib.icon("tribe", 32)
 	boat.mood = UITheme.ACCENT_AMBER
+	var friend: VillageSigns.Sign = _signs.add_sign(Vector3.ZERO, Color(0.24, 0.50, 0.40), "")
+	friend.above = [3.9, 3.2, 2.5]
+	friend.icon = AssetLib.icon("heart", 32)
+	friend.mood = UITheme.ACCENT_GREEN
+	friend.hidden = true
+	friend.plate_up = true
 
 	# 3. Sleek Compact Frosted Status Pill
 	_status_pill = PanelContainer.new()

@@ -21,6 +21,9 @@ class Sign:
 	var word: String = ""
 	var bars: Array = [] # [part, colour]
 	var chosen: bool = false
+	var above: Array[float] = ABOVE # Heights over the spot.
+	var hidden: bool = false
+	var plate_up: bool = false # Keeps what stands below the sign in view.
 	var only_away: bool = false # Shown only while its place is out of sight.
 	var at: Vector2 = Vector2.INF
 	var way: Vector2 = Vector2.ZERO # Towards the village, if it is out of sight.
@@ -72,7 +75,11 @@ func arrange(cam: Camera3D, focus: Vector3, yaw: float, delta: float) -> void:
 	var view: Rect2 = Rect2(Vector2.ZERO, get_viewport_rect().size)
 	var taken: Array[Vector2] = []
 	for one: Sign in signs:
-		var place: Dictionary = _place(cam, one.spot, focus, yaw, view, taken)
+		if one.hidden:
+			one.shown = false
+			one.at = Vector2.INF
+			continue
+		var place: Dictionary = _place(cam, one, focus, yaw, view, taken)
 		var away: bool = place["away"]
 		one.shown = away or not one.only_away
 		one.grow = move_toward(one.grow, 1.0 if one.chosen and not away else 0.0, delta * 6.0)
@@ -88,10 +95,11 @@ func arrange(cam: Camera3D, focus: Vector3, yaw: float, delta: float) -> void:
 	queue_redraw()
 
 
-func _place(cam: Camera3D, spot: Vector3, focus: Vector3, yaw: float, view: Rect2, taken: Array[Vector2]) -> Dictionary:
+func _place(cam: Camera3D, one: Sign, focus: Vector3, yaw: float, view: Rect2, taken: Array[Vector2]) -> Dictionary:
 	var safe: Rect2 = view.grow(-EDGE)
 	var mid: Vector2 = view.get_center()
-	for height: float in ABOVE:
+	var spot: Vector3 = one.spot
+	for height: float in one.above:
 		var top: Vector3 = spot + Vector3.UP * height
 		if cam.is_position_behind(top):
 			continue
@@ -166,6 +174,8 @@ func _draw_plate(one: Sign, r: float) -> void:
 	var wide: float = maxf(font.get_string_size(one.title, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x, font.get_string_size(one.word, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x) + 24.0
 	wide = maxf(wide, 96.0)
 	var box: Rect2 = Rect2(one.at.x - wide * 0.5, one.at.y + r + 7.0, wide, 40.0 + 8.0 * float(one.bars.size()))
+	if one.plate_up:
+		box.position.y = one.at.y - r - 7.0 - box.size.y
 	draw_style_box(_plate(one.mood, fade), box)
 	draw_string(font, box.position + Vector2(0.0, 17.0), one.title, HORIZONTAL_ALIGNMENT_CENTER, wide, 14, Color(1.0, 1.0, 1.0, fade))
 	draw_string(font, box.position + Vector2(0.0, 32.0), one.word, HORIZONTAL_ALIGNMENT_CENTER, wide, 12, Color(one.mood.lightened(0.3), fade))

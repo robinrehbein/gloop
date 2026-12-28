@@ -39,6 +39,7 @@ var _targets: Array = []
 var _target: Dictionary = {}
 var _online_note: String = ""
 var _asking: bool = false
+var _invited: Dictionary = {} # Village of a guest that was welcomed, the first one on show.
 var _revenge: Dictionary = {} # Player id -> village of somebody who raided this one
 
 var _drawing: bool = false # The finger draws or removes fences.
@@ -114,21 +115,33 @@ func _ready() -> void:
 	_build_ui()
 	_book = RaidVillages.open_book()
 	_choose(int(_book["pick"]))
+	var news: Array = VillageWatch.news(_book)
+	if _by_boat and news.is_empty() and _book.get("invite") is Dictionary:
+		_invited = VillageGuests.take_invite(_book)
+		RaidVillages.save_book(_book)
 	if bool(_book["shared"]) and SharedWorldManager.online_enabled:
-		if _by_boat:
+		if _by_boat and not str(_invited.get("id", "")).is_empty():
+			_targets = [_invited]
+			_show_target()
+			_ask_villages()
+		elif _by_boat:
 			# Whoever came by boat wants to see other players first.
 			_switch_source()
 		else:
 			_ask_villages()
 	LayoutManager.layout_changed.connect(_on_layout_changed)
 	_on_layout_changed({})
-	var news: Array = VillageWatch.news(_book)
+	if not _invited.is_empty() and str(_invited["id"]).is_empty():
+		_source = "bot"
+		_set_up(_invited["village"] as Dictionary)
+		_go("choose")
 	if _by_boat and not news.is_empty():
 		# The messenger at the boat brought the player here to see this.
 		_watch(news[0])
 
 
 func _exit_tree() -> void:
+	_report_visit()
 	GameFeel.set_view_line(Vector3.ZERO, Vector3.ZERO, 0.0)
 
 
@@ -392,6 +405,9 @@ func _ask_villages() -> void:
 
 func _take_villages(answer: Dictionary) -> void:
 	_targets = _read_targets(answer.get("targets"))
+	if not str(_invited.get("id", "")).is_empty():
+		_targets = _targets.filter(func(t: Dictionary) -> bool: return t["id"] != _invited["id"])
+		_targets.push_front(_invited)
 	_revenge.clear()
 	# An older server knows no revenge, then there are just no buttons for it.
 	for theirs: Dictionary in _read_targets(answer.get("revenge")):
@@ -399,6 +415,7 @@ func _take_villages(answer: Dictionary) -> void:
 		_revenge[theirs["id"]] = theirs
 	_online_note = "Gerade ist kein anderes Dorf frei. Schau später wieder vorbei." if _targets.is_empty() else ""
 	VillageWatch.take(_book, RaidHome.defences(answer.get("raids")))
+	VillageGuests.take(_book, answer.get("guests"))
 	RaidVillages.save_book(_book)
 	if mode == "over":
 		_revenge_btn.visible = _can_avenge(_record)
@@ -459,7 +476,15 @@ static func _today() -> int:
 	return int(Time.get_unix_time_from_system()) / 86400
 
 
+## The other player sees the guest at the own fire, if there was more than a look around.
+func _report_visit() -> void:
+	if _visit == null or _source != "online" or _target.is_empty() or (_visit.friends() == 0 and not _visit.gave):
+		return
+	SharedWorldManager.send_report("/v1/raid/visit", {"target_id": _target["id"], "friends": _visit.friends(), "gift": _visit.gave})
+
+
 func _end_visit() -> void:
+	_report_visit()
 	_visit.queue_free()
 	_visit = null
 	if _source == "online":
@@ -492,6 +517,8 @@ func _feast() -> void:
 	if RaidVisit.is_noted(_book, "friends", _visit_key(), _today()):
 		return
 	RaidVisit.note(_book, "friends", _visit_key(), _today())
+	if _source == "bot":
+		VillageGuests.remember(_book, village, int(Time.get_unix_time_from_system()))
 	RaidVillages.save_book(_book)
 	if _source == "online" and not _target.is_empty():
 		SharedWorldManager.report_encounter(str(_target["id"]), "befriended")
