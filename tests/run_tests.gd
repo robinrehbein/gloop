@@ -7690,6 +7690,7 @@ func _test_planet_looks() -> void:
 	await _test_way_signs()
 	await _test_island_finds()
 	await _test_travel_crate()
+	await _test_planet_work()
 	await _test_nest_visit()
 	await _test_space_aim()
 	await _test_space_fire()
@@ -9479,3 +9480,78 @@ func _test_travel_crate() -> void:
 	again.free()
 	gs.sporebucks = purse
 	gs.set_stage_run(gs.Stage.CIV, run)
+
+
+## R265: Terraforming starts under the ship and leaves its marks there.
+func _test_planet_work() -> void:
+	print("\n--- R265: Work on a planet ---")
+	var Work: GDScript = load("res://src/stages/space/planet_work.gd")
+	var p: Dictionary = {"name": "Probe", "orbit_r": 9.0}
+	for i: int in range(5):
+		Work.mark(p, "lake", Vector3(cos(float(i)), 0.2, sin(float(i))), 0)
+	var lakes: Array = Work.places(p, "lake")
+	_assert(lakes.size() == 3 and (lakes[2][0] as Vector3).angle_to(Vector3(cos(4.0), 0.2, sin(4.0))) < 0.001, "R265: The oldest lake makes room for the newest")
+	var read: Dictionary = {"marks": JSON.parse_string(JSON.stringify(p["marks"]))}
+	_assert(Work.directions(read, "lake").size() == 3, "R265: Marks survive a save as text")
+	var odd: Array = [null, 7, [], {"lake": 3}, {"lake": ["a", 1, 2, 3]}, {"lake": [0.0, 0.0, 0.0, 0]}, {"lake": [1.0, 0.0]}, {"lake": [NAN, 1.0, 0.0, 0]}]
+	_assert(odd.all(func(raw: Variant) -> bool: return Work.places({"marks": raw}, "lake").is_empty()), "R265: Odd marks are dropped")
+	var busy: Array[Vector3] = [Vector3.UP]
+	_assert(Work.free_spot(Vector3.UP, busy).angle_to(Vector3.UP) >= 0.43, "R265: Nothing is built on top of something else")
+	var faces: int = 0
+	for sort: int in range(3):
+		faces += (Work.beast_mesh(sort) as ArrayMesh).surface_get_array_len(0) / 3
+	_assert(faces < 3600, "R265: Herds stay light (%d triangles for all three)" % faces)
+
+	var gs: Node = root.get_node("GameState")
+	var run: Dictionary = gs.get_stage_run(gs.Stage.SPACE)
+	var purse: int = gs.sporebucks
+	gs.set_stage_run(gs.Stage.SPACE, {})
+	var stage: Node3D = load("res://src/stages/space/space_stage.gd").new()
+	root.add_child(stage)
+	stage.set_process(false)
+	stage._captain_xp = 999999
+	gs.sporebucks = 90000
+	stage._jump_to_system(stage._home_sys_idx + 1)
+	var rock: int = -1
+	for i: int in range((stage._systems[stage._current_sys_idx]["planets"] as Array).size()):
+		if stage._get_planet_kind(stage._systems[stage._current_sys_idx]["planets"][i]) != "gas":
+			rock = i
+	stage._enter_planet(rock)
+	var world: Dictionary = stage._get_current_planet()
+	world["temp"] = 0.3
+	world["atmo"] = -0.2
+	stage._refresh_planet_visuals()
+	var ship: Vector3 = stage._to_land() * stage._flight.up
+	stage._use_tool("volcano")
+	var spot: Vector3 = Work.directions(world, "volcano")[0]
+	_assert(spot.angle_to(ship) < 0.8 and stage._planet_props_group.find_child("Volcano", false, false) != null, "R265: A volcano comes up near the ship")
+	var look: ShaderMaterial = stage._active_planet_mesh.material_override
+	_assert((look.get_shader_parameter("front") as Vector4).w < 0.1 and look.get_shader_parameter("old_sea") != null and int(look.get_shader_parameter("pit_count")) == 1, "R265: The new climate starts at the ship")
+	for i: int in range(60):
+		stage._work.tick(0.1)
+	_assert(not stage._work.is_busy() and (look.get_shader_parameter("front") as Vector4).w > 8.0 and is_equal_approx((look.get_shader_parameter("pits") as PackedVector4Array)[0].w, -1.0), "R265: After a while it has reached the whole globe")
+	stage._tool_cooldowns.clear()
+	stage._use_tool("ice_asteroid")
+	_assert(Work.directions(world, "lake")[0].angle_to(spot) >= 0.42, "R265: The lake keeps away from the volcano")
+	for i: int in range(6):
+		stage._tool_cooldowns.clear()
+		stage._use_tool("eco_seed")
+	_assert(Work.places(world, "flora").map(func(one: Array) -> int: return one[1]) == [0, 1, 2] and Work.places(world, "fauna").size() == 3, "R265: Every plant and every herd has its place")
+	var seed: Vector3 = PlanetLand.seed_of(world)
+	_assert(Work.directions(world, "flora").all(func(d: Vector3) -> bool: return PlanetLand.height(d, seed) > 0.0), "R265: Plants grow on dry land")
+	var herds: int = stage._planet_props_group.get_children().filter(func(n: Node) -> bool: return str(n.name).begins_with("Herd")).size()
+	_assert(herds >= 2, "R265: Animals can be seen (%d kinds)" % herds)
+	stage.store_run()
+	var sys: int = stage._current_sys_idx
+	root.remove_child(stage)
+	stage.free()
+	gs.set_stage_run(gs.Stage.SPACE, JSON.parse_string(JSON.stringify(gs.get_stage_run(gs.Stage.SPACE))))
+	var again: Node3D = load("res://src/stages/space/space_stage.gd").new()
+	root.add_child(again)
+	again.set_process(false)
+	var kept: Dictionary = again._systems[sys]["planets"][rock]
+	_assert(Work.directions(kept, "volcano")[0].angle_to(spot) < 0.001 and Work.directions(kept, "flora").size() == 3, "R265: Everything still stands there after loading")
+	root.remove_child(again)
+	again.free()
+	gs.sporebucks = purse
+	gs.set_stage_run(gs.Stage.SPACE, run)
